@@ -14,10 +14,12 @@ import os
 import secrets
 import urllib.request
 
+import sentry_sdk
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel
 
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
+from pii_anonymizer.monitoring import init_sentry
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3:4b")
@@ -37,6 +39,7 @@ the language of the user."""
 # urllib follows the proxy of the system, and the content must not go through a proxy.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+init_sentry()
 app = FastAPI(title="PII anonymizer backend")
 
 
@@ -113,7 +116,8 @@ def answer(prompt: Prompt, authorization: str | None = Header(None)) -> Answer:
         raise HTTPException(413, str(error)) from None
     except Exception:
         # Any other message may hold the API key (an invalid header) or content, so the app and
-        # the logs only ever get this fixed text.
+        # the logs only ever get this fixed text. Sentry gets the error without its message.
+        sentry_sdk.capture_exception()
         raise HTTPException(502, "The LLM could not answer.") from None
 
 

@@ -1,260 +1,363 @@
-"""Local user interface. Start it with: uv run python -m pii_anonymizer"""
+"""Local user interface: a chat that masks personal data on this device before the LLM sees it.
 
-import os
-import sqlite3
-from collections.abc import Callable
-from datetime import datetime
-from time import perf_counter
-from uuid import uuid4
+Start it with: uv run python -m pii_anonymizer
 
-import streamlit as st
+The server listens on 127.0.0.1 only and serves one page (web/). Only that page can call the
+API: the Host header must be this server's, and each call carries a token made at each start.
+"""
 
-from pii_anonymizer.client import BACKEND_URL, ask_backend
-from pii_anonymizer.engine import (
-    MODEL,
-    load_installed_model,
-    pseudonymize,
-    restore,
-    use_installed_model,
-)
-from pii_anonymizer.feedback import save_feedback
-from pii_anonymizer.files import FILE_TYPES, read_text
-from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
-from pii_anonymizer.spans import Span
+import json
+import logging
+import secrets
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from python_multipart.multipart import MultipartParser, parse_options_header
+from starlette.datastructures import Headers
+
+from pii_anonymizer.chat import Chat, report_error, segments, turn_view
+from pii_anonymizer.feedback import MAX_COMMENT, REASONS, save_feedback
+from pii_anonymizer.files import FILE_TYPES
+from pii_anonymizer.live_metrics import Process, Session
+from pii_anonymizer.local_model import LocalModel, NotReady
+
+WEB = Path(__file__).with_name("web")
+TOKEN_HEADER = "x-pii-session"
+MAX_FILES = 10
+MAX_FILE_BYTES = 20 * 1024**2
+MAX_UPLOAD_BYTES = 50 * 1024**2
+MAX_FIELD_BYTES = 256 * 1024
+SECURITY_HEADERS = [
+    (
+        b"content-security-policy",
+        b"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+        b"img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+        b"frame-ancestors 'none'",
+    ),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cache-control", b"no-store"),
+]
 
 
-def rate(result: dict) -> None:
-    stars = st.session_state[result["id"]]
-    if stars is not None:  # None when the user removes the rating
-        save_feedback(
-            result["id"],
-            stars + 1,
-            result["pseudonymization_seconds"],
-            result["response_seconds"],
-            model=result.get("model", MODEL),
-        )
+class Guard:
+    """Refuse a request unless it comes from this app's own page (ASGI middleware).
 
+    - Host must be this server (DNS rebinding: another site's name resolved to 127.0.0.1).
+    - Origin, when the browser sends it, must be this server.
+    - /api/ needs the token of this start in a custom header. Another page cannot send that
+      header without a CORS preflight, which this app never grants.
 
-def local_install_time(installed_at: str) -> str:
-    return datetime.fromisoformat(installed_at).astimezone().strftime("%d %b %Y at %H:%M %Z")
+    It runs before the body is read, so a refused upload is never parsed.
+    """
 
+    def __init__(self, app, port: int, token: str):
+        self.app = app
+        self.token = token.encode()
+        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.origins = {f"http://{host}" for host in self.hosts}
 
-def installed_model(store: ModelStore) -> tuple[Callable[[str], list[Span]] | None, str]:
-    try:
-        history = store.installed()
-    except (OSError, sqlite3.Error):
-        st.error("The app could not read its installed models.")
-        return None, "no model"
-    active = None
-    detect = None
-    for record in history:
-        try:
-            detect = load_installed_model(store.path(record)).detect
-        except Exception:  # A missing or broken checkpoint cannot serve prompts.
-            continue
-        active = record
-        break
-
-    status_key = f"{store.channel}_model_update"
-    button = (
-        "Install any available model update"
-        if detect is not None
-        else "Install latest approved detection model"
-    )
-    if st.button(button):
-        try:
-            with st.spinner("Checking for and installing the latest approved model..."):
-                st.session_state[status_key] = (store.update(load_installed_model), None)
-        except InstallError as error:
-            st.session_state[status_key] = (None, str(error))
-        st.rerun()
-
-    name = CHANNEL_MODELS[store.channel]
-    changed, failure = st.session_state.get(status_key, (None, None))
-    if active is not None:
-        label = f"{name} v{active.version}"
-        st.caption(f"Using {label}, installed {local_install_time(active.installed_at)}.")
-        if failure:
-            st.warning(f"{failure}, so the app is still using {label}.")
-        elif active != history[0]:
-            st.warning(f"Model v{history[0].version} is unavailable, so the app is using {label}.")
-        elif changed is not None:
-            st.success(
-                f"Installed {label}. Enter a prompt or attach files to try it."
-                if changed
-                else f"{label} is already installed."
-            )
-    else:
-        label = "no model"
-        if failure:
-            st.warning(
-                f"{failure}, so retry with **{button}** to get the approved model you need "
-                "before sending."
-            )
-        elif history:
-            st.warning(f"Click **{button}** to install a working model before sending.")
-        else:
-            st.caption(
-                f"The latest approved {store.channel} model will find personal details "
-                "on this device."
-            )
-
-    if history:
-        with st.expander(
-            "Installed models", key=f"{store.channel}_model_history", on_change="rerun"
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = Headers(scope=scope)
+        if headers.get("host") not in self.hosts:
+            return await self._refuse(send, 400, "Unknown host.")
+        origin = headers.get("origin")
+        if origin is not None and origin not in self.origins:
+            return await self._refuse(send, 403, "Requests from other sites are refused.")
+        if scope["path"].startswith("/api/") and not secrets.compare_digest(
+            headers.get(TOKEN_HEADER, "").encode(), self.token
         ):
-            st.dataframe(
-                [
-                    {
-                        "Version": f"{name} v{record.version}",
-                        "Installed (local time)": local_install_time(record.installed_at),
-                        "Archive SHA-256": record.sha256,
-                        "Gate run": record.gate_run_id,
-                    }
-                    for record in history
-                ],
-                hide_index=True,
-                column_config={
-                    "Archive SHA-256": st.column_config.TextColumn(
-                        help="The archive fingerprint matched to the model's approval record."
-                    ),
-                    "Gate run": st.column_config.TextColumn(
-                        help="The ID of the model's approval record in MLflow."
-                    ),
-                },
-            )
-    return detect, label
+            return await self._refuse(send, 403, "Reload the page of the app.")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                names = {name for name, _ in SECURITY_HEADERS}
+                message["headers"] = [
+                    (name, value) for name, value in message.get("headers", []) if name not in names
+                ] + SECURITY_HEADERS
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+    @staticmethod
+    async def _refuse(send, status: int, detail: str):
+        body = json.dumps({"detail": detail}).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [(b"content-type", b"application/json"), *SECURITY_HEADERS],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
-st.set_page_config(page_title="PII anonymizer")
-st.title("PII anonymizer")
-channel = os.environ.get("PII_MODEL_CHANNEL")
-detect, model_label = None, MODEL
-if channel is None:
-    st.caption(
-        f"Personal data is found on this device, with the model {MODEL}. "
-        f"Only the pseudonymized content goes to the backend ({BACKEND_URL})."
-    )
-    prompt = st.text_area("Prompt", height=200)
-    uploads = st.file_uploader("Files", type=FILE_TYPES, accept_multiple_files=True)
-    submit = st.button("Pseudonymize and answer", type="primary")
-elif channel in CHANNEL_MODELS:
-    st.caption(
-        "The app replaces personal details with placeholders on this device, then sends the "
-        "edited text for an answer."
-    )
-    detect, model_label = installed_model(ModelStore(channel))
-    prompt = st.text_area(
-        "Prompt",
-        height=200,
-        help="Enter a prompt, attach files, or both. Use the answer button to send.",
-    )
-    uploads = st.file_uploader("Files (optional)", type=FILE_TYPES, accept_multiple_files=True)
-    submit = st.button(
-        "Replace personal details and answer", type="primary", disabled=detect is None
-    )
-else:
-    st.error("Set PII_MODEL_CHANNEL to release or demo and restart the app.")
-    st.stop()
+class FormError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
 
-if submit:
-    st.session_state.pop("result", None)
-    named_texts = [("Prompt", prompt)] if prompt.strip() else []
-    for upload in uploads:
-        try:
-            text = read_text(upload.name, upload.getvalue())
-        except Exception as error:  # each file library raises its own errors
-            st.error(f"Could not read {upload.name}: {error}")
-            st.stop()
-        if not text.strip():
-            # Sending the request without this file would answer a different question.
-            st.error(
-                f"No text found in {upload.name}, so nothing was sent. Scanned documents "
-                "are not supported: remove the file or attach its text."
-            )
-            st.stop()
-        named_texts.append((upload.name, text))
 
-    if not named_texts:
-        st.warning("Write a prompt or attach a file first.")
-        st.stop()
+async def read_message_form(request: Request) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
+    """Read the prompt and the files of a message in memory, with limits checked as the bytes
+    arrive. Starlette's own parser writes a file above 1 MiB to a temporary file: a document
+    full of personal data must never reach the disk."""
+    content_type, options = parse_options_header(request.headers.get("content-type", ""))
+    if content_type != b"multipart/form-data" or b"boundary" not in options:
+        raise FormError(400, "Send the message as a form.")
+    fields: dict[str, str] = {}
+    files: list[tuple[str, bytes]] = []
+    part: dict = {}
+    total = 0
 
-    try:
-        start = perf_counter()
-        with st.spinner("Looking for personal data..."), use_installed_model(detect):
-            texts, mapping = pseudonymize([text for _, text in named_texts])
-        pseudonymized = perf_counter()
-    except Exception as error:  # the model's libraries raise their own errors
-        # Regex results alone would look complete, so nothing is shown and nothing is sent.
-        if channel is None:
-            st.error(
-                f"The local model could not finish, so nothing was sent: {error}\n\n"
-                "Check that PII_MODEL_DIR is the folder of the detection model (README)."
-            )
+    def on_part_begin():
+        part.clear()
+        part.update(headers={}, field=b"", value=b"", data=bytearray())
+
+    def on_header_field(data, start, end):
+        part["field"] += data[start:end]
+
+    def on_header_value(data, start, end):
+        part["value"] += data[start:end]
+
+    def on_header_end():
+        part["headers"][part["field"].lower()] = part["value"]
+        part["field"], part["value"] = b"", b""
+
+    def on_headers_finished():
+        _, disposition = parse_options_header(part["headers"].get(b"content-disposition", b""))
+        part["name"] = disposition.get(b"name", b"").decode("utf-8", "replace")
+        filename = disposition.get(b"filename")
+        part["filename"] = None if filename is None else filename.decode("utf-8", "replace")
+        if part["filename"] is not None:
+            if len(files) >= MAX_FILES:
+                raise FormError(413, f"Attach at most {MAX_FILES} files to one message.")
+            if Path(part["filename"]).suffix.lower().lstrip(".") not in FILE_TYPES:
+                raise FormError(415, "Only PDF, TXT, DOCX and CSV files can be attached.")
+
+    def on_part_data(data, start, end):
+        part["data"] += data[start:end]
+        limit = MAX_FILE_BYTES if part["filename"] is not None else MAX_FIELD_BYTES
+        if len(part["data"]) > limit:
+            raise FormError(413, "This file is too large: attach files of at most 20 MB.")
+
+    def on_part_end():
+        if part["filename"] is not None:
+            if part["filename"]:
+                files.append((Path(part["filename"]).name, bytes(part["data"])))
         else:
-            st.error("The local model could not finish, so nothing was sent.")
-        st.stop()
+            fields[part["name"]] = part["data"].decode("utf-8", "replace")
 
-    try:
-        with st.spinner("Waiting for the response..."):
-            # Only the texts: a file name can contain personal data too.
-            response = ask_backend("\n\n".join(texts))
-    except OSError as error:
-        st.error(
-            f"The backend could not answer: {error}\n\n"
-            "Check that it is running (`uv run python -m pii_anonymizer.backend`) and that "
-            "PII_BACKEND_TOKEN is the same on both sides."
-        )
-        st.stop()
-    restored, unknown = restore(response, mapping, texts)
-
-    # Clicking a star reruns this page, so the result must outlive the click on the button.
-    st.session_state["result"] = {
-        "id": str(uuid4()),
-        "model": model_label,
-        "names": [name for name, _ in named_texts],
-        "texts": texts,
-        "mapping": mapping,
-        "response": restored,
-        "unknown": unknown,
-        "pseudonymization_seconds": pseudonymized - start,
-        "response_seconds": perf_counter() - pseudonymized,
-    }
-
-if result := st.session_state.get("result"):
-    if channel is None:
-        st.subheader("Pseudonymized content")
-        st.caption("Privacy boundary: only this content may leave the device.")
-    else:
-        st.subheader("Edited text sent for an answer")
-    for name, text in zip(result["names"], result["texts"], strict=True):
-        st.text(name)
-        st.code(text, language=None, wrap_lines=True)
-
-    st.subheader("Response")
-    if channel is not None:
-        st.caption("The app restores the original details in the answer on this device.")
-    st.caption(
-        f"Response time: {result['response_seconds']:.1f} s. "
-        f"Pseudonymization: {result['pseudonymization_seconds']:.1f} s."
+    parser = MultipartParser(
+        options[b"boundary"],
+        {
+            "on_part_begin": on_part_begin,
+            "on_header_field": on_header_field,
+            "on_header_value": on_header_value,
+            "on_header_end": on_header_end,
+            "on_headers_finished": on_headers_finished,
+            "on_part_data": on_part_data,
+            "on_part_end": on_part_end,
+        },
     )
-    if result["unknown"]:
-        st.warning(
-            "The response contains placeholders that were never sent or that the model "
-            "changed. "
-            "They are shown as they are: " + ", ".join(f"`{token}`" for token in result["unknown"])
-        )
-    # Plain text: Markdown loads images by itself, so a response that ends with
-    # ![](https://example.com/x.png?q=<PERSON_1>) would send the restored name without a click.
-    st.code(result["response"], language=None, wrap_lines=True)
-    st.feedback("stars", key=result["id"], on_change=rate, args=(result,))
+    try:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES + MAX_FIELD_BYTES:
+                raise FormError(413, "These files are too large together: at most 50 MB.")
+            parser.write(chunk)
+        parser.finalize()
+    except FormError:
+        raise
+    except Exception:  # the parser's own errors
+        raise FormError(400, "The message could not be read. Send it again.") from None
+    return fields, files
 
-    st.subheader("Mapping table")
-    st.caption("Stays on this device.")
-    if result["mapping"]:
-        rows = [
-            {"Placeholder": key, "Real value": value} for key, value in result["mapping"].items()
+
+class Feedback(BaseModel):
+    response_id: str = Field(max_length=64)
+    rating: str | None
+    reasons: list[str] = []
+    comment: str = Field("", max_length=MAX_COMMENT)
+
+
+class CommentPreview(BaseModel):
+    response_id: str = Field(max_length=64)
+    comment: str = Field("", max_length=MAX_COMMENT)
+
+
+def _silence_parsers() -> None:
+    # File libraries log parts of what they read (pypdf: the first bytes of a broken file).
+    for name in ("pypdf", "docx"):
+        logger = logging.getLogger(name)
+        logger.setLevel(logging.CRITICAL + 1)
+        logger.propagate = False
+
+
+def create_app(
+    port: int = 8501,
+    model: LocalModel | None = None,
+    *,
+    load_model: bool = True,
+    token: str | None = None,
+) -> FastAPI:
+    """Build the app. Tests pass their own model and load_model=False."""
+    _silence_parsers()
+    model = model or LocalModel.from_environment()
+    session = Session()
+    chat = Chat(session)
+    process = Process()
+    token = token or secrets.token_urlsafe(32)
+    busy = threading.Lock()
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+
+    app = FastAPI(title="PII anonymizer", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.token, app.state.model, app.state.chat, app.state.busy = token, model, chat, busy
+    app.add_middleware(Guard, port=port, token=token)
+    app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return page.replace("__SESSION_TOKEN__", token)
+
+    @app.get("/api/status")
+    def status():
+        return {**model.status(), "phase": session.phase, "busy": busy.locked()}
+
+    @app.post("/api/model/install")
+    def install():
+        try:
+            return model.install()
+        except NotReady as error:
+            raise HTTPException(409, str(error)) from None
+
+    @app.get("/api/metrics")
+    def metrics():
+        phase = "loading" if model.loading else session.phase
+        return {**process.sample(), "phase": phase, "masking": session.masking()}
+
+    @app.get("/api/conversations")
+    def conversations():
+        return [
+            {"id": item.id, "title": item.title, "updated": item.updated}
+            for item in chat.conversations.all()
         ]
-        st.dataframe(rows, hide_index=True)
-    else:
-        st.info("No personal data found.")
+
+    @app.get("/api/conversations/{conversation_id}")
+    def conversation(conversation_id: str):
+        item = chat.conversations.get(conversation_id)
+        if item is None:
+            raise HTTPException(404, "This conversation is gone: the app was restarted.")
+        return {
+            "id": item.id,
+            "title": item.title,
+            "turns": [turn_view(turn) for turn in item.turns],
+        }
+
+    @app.post("/api/messages")
+    async def messages(request: Request):
+        try:
+            fields, files = await read_message_form(request)
+        except FormError as error:
+            return JSONResponse({"detail": str(error)}, error.status)
+        prompt = fields.get("prompt", "")
+        if not prompt.strip() and not files:
+            return JSONResponse({"detail": "Write a message or attach a file first."}, 400)
+        if not busy.acquire(blocking=False):
+            return JSONResponse({"detail": "Wait for the answer to the last message."}, 409)
+        try:
+            detect, label = model.detector()
+            conversation = chat.conversations.get_or_create(fields.get("conversation_id"))
+            if conversation is None:
+                raise NotReady("This conversation is gone: the app was restarted.")
+        except NotReady as error:
+            busy.release()
+            return JSONResponse({"detail": str(error)}, 409)
+        except BaseException:
+            busy.release()
+            raise
+
+        def lines() -> Iterator[bytes]:
+            try:
+                for event in chat.run(
+                    conversation, prompt, files, detect, label, model.mode == "manual"
+                ):
+                    yield json.dumps(event, ensure_ascii=False).encode() + b"\n"
+            except Exception as error:
+                report_error("message", error)
+                yield (
+                    json.dumps(
+                        {
+                            "event": "error",
+                            "stage": "app",
+                            "message": "The app failed, so nothing more was sent.",
+                        }
+                    ).encode()
+                    + b"\n"
+                )
+            finally:
+                busy.release()
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    @app.post("/api/feedback/preview")
+    def preview(request: CommentPreview):
+        if not request.comment.strip():
+            return {"segments": [], "text": ""}
+        try:
+            found = chat.comment(request.response_id, request.comment)
+        except Exception as error:
+            report_error("feedback", error)
+            raise HTTPException(503, "The local model could not check your comment.") from None
+        if found is None:
+            raise HTTPException(404, "This answer is gone: the app was restarted.")
+        masked, _ = found
+        return {
+            "segments": segments(request.comment, masked.spans[0]),
+            "text": masked.texts[0],
+        }
+
+    @app.post("/api/feedback")
+    def feedback(request: Feedback):
+        if request.rating not in ("up", "down", None) or any(
+            reason not in REASONS for reason in request.reasons
+        ):
+            raise HTTPException(422, "Unknown rating or reason.")
+        found = chat.conversations.find_turn(request.response_id)
+        if found is None:
+            raise HTTPException(404, "This answer is gone: the app was restarted.")
+        _, turn = found
+        if request.rating is None and not turn.rated:
+            return {"saved": False, "comment_saved": False, "note": ""}
+        comment, note = None, ""
+        if request.rating == "down" and request.comment.strip():
+            try:
+                comment = chat.comment(request.response_id, request.comment)[0].texts[0]
+            except Exception as error:
+                report_error("feedback", error)
+                note = (
+                    "Your thumb was saved, but not your comment: the local model could not "
+                    "check it for personal data."
+                )
+        save_feedback(
+            turn.response_id,
+            request.rating,
+            model=turn.model,
+            masking_seconds=turn.masking_seconds,
+            response_seconds=turn.response_seconds,
+            reasons=request.reasons if request.rating == "down" else [],
+            comment=comment,
+        )
+        turn.rated = request.rating is not None
+        return {"saved": True, "comment_saved": comment is not None, "note": note}
+
+    if load_model:
+        model.start()
+    return app

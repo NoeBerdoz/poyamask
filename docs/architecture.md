@@ -18,7 +18,7 @@ The idea is simple: the personal data that the engine detects never leaves the u
 
 ### On the user's device (private zone)
 
-1. **User interface.** The user writes a prompt and can attach files (PDF, TXT, DOCX, CSV). The user can rate each response from 1 to 5 stars. This feedback goes to monitoring (for now to a local file, without any prompt or response text).
+1. **User interface.** A chat in the browser, served by the app itself on `127.0.0.1` ([ui.md](ui.md)). The user writes a message and can attach files (PDF, TXT, DOCX, CSV). While the message is sent, the page shows what was found, what replaces it, and the exact text that leaves the device; the answer comes back with the user's values. The user can give each answer a thumbs up or down; a thumbs down can add one of five reasons and a comment, which the engine pseudonymizes before it is saved. Each record keeps the model version, the masking time and the response time, never the prompt or the answer. It goes to a local file for now.
 2. **Local pseudonymization engine.** The engine finds personal data in the prompt and in the files. It has two parts that work together:
    - **Regex rules** for structured identifiers, which follow a fixed format.
    - **Our ML model** for contextual entities, such as names or addresses, which need context to be found. This is the model we train ourselves: a student distilled from a larger teacher and quantized, produced by the pipeline in part 2.
@@ -96,14 +96,20 @@ Once the model runs in the application, we monitor how it behaves in real use wi
 
 - **Response times**, to check that pseudonymization stays fast enough.
 - **Errors**, in the application and in the backend.
-- **User feedback**, from the star rating in the interface.
+- **User feedback**, from the thumbs and the reasons in the interface.
+
+What is in place (issue #65). The app and the backend start the Sentry SDK when `SENTRY_DSN` is set, from `src/pii_anonymizer/monitoring.py`. Without it, nothing is sent. For each request, the app records two metrics in milliseconds: `pseudonymization_time`, the on-device detection and replacement, and `full_response_time`, from the start of detection to the restored response. Errors reach Sentry: unreadable files, engine and backend failures in the app, and LLM failures in the backend.
+
+No prompt, file text, response or mapping value goes to Sentry. The SDK sends no request body, no user details, and of each stack frame only its file, line and function. A hook removes the message of every exception and log entry and every breadcrumb before an event leaves, because a message can quote content. Neither the host name of the laptop, the absolute paths of the code, nor the request (its address and headers, with the page's token) is sent: the app gives Sentry a fixed server name and the hook removes the rest. `tests/test_app.py` and `tests/test_backend.py` check it on what would be sent, and the O4 run with `--monitoring` scans the real envelopes for the planted values.
+
+**The alert.** Its window and threshold are in the `monitoring` section of `params.yaml`. In Sentry, create one alert on the metric `pseudonymization_time` of the app's project: the aggregate is p95, the time window is `alert_window_minutes`, and the critical threshold is above `alert_p95_threshold_ms`. When these values change, change the rule too. To fire it in a test run, start the app with `PII_TEST_SLOWDOWN_SECONDS` set to more than the threshold, for example 15. The app then waits that long before detection. The variable is unset by default, so the slowdown is off.
 
 
 ## Tools per block
 
 | Block | Tool | Status |
 |---|---|---|
-| User interface | Streamlit (the engine is in Python, so the page calls it directly) | chosen |
+| User interface | FastAPI and uvicorn on `127.0.0.1`, with one page in plain HTML, CSS and JavaScript (`src/pii_anonymizer/web/`). The page shows each stage of a message as the server streams it, which Streamlit's rerun of the whole page could not do. No build step, and the fonts are in the repository, so nothing is loaded from another site. The server checks the `Host` header and a token made at each start, so only its own page can call it. | chosen |
 | Regex rules | Python `re` | planned |
 | ML model on the device | PyTorch CPU with eager int8. The folder reloads offline and stores the linear weights and word embeddings in 8 bits. The loader uses QNNPACK on ARM and prefers oneDNN on x86. The encoder's feed-forward output projections use float activations. The other linears use the activation range validated on that CPU. PyTorch has deprecated `torch.ao.quantization`. The app uses `qwen3:4b` with Ollama until the student is ready. | chosen |
 | Backend API | FastAPI | chosen |
@@ -114,7 +120,7 @@ Once the model runs in the application, we monitor how it behaves in real use wi
 | Training | Agent Platform (custom training jobs) | chosen |
 | Experiment tracking | MLflow on Compute Engine, SQLite for runs, Cloud Storage for files | setup ready for cloud proof |
 | Model registry | MLflow on the same VM and SQLite store | setup ready for cloud proof |
-| Monitoring | Sentry | planned |
+| Monitoring | Sentry | in place, alert rule set by hand |
 
 The x86 timing in NoeBerdoz/tsm-machledata-anonymizer#73 can reopen the runtime choice.
 
