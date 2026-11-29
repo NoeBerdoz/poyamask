@@ -4,6 +4,7 @@
 !pyproject.toml
 !uv.lock
 !README.md
+!params.yaml
 !src/
 !src/**
 **/__pycache__/

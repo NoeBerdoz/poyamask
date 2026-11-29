@@ -3096,6 +3096,12 @@ gliner2-tests = [
 mlflow-server = [
     { name = "mlflow", extra = ["auth"] },
 ]
+model-delivery = [
+    { name = "google-auth" },
+    { name = "google-cloud-storage" },
+    { name = "mlflow-skinny" },
+    { name = "pyyaml" },
+]
 quantization = [
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
@@ -3143,6 +3149,12 @@ gliner2-tests = [
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.9.0,<2.16", index = "https://download.pytorch.org/whl/cpu" },
 ]
 mlflow-server = [{ name = "mlflow", extras = ["auth"], specifier = "==3.18.0" }]
+model-delivery = [
+    { name = "google-auth", specifier = ">=2.62.1" },
+    { name = "google-cloud-storage", specifier = ">=3.17.1" },
+    { name = "mlflow-skinny", specifier = "==3.18.0" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+]
 quantization = [
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.9.0,<2.16" },
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.9.0,<2.16", index = "https://download.pytorch.org/whl/cpu" },

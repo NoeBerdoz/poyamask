@@ -53,6 +53,11 @@ tracking = [
     "mlflow-skinny==3.18.0",
     "pyyaml>=6.0.3",
 ]
+model-delivery = [
+    { include-group = "tracking" },
+    "google-auth>=2.62.1",
+    "google-cloud-storage>=3.17.1",
+]
 
 [tool.uv]
 default-groups = ["dev", "tracking", "engine"]

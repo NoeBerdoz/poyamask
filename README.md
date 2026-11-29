@@ -71,7 +71,27 @@ DVC comes with `uv sync`. To get the data, log in once per machine with the grou
 
 ## Run the local interface
 
-The app finds personal data with the regex rules of `rules.py` and a GLiNER2 model in a local folder, set by `PII_MODEL_DIR`. Until our student is in the registry (#15), use GLiNER2-PII as published (1.2 GB). The folder may also hold one of our checkpoints with its `labels.json`. The model never calls the network.
+The app finds personal data on your device using regex rules and a local detection model.
+
+### Install an approved model
+
+Ask the backend operator for the service URL and access token for your channel. Set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` to those values, set `PII_MODEL_CHANNEL=release`, and start `uv run python -m pii_anonymizer`. For the rehearsal, set `PII_MODEL_CHANNEL=demo` and use the demo service URL and token. The laptop uses the backend token and needs no Google account.
+
+Click **Install latest approved detection model**. The app shows the active version above the prompt and records each installation under **Installed models**. Use **Install any available model update** to update it. If an update fails, you can keep using the previous version.
+
+| App setting | Purpose |
+| --- | --- |
+| `PII_MODEL_CHANNEL` | `release` for the student or `demo` for the rehearsal teacher. Leave unset to use a manually configured folder. |
+| `PII_MODEL_STORE` | Directory for the app-managed models and install history. Defaults to `~/.pii-anonymizer/models`. |
+| `PII_BACKEND_URL` | HTTPS URL for a hosted backend in the chosen channel. The local default is `http://127.0.0.1:8000`. |
+| `PII_BACKEND_TOKEN` | Access token provided by the backend operator. |
+| `PII_MODEL_DIR` | Folder for a manually configured model when `PII_MODEL_CHANNEL` is unset. |
+
+See [model delivery](docs/model-registry.md#delivery) for the version checks and the history format.
+
+### Use a local model and backend
+
+For local development, use the published GLiNER2-PII model (1.2 GB) or one of our checkpoints with its `labels.json`. Leave `PII_MODEL_CHANNEL` unset and set `PII_MODEL_DIR` to its folder. Inference runs offline.
 
 The backend needs [Ollama](https://ollama.com) with the model `qwen3:4b` to answer. Ollama must run with a context of 16384 tokens: set `OLLAMA_CONTEXT_LENGTH=16384` in the environment of the Ollama server, then restart it. Without it, Ollama cuts long content from the backend without any error. The app only sends pseudonymized content to our backend (FastAPI), which returns the response. Both read the same shared token from `PII_BACKEND_TOKEN`; choose any long random string. From the repository root, in two terminals:
 
@@ -92,7 +112,7 @@ The app finds the backend at `PII_BACKEND_URL` (default `http://127.0.0.1:8000`)
 
 The same backend also runs on Cloud Run. To use it instead of the local one, skip terminal 1 and set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` as described in [docs/gcp-setup.md](docs/gcp-setup.md#use-it-from-the-app). It cannot reach your local Ollama, so it answers through the free tier of the Gemini API instead. Only pseudonymized content goes there.
 
-Write a prompt, attach files (PDF, TXT, DOCX, CSV) and press **Pseudonymize and answer**. The page shows the pseudonymized content, the response with the response time, and the mapping table. You can rate the response from 1 to 5 stars. The rating and the times go to `feedback.jsonl` in the current folder, without any prompt or response text.
+Write a prompt, attach files (PDF, TXT, DOCX, CSV), or do both. Press **Pseudonymize and answer** in manual mode or **Replace personal details and answer** in managed mode. The page shows the pseudonymized content, the response with the response time, and the mapping table. You can rate the response from 1 to 5 stars. The rating and the times go to `feedback.jsonl` in the current folder, without any prompt or response text.
 
 The app sends nothing when the local model fails, or when a file cannot be read or holds no text. It tells the user instead.
 

@@ -1,0 +1,608 @@
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import tarfile
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+from google.api_core.exceptions import Forbidden, NotFound
+from mlflow.tracking import MlflowClient
+from streamlit.testing.v1 import AppTest
+
+from pii_anonymizer import backend, client, delivery_service, engine, model_delivery, registry
+from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
+from pii_anonymizer.spans import Span
+
+AUTH = {"Authorization": "Bearer delivery-test"}
+TRAINING_ID = "a" * 32
+BUCKET = delivery_service.ARTIFACT_BUCKET
+TRAINING_URI = f"gs://{BUCKET}/runs/training/{TRAINING_ID}/artifacts"
+APP = Path(engine.__file__).with_name("app.py")
+
+
+def checkpoint(version, *, entry=None, extracted_bytes=0):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        config = json.dumps({"version": version}).encode()
+        for name, content in (("config.json", config), ("nested/weights", b"x" * extracted_bytes)):
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+        if entry is not None:
+            archive.addfile(entry)
+    return data.getvalue()
+
+
+@pytest.fixture
+def delivery(monkeypatch):
+    """Run the real route and installer. Replace MLflow, GCS and both HTTP calls."""
+    monkeypatch.setenv("PII_BACKEND_TOKEN", "delivery-test")
+    monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
+    monkeypatch.delenv("PII_DELIVERY_BUCKET", raising=False)
+    mlflow = Mock(spec=MlflowClient)
+    bucket = Mock()
+    credentials = Mock(token="cloud-run-access-token", service_account_email="backend@example.com")
+    monkeypatch.setattr(registry, "_client", lambda: mlflow)
+    monkeypatch.setattr(
+        delivery_service.google.auth, "default", lambda **_: (credentials, "project")
+    )
+    monkeypatch.setattr(delivery_service.storage, "Client", Mock())
+    delivery_service.storage.Client.return_value.bucket.return_value = bucket
+    versions, runs, objects, downloads = {}, {}, {}, {}
+    api = TestClient(backend.app)
+
+    def list_versions(filter_string, *, order_by, page_token):
+        assert order_by == ["version_number DESC"]
+        name = filter_string.split("'")[1]
+        sorted_versions = sorted(versions.get(name, []), key=lambda item: -int(item.version))
+        offset = int(page_token or 0)
+
+        class Page(list):
+            token = str(offset + 1) if len(sorted_versions) > offset + 1 else None
+
+        return Page(sorted_versions[offset : offset + 1])
+
+    mlflow.search_model_versions.side_effect = list_versions
+    mlflow.get_experiment_by_name.side_effect = lambda name: SimpleNamespace(
+        lifecycle_stage="active", experiment_id=name
+    )
+    mlflow.get_run.side_effect = runs.__getitem__
+    mlflow.get_model_version_download_uri.side_effect = lambda name, version: next(
+        model.source for model in versions[name] if model.version == version
+    )
+    bucket.get_blob.side_effect = lambda name, *, generation, **_: objects.get((name, generation))
+
+    def run(experiment, artifact_uri, tags, params):
+        return SimpleNamespace(
+            info=SimpleNamespace(
+                experiment_id=experiment,
+                artifact_uri=artifact_uri,
+                lifecycle_stage="active",
+                status="FINISHED",
+            ),
+            data=SimpleNamespace(tags=tags, params=params),
+        )
+
+    def publish(channel, version, archive=None):
+        if archive is None:
+            archive = checkpoint(version)
+        policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
+        name = CHANNEL_MODELS[channel]
+        generation = len(objects) + 1
+        digest = hashlib.sha256(archive).hexdigest()
+        gate_id, train_id = f"{generation:032x}", f"{generation + 100:032x}"
+        runs[train_id] = run(
+            policy.experiments["training"],
+            TRAINING_URI,
+            {
+                "mlflow.source.git.commit": "a" * 40,
+                "params_sha256": "b" * 64,
+                "source.name": "org/dataset",
+                "source.revision": "c" * 40,
+                "source.split": "train",
+            },
+            {"model_sha256": digest},
+        )
+        runs[gate_id] = run(
+            policy.experiments["gate"],
+            f"gs://{BUCKET}/runs/gate/{gate_id}/artifacts",
+            {
+                "mlflow.source.git.commit": "d" * 40,
+                "params_sha256": policy.params_sha256,
+                "training_run_id": train_id,
+                "data.0.dvc_path": "t2-dev.jsonl",
+                "data.0.dvc_hash_algorithm": "md5",
+                "data.0.dvc_hash": "e" * 32,
+            },
+            {
+                "gate_status": "PASS",
+                "gate_profile": policy.profile,
+                "model_sha256": digest,
+                "benchmark_job": "benchmark",
+                "quality_gate.t2_dev_sha256": policy.dataset_sha256,
+                **policy.thresholds,
+            },
+        )
+        _, _, tags = registry._evidence(mlflow, policy, gate_id, digest)
+        source = f"{TRAINING_URI}/models/{digest}"
+        uri = f"{source}/model.tar.gz"
+        tags.update(archive_uri=uri, archive_generation=str(generation))
+        versions.setdefault(name, []).append(
+            SimpleNamespace(
+                tags=tags,
+                name=name,
+                version=str(version),
+                status="READY",
+                current_stage="None",
+                run_id=train_id,
+                source=source,
+            )
+        )
+        url = f"https://storage.googleapis.com/{generation}?signature=fake"
+        blob = Mock(generation=generation, size=len(archive))
+        blob.generate_signed_url.return_value = url
+        objects[urlsplit(uri).path[1:], generation] = blob
+        downloads[url] = archive
+        return SimpleNamespace(gate=runs[gate_id], blob=blob, url=url, tags=tags, archive=archive)
+
+    def open_(request, *, timeout):
+        url = urlsplit(request.full_url)
+        if url.path.startswith("/models/"):
+            response = api.get(url.path, headers=dict(request.header_items()))
+            if response.status_code != 200:
+                raise HTTPError(request.full_url, response.status_code, "Unavailable", {}, None)
+            return io.BytesIO(response.content)
+        assert url.netloc == "storage.googleapis.com"
+        assert request.get_header("Authorization") is None
+        assert request.get_header("Accept-encoding") == "gzip"
+        data = downloads[request.full_url]
+        if isinstance(data, Exception):
+            raise data
+        return io.BytesIO(data)
+
+    monkeypatch.setattr(client._delivery_opener, "open", Mock(side_effect=open_))
+    return SimpleNamespace(
+        publish=publish,
+        downloads=downloads,
+        api=api,
+        mlflow=mlflow,
+        bucket=bucket,
+        credentials=credentials,
+    )
+
+
+def read_config(path):
+    return json.loads((path / "config.json").read_text())
+
+
+def test_latest_pass_is_signed_and_installed_with_its_audit_record(delivery, tmp_path):
+    delivery.publish("release", 2)
+    weight_bytes = 2 * model_delivery._CHUNK + 3
+    selected = delivery.publish("release", 10, checkpoint(10, extracted_bytes=weight_bytes))
+    invalid = delivery.publish("release", 11)
+    invalid.gate.data.params["gate_status"] = "FAIL"
+    store = ModelStore("release", tmp_path)
+    assert store.update(read_config)
+    [record] = ModelStore("release", tmp_path).installed()
+    assert vars(record) == {
+        "version": 10,
+        "gate_run_id": selected.tags["gate_run_id"],
+        "sha256": selected.tags["model_sha256"],
+        "size_bytes": len(selected.archive),
+        "installed_at": record.installed_at,
+    }
+    assert datetime.fromisoformat(record.installed_at).utcoffset().total_seconds() == 0
+    assert read_config(store.path(record)) == {"version": 10}
+    assert (store.path(record) / "nested" / "weights").stat().st_size == weight_bytes
+    assert {path.name for path in store.directory.iterdir()} == {"installed.sqlite3", "versions"}
+    invalid.blob.generate_signed_url.assert_not_called()
+    selected.blob.generate_signed_url.assert_called_once_with(
+        version="v4",
+        method="GET",
+        expiration=delivery_service.URL_LIFETIME,
+        generation=selected.blob.generation,
+        api_access_endpoint="https://storage.googleapis.com",
+        service_account_email=delivery.credentials.service_account_email,
+        access_token=delivery.credentials.token,
+    )
+    delivery.credentials.refresh.assert_called_once()
+    delivery.bucket.get_blob.assert_called_once_with(
+        urlsplit(selected.tags["archive_uri"]).path[1:],
+        generation=selected.blob.generation,
+        timeout=10,
+        retry=None,
+    )
+    assert not store.update(read_config)
+    assert store.installed() == [record]
+    delivery.publish("release", 12)
+    assert store.update(read_config)
+    active, earlier = store.installed()
+    assert read_config(store.path(active)) == {"version": 12}
+    assert earlier == record
+    assert read_config(store.path(earlier)) == {"version": 10}
+
+
+@pytest.mark.parametrize("failure", ["network", "hash", "short", "length", "unloadable", "no pass"])
+def test_failed_update_keeps_the_previous_version(delivery, tmp_path, failure):
+    prior = delivery.publish("release", 1)
+    store = ModelStore("release", tmp_path)
+    assert store.update(read_config)
+    [previous] = store.installed()
+    offer = delivery.publish("release", 2)
+    validate = read_config
+    if failure == "network":
+        delivery.downloads[offer.url] = OSError("connection lost")
+    elif failure == "hash":
+        delivery.downloads[offer.url] = bytes(len(offer.archive))
+    elif failure == "short":
+        delivery.downloads[offer.url] = offer.archive[:-1]
+    elif failure == "length":
+        delivery.downloads[offer.url] = offer.archive + b"unexpected"
+    elif failure == "no pass":
+        prior.gate.info.lifecycle_stage = "deleted"
+        offer.gate.data.params.pop("gate_status")
+    else:
+        validate = Mock(side_effect=RuntimeError("bad model weights"))
+    with pytest.raises(InstallError):
+        store.update(validate)
+    assert store.installed() == [previous]
+    assert read_config(store.path(previous)) == {"version": 1}
+    assert list((store.directory / "versions").iterdir()) == [store.path(previous)]
+
+
+@pytest.mark.parametrize(
+    "problem", ["FAIL", "wrong hash", "demo gate", "wrong generation", "missing"]
+)
+def test_route_refuses_an_unapproved_publication(delivery, problem):
+    if problem != "missing":
+        offer = delivery.publish("release", 1)
+        if problem == "FAIL":
+            offer.gate.data.params["gate_status"] = "FAIL"
+        elif problem == "wrong hash":
+            offer.gate.data.params["model_sha256"] = "f" * 64
+        elif problem == "demo gate":
+            offer.gate.data.params["gate_profile"] = "demonstration"
+        else:
+            offer.blob.generation += 1
+    reply = delivery.api.get("/models/release/latest", headers=AUTH)
+    assert reply.status_code == 404
+    assert "download_url" not in reply.json()
+    if problem != "missing":
+        offer.blob.generate_signed_url.assert_not_called()
+
+
+def test_route_requires_the_token_and_uses_only_the_configured_channel(delivery, monkeypatch):
+    delivery.publish("demo", 20)
+    delivery.publish("release", 1)
+    assert delivery.api.get("/models/release/latest").status_code == 401
+    assert delivery.api.get("/models/demo/latest", headers=AUTH).status_code == 404
+    delivery.mlflow.search_model_versions.assert_not_called()
+    reply = delivery.api.get("/models/release/latest", headers=AUTH)
+    assert reply.headers["Cache-Control"] == "no-store"
+    assert (reply.json()["model"], reply.json()["version"]) == ("pii-student", 1)
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    assert delivery.api.get("/models/release/latest", headers=AUTH).status_code == 404
+    reply = delivery.api.get("/models/demo/latest", headers=AUTH)
+    assert (reply.json()["model"], reply.json()["version"]) == ("pii-teacher-demo", 20)
+
+
+def test_route_authenticates_before_rejecting_unknown_channels(delivery, monkeypatch):
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "unknown")
+    path = "/models/unknown/latest"
+    assert delivery.api.get(path).status_code == 401
+    reply = delivery.api.get(path, headers=AUTH)
+    assert reply.status_code == 404
+    assert reply.json() == {"detail": "Model channel unavailable."}
+    delivery.mlflow.search_model_versions.assert_not_called()
+
+
+@pytest.mark.parametrize("unreadable", [Forbidden, NotFound, None])
+def test_route_keeps_offering_the_earlier_version_until_the_new_archive_is_readable(
+    delivery, unreadable
+):
+    earlier = delivery.publish("release", 1)
+    path = "/models/release/latest"
+
+    def offered_version():
+        reply = delivery.api.get(path, headers=AUTH)
+        return reply.status_code, reply.json().get("version")
+
+    assert offered_version() == (200, 1)
+    newest = delivery.publish("release", 2)
+    get_blob = delivery.bucket.get_blob.side_effect
+    pending = {urlsplit(newest.tags["archive_uri"]).path.lstrip("/")}
+
+    def read(name, **kwargs):
+        if name in pending:
+            if unreadable is not None:
+                raise unreadable("internal object access details")
+            return None
+        return get_blob(name, **kwargs)
+
+    delivery.bucket.get_blob.side_effect = read
+    assert offered_version() == (200, 1)
+    newest.blob.generate_signed_url.assert_not_called()
+    pending.clear()
+    assert offered_version() == (200, 2)
+
+    pending.update(
+        urlsplit(model.tags["archive_uri"]).path.lstrip("/") for model in (earlier, newest)
+    )
+    reply = delivery.api.get(path, headers=AUTH)
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": "Model delivery is unavailable."}
+
+
+def test_app_rejects_an_unencrypted_remote_backend(delivery, monkeypatch, tmp_path):
+    monkeypatch.setattr(client, "BACKEND_URL", "http://backend.example.invalid")
+    store = ModelStore("release", tmp_path)
+    with pytest.raises(InstallError, match="backend could not offer a model"):
+        store.update(read_config)
+    client._delivery_opener.open.assert_not_called()
+    assert not store.installed()
+
+
+def test_demo_and_release_have_separate_folders_and_histories(delivery, tmp_path, monkeypatch):
+    delivery.publish("release", 1)
+    release = ModelStore("release", tmp_path)
+    assert release.update(read_config)
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    delivery.publish("demo", 1)
+    demo = ModelStore("demo", tmp_path)
+    assert demo.update(read_config)
+    assert demo.path(demo.installed()[0]).parent.parent == tmp_path / "demo"
+    assert release.path(release.installed()[0]).parent.parent == tmp_path / "release"
+    response = delivery.api.get("/models/demo/latest", headers=AUTH).json()
+    for spoofed in (response, {**response, "channel": "release"}):
+        monkeypatch.setattr(client, "model_offer", lambda _, offer=spoofed: offer)
+        with pytest.raises(InstallError, match="different channel"):
+            release.update(read_config)
+    assert len(release.installed()) == len(demo.installed()) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("../escaped", tarfile.REGTYPE),
+        ("./../escaped", tarfile.REGTYPE),
+        ("/absolute", tarfile.REGTYPE),
+        (".//absolute", tarfile.REGTYPE),
+        ("./config.json", tarfile.REGTYPE),
+        (r"..\escaped", tarfile.REGTYPE),
+        ("C:/absolute", tarfile.REGTYPE),
+        ("link", tarfile.SYMTYPE),
+        ("hard-link", tarfile.LNKTYPE),
+        ("fifo", tarfile.FIFOTYPE),
+    ],
+)
+def test_unsafe_archive_is_refused_even_with_a_passing_gate(delivery, tmp_path, name, kind):
+    member = tarfile.TarInfo(name)
+    member.type, member.linkname = kind, "../../escaped"
+    delivery.publish("release", 1, checkpoint(1, entry=member))
+    store = ModelStore("release", tmp_path)
+    validate = Mock()
+    with pytest.raises(InstallError):
+        store.update(validate)
+    validate.assert_not_called()
+    assert not store.installed()
+    assert not list(tmp_path.rglob("escaped"))
+
+
+def test_installs_the_archive_from_the_documented_tar_command(delivery, tmp_path):
+    source = tmp_path / "checkpoint"
+    source.mkdir()
+    (source / "config.json").write_text('{"version": 1}')
+    (source / "nested").mkdir()
+    (source / "nested" / "weights").write_bytes(b"weights")
+    archive = tmp_path / "model.tar.gz"
+    subprocess.run(
+        ["tar", "-czf", str(archive), "-C", str(source), "."],
+        env={**os.environ, "COPYFILE_DISABLE": "1"},
+        check=True,
+    )
+    delivery.publish("release", 1, archive.read_bytes())
+    store = ModelStore("release", tmp_path)
+    assert store.update(read_config)
+    [record] = store.installed()
+    assert read_config(store.path(record)) == {"version": 1}
+    assert (store.path(record) / "nested" / "weights").read_bytes() == b"weights"
+
+
+def test_archive_parser_index_error_preserves_the_installed_model(delivery, tmp_path, monkeypatch):
+    delivery.publish("release", 1)
+    store = ModelStore("release", tmp_path)
+    assert store.update(read_config)
+    [previous] = store.installed()
+    delivery.publish("release", 2)
+    monkeypatch.setattr(tarfile, "open", Mock(side_effect=IndexError("parser detail")))
+    with pytest.raises(InstallError, match="The model archive could not be extracted"):
+        store.update(read_config)
+    assert store.installed() == [previous]
+    assert read_config(store.path(previous)) == {"version": 1}
+    assert not list(store.directory.glob(".install-*"))
+
+
+def test_expanded_size_cap_is_checked_before_loading(delivery, tmp_path, monkeypatch):
+    delivery.publish("release", 1, checkpoint(1, extracted_bytes=1000))
+    monkeypatch.setattr(model_delivery, "_MAX_EXTRACTED_BYTES", 100)
+    store = ModelStore("release", tmp_path)
+    with pytest.raises(InstallError, match="expanded model archive is too large"):
+        store.update(read_config)
+    assert not store.installed()
+
+
+def test_concurrent_older_install_cannot_replace_the_newer_version(delivery, tmp_path):
+    delivery.publish("release", 1)
+    store = ModelStore("release", tmp_path)
+
+    def concurrent_install(staged):
+        delivery.publish("release", 2)
+        assert store.update(read_config)
+        assert read_config(staged) == {"version": 1}
+
+    with pytest.raises(InstallError):
+        store.update(concurrent_install)
+    assert [record.version for record in store.installed()] == [2]
+
+
+def test_next_install_removes_abandoned_staging_and_uncommitted_version(delivery, tmp_path):
+    store = ModelStore("release", tmp_path)
+    delivery.publish("release", 1)
+    assert store.update(read_config)
+    [previous] = store.installed()
+
+    interrupted = delivery.publish("release", 2)
+    orphan = store.path(previous).parent / f"2-{interrupted.tags['model_sha256']}"
+    orphan.mkdir()
+    (orphan / "config.json").write_text('{"version": 2}')
+    staging = store.directory / ".install-interrupted"
+    staging.mkdir()
+    (staging / "archive.tar.gz").write_bytes(interrupted.archive)
+    with closing(sqlite3.connect(staging / model_delivery._STAGING_LEASE)) as lease:
+        lease.execute("BEGIN IMMEDIATE")
+
+    delivery.publish("release", 3)
+    assert store.update(read_config)
+    assert not list(store.directory.glob(".install-*"))
+    assert not orphan.exists()
+    assert read_config(store.path(previous)) == {"version": 1}
+    assert [record.version for record in store.installed()] == [3, 1]
+
+
+def test_streamlit_uses_the_installed_model_and_shows_a_single_failure(
+    delivery, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path / "store"))
+    # The server loads its approved configuration relative to its own working directory.
+    approved_policy = registry._approved_policy
+    params = Path(engine.__file__).resolve().parents[2] / "params.yaml"
+    monkeypatch.setattr(
+        registry, "_approved_policy", lambda _, profile: approved_policy(params, profile)
+    )
+    loaded = []
+
+    def load(path):
+        loaded.append(path)
+        assert read_config(path)["version"] == 1
+        return SimpleNamespace(detect=lambda _: [Span(0, 5, "first_name")])
+
+    monkeypatch.setattr(engine, "load_model", load)
+    sent = Mock(return_value="Hi <PERSON_1>")
+    monkeypatch.setattr(client, "ask_backend", sent)
+    app = AppTest.from_file(str(APP)).run()
+    assert app.button[0].label == "Install latest approved detection model"
+    assert app.button[1].disabled
+    app.button[0].click().run()
+    assert [warning.value for warning in app.warning] == [
+        "The backend has no approved model for this channel, so retry with **Install latest "
+        "approved detection model** to get the approved model you need before sending."
+    ]
+    assert app.button[1].disabled
+    sent.assert_not_called()
+    installed = delivery.publish("demo", 1)
+    app.button[0].click().run()
+    assert not app.warning
+    assert any("pii-teacher-demo v1" in caption.value for caption in app.caption)
+    assert installed.tags["model_sha256"] in app.dataframe[0].value["Archive SHA-256"].to_list()
+    assert app.button[0].label == "Install any available model update"
+    assert not app.button[1].disabled
+    broken = delivery.publish("demo", 2)
+    delivery.downloads[broken.url] = TimeoutError("signed URL must not appear")
+    app.button[0].click().run()
+    failure = "The download for v2 could not start, so the app is still using pii-teacher-demo v1."
+    assert [warning.value for warning in app.warning] == [failure]
+    app.text_area[0].set_value("Marie")
+    app.button[1].click().run()
+    assert [warning.value for warning in app.warning] == [failure]
+    sent.assert_called_once_with("<PERSON_1>")
+    assert app.code[1].value == "Hi Marie"
+    store = ModelStore("demo")
+    assert loaded[-1] == store.path(store.installed()[0])
+
+
+def test_streamlit_manual_screen_matches_main(monkeypatch):
+    monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
+    monkeypatch.setattr(client, "BACKEND_URL", "https://manual-backend.example.invalid")
+    monkeypatch.setattr(engine, "MODEL", "manual-checkpoint")
+    monkeypatch.setattr(engine, "ask_model", lambda _: [])
+    monkeypatch.setattr(client, "ask_backend", lambda _: "Hello")
+    page = AppTest.from_file(str(APP)).run()
+    assert [caption.value for caption in page.caption] == [
+        "Personal data is found on this device, with the model manual-checkpoint. "
+        "Only the pseudonymized content goes to the backend (https://manual-backend.example.invalid)."
+    ]
+    [prompt] = page.text_area
+    assert prompt.label == "Prompt"
+    assert [upload.proto.label for upload in page.get("file_uploader")] == ["Files"]
+    assert [button.label for button in page.button] == ["Pseudonymize and answer"]
+    assert not page.button[0].disabled
+    assert not page.get("expander")
+    prompt.set_value("Hello")
+    page.button[0].click().run()
+    assert not page.exception
+    assert page.subheader[0].value == "Pseudonymized content"
+    assert page.caption[1].value == "Privacy boundary: only this content may leave the device."
+
+
+@pytest.mark.parametrize("damage", ["missing", "unloadable"])
+def test_streamlit_falls_back_and_repairs_the_highest_committed_version(
+    delivery, tmp_path, monkeypatch, damage
+):
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "release")
+    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path))
+    store = ModelStore("release")
+    delivery.publish("release", 1)
+    assert store.update(read_config)
+    newest_offer = delivery.publish("release", 2)
+    assert store.update(read_config)
+    latest, earlier = store.installed()
+
+    def load(path):
+        version = read_config(path)["version"]
+        return SimpleNamespace(detect=lambda _: [Span(0, version, "first_name")])
+
+    monkeypatch.setattr(engine, "load_model", load)
+    sent = Mock(return_value="Hi <PERSON_1>")
+    monkeypatch.setattr(client, "ask_backend", sent)
+    page = AppTest.from_file(str(APP)).run()
+    assert any("Using pii-student v2" in caption.value for caption in page.caption)
+    if damage == "missing":
+        store.path(latest).rename(tmp_path / "missing-version")
+    else:
+        (store.path(latest) / "config.json").write_text("invalid model configuration")
+    page.run()
+    assert not page.exception
+    assert [warning.value for warning in page.warning] == [
+        "Model v2 is unavailable, so the app is using pii-student v1."
+    ]
+    assert not page.button[1].disabled
+
+    newest_offer.gate.data.params["gate_status"] = "FAIL"
+    page.button[0].click().run()
+    assert [warning.value for warning in page.warning] == [
+        "The backend offered an older or conflicting version, so the app is still using "
+        "pii-student v1."
+    ]
+    page.text_area[0].set_value("Marie")
+    page.button[1].click().run()
+    sent.assert_called_once_with("<PERSON_1>arie")
+    assert store.installed() == [latest, earlier]
+
+    newest_offer.gate.data.params["gate_status"] = "PASS"
+    page.button[0].click().run()
+    assert not page.warning
+    assert any("Using pii-student v2" in caption.value for caption in page.caption)
+    assert read_config(store.path(latest)) == {"version": 2}
+    assert [record.version for record in store.installed()] == [2, 1]

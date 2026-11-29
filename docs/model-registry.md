@@ -70,3 +70,52 @@ a create was sent or could still finish. When the request is confirmed to have
 never reached MLflow or to have failed without creating a version, delete only
 that reservation using its generation as the delete precondition, then retry.
 Keep the reservation when the outcome is uncertain or a version exists.
+
+## Delivery
+
+Deploy one channel per backend. `PII_MODEL_CHANNEL=release` serves `pii-student`
+and is the backend default. `PII_MODEL_CHANNEL=demo` serves `pii-teacher-demo`
+from a separate service with its own token. Configure the app for the same
+channel and backend. [App setup](../README.md#install-an-approved-model) ·
+[Cloud Run permissions](gcp-setup.md#model-delivery-permissions)
+
+Send `GET /models/{channel}/latest` with the backend bearer token. The backend
+checks versions in descending version order. It uses the publisher's checks
+against the active, finished gate and training runs and the `params.yaml`
+shipped with the backend. The gate must have a `PASS`, the channel's profile and
+the same archive SHA-256 as the published version and training run. Deploy the
+backend from the approved configuration used to run the gate. An older gate
+using another configuration will need a new pass under the deployed policy.
+
+The response has `channel`, `model`, `version`, `sha256`, `size_bytes`,
+`gate_run_id` and `download_url`. The URL is valid for 15 minutes and addresses
+the exact GCS object generation recorded by the publisher. The backend reads
+object metadata and the laptop downloads the bytes directly from GCS. A missing
+approved version returns 404. If a verified archive is missing or its object
+grant is pending, the backend tries earlier verified versions. It returns 503
+if none can be delivered because an archive is unavailable.
+
+The app streams the archive, checks its size and SHA-256, then extracts it into
+a temporary folder. It allows regular files and directories, caps the download
+at 2 GiB and the extracted files at 4 GiB, and checks that the model loads before
+activating it. When packaging a checkpoint with `tar -czf model.tar.gz -C checkpoint .`
+on macOS, set `COPYFILE_DISABLE=1` to keep AppleDouble metadata files out of the
+archive. The app moves the verified folder into
+`<store>/<channel>/versions/<version>-<sha256>/` and records the installation in
+`<store>/<channel>/installed.sqlite3`. Committing that record activates the
+version and preserves the earlier entries. The app uses the newest recorded
+model it can load. If the latest folder is unavailable, an earlier usable
+version can still serve prompts. The highest committed version remains the
+minimum accepted offer, and another download of that same version can repair
+its local folder.
+
+Before staging an install, the app removes abandoned staging directories and
+version folders that have no committed record. The store's SQLite write lock
+protects version moves and cleanup. Each active staging directory holds its own
+SQLite write lock until the install finishes, so cleanup can skip concurrent
+downloads and extraction.
+
+The **Installed models** panel shows the version, archive SHA-256, local install
+time and gate run ID. The history stores the timestamp in UTC and contains only
+model installation metadata. Use those fields to match each install to its
+MLflow PASS when checking O5.

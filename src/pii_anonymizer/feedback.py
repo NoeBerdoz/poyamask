@@ -11,14 +11,19 @@ FEEDBACK_FILE = Path("feedback.jsonl")
 
 
 def save_feedback(
-    response_id: str, stars: int, pseudonymization_seconds: float, response_seconds: float
+    response_id: str,
+    stars: int,
+    pseudonymization_seconds: float,
+    response_seconds: float,
+    *,
+    model: str = MODEL,
 ) -> None:
     """Add one line. If the user changes a rating, the last line of a response_id counts."""
     record = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
         "response_id": response_id,
         "stars": stars,
-        "model": MODEL,
+        "model": model,
         "pseudonymization_seconds": round(pseudonymization_seconds, 2),
         "response_seconds": round(response_seconds, 2),
     }

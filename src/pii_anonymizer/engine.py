@@ -8,16 +8,20 @@ import functools
 import os
 import re
 from collections import Counter
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from pii_anonymizer import rules
 from pii_anonymizer.spans import Span
 
-# The folder of the detection model on this device: GLiNER2-PII as published while we
-# develop, then our student (README, "Run the app").
+# The manually configured model folder for local development and command-line callers.
 MODEL_DIR = os.environ.get("PII_MODEL_DIR", "")
-# The name that the app shows and that the feedback records.
 MODEL = Path(MODEL_DIR).name or "no model"
+_installed_detect: ContextVar[Callable[[str], list[Span]] | None] = ContextVar(
+    "installed_model_detect", default=None
+)
 
 # The model reads 384 words at a time. GLiNER2 can cut longer texts itself, but of two versions
 # of a value on a cut it keeps the surer one, which may be the truncated one. Here both are kept
@@ -136,14 +140,42 @@ def _model():
     return load_model(Path(MODEL_DIR))
 
 
+@functools.lru_cache(maxsize=1)
+def _installed_model(directory: Path, _checkpoint_state: tuple):
+    return load_model(directory)
+
+
+def load_installed_model(directory: Path):
+    if not (directory / "config.json").is_file():
+        raise FileNotFoundError("The installed model configuration is missing")
+    # A removed or edited checkpoint must be tried again even if its path was cached.
+    checkpoint_state = []
+    for path in sorted(directory.rglob("*")):
+        info = path.stat()
+        checkpoint_state.append(
+            (path, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+        )
+    return _installed_model(directory, tuple(checkpoint_state))
+
+
+@contextmanager
+def use_installed_model(detect: Callable[[str], list[Span]] | None):
+    """Pin the selected detector for this request. None uses the manual model."""
+    selection = _installed_detect.set(detect)
+    try:
+        yield
+    finally:
+        _installed_detect.reset(selection)
+
+
 def ask_model(text: str) -> list[Span]:
     """Return what the local model finds in a text, labelled with the placeholder types.
 
     Raises if the model is missing or fails.
     """
-    return [
-        Span(span.start, span.end, PLACEHOLDER_TYPES[span.label]) for span in _model().detect(text)
-    ]
+    detect = _installed_detect.get()
+    found = _model().detect(text) if detect is None else detect(text)
+    return [Span(span.start, span.end, PLACEHOLDER_TYPES[span.label]) for span in found]
 
 
 def _find(text: str) -> list[Span]:
