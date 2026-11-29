@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 import torch
@@ -20,6 +21,7 @@ from pii_anonymizer.quantization import load_quantized_weights, quantize_weights
 
 WEIGHTS_FILE = "model-int8.pt"
 MANIFEST_FILE = "quantization.json"
+LABELS_FILE = "labels.json"
 FLOAT_ACTIVATION_PATTERN = re.compile(r"encoder\.encoder\.layer\.\d+\.output\.dense")
 # Files from converters that predate the manifest, including optional tokenizer assets.
 LEGACY_FILES = (
@@ -128,6 +130,9 @@ def write_int8_model(source: Path, destination: Path) -> None:
         model.config.save_pretrained(folder)
         model.encoder.config.save_pretrained(folder / "encoder_config")
         model.processor.tokenizer.save_pretrained(folder)
+        # Fine-tuned checkpoints name their own labels. Keep them with the int8 weights.
+        if (source / LABELS_FILE).is_file():
+            copyfile(source / LABELS_FILE, folder / LABELS_FILE)
         torch.save(model.state_dict(), folder / WEIGHTS_FILE)
         files = [path for path in folder.rglob("*") if path.is_file()]
         digests = _inference_file_digests(folder, files)

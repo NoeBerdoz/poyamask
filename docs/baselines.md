@@ -188,7 +188,7 @@ The p95 values use the fixed OpenPII-1M subset.
 | OpenPII-1M subset | `gliner2` | 1,195 / 1,459 | 81.91 % | 98.53 % | 1,372.40 |
 | OpenPII-1M subset | `gliner2-int8` | 1,179 / 1,459 | 80.81 % | 98.67 % | 996.72 |
 
-Use the Intel table for the current latency comparison and the reference laptop to judge O3. The int8 detector uses a different span-scoring path. On the Mac, running fp32 through that scorer added about 7.5 % to p95. Time both models through comparable paths on the reference laptop. [NoeBerdoz/tsm-machledata-anonymizer#73](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/73)
+Use the Intel table for the current latency comparison and the reference laptop to judge O3. The deployed int8 detector uses a non-factorized span scorer. In an earlier Mac run, using that scorer for fp32 added about 7.5 % to p95. For the O3 comparison, use `score --shared-scorer` to run all three points with the non-factorized scorer. The result rows record the scorer in `runtime`. [O3 reference laptop command](final-results.md#commands) · [NoeBerdoz/tsm-machledata-anonymizer#73](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/73)
 
 ### privacy-filter
 

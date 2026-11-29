@@ -15,6 +15,18 @@
 | gliner2-int8 (17326bd4e2ff) | t1-openpii-1m | 79.7 % | 98.2 % | 337.6 |  |
 | gliner2-int8 (17326bd4e2ff) | t1-openpii-1m-200 | 80.8 % | 98.8 % | 337.6 | 424.23 |
 | gliner2-int8 (17326bd4e2ff) | t1-swiss | 77.0 % | 89.4 % | 337.6 |  |
+| gliner2-pii-fp32 | t1-open-pii-500k | 81.8 % | 96.7 % | 1244.4 |  |
+| gliner2-pii-fp32 | t1-openpii-1m | 80.6 % | 98.2 % | 1244.4 |  |
+| gliner2-pii-fp32 | t2-dev | 88.8 % | 92.3 % | 1244.4 | 134.98 |
+| gliner2-pii-fp32-shared-scorer | t2-dev | 88.8 % | 92.3 % | 1244.4 | 134.19 |
+| gliner2-pii-pruned | t1-open-pii-500k | 81.8 % | 96.9 % | 719.8 |  |
+| gliner2-pii-pruned | t1-openpii-1m | 80.6 % | 98.2 % | 719.8 |  |
+| gliner2-pii-pruned | t2-dev | 88.7 % | 92.4 % | 719.8 | 126.89 |
+| gliner2-pii-pruned-int8 | t1-open-pii-500k | 80.7 % | 96.8 % | 196.9 |  |
+| gliner2-pii-pruned-int8 | t1-openpii-1m | 79.8 % | 98.3 % | 196.9 |  |
+| gliner2-pii-pruned-int8 | t2-dev | 87.6 % | 92.6 % | 196.9 | 279.04 |
+| gliner2-pii-pruned-int8-shared-scorer | t2-dev | 87.6 % | 92.6 % | 196.9 | 296.77 |
+| gliner2-pii-pruned-shared-scorer | t2-dev | 88.7 % | 92.4 % | 719.8 | 135.07 |
 | presidio | t1-open-pii-500k | 63.5 % | 89.0 % | 2357.4 |  |
 | presidio | t1-open-pii-500k-200 | 65.9 % | 89.7 % | 2357.4 |  |
 | presidio | t1-openpii-1m | 54.3 % | 85.7 % | 2357.4 |  |
