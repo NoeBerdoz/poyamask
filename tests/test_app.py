@@ -1,8 +1,11 @@
 import json
 import socket
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from google.protobuf import json_format
+from google.protobuf.empty_pb2 import Empty
 
 from pii_anonymizer import client, engine
 from pii_anonymizer.app import WEB, create_app
@@ -270,6 +273,26 @@ def test_sentry_gets_the_two_times_and_the_errors_without_content(monkeypatch, a
     # Nor the token of the page, the host name, or an address with a query.
     for word in [*SENTRY_FORBIDDEN, api.headers["X-PII-Session"], socket.gethostname(), "?q="]:
         assert word not in sent
+
+
+def test_sentry_scrubs_filenames_of_namespace_package_frames(monkeypatch, api, sentry_sent):
+    def model_down(_):
+        json_format.Parse('{"unexpected": true}', Empty())
+
+    monkeypatch.setattr(engine, "ask_model", model_down)
+    _, events = post_message(api, SENTRY_PROMPT)
+    assert events["error"]["stage"] == "detect"
+
+    lines = [json.loads(line) for line in sentry_sent().splitlines() if line.startswith("{")]
+    errors = [error for line in lines for error in line.get("exception", {}).get("values", [])]
+    parsed = next(error for error in errors if error["type"] == "ParseError")
+    frames = parsed["stacktrace"]["frames"]
+    assert any(frame["filename"] == "json_format.py" for frame in frames)
+    for frame in frames:
+        assert "abs_path" not in frame
+        filename = frame.get("filename", "")
+        assert filename == Path(filename).name
+        assert "\\" not in filename
 
 
 def test_injected_slowdown_is_off_by_default(monkeypatch):

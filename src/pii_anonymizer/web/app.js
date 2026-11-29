@@ -20,12 +20,17 @@
   ]
   const FILE_TYPES = ['pdf', 'txt', 'docx', 'csv']
   const MAX_FILE_BYTES = 20 * 1024 * 1024
+  let nextDraftId = 0
+  const newDraftId = () => `draft-${++nextDraftId}`
+  const isLocalDraft = (id) => id.startsWith('draft-')
+  const drafts = new Map()
 
   const state = {
     status: null,
-    conversationId: '',
+    conversationId: newDraftId(),
+    conversations: [],
+    opening: null,
     turnCount: 0,
-    files: [],
     busy: false,
     cpu: Array(60).fill(0),
     ram: Array(60).fill(0),
@@ -232,8 +237,7 @@
     install.classList.toggle('primary', s.state === 'needs-install')
 
     const version = $('#version')
-    const latest = s.history && s.history[0]
-    version.textContent = s.state === 'loading' ? 'loading…' : s.version === 'no model' ? 'no model installed' : s.version + (latest ? ' / ' + latest.sha256.slice(0, 7) : '')
+    version.textContent = s.state === 'loading' ? 'loading…' : s.version === 'no model' ? 'no model installed' : s.version + (s.sha256 ? ' / ' + s.sha256.slice(0, 7) : '')
     version.title = version.textContent
     version.disabled = !(s.history && s.history.length)
     $('#modelsRows').replaceChildren(...(s.history || []).map((row) => {
@@ -295,8 +299,12 @@
   let sendStage = ''
   function updateComposer() {
     const s = state.status
-    const canSend = !!(s && s.can_send) && !state.busy
+    const locked = state.busy || !!state.opening
+    const canSend = !!(s && s.can_send) && !locked
     sendButton.disabled = !canSend
+    textarea.readOnly = locked
+    $('#attach').disabled = locked
+    $$('#att button').forEach((button) => { button.disabled = locked })
     const label = state.busy ? sendStage || 'Checking on this laptop' : s && s.state === 'loading' ? 'Model loading' : 'Send'
     sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     if (hintError) return
@@ -307,25 +315,44 @@
     else setHint('Checked on this laptop before anything is sent.')
   }
 
+  function draftFiles() {
+    return drafts.get(state.conversationId)?.files ?? []
+  }
+
+  function saveDraft(files = draftFiles()) {
+    const prompt = textarea.value
+    if (prompt || files.length) drafts.set(state.conversationId, { prompt, files })
+    else drafts.delete(state.conversationId)
+  }
+
   function renderAttachments() {
-    $('#att').replaceChildren(...state.files.map((file, index) => {
+    const files = draftFiles()
+    $('#att').replaceChildren(...files.map((file, index) => {
       const item = el('span', 'att-chip')
       const remove = el('button', '', '×')
       remove.type = 'button'
       remove.setAttribute('aria-label', `Remove ${file.name}`)
-      remove.addEventListener('click', () => { state.files.splice(index, 1); renderAttachments(); textarea.focus() })
+      remove.addEventListener('click', () => {
+        files.splice(index, 1)
+        saveDraft(files)
+        renderAttachments()
+        textarea.focus()
+      })
       item.append(el('span', 'doc'), file.name, ' ', el('small', '', sizeLabel(file.size)), remove)
       return item
     }))
   }
 
   function addFiles(list) {
+    if (state.busy || state.opening) return
+    const files = draftFiles()
     for (const file of list) {
       if (!FILE_TYPES.includes(extension(file.name))) { setHint(`${file.name}: only PDF, TXT, DOCX and CSV files can be attached.`, true); continue }
       if (file.size > MAX_FILE_BYTES) { setHint(`${file.name} is too large: attach files of at most 20 MB.`, true); continue }
-      if (state.files.length >= 10) { setHint('Attach at most 10 files to one message.', true); break }
-      state.files.push(file)
+      if (files.length >= 10) { setHint('Attach at most 10 files to one message.', true); break }
+      files.push(file)
     }
+    saveDraft(files)
     renderAttachments()
   }
 
@@ -334,7 +361,10 @@
   const composer = $('#composer')
   composer.addEventListener('dragover', (event) => { event.preventDefault() })
   composer.addEventListener('drop', (event) => { event.preventDefault(); addFiles(event.dataTransfer.files) })
-  textarea.addEventListener('input', () => { if (hintError) { hintError = false; updateComposer() } })
+  textarea.addEventListener('input', () => {
+    saveDraft()
+    if (hintError) { hintError = false; updateComposer() }
+  })
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); composer.requestSubmit() }
   })
@@ -343,10 +373,12 @@
   // ---------- one message ----------
 
   async function sendMessage() {
+    saveDraft()
+    const prompt = textarea.value
     const form = new FormData()
-    form.append('prompt', textarea.value)
-    form.append('conversation_id', state.conversationId)
-    for (const file of state.files) form.append('files', file, file.name)
+    form.append('prompt', prompt)
+    form.append('conversation_id', isLocalDraft(state.conversationId) ? '' : state.conversationId)
+    for (const file of draftFiles()) form.append('files', file, file.name)
     hintError = false
     state.busy = true
     sendStage = 'Checking on this laptop'
@@ -368,11 +400,10 @@
       textarea.focus()
       return
     }
-    const prompt = textarea.value
-    textarea.value = ''
-    state.files = []
-    renderAttachments()
     const turn = new Turn({ prompt })
+    const connectionError = {
+      event: 'error', stage: 'app', message: 'The connection to the app was cut, so the answer is lost.',
+    }
     try {
       const reader = reply.body.getReader()
       const decoder = new TextDecoder()
@@ -388,11 +419,20 @@
           if (line.trim()) await turn.handle(JSON.parse(line))
         }
       }
+      if (!turn.responseId && turn.lastEvent !== 'error') await turn.handle(connectionError)
     } catch {
-      await turn.handle({ event: 'error', stage: 'app', message: 'The connection to the app was cut, so the answer is lost.' })
+      if (!turn.responseId) await turn.handle(connectionError)
     } finally {
       state.busy = false
       sendStage = ''
+      if (turn.responseId) {
+        drafts.delete(state.conversationId)
+        textarea.value = ''
+        renderAttachments()
+      } else {
+        setHint('Your draft is still here. Send again when ready.', true)
+        textarea.focus()
+      }
       updateComposer()
       loadConversations()
     }
@@ -433,9 +473,12 @@
 
     on_read(event) {
       if (event.conversation_id !== state.conversationId) {
+        const draft = drafts.get(state.conversationId)
+        drafts.delete(state.conversationId)
         state.conversationId = event.conversation_id
+        if (draft) drafts.set(state.conversationId, draft)
       }
-      if (!state.turnCount) $('#title').textContent = titleOf(event.sources)
+      if (!this.instant && !state.turnCount) $('#title').textContent = titleOf(event.sources)
       state.turnCount++
       setAppState()
       const bubble = $('.bubble', this.node)
@@ -567,8 +610,6 @@
       // The user's own text again, with the values in red: nothing of it left as placeholders.
       $$('.bubble, .file', this.node).forEach((n) => { n.classList.remove('masked'); n.classList.add('restored') })
       $('.me', this.node).classList.remove('found')
-      // The message comes back to the box, so trying again is one click.
-      if (!textarea.value.trim() && this.prompt) { textarea.value = this.prompt; setHint('Your message is back in the box: send it again when ready.', true) }
       if (event.stage === 'read' || event.stage === 'detect') resetPanel('Nothing was sent')
       scrollEnd(this.instant)
     }
@@ -778,6 +819,15 @@
     body.replaceChildren()
     appendWithChips(body, event.sent_text)
     $('#sheetChars').textContent = event.chars_sent
+    const omitted = event.history_omitted_unknown
+    const note = $('#sheetHistoryNote')
+    note.hidden = !omitted
+    note.textContent = ''
+    if (omitted) {
+      note.textContent = omitted === 1
+        ? '1 earlier message was left out because its reply contained an unknown placeholder.'
+        : `${omitted} earlier messages were left out because their replies contained unknown placeholders.`
+    }
     // Found by type: each value once, filled for the model, outlined for a rule.
     const entries = Object.entries(event.by_type)
     const most = Math.max(1, ...entries.map(([, c]) => (c.model || 0) + (c.rule || 0)))
@@ -891,32 +941,47 @@
     try {
       const reply = await api('/api/conversations')
       if (!reply.ok) return
-      const items = await reply.json()
-      $('#hist').replaceChildren(...items.map((item) => {
-        const li = el('li')
-        const button = el('button')
-        button.type = 'button'
-        button.append(el('span', '', item.title), el('span', '', timeLabel(item.updated)))
-        if (item.id === state.conversationId) li.setAttribute('aria-current', 'page')
-        button.addEventListener('click', () => openConversation(item.id))
-        li.append(button)
-        return li
-      }))
-      const current = items.find((item) => item.id === state.conversationId)
-      if (current) $('#title').textContent = current.title
+      state.conversations = await reply.json()
+      renderConversations()
     } catch { /* shown by the status poll */ }
   }
 
-  async function openConversation(id) {
-    if (state.busy) return
-    const reply = await api('/api/conversations/' + encodeURIComponent(id))
-    if (!reply.ok) { loadConversations(); return }
-    const conversation = await reply.json()
-    state.conversationId = conversation.id
+  function renderConversations() {
+    const savedIds = new Set(state.conversations.map((item) => item.id))
+    const unfinished = [...drafts.keys()].filter((id) => !savedIds.has(id))
+      .map((id) => ({ id, title: 'New conversation' }))
+    const items = [...unfinished, ...state.conversations]
+    $('#hist').replaceChildren(...items.map((item) => {
+      const li = el('li')
+      const button = el('button')
+      button.type = 'button'
+      button.append(el('span', '', item.title), el('span', '', item.updated ? timeLabel(item.updated) : 'Draft'))
+      if (item.id === state.conversationId) li.setAttribute('aria-current', 'page')
+      button.addEventListener('click', () => openConversation(item.id))
+      li.append(button)
+      return li
+    }))
+    const current = state.conversations.find((item) => item.id === state.conversationId)
+    if (current) $('#title').textContent = current.title
+  }
+
+  function selectConversation(id, title) {
+    state.conversationId = id
     state.turnCount = 0
+    textarea.value = drafts.get(id)?.prompt ?? ''
+    hintError = false
+    renderAttachments()
     $('#msgs').replaceChildren()
-    $('#title').textContent = conversation.title
+    $('#title').textContent = title
+    setSheet(false)
     resetPanel('Nothing found yet')
+    $('#ledgerEmpty').textContent = 'Values appear here, by type, as they are found.'
+    $('#typesEmpty').textContent = 'No message yet.'
+    $('#tripFig').textContent = '-'
+    renderConversations()
+  }
+
+  async function replayConversation(conversation) {
     for (const view of conversation.turns) {
       const turn = new Turn({ instant: true })
       await turn.handle({ event: 'read', conversation_id: conversation.id, sources: view.sources.map((s) => ({ ...s, chars: 0 })) })
@@ -924,26 +989,44 @@
       const byType = {}
       const seen = new Set()
       for (const source of view.sources) for (const g of source.segments) if ('value' in g && !seen.has(g.placeholder)) { seen.add(g.placeholder); (byType[g.type] ||= {})[g.by] = ((byType[g.type] || {})[g.by] || 0) + 1 }
-      await turn.handle({ event: 'masked', texts: [], sent_text: view.sent_text, chars_sent: view.sent_text.length, by_type: byType, masking: state.masking, history_turns: 0, history_dropped: 0 })
-      await turn.handle({ event: 'sent', chars: view.sent_text.length })
+      await turn.handle({ event: 'masked', texts: [], sent_text: view.sent_text, chars_sent: view.chars_sent, by_type: byType, masking: state.masking, history_turns: view.history_turns, history_dropped: view.history_dropped, history_omitted_unknown: view.history_omitted_unknown })
+      await turn.handle({ event: 'sent', chars: view.chars_sent })
       await turn.handle({ event: 'answer', response_id: view.response_id, parts: view.parts, unknown: view.unknown, warning: view.warning, round_trip_s: view.round_trip_s, model: view.model })
     }
-    setAppState()
+  }
+
+  async function openConversation(id) {
+    if (state.busy) return
+    const opening = Symbol()
+    state.opening = opening
     updateComposer()
-    loadConversations()
-    textarea.focus()
+    try {
+      let conversation = { id, title: 'New conversation', turns: [] }
+      if (!isLocalDraft(id)) {
+        const reply = await api('/api/conversations/' + encodeURIComponent(id))
+        if (!reply.ok) throw new Error('Could not open conversation')
+        conversation = await reply.json()
+      }
+      if (state.opening !== opening) return
+      selectConversation(conversation.id, conversation.title)
+      await replayConversation(conversation)
+      loadConversations()
+    } catch {
+      if (state.opening === opening) setHint('Could not open this conversation. Your draft is still here.', true)
+    } finally {
+      if (state.opening === opening) {
+        state.opening = null
+        setAppState()
+        updateComposer()
+        textarea.focus()
+      }
+    }
   }
 
   $('#newChat').addEventListener('click', () => {
     if (state.busy) return
-    state.conversationId = ''
-    state.turnCount = 0
-    $('#msgs').replaceChildren()
-    $('#title').textContent = 'New conversation'
-    resetPanel('Nothing found yet')
-    $('#ledgerEmpty').textContent = 'Values appear here, by type, as they are found.'
-    $('#typesEmpty').textContent = 'No message yet.'
-    $('#tripFig').textContent = '-'
+    state.opening = null
+    selectConversation(newDraftId(), 'New conversation')
     setAppState()
     updateComposer()
     loadConversations()

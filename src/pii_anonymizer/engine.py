@@ -8,7 +8,7 @@ import functools
 import os
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -293,6 +293,32 @@ def _label_of(token: str) -> str:
     return _token_id(token).rsplit("_", 1)[0]
 
 
+def placeholders_in(text: str) -> set[str]:
+    """Return the exact spellings recognized by restoration."""
+    return {match.group() for match in _PLACEHOLDER_LIKE.finditer(text)}
+
+
+def _outside_issued(text: str, spans: list[Span], issued: list[tuple[int, int]]) -> Iterator[Span]:
+    """Keep issued tokens intact and mask the pieces of a detection around them."""
+    for span in spans:
+        position = span.start
+        for start, end in issued:
+            if end <= position:
+                continue
+            if start >= span.end:
+                break
+            if start > position:
+                # Keep whitespace that separates a value from the issued token.
+                right = position + len(text[position:start].rstrip())
+                if position < right:
+                    yield Span(position, right, span.label)
+            position = end
+            tail = text[position : span.end]
+            position += len(tail) - len(tail.lstrip())
+        if position < span.end:
+            yield Span(position, span.end, span.label)
+
+
 def mask(
     texts: list[str],
     known: dict[str, str] | None = None,
@@ -308,7 +334,8 @@ def mask(
     already given or reserved. Text that the user typed and that equals a placeholder already
     given (<PERSON_1>) is replaced as well, so an echo of it cannot be restored to the wrong
     value. With `keep_issued`, the texts were already masked (earlier messages, or an answer
-    of the LLM): the placeholders already given stay as they are and nothing overlaps them.
+    of the LLM): the placeholders already given stay as they are, and any detected text
+    around them is masked.
     """
     known = dict(known or {})
     pairs = [(value, _label_of(token)) for token, value in known.items()]
@@ -342,7 +369,7 @@ def mask(
             (m.start(), m.end()) for m in _PLACEHOLDER_LIKE.finditer(text) if m.group() in known
         ]
         if keep_issued:
-            spans = [s for s in spans if not any(s.start < e and b < s.end for b, e in issued)]
+            spans = list(_outside_issued(text, spans, issued))
         elif issued:
             spans = _merge(
                 [(s.start, s.end, s.label) for s in spans]
@@ -391,7 +418,7 @@ def restore_parts(
 ) -> tuple[list[tuple[str, str | None]], list[str]]:
     """Return the response as (text, placeholder) parts, the placeholder set where a real value
     was put back, and the placeholders left as they are. See restore()."""
-    literal = {m.group() for text in sent for m in _PLACEHOLDER_LIKE.finditer(text)}
+    literal = set().union(*(placeholders_in(text) for text in sent))
     unknown: list[str] = []
     parts: list[tuple[str, str | None]] = []
     position = 0

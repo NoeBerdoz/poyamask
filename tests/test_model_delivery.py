@@ -20,6 +20,7 @@ from mlflow.tracking import MlflowClient
 
 from pii_anonymizer import backend, client, delivery_service, engine, model_delivery, registry
 from pii_anonymizer.app import create_app
+from pii_anonymizer.feedback import FEEDBACK_FILE
 from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
 from pii_anonymizer.spans import Span
@@ -500,6 +501,51 @@ def send(page, prompt):
 
 def warnings_of(status):
     return [status["message"]] if status["tone"] == "warning" else []
+
+
+def test_one_active_record_pins_detection_and_feedback_during_an_update(
+    delivery, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path))
+    store = ModelStore("demo")
+    for version in (1, 2):
+        delivery.publish("demo", version)
+        assert store.update(read_config)
+    latest, earlier = store.installed()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        engine,
+        "load_model",
+        lambda path: SimpleNamespace(
+            detect=lambda _: [Span(0, read_config(path)["version"], "first_name")]
+        ),
+    )
+    sent = Mock(return_value="Hi <PERSON_1>")
+    monkeypatch.setattr(client, "ask_backend", sent)
+    page = app_client("demo")
+    installed = Mock(side_effect=([earlier], [latest, earlier]))
+    monkeypatch.setattr(page.app.state.model.store, "installed", installed)
+
+    code, events = send(page, "Marie")
+    assert code == 200
+    sent.assert_called_once_with("<PERSON_1>arie")
+    installed.assert_called_once_with()
+    assert events["answer"]["model"] == "pii-teacher-demo v1"
+
+    status = page.get("/api/status").json()
+    assert (status["version"], status["sha256"]) == ("pii-teacher-demo v2", latest.sha256)
+    response_id = events["answer"]["response_id"]
+    assert page.post("/api/feedback", json={"response_id": response_id, "rating": "up"}).json()[
+        "saved"
+    ]
+    saved = json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))
+    assert (saved["model"], saved["model_sha256"], saved["model_gate_run_id"]) == (
+        "pii-teacher-demo v1",
+        earlier.sha256,
+        earlier.gate_run_id,
+    )
+    assert installed.call_count == 2
 
 
 def test_app_uses_the_installed_model_and_shows_a_single_failure(delivery, tmp_path, monkeypatch):

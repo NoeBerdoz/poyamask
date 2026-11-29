@@ -116,6 +116,7 @@ async def read_message_form(request: Request) -> tuple[dict[str, str], list[tupl
     files: list[tuple[str, bytes]] = []
     part: dict = {}
     total = 0
+    file_bytes = 0
 
     def on_part_begin():
         part.clear()
@@ -143,10 +144,17 @@ async def read_message_form(request: Request) -> tuple[dict[str, str], list[tupl
                 raise FormError(415, "Only PDF, TXT, DOCX and CSV files can be attached.")
 
     def on_part_data(data, start, end):
+        nonlocal file_bytes
+        size = end - start
+        if part["filename"] is not None:
+            if len(part["data"]) + size > MAX_FILE_BYTES:
+                raise FormError(413, "This file is too large: attach files of at most 20 MB.")
+            file_bytes += size
+            if file_bytes > MAX_UPLOAD_BYTES:
+                raise FormError(413, "These files are too large together: at most 50 MB.")
+        elif len(part["data"]) + size > MAX_FIELD_BYTES:
+            raise FormError(413, "The message field is too large.")
         part["data"] += data[start:end]
-        limit = MAX_FILE_BYTES if part["filename"] is not None else MAX_FIELD_BYTES
-        if len(part["data"]) > limit:
-            raise FormError(413, "This file is too large: attach files of at most 20 MB.")
 
     def on_part_end():
         if part["filename"] is not None:
@@ -273,7 +281,7 @@ def create_app(
         if not busy.acquire(blocking=False):
             return JSONResponse({"detail": "Wait for the answer to the last message."}, 409)
         try:
-            detect, label = model.detector()
+            active_model = model.detector()
             conversation = chat.conversations.get_or_create(fields.get("conversation_id"))
             if conversation is None:
                 raise NotReady("This conversation is gone: the app was restarted.")
@@ -287,7 +295,7 @@ def create_app(
         def lines() -> Iterator[bytes]:
             try:
                 for event in chat.run(
-                    conversation, prompt, files, detect, label, model.mode == "manual"
+                    conversation, prompt, files, active_model, model.mode == "manual"
                 ):
                     yield json.dumps(event, ensure_ascii=False).encode() + b"\n"
             except Exception as error:
@@ -349,7 +357,8 @@ def create_app(
         save_feedback(
             turn.response_id,
             request.rating,
-            model=turn.model,
+            model=turn.model.label,
+            model_record=turn.model.record,
             masking_seconds=turn.masking_seconds,
             response_seconds=turn.response_seconds,
             reasons=request.reasons if request.rating == "down" else [],

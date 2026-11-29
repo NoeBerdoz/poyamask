@@ -8,6 +8,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pii_anonymizer.model_delivery import InstalledModel
+
 # shortcut: a local file in the current folder, replace it when monitoring (Sentry) is set up
 FEEDBACK_FILE = Path("feedback.jsonl")
 
@@ -27,6 +29,7 @@ def save_feedback(
     rating: str | None,
     *,
     model: str,
+    model_record: InstalledModel | None = None,
     masking_seconds: float,
     response_seconds: float,
     reasons: list[str] = (),
@@ -49,5 +52,7 @@ def save_feedback(
         "masking_seconds": round(masking_seconds, 2),
         "response_seconds": round(response_seconds, 2),
     }
+    if model_record is not None:
+        record.update(model_sha256=model_record.sha256, model_gate_run_id=model_record.gate_run_id)
     with FEEDBACK_FILE.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record, ensure_ascii=False) + "\n")

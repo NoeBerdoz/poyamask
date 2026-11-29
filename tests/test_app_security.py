@@ -195,6 +195,18 @@ def test_too_large_or_too_many_files_are_refused_as_they_arrive(
     assert spy.opened == [] and backend_calls == []
 
 
+def test_the_aggregate_limit_counts_only_file_bytes(api, backend_calls, monkeypatch):
+    monkeypatch.setattr(app_module, "MAX_UPLOAD_BYTES", 10)
+    monkeypatch.setattr(app_module, "MAX_FILE_BYTES", 6)
+    files = [("one.txt", b"abcdef"), ("two.txt", b"ghij")]
+    assert post_message(api, "Bonjour", files=files)[0].status_code == 200
+    assert backend_calls == ["Bonjour\n\nabcdef\n\nghij"]
+    files[1] = ("two.txt", b"ghijk")
+    reply, _ = post_message(api, "Bonjour", files=files)
+    assert reply.status_code == 413
+    assert backend_calls == ["Bonjour\n\nabcdef\n\nghij"]
+
+
 def test_a_second_message_waits_for_the_first(app, api, backend_calls):
     with app.state.busy:
         reply, _ = post_message(api, "deux")

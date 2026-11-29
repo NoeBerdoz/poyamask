@@ -21,7 +21,7 @@ import sentry_sdk
 from pii_anonymizer import client, engine
 from pii_anonymizer.files import read_text
 from pii_anonymizer.live_metrics import Session
-from pii_anonymizer.local_model import Detect
+from pii_anonymizer.local_model import DetectionModel
 from pii_anonymizer.monitoring import injected_slowdown
 
 # backend.MAX_ANSWER_CHARS: the longest text that the backend accepts. Not imported, so the app
@@ -56,8 +56,12 @@ class Turn:
     parts: list[tuple[str, str | None]]
     unknown: list[str]
     sent_text: str
-    model: str
-    detect: Detect | None
+    sent_tokens: frozenset[str]
+    chars_sent: int
+    history_turns: int
+    history_dropped: int
+    history_omitted_unknown: int
+    model: DetectionModel
     masking_seconds: float
     response_seconds: float
     # The answer masked on this device before it goes back to the LLM. None: not safe, omitted.
@@ -180,8 +184,7 @@ class Chat:
         conversation: Conversation,
         prompt: str,
         files: list[tuple[str, bytes]],
-        detect: Detect | None,
-        model_label: str,
+        model: DetectionModel,
         manual: bool,
     ) -> Iterator[dict]:
         """Yield the stage events of one message. Nothing is sent if a file cannot be read,
@@ -229,16 +232,18 @@ class Chat:
         session.phase = "masking"
         start = perf_counter()
         try:
-            with engine.use_installed_model(detect):
+            with engine.use_installed_model(model.detect):
                 if slowdown := injected_slowdown():
                     sleep(slowdown)
                 masked = engine.mask(texts, conversation.mapping, conversation.reserved)
                 # Earlier turns again, with the values known now: a value first found in this
                 # message is hidden in them too. Without the model: they were masked with it.
                 mapping, reserved, history = masked.mapping, masked.reserved, []
+                omitted_unknown = 0
                 for turn in conversation.turns:
                     if turn.answer_masked is None:
-                        continue  # not safe to send again
+                        omitted_unknown += bool(turn.unknown)
+                        continue
                     again = engine.mask(
                         [turn.masked_user, turn.answer_masked],
                         mapping,
@@ -274,6 +279,8 @@ class Chat:
             )
             return
         sent_text, kept = compose(history, current)
+        chars_sent = len(sent_text)
+        dropped = len(history) - kept
         stats = session.add_masking(masking_ms)
         by_type: dict[str, Counter] = {}
         seen = set()
@@ -296,15 +303,16 @@ class Chat:
             "event": "masked",
             "texts": masked.texts,
             "sent_text": sent_text,
-            "chars_sent": len(sent_text),
+            "chars_sent": chars_sent,
             "history_turns": kept,
-            "history_dropped": len(history) - kept,
+            "history_dropped": dropped,
+            "history_omitted_unknown": omitted_unknown,
             "by_type": {label: dict(counts) for label, counts in by_type.items()},
             "masking": stats,
         }
 
         session.phase = "waiting"
-        yield {"event": "sent", "chars": len(sent_text)}
+        yield {"event": "sent", "chars": chars_sent}
         try:
             # Only the masked text: a file name can contain personal data too.
             response = client.ask_backend(sent_text)
@@ -325,24 +333,29 @@ class Chat:
 
         # Only the placeholders of this text can be restored: a placeholder of a turn that was
         # left out, or one the LLM made up, stays as it is and is reported.
-        table = {token: value for token, value in mapping.items() if token in sent_text}
+        sent_tokens = frozenset(engine.placeholders_in(sent_text))
+        table = {token: value for token, value in mapping.items() if token in sent_tokens}
         parts, unknown = engine.restore_parts(response, table, [sent_text])
         sentry_sdk.metrics.distribution(
             "full_response_time", (perf_counter() - start) * 1000, "millisecond"
         )
         turn = Turn(
-            str(uuid4()),
-            sources,
-            masked.spans,
-            masked.texts,
-            response,
-            parts,
-            unknown,
-            sent_text,
-            model_label,
-            detect,
-            pseudonymized - start,
-            perf_counter() - pseudonymized,
+            response_id=str(uuid4()),
+            sources=sources,
+            spans=masked.spans,
+            masked_texts=masked.texts,
+            answer_raw=response,
+            parts=parts,
+            unknown=unknown,
+            sent_text=sent_text,
+            sent_tokens=sent_tokens,
+            chars_sent=chars_sent,
+            history_turns=kept,
+            history_dropped=dropped,
+            history_omitted_unknown=omitted_unknown,
+            model=model,
+            masking_seconds=pseudonymized - start,
+            response_seconds=perf_counter() - pseudonymized,
         )
         # The turn counts only now that it succeeded, with the placeholders it used.
         conversation.mapping, conversation.reserved = mapping, reserved
@@ -363,13 +376,18 @@ class Chat:
             "unknown": unknown,
             "warning": warning_for(unknown),
             "round_trip_s": round(round_trip, 2),
-            "model": model_label,
+            "model": model.label,
         }
+
+        # A guessed placeholder could name a different value in a later request.
+        if not engine.placeholders_in(turn.answer_raw) <= turn.sent_tokens:
+            yield {"event": "done"}
+            return
 
         # Before the answer goes back to the LLM with the next message, a value that the LLM
         # wrote itself (a name it made up) is masked here too.
         try:
-            with engine.use_installed_model(detect):
+            with engine.use_installed_model(model.detect):
                 answer = engine.mask(
                     [response], conversation.mapping, conversation.reserved, keep_issued=True
                 )
@@ -386,7 +404,7 @@ class Chat:
         if found is None:
             return None
         conversation, turn = found
-        with engine.use_installed_model(turn.detect):
+        with engine.use_installed_model(turn.model.detect):
             masked = engine.mask([comment], dict(conversation.mapping), set(conversation.reserved))
         return masked, turn
 
@@ -405,12 +423,16 @@ def turn_view(turn: Turn) -> dict:
             for source, spans in zip(turn.sources, turn.spans, strict=True)
         ],
         "sent_text": turn.sent_text,
+        "chars_sent": turn.chars_sent,
+        "history_turns": turn.history_turns,
+        "history_dropped": turn.history_dropped,
+        "history_omitted_unknown": turn.history_omitted_unknown,
         "parts": [{"text": text, "placeholder": token} for text, token in turn.parts],
         "unknown": turn.unknown,
         "warning": warning_for(turn.unknown),
         "masking_ms": round(turn.masking_seconds * 1000, 1),
         "round_trip_s": round(turn.response_seconds, 2),
-        "model": turn.model,
+        "model": turn.model.label,
     }
 
 

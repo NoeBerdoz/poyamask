@@ -31,6 +31,7 @@ import uvicorn
 from pii_anonymizer import client, engine
 from pii_anonymizer.app import create_app
 from pii_anonymizer.local_model import LocalModel
+from pii_anonymizer.model_delivery import ModelStore
 from pii_anonymizer.spans import Span
 
 # What the fake model finds, with the placeholder types that engine.ask_model() returns.
@@ -188,6 +189,93 @@ def last_turn(field: str) -> str:
         f"(() => {{ {VISIBLE} const t = [...document.querySelectorAll('.turn')].at(-1); "
         f"return {field} }})()"
     )
+
+
+def check_draft_switching(b: Browser, attachment: Path, expect):
+    def completed(stage, before=0):
+        b.wait_for(
+            f"document.querySelectorAll('.turn').length > {before} && "
+            + last_turn(f"t.dataset.s === '{stage}'")
+            + " && !document.querySelector('#send').disabled"
+        )
+
+    def open_saved(title):
+        b.wait_for(
+            "Array.from(document.querySelectorAll('#hist button span:first-child')).some("
+            f"n => n.textContent === {json.dumps(title)})"
+        )
+        b.js(
+            "Array.from(document.querySelectorAll('#hist button span:first-child')).find("
+            f"n => n.textContent === {json.dumps(title)}).parentElement.click(); return true"
+        )
+        b.wait_for(f"document.querySelector('#title').textContent === {json.dumps(title)}")
+
+    def draft():
+        return b.js(
+            "return [document.querySelector('#ta').value, "
+            "Array.from(document.querySelectorAll('#att button'), b => b.getAttribute('aria-label'))]"
+        )
+
+    b.run("click", "#newChat")
+    b.send("Meeting notes")
+    completed("restored")
+    private_prompt = "Summarize the attachment."
+    marker = "the meeting is on Tuesday"
+    for destination in ("New chat", "Trail notes"):
+        SCENARIO.update(fail="Temporary backend failure")
+        completed("error", b.send(private_prompt, [attachment]))
+        first_payload = SCENARIO["received"][-1]
+        SCENARIO.update(fail=None)
+
+        if destination == "New chat":
+            b.run("click", "#newChat")
+            public_prompt = "Trail notes"
+        else:
+            open_saved(destination)
+            public_prompt = "Which trail is shortest?"
+        expect(
+            f"draft switch via {destination}: the destination composer is empty",
+            draft() == ["", []],
+        )
+        completed("restored", b.send(public_prompt))
+        capture = SCENARIO["received"][-1]
+        expect(
+            f"draft switch via {destination}: no old prompt or attachment in the backend capture",
+            capture.rsplit("New message:\n", 1)[-1] == public_prompt
+            and private_prompt not in capture
+            and marker not in capture,
+        )
+
+        open_saved("Meeting notes")
+        restored = draft() == [private_prompt, [f"Remove {attachment.name}"]]
+        expect(f"draft switch via {destination}: returning restores both parts", restored)
+        if restored:
+            before = b.js("return document.querySelectorAll('.turn').length")
+            b.run("click", "#send")
+            completed("restored", before)
+        expect(
+            f"draft switch via {destination}: retry sends the identical backend payload",
+            restored and first_payload == SCENARIO["received"][-1] and marker in first_payload,
+        )
+
+    # A local rejection before the first read event has no server conversation to open.
+    b.run("click", "#newChat")
+    sent = len(SCENARIO["received"])
+    oversized = "x" * 14001
+    completed("error", b.send(oversized, [attachment]))
+    b.run("click", "#newChat")
+    draft_entry = "Array.from(document.querySelectorAll('#hist button')).find(b => b.lastElementChild.textContent === 'Draft')"
+    try:
+        b.wait_for(draft_entry, timeout=3)
+    except AssertionError:
+        expect("first failed send: its draft can be reopened from the list", False)
+    else:
+        b.js(f"{draft_entry}.click(); return true")
+        expect(
+            "first failed send: its draft can be reopened from the list",
+            draft() == [oversized, [f"Remove {attachment.name}"]]
+            and len(SCENARIO["received"]) == sent,
+        )
 
 
 def check_manual(browser: Browser, base: str, shots: Path | None):
@@ -418,6 +506,43 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         and "Et maintenant" in SCENARIO["received"][-1],
     )
 
+    # Retry the same submission without typing the prompt or choosing the file again.
+    attachment = tmp / "retry.txt"
+    attachment.write_text("The attachment says the meeting is on Tuesday.", encoding="utf-8")
+    SCENARIO.update(fail="Temporary backend failure")
+    sent = len(SCENARIO["received"])
+    count = b.send("Summarize the attachment.", [attachment])
+    b.wait_for(
+        f"document.querySelectorAll('.turn').length > {count} && "
+        + last_turn("t.dataset.s === 'error'")
+    )
+    b.wait_for("!document.querySelector('#send').disabled")
+    expect(
+        "attachment retry: the prompt and attachment remain visible",
+        b.js(
+            "return document.querySelector('#ta').value === 'Summarize the attachment.' && "
+            "document.querySelector('#att').textContent.includes('retry.txt')"
+        ),
+    )
+    SCENARIO.update(fail=None)
+    b.run("click", "#send")
+    b.wait_for(
+        f"document.querySelectorAll('.turn').length > {count + 1} && "
+        + last_turn("t.dataset.s === 'restored'")
+    )
+    first_payload, retry_payload = SCENARIO["received"][sent:]
+    expect(
+        "attachment retry: both backend payloads contain the same prompt and file",
+        first_payload == retry_payload and "the meeting is on Tuesday" in first_payload,
+    )
+    b.wait_for("!document.querySelector('#send').disabled")
+    expect(
+        "attachment retry: success clears the prompt and attachment",
+        b.js(
+            "return !document.querySelector('#ta').value && !document.querySelector('#att').children.length"
+        ),
+    )
+
     # File and engine failures: the error names the file, nothing is sent.
     broken = tmp / "scan.pdf"
     broken.write_bytes(b"%PDF-broken")
@@ -433,6 +558,8 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         error = b.js("return " + last_turn("t.querySelector('.err').textContent"))
         expect(f"file {path.name}: error names the file", path.name in error)
         expect(f"file {path.name}: nothing sent", len(SCENARIO["received"]) == sent)
+        b.wait_for("!document.querySelector('#send').disabled")
+        b.js("document.querySelector('#att button')?.click(); return true")
     engine.ask_model = lambda text: (_ for _ in ()).throw(RuntimeError("torch failed"))
     sent = len(SCENARIO["received"])
     count = b.send("Marie Dupont")
@@ -447,6 +574,53 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
     )
     expect("engine failure: nothing sent", len(SCENARIO["received"]) == sent)
     engine.ask_model = fake_detect
+
+    # The restored chat uses the server's Unicode count and original trim warning.
+    b.wait_for("!document.querySelector('#send').disabled")
+    b.run("click", "#newChat")
+    b.send("x" * 13956)
+    b.wait_for(last_turn("t && t.dataset.s === 'restored'"))
+    b.wait_for("!document.querySelector('#send').disabled")
+    SCENARIO.update(answer="Reference PERSON_1.")
+    count = b.send("Give me a reference.")
+    b.wait_for(
+        f"document.querySelectorAll('.turn').length > {count} && "
+        + last_turn("t.dataset.s === 'restored'")
+    )
+    b.wait_for("!document.querySelector('#send').disabled")
+    SCENARIO.update(answer=None)
+    count = b.send("🙂 Continue.")
+    b.wait_for(
+        f"document.querySelectorAll('.turn').length > {count} && "
+        + last_turn("t.dataset.s === 'restored'")
+    )
+    b.wait_for(
+        "!document.querySelector('#send').disabled && document.querySelector('#hist [aria-current=page] button')"
+    )
+    counts = "return " + last_turn(
+        "[t.querySelector('.n-chars').textContent, t.querySelector('.warn').textContent, "
+        "document.querySelector('#sheetHistoryNote')?.textContent, "
+        "document.querySelector('#sheetHistoryNote')?.hidden]"
+    )
+    b.run("click", "#openSheet")
+    original = b.js(counts)
+    expect(
+        "history sheet: reports an unknown placeholder separately from trimming",
+        "oldest 1" in original[1]
+        and original[2]
+        == "1 earlier message was left out because its reply contained an unknown placeholder."
+        and original[3] is False,
+    )
+    b.run("press", "Escape")
+    b.run("click", "#hist [aria-current=page] button")
+    b.wait_for(last_turn("t && t.classList.contains('instant') && t.dataset.s === 'restored'"))
+    expect(
+        "reopened conversation: emoji character count and history warning are unchanged",
+        original[0] == "11" and "oldest 1" in original[1] and b.js(counts) == original,
+    )
+
+    check_draft_switching(b, attachment, expect)
+
     console = b.run("errors", check=False)
     expect("no page errors", not console.strip() or "no errors" in console.lower())
     return failures
@@ -521,6 +695,19 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
     expect("channel: installed models sheet lists the history", rows == 1)
     if shots:
         b.run("screenshot", str(shots / f"channel-models-{MEDIA[0]}.png"))
+    b.run("press", "Escape")
+    publish(2)
+    b.run("click", "#install")
+    b.wait_for("document.querySelector('#version').textContent.includes('v2')")
+    store = ModelStore("demo")
+    latest, earlier = store.installed()
+    store.path(latest).rename(store.path(latest).with_name("unavailable-v2"))
+    b.wait_for("document.querySelector('#version').textContent.includes('v1')")
+    expect(
+        "channel: fallback version and hash identify the same record",
+        b.js("return document.querySelector('#version').textContent")
+        == f"pii-teacher-demo v1 / {earlier.sha256[:7]}",
+    )
     return failures
 
 
@@ -555,14 +742,16 @@ def main():
         sys.exit("The page checks need agent-browser and Chrome: https://agent-browser.dev")
     if args.shots:
         args.shots.mkdir(parents=True, exist_ok=True)
-    start(args.port, None, root / "store")
-    failures = check_manual(Browser("pii-manual"), f"http://127.0.0.1:{args.port}/", args.shots)
-    _, publish = start(args.port + 1, "demo", root / "store")
-    failures += check_channel(
-        Browser("pii-channel"), f"http://127.0.0.1:{args.port + 1}/", publish, args.shots
-    )
-    for session in ("pii-manual", "pii-channel"):
-        subprocess.run(["agent-browser", "--session", session, "close"], capture_output=True)
+    try:
+        start(args.port, None, root / "store")
+        failures = check_manual(Browser("pii-manual"), f"http://127.0.0.1:{args.port}/", args.shots)
+        _, publish = start(args.port + 1, "demo", root / "store")
+        failures += check_channel(
+            Browser("pii-channel"), f"http://127.0.0.1:{args.port + 1}/", publish, args.shots
+        )
+    finally:
+        for session in ("pii-manual", "pii-channel"):
+            Browser(session).run("close", check=False)
     print(f"\n{len(failures)} failed" if failures else "\nAll page checks passed")
     sys.exit(1 if failures else 0)
 

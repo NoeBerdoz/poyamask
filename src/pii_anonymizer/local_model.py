@@ -6,14 +6,22 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from time import perf_counter
 
 from pii_anonymizer import client, engine
-from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
+from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstalledModel, InstallError, ModelStore
 from pii_anonymizer.spans import Span
 
 Detect = Callable[[str], list[Span]]
+
+
+@dataclass(frozen=True)
+class DetectionModel:
+    detect: Detect | None
+    label: str
+    record: InstalledModel | None = None
 
 
 class NotReady(Exception):
@@ -105,20 +113,18 @@ class LocalModel:
 
     # What the page shows and what a message uses
 
-    def detector(self) -> tuple[Detect | None, str]:
-        """Return the detect function to pin for a message (None: the manual model) and the
-        model's label. Raises NotReady with the sentence for the user."""
-        status = self.status()
-        if not status["can_send"]:
+    def detector(self) -> DetectionModel:
+        """Pin the detector and its identity for a message."""
+        status, model = self._resolve()
+        if model is None:
             raise NotReady(status["message"])
-        if self.mode == "manual":
-            return None, engine.MODEL
-        _, _, detect = self._active()
-        if detect is None:
-            raise NotReady(status["message"])
-        return detect, status["version"]
+        return model
 
     def status(self) -> dict:
+        status, _ = self._resolve()
+        return status
+
+    def _resolve(self) -> tuple[dict, DetectionModel | None]:
         base = {
             "mode": self.mode,
             "backend": client.BACKEND_URL,
@@ -137,7 +143,7 @@ class LocalModel:
                 "message": "Set PII_MODEL_CHANNEL to release or demo and restart the app.",
                 "tone": "error",
                 "can_send": False,
-            }
+            }, None
         if self.loading:
             return {
                 **base,
@@ -148,9 +154,11 @@ class LocalModel:
                 "tone": "info",
                 "elapsed_seconds": round(perf_counter() - self._loading_since, 1),
                 "can_send": False,
-            }
+            }, None
         if self.mode == "manual":
-            return self._manual_status(base)
+            status = self._manual_status(base)
+            model = DetectionModel(None, status["version"]) if status["can_send"] else None
+            return status, model
         return self._channel_status(base)
 
     def _manual_status(self, base: dict) -> dict:
@@ -179,7 +187,7 @@ class LocalModel:
             "can_send": True,
         }
 
-    def _channel_status(self, base: dict) -> dict:
+    def _channel_status(self, base: dict) -> tuple[dict, DetectionModel | None]:
         channel = self.channel
         try:
             history, active, detect = self._active()
@@ -192,7 +200,7 @@ class LocalModel:
                 "message": "The app could not read its installed models.",
                 "tone": "error",
                 "can_send": False,
-            }
+            }, None
         button = (
             "Install any available model update"
             if detect is not None
@@ -220,6 +228,7 @@ class LocalModel:
             status.update(
                 state="ready",
                 version=label,
+                sha256=active.sha256,
                 caption=f"Using {label}, installed {local_install_time(active.installed_at)}.",
                 message="Model ready.",
                 can_send=True,
@@ -240,7 +249,7 @@ class LocalModel:
                     else f"{label} is already installed.",
                     tone="success",
                 )
-            return status
+            return status, DetectionModel(detect, label, active)
         status.update(state="needs-install", version="no model", can_send=False)
         if failure:
             status.update(
@@ -257,4 +266,4 @@ class LocalModel:
             status["message"] = (
                 f"The latest approved {channel} model will find personal details on this device."
             )
-        return status
+        return status, None

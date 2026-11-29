@@ -75,6 +75,23 @@ def test_the_second_message_sends_the_masked_history_shown_in_the_sheet(api, llm
         assert name not in received[1]
 
 
+def test_a_detected_span_around_an_issued_token_is_masked_on_both_later_turns(
+    monkeypatch, api, llm
+):
+    received, replies = llm
+    monkeypatch.setattr(engine, "ask_model", find_all("Ada Sample", "Dr. <PERSON_1> Morgan"))
+    replies.append("Send the letter to Dr. <PERSON_1> Morgan.")
+    _, first = post_message(api, "I am Ada Sample.")
+    conversation = first["read"]["conversation_id"]
+    assert received[0] == "I am <PERSON_1>."
+    for index, text in enumerate(("Please continue.", "And then?"), start=1):
+        _, events = post_message(api, text, conversation_id=conversation)
+        assert received[index] == events["masked"]["sent_text"]
+        assert "Assistant: Send the letter to <PERSON_2> <PERSON_1> <PERSON_3>." in received[index]
+        assert all(word not in received[index] for word in ("Ada", "Dr.", "Morgan"))
+        assert events["masked"]["history_turns"] == index
+
+
 def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):
     received, _ = llm
     # The model misses the name in the first message, and finds it in the second.
@@ -122,6 +139,48 @@ def test_a_placeholder_from_a_left_out_turn_is_not_restored(monkeypatch, api, ll
     assert "<PERSON_1>" not in received[2]
     assert answer_text(third) == "Rappel : <PERSON_1>."
     assert third["answer"]["unknown"] == ["<PERSON_1>"]
+
+
+def test_a_guessed_token_from_trimmed_history_does_not_become_a_reference(monkeypatch, api, llm):
+    received, replies = llm
+    monkeypatch.setattr(engine, "ask_model", find_all("Ada Sample"))
+    _, first = post_message(api, "Ada Sample " + "x" * 13945)
+    conversation = first["read"]["conversation_id"]
+    invented = "Reference <PERSON_1>."
+    replies.append(invented)
+    _, second = post_message(api, "Give me a reference.", conversation_id=conversation)
+    assert "<PERSON_1>" not in received[1]
+    assert second["masked"]["history_dropped"] == 1
+    assert second["masked"]["history_omitted_unknown"] == 0
+    assert answer_text(second) == invented
+    assert second["answer"]["unknown"] == ["<PERSON_1>"]
+
+    def echo_reference(text):
+        received.append(text)
+        return invented
+
+    monkeypatch.setattr(client, "ask_backend", echo_reference)
+    _, third = post_message(api, "Repeat the reference.", conversation_id=conversation)
+    assert received[2] == third["masked"]["sent_text"]
+    assert "Reference <PERSON_1>." not in received[2]
+    assert "<PERSON_1>" not in received[2]
+    assert answer_text(third) == invented
+    assert third["answer"]["unknown"] == ["<PERSON_1>"]
+    assert third["masked"]["history_turns"] == 0
+    assert third["masked"]["history_dropped"] == 1
+    assert third["masked"]["history_omitted_unknown"] == 1
+    reopened = api.get(f"/api/conversations/{conversation}").json()["turns"][2]
+    assert reopened["history_dropped"] == reopened["history_omitted_unknown"] == 1
+
+
+def test_reopening_a_conversation_preserves_sent_counts(api, llm):
+    _, first = post_message(api, "x" * 13956)
+    conversation = first["read"]["conversation_id"]
+    _, second = post_message(api, "🙂 Continue.", conversation_id=conversation)
+    turn = api.get(f"/api/conversations/{conversation}").json()["turns"][1]
+    for key in ("chars_sent", "history_turns", "history_dropped"):
+        assert turn[key] == second["masked"][key]
+    assert (turn["chars_sent"], turn["history_turns"], turn["history_dropped"]) == (11, 0, 1)
 
 
 def test_a_placeholder_typed_after_it_was_given_comes_back_as_typed(api, llm):

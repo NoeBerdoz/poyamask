@@ -6,6 +6,7 @@ Sentry starts only when SENTRY_DSN is set. Without it, nothing is sent.
 import os
 
 import sentry_sdk
+from sentry_sdk.utils import iter_event_stacktraces
 
 
 def _drop_text(event: dict, _hint: dict) -> dict:
@@ -15,8 +16,11 @@ def _drop_text(event: dict, _hint: dict) -> dict:
     command line, and the absolute paths of the stack frames (they hold the user name)."""
     for exception in (event.get("exception") or {}).get("values", []):
         exception["value"] = ""
-        for frame in (exception.get("stacktrace") or {}).get("frames", []):
+    for stacktrace in iter_event_stacktraces(event):
+        for frame in (stacktrace or {}).get("frames") or ():
             frame.pop("abs_path", None)
+            if filename := frame.get("filename"):
+                frame["filename"] = filename.replace("\\", "/").rsplit("/", 1)[-1]
     for key in ("logentry", "message", "breadcrumbs", "request", "extra", "user"):
         event.pop(key, None)
     return event
