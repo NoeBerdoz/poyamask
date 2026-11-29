@@ -47,5 +47,5 @@ quality_gate:
     max_size_ratio: "1/8"
     max_p95_ratio: "2/3"
   demonstration:
-    # TODO: Freeze the recall threshold (NoeBerdoz/tsm-machledata-anonymizer#67).
-    min_recall: null
+    # Frozen for the 7 December T2-dev demonstration (docs/demonstration.md).
+    min_recall: "837/1080"
