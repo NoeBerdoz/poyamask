@@ -1,37 +1,249 @@
-% TODO: check every entry against its source before submission.
+% Related work and baseline systems
 
 @misc{privaite,
-  title  = {PrivAiTe},
-  author = {TODO},
+  author = {{crp4222}},
+  title  = {{PrivAiTe}},
   year   = {2026},
-  note   = {TODO: PyPI and repository URL}
+  url    = {https://github.com/crp4222/PrivAiTe},
+  note   = {Self-hosted PII redaction proxy for LLM APIs. PyPI: https://pypi.org/project/privaite/}
 }
 
 @misc{has,
-  title  = {Hide and Seek ({HaS}): A Lightweight Framework for Prompt Privacy Protection},
-  author = {TODO},
-  year   = {2023},
-  note   = {TODO: arXiv identifier}
+  author        = {Chen, Yu and Li, Tingxin and Liu, Huiming and Yu, Yang},
+  title         = {Hide and Seek ({HaS}): A Lightweight Framework for Prompt Privacy Protection},
+  year          = {2023},
+  eprint        = {2309.03057},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CR},
+  url           = {https://arxiv.org/abs/2309.03057}
 }
 
-@misc{gliner2,
-  title  = {{GLiNER2}},
-  author = {TODO},
-  year   = {2025},
-  note   = {TODO: paper and model card for fastino/gliner2-privacy-filter-PII-multi}
+@misc{presidio,
+  author       = {Mendels, Omri and Peled, Coby and Vaisman Levy, Nava and Hart, Sharon and Rosenthal, Tomer and Lahiani, Limor and others},
+  title        = {{Microsoft Presidio}: Context Aware, Pluggable and Customizable {PII} Anonymization Service for Text and Images},
+  year         = {2018},
+  organization = {Microsoft},
+  url          = {https://github.com/data-privacy-stack/presidio}
 }
 
-@misc{hinton2015,
-  title  = {Distilling the Knowledge in a Neural Network},
-  author = {Hinton, Geoffrey and Vinyals, Oriol and Dean, Jeff},
-  year   = {2015},
-  eprint = {1503.02531},
+@misc{privacyfilter,
+  author        = {de Bourcy, Charles and Ghalebikesabi, Sahra and Schwarzschild, Avi and Gorbachev, Alex and Maruseac, Mihai and Chu, Annie and Kyrylov, Vol and Mu, Tong and Bennett, Ally and Nguyen, Andy and Meehan, Casey and Lee, Jessica Gan and Bauer, Shane and Nguyen, Harold and Eckhardt, Rodolpho and Liu, Yuqi and Oxborough, Charlie and Rougeth, Marco and Chedid, Omar and Costa, Caio and Parikh, Yash and Li, Yao and Song, Congzheng and Thakkar, Om and Monaco, Vinnie},
+  title         = {Model Card for {OpenAI} Privacy Filter},
+  year          = {2026},
+  eprint        = {2608.18274},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CR},
+  url           = {https://arxiv.org/abs/2608.18274},
+  note          = {Hugging Face model card: https://huggingface.co/openai/privacy-filter}
+}
+
+% Architectures and backbone models
+
+@inproceedings{gliner,
+  author    = {Zaratiana, Urchade and Tomeh, Nadi and Holat, Pierre and Charnois, Thierry},
+  title     = {{GLiNER}: Generalist Model for Named Entity Recognition using Bidirectional Transformer},
+  booktitle = {Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers)},
+  month     = jun,
+  year      = {2024},
+  address   = {Mexico City, Mexico},
+  publisher = {Association for Computational Linguistics},
+  pages     = {5364--5376},
+  doi       = {10.18653/v1/2024.naacl-long.300},
+  url       = {https://aclanthology.org/2024.naacl-long.300/}
+}
+
+@inproceedings{gliner2,
+  author        = {Zaratiana, Urchade and Pasternak, Gil and Boyd, Oliver and Hurn-Maloney, George and Lewis, Ash},
+  title         = {{GLiNER2}: Schema-Driven Multi-Task Learning for Structured Information Extraction},
+  booktitle     = {Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: System Demonstrations},
+  month         = nov,
+  year          = {2025},
+  address       = {Suzhou, China},
+  publisher     = {Association for Computational Linguistics},
+  pages         = {130--140},
+  doi           = {10.18653/v1/2025.emnlp-demos.10},
+  url           = {https://aclanthology.org/2025.emnlp-demos.10/},
+  eprint        = {2507.18546},
   archivePrefix = {arXiv}
 }
 
+@misc{gliner2pii,
+  author        = {Zaratiana, Urchade and Lewis, Ash and Hurn-Maloney, George},
+  title         = {{GLiNER2-PII}: A Multilingual Model for Personally Identifiable Information Extraction},
+  year          = {2026},
+  eprint        = {2605.09973},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL},
+  url           = {https://arxiv.org/abs/2605.09973},
+  note          = {Hugging Face model card: https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi}
+}
+
+@inproceedings{debertav3,
+  author        = {He, Pengcheng and Gao, Jianfeng and Chen, Weizhu},
+  title         = {{DeBERTaV3}: Improving {DeBERTa} using {ELECTRA}-Style Pre-Training with Gradient-Disentangled Embedding Sharing},
+  booktitle     = {The Eleventh International Conference on Learning Representations},
+  year          = {2023},
+  url           = {https://openreview.net/forum?id=sE7-XhLxHA},
+  eprint        = {2111.09543},
+  archivePrefix = {arXiv}
+}
+
+% Model compression: distillation, vocabulary trimming and quantization
+
+@misc{hinton2015,
+  author        = {Hinton, Geoffrey and Vinyals, Oriol and Dean, Jeff},
+  title         = {Distilling the Knowledge in a Neural Network},
+  year          = {2015},
+  eprint        = {1503.02531},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1503.02531}
+}
+
+@misc{sanh2019,
+  author        = {Sanh, Victor and Debut, Lysandre and Chaumond, Julien and Wolf, Thomas},
+  title         = {{DistilBERT}, a distilled version of {BERT}: smaller, faster, cheaper and lighter},
+  year          = {2019},
+  eprint        = {1910.01108},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1910.01108}
+}
+
+@inproceedings{abdaoui2020,
+  author    = {Abdaoui, Amine and Pradel, Camille and Sigel, Grégoire},
+  title     = {Load What You Need: Smaller Versions of Multilingual {BERT}},
+  booktitle = {Proceedings of SustaiNLP: Workshop on Simple and Efficient Natural Language Processing},
+  month     = nov,
+  year      = {2020},
+  address   = {Online},
+  publisher = {Association for Computational Linguistics},
+  pages     = {119--123},
+  doi       = {10.18653/v1/2020.sustainlp-1.16},
+  url       = {https://aclanthology.org/2020.sustainlp-1.16/}
+}
+
 @inproceedings{jacob2018,
+  author    = {Jacob, Benoit and Kligys, Skirmantas and Chen, Bo and Zhu, Menglong and Tang, Matthew and Howard, Andrew and Adam, Hartwig and Kalenichenko, Dmitry},
   title     = {Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference},
-  author    = {Jacob, Benoit and others},
-  booktitle = {CVPR},
-  year      = {2018}
+  booktitle = {Proceedings of the {IEEE} Conference on Computer Vision and Pattern Recognition ({CVPR})},
+  month     = jun,
+  year      = {2018},
+  pages     = {2704--2713},
+  doi       = {10.1109/CVPR.2018.00286},
+  url       = {https://doi.org/10.1109/CVPR.2018.00286}
+}
+
+@misc{nagel2021,
+  author        = {Nagel, Markus and Fournarakis, Marios and Amjad, Rana Ali and Bondarenko, Yelysei and van Baalen, Mart and Blankevoort, Tijmen},
+  title         = {A White Paper on Neural Network Quantization},
+  year          = {2021},
+  eprint        = {2106.08295},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2106.08295}
+}
+
+@inproceedings{bondarenko2021,
+  author    = {Bondarenko, Yelysei and Nagel, Markus and Blankevoort, Tijmen},
+  title     = {Understanding and Overcoming the Challenges of Efficient Transformer Quantization},
+  booktitle = {Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing},
+  month     = nov,
+  year      = {2021},
+  address   = {Online and Punta Cana, Dominican Republic},
+  publisher = {Association for Computational Linguistics},
+  pages     = {7947--7969},
+  doi       = {10.18653/v1/2021.emnlp-main.627},
+  url       = {https://aclanthology.org/2021.emnlp-main.627/}
+}
+
+@misc{bengio2013,
+  author        = {Bengio, Yoshua and Léonard, Nicholas and Courville, Aaron},
+  title         = {Estimating or Propagating Gradients Through Stochastic Neurons for Conditional Computation},
+  year          = {2013},
+  eprint        = {1308.3432},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1308.3432}
+}
+
+% Datasets
+
+@misc{openpii1m,
+  author       = {{Ai4Privacy}},
+  title        = {{OpenPII 1M} --- Multilingual {PII} Masking Dataset (19 Labels, 23 Languages)},
+  year         = {2026},
+  howpublished = {Hugging Face Datasets},
+  url          = {https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1m}
+}
+
+@misc{openpii500k,
+  author       = {{Ai4Privacy}},
+  title        = {Open {PII} Masking 500k Dataset},
+  year         = {2025},
+  howpublished = {Hugging Face Datasets},
+  url          = {https://huggingface.co/datasets/ai4privacy/open-pii-masking-500k-ai4privacy}
+}
+
+@misc{gretel2024,
+  author       = {Watson, Alex and Meyer, Yev and Van Segbroeck, Maarten and Grossman, Matthew and Torbey, Sami and Mlocek, Piotr and Greco, Johnny},
+  title        = {Synthetic Financial Domain Documents with {PII} Labels},
+  year         = {2024},
+  howpublished = {Hugging Face Datasets},
+  url          = {https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual}
+}
+
+@misc{nemotronpii,
+  author       = {Steier, Amy and Manoel, Andre and Haushalter, Alexa and Van Segbroeck, Maarten},
+  title        = {{Nemotron-PII}: Synthesized Data for Privacy-Preserving {AI}},
+  year         = {2025},
+  publisher    = {NVIDIA},
+  howpublished = {Hugging Face Datasets},
+  url          = {https://huggingface.co/datasets/nvidia/Nemotron-PII}
+}
+
+% MLOps tools
+
+@article{mlflow,
+  author  = {Zaharia, Matei and Chen, Andrew and Davidson, Aaron and Ghodsi, Ali and Hong, Sue Ann and Konwinski, Andy and Murching, Siddharth and Nykodym, Tomas and Ogilvie, Paul and Parkhe, Mani and Xie, Fen and Zumar, Corey},
+  title   = {Accelerating the Machine Learning Lifecycle with {MLflow}},
+  journal = {Bulletin of the {IEEE} Computer Society Technical Committee on Data Engineering},
+  year    = {2018},
+  month   = dec,
+  volume  = {41},
+  number  = {4},
+  pages   = {39--45},
+  url     = {http://sites.computer.org/debull/A18dec/p39.pdf}
+}
+
+@misc{dvc,
+  author    = {Kuprieiev, Ruslan and {skshetry} and Rowlands, Peter and Petrov, Dmitry and Redzyński, Paweł and others},
+  title     = {{DVC}: Data Version Control --- Git for Data \& Models},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.3677553},
+  url       = {https://doi.org/10.5281/zenodo.3677553}
+}
+
+% Legal and identifier standards
+
+@misc{gdpr,
+  author       = {{European Parliament and Council of the European Union}},
+  title        = {Regulation ({EU}) 2016/679 of the European Parliament and of the Council of 27 April 2016 on the protection of natural persons with regard to the processing of personal data and on the free movement of such data, and repealing Directive 95/46/{EC} (General Data Protection Regulation)},
+  year         = {2016},
+  howpublished = {Official Journal of the European Union, L 119, 4.5.2016, pp. 1--88},
+  url          = {https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32016R0679}
+}
+
+@misc{avs,
+  author = {{Centrale de compensation (CdC)}},
+  title  = {Numéro {AVS}},
+  month  = mar,
+  year   = {2026},
+  url    = {https://www.zas.admin.ch/fr/numero-avs-identificateur},
+  note   = {Official specification of the 13-digit Swiss AVS/AHV number (prefix 756 and EAN-13 check digit)}
+}
+
+@misc{iso13616,
+  author = {{International Organization for Standardization}},
+  title  = {{ISO} 13616-1:2020: Financial services --- International bank account number ({IBAN}) --- Part 1: Structure of the {IBAN}},
+  month  = sep,
+  year   = {2020},
+  url    = {https://www.iso.org/standard/81090.html}
 }
