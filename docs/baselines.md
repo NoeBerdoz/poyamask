@@ -253,23 +253,34 @@ uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/
 
 ## The vocabulary of our four languages
 
-`uv run --group baselines python -m pii_anonymizer.vocab` tokenizes the 103,718 French, German, Italian and English texts of the OpenPII-1M validation split with GLiNER2-PII's tokenizer. They use 77,347 of its 250,112 tokens (30.9 %, special tokens included). Pruned to them, the word embeddings drop from 192.1M to 59.4M parameters, about 59 MB in int8. This is an estimate from validation texts, not the final list: a real pruning counts the tokens of the training texts. The final list of kept tokens comes from the training data, never from a test set.
+The frozen vocabulary keeps **82,857 of 250,112 tokens** (33.1 %). It uses the 50,000 rows of `data/train/teacher-v1.jsonl`, including the subwords GLiNER2 gets after splitting and lowercasing those texts. It also keeps the special tokens and the schema and label prompts. DVC tracks the list at `data/train/teacher-v1-kept-tokens.json.dvc`. The header records the training subset's SHA-256, the tokenizer revision and the source tokenizer's fingerprint. Checkpoints with that tokenizer can reuse the list across different weights and encoder depths.
+
+The published GLiNER2-PII checkpoint is **1,244,444,426 bytes**. The pruned checkpoint is **719,812,707 bytes**, including all five files. It uses the original embedding precision and reloads as a local GLiNER2 checkpoint. The converter supports Unigram, WordLevel and WordPiece tokenizers. It rejects BPE and verifies that the saved tokenizer reloads with exactly the frozen tokens.
+
+With the published snapshot in `$MODEL_DIR`, write the pruned checkpoint to a new folder.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --group gliner2-tests python -m pii_anonymizer.prune_gliner2 prune \
+  "$MODEL_DIR" data/train/teacher-v1-kept-tokens.json .pipeline/gliner2-pruned
+```
+
+`uv run --group baselines python -m pii_anonymizer.vocab` provides the earlier estimate from the 103,718 French, German, Italian and English texts of the OpenPII-1M validation split. They use 77,347 of its 250,112 tokens (30.9 %, special tokens included), or 59.4M embedding parameters.
 
 Many of these tokens are rare. Keeping only the tokens seen at least 10 times leaves 42,073 tokens (32.3M parameters), which still cover 98.8 % of the text. A word that loses its token would be cut into smaller tokens that remain, so recall must be measured after any pruning.
 
-The size projections start from the measured folder with int8 weight storage and keep the GLiNER2 heads. O3 counts the tokenizer too, so the teacher weighs 1,244 MB with its 16 MB tokenizer. We assume that a pruned tokenizer shrinks with its vocabulary and estimate int4 by halving the bytes of the word weights.
+The size projections keep the GLiNER2 heads and count the tokenizer toward O3. The frozen list adds 5,510 rows to the earlier estimate, or **4,231,680 bytes** of int8 word weights at 768 bytes per row, before changes to the tokenizer and quantization metadata. The int4 projection halves the word-weight bytes. The rare-token rows still use the earlier estimate based on 42,073 tokens from validation.
 
 | Model | Parameters | Size | Smaller than 1,244 MB |
 |---|---|---|---|
-| Teacher, 12 layers, pruned vocabulary, int8 | 174M | about 192 MB | 6.47 times |
-| Student, 6 layers, pruned vocabulary, int8 | 132M | about 150 MB | 8.31 times |
-| Same student, embeddings in int4 | 132M | about 120 MB | 10.37 times |
+| Teacher, 12 layers, 82,857 tokens, int8 | 178M | about 196 MB | 6.3 times |
+| Student, 6 layers, 82,857 tokens, int8 | 136M | about 154 MB | 8.1 times |
+| Same student, embeddings in int4 | 136M | about 122 MB | 10.2 times |
 | Same student, tokens seen fewer than 10 times dropped | 105M | about 120 MB | 10.37 times |
 | Same student, both | 105M | about 104 MB | 11.98 times |
 | O3 target | | about 155.6 MB (1,244,444,426 bytes / 8) | 8 times |
 | Stretch goal | | about 104 MB | 12 times |
 
-Int8 weight storage with the pruned vocabulary and six layers leaves about 6 MB of estimated margin for O3. Combining int4 embeddings with dropping rare tokens gets close to the stretch goal. We need to measure size and recall on the actual student.
+At about 154 MB, the six-layer int8 student has roughly 1–2 MB of estimated margin under O3's 155.6 MB limit. The margin depends on the actual checkpoint, including its tokenizer and quantization metadata. Combining int4 embeddings with dropping rare tokens gets close to the stretch goal. We need to measure size and recall on the actual student.
 
 ## Next steps
 
