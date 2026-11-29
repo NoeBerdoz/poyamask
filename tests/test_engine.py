@@ -1,8 +1,10 @@
 import json
+from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 
-from pii_anonymizer import engine
+from pii_anonymizer import baselines, engine
 from pii_anonymizer.baselines import GLINER2_LABELS
 from pii_anonymizer.engine import CHUNK_WORDS, detect, pseudonymize, restore
 from pii_anonymizer.spans import Span
@@ -387,3 +389,45 @@ def test_a_model_with_an_unknown_label_does_not_load(tmp_path):
     (tmp_path / "labels.json").write_text(json.dumps(["first_name", "shoe_size"]))
     with pytest.raises(ValueError, match="shoe_size"):
         engine.load_model(tmp_path)
+
+
+@pytest.fixture
+def detector_loader(monkeypatch):
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    loader = Mock()
+    monkeypatch.setattr(baselines, "Gliner2Detector", loader)
+    return loader
+
+
+def test_published_model_uses_published_labels(tmp_path, monkeypatch, detector_loader):
+    weights = b"published weights"
+    (tmp_path / "model.safetensors").write_bytes(weights)
+    monkeypatch.setattr(baselines, "GLINER2_WEIGHTS_SIZE", len(weights))
+    monkeypatch.setattr(baselines, "GLINER2_WEIGHTS_SHA256", sha256(weights).hexdigest())
+
+    engine.load_model(tmp_path)
+
+    detector_loader.assert_called_once_with(checkpoint_dir=tmp_path, labels=GLINER2_LABELS)
+
+
+def test_checkpoint_uses_packaged_labels(tmp_path, detector_loader):
+    labels = ["title", "first_name"]
+    (tmp_path / "labels.json").write_text(json.dumps(labels))
+
+    engine.load_model(tmp_path)
+
+    detector_loader.assert_called_once_with(checkpoint_dir=tmp_path, labels=labels)
+
+
+def test_checkpoint_without_packaged_labels_uses_training_labels(
+    tmp_path, monkeypatch, detector_loader
+):
+    model_dir = tmp_path / "gliner2-pii"
+    model_dir.mkdir()
+    weights = b"fine-tuned weights"
+    (model_dir / "model.safetensors").write_bytes(weights)
+    monkeypatch.setattr(baselines, "GLINER2_WEIGHTS_SIZE", len(weights))
+
+    engine.load_model(model_dir)
+
+    detector_loader.assert_called_once_with(checkpoint_dir=model_dir, labels=TARGETS)

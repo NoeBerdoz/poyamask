@@ -84,7 +84,7 @@ T2-dev (`data/test/t2-dev.jsonl`, 100 snippets, 1,080 entities, SHA-256 `17449f0
 | gliner2-int8 | 87.3 % | 943 / 1,080 | 93.3 % | 11,866 / 12,719 | 338 |
 | regex+gliner2 | 93.1 % | 1,006 / 1,080 | 92.7 % | 12,755 / 13,763 | 1,244 |
 | privacy-filter | 81.7 % | 882 / 1,080 | 93.5 % | 11,665 / 12,471 | 2,827 |
-| regex+privacy-filter | 83.1 % | 897 / 1,080 | 93.1 % | 11,887 / 12,775 | 2,827 |
+| regex+privacy-filter | 83.1 % | 897 / 1,080 | 93.0 % | 11,887 / 12,775 | 2,827 |
 | engine-qwen3 | 68.0 % | 734 / 1,080 | 91.5 % | 10,428 / 11,391 | 2,497 |
 
 GLiNER2-PII's character precision, 12,064 of 13,072 (92.29 %), is the O2 floor of the development gate ([smart-goals.md](smart-goals.md#thresholds)). `engine-qwen3-cpu` is left out, as the issue asks. `gliner2-int8` is the published checkpoint at `1cb4166`, quantized with `quantize_gliner2`. The regex adds 47 entities to GLiNER2 here, against 5 on T1, because T2-dev holds Swiss identifiers. The per-type counts are in `results/recall_per_type.csv`.
@@ -275,7 +275,8 @@ We measured on 2026-11-10 on an Apple M5 Max, a high-end laptop. A browser staye
 The per-100-words values are higher than the per-call ones because most texts are shorter than 100 words.
 
 ```
-uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/t1-openpii-1m-200.jsonl results/ --latency-ids src/pii_anonymizer/latency_ids_t1.txt
+git show 53a2831^:src/pii_anonymizer/latency_ids_t1.txt > /tmp/latency_ids_t1.txt
+uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/t1-openpii-1m-200.jsonl results/ --latency-ids /tmp/latency_ids_t1.txt
 ```
 
 ## The vocabulary of our four languages

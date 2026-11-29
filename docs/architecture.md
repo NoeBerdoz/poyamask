@@ -23,6 +23,8 @@ The idea is simple: the personal data that the engine detects never leaves the u
    - **Regex rules** for structured identifiers, which follow a fixed format.
    - **Our ML model** for contextual entities, such as names or addresses, which need context to be found. This is the model we train ourselves: a student distilled from a larger teacher and quantized, produced by the pipeline in part 2.
 
+   The engine masks identifiers and leaves health facts in clear text so the LLM can use them in its answer. A rare condition together with other clues such as a small village, a job or a date can still identify a person.
+
    The engine first finds the values (`detect()` in `engine.py`), then replaces them. The replacement (step 3) and the model can therefore change separately, and the evaluation script can measure `detect()` like any other detector.
 3. **Replacement.** Each value that the engine finds is replaced by a placeholder, such as `<PERSON_1>` or `<IBAN_1>`. The same text of the same type always gets the same placeholder. We chose placeholders over fake values (a fake name such as `Jean Martin` in place of the real one) in issue #17, for three reasons:
    - They work the same way for every type. Fake values would need a generator for each type (names, AVS numbers, IBANs, phone numbers).

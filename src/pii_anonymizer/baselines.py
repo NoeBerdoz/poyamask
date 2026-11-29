@@ -10,6 +10,7 @@ See docs/baselines.md.
 
 import json
 import os
+from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 
@@ -27,6 +28,9 @@ GLINER2_MODEL = "fastino/gliner2-privacy-filter-PII-multi"
 # The commit of the model repo we score. Without it, `snapshot_download` takes the latest
 # `main`, and an update of the model would change the numbers in results/ without a trace.
 GLINER2_REVISION = "1cb4166094dc58fa8d836429f060d6c95f62b495"
+# Fingerprint of model.safetensors at that revision, also valid outside the Hub cache.
+GLINER2_WEIGHTS_SIZE = 1_228_421_964
+GLINER2_WEIGHTS_SHA256 = "0280f6f39f6012da50b6640bad438d9b7e763a1b0102094115d1b710c4dd79b6"
 # The 42 labels listed on the model card, in its order. The model only looks for the labels
 # it receives, so we give it all of them.
 GLINER2_LABELS = [
@@ -251,21 +255,42 @@ def load_gliner2():
     return Gliner2Detector()
 
 
-def load_gliner2_checkpoint(model_dir: Path, *, fallback_labels: list[str] | None = None):
-    """Use the labels packaged with the checkpoint, or an explicit fallback for older archives."""
+def _is_published_gliner2(model_dir: Path) -> bool:
+    weights = model_dir / "model.safetensors"
+    try:
+        if weights.stat().st_size != GLINER2_WEIGHTS_SIZE:
+            return False
+        with weights.open("rb") as source:
+            return file_digest(source, "sha256").hexdigest() == GLINER2_WEIGHTS_SHA256
+    except FileNotFoundError:
+        return False
+
+
+def resolve_gliner2_labels(
+    model_dir: Path, *, fallback_labels: list[str] | None = None
+) -> list[str]:
+    """Use packaged labels, the published model's labels, or a fallback for older checkpoints."""
     path = model_dir / "labels.json"
     try:
         labels = json.loads(path.read_bytes())
     except FileNotFoundError:
-        if fallback_labels is None:
+        if _is_published_gliner2(model_dir):
+            labels = GLINER2_LABELS
+        elif fallback_labels is None:
             raise
-        labels = fallback_labels
+        else:
+            labels = fallback_labels
     if (
         not isinstance(labels, list)
         or not labels
         or any(not isinstance(label, str) or not label.strip() for label in labels)
     ):
         raise ValueError(f"{path} must contain a non-empty list of label names")
+    return labels
+
+
+def load_gliner2_checkpoint(model_dir: Path, *, fallback_labels: list[str] | None = None):
+    labels = resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
     return Gliner2Detector(checkpoint_dir=model_dir, labels=labels)
 
 

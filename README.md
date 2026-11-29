@@ -8,7 +8,7 @@ PII means *Personally Identifiable Information*: any data that can tell who a pe
 
 ## Project idea
 
-People send more and more prompts and documents to LLMs in the cloud. These prompts and files often hold personal data: names, AVS numbers, IBANs, phone numbers, health information.
+People send more and more prompts and documents to LLMs in the cloud. The app masks identifiers such as names, AVS numbers, IBANs and phone numbers, while leaving health facts such as “takes insulin for diabetes” in clear text so the LLM can use them in its answer.
 
 We are building our own application. The user writes a prompt in our interface and can attach files (PDF, TXT, DOCX, CSV). A local engine finds the personal data in the prompt and in the files. It uses regex rules for structured identifiers and our own small ML model for the rest. It replaces each value with a placeholder such as `<PERSON_1>` (decided in issue #17), and it keeps the mapping table on the device only. Only the pseudonymized text goes to our backend (FastAPI), which sends it to an LLM through the OpenAI-compatible Chat Completions API: the local Ollama by default, or a hosted model such as OpenAI or Claude. When the response comes back, the application puts the real values back on the device. Neither the LLM nor our backend sees the real values that the engine detects. See [docs/architecture.md](docs/architecture.md).
 
