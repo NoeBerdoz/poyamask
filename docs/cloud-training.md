@@ -197,15 +197,25 @@ gcloud --configuration=tsm-machledata storage rm -r gs://tsm-machledata-anonymiz
 
 ### The teacher v1 (#46)
 
-The jobs of the teacher ([teacher.md](teacher.md#the-training-job)), with the running time from start to end of each job on Agent Platform. Three more attempts, on 2026-11-23 and 2026-11-28, got no T4 ("Resources are insufficient in region") and never started.
+The jobs of the teacher ([teacher.md](teacher.md#the-training-job)). The real cost comes from the billing export of the project (BigQuery dataset `billing_export`, read on 2026-11-29), whose rows carry the `submission_id` label of each job. It is before credits. Three more attempts, on 2026-11-23 and 2026-11-28, got no T4 ("Resources are insufficient in region"), never started and cost nothing.
 
-| Job | Date | Running time | At list price |
-|---|---|---|---|
-| `--trial` (batch 8) | 2026-11-22 | 16.1 min | USD 0.17 |
-| `--trial` (batch 4 × 2) | 2026-11-23 | 14.1 min | USD 0.15 |
-| `--full`, stopped by an out-of-memory error | 2026-11-28 | 56.8 min | USD 0.59 |
-| `--full`, the teacher v1 | 2026-11-28 | 165.4 min | USD 1.71 |
-| **Total** | | **252.4 min** | **USD 2.61** |
+| Job | Date | Running time | T4 | n1-standard-4 (cores, memory) | Disk | Real cost |
+|---|---|---|---|---|---|---|
+| `--trial` (batch 8) | 2026-11-22 | 16.1 min | 0.11 | 0.06 | 0.01 | USD 0.18 |
+| `--trial` (batch 4 × 2) | 2026-11-23 | 14.1 min | 0.09 | 0.06 | 0.01 | USD 0.16 |
+| `--full`, stopped by an out-of-memory error | 2026-11-28 | 56.8 min | 0.38 | 0.23 | 0.03 | USD 0.64 |
+| `--full`, the teacher v1 | 2026-11-28 | 165.4 min | 1.11 | 0.66 | 0.08 | USD 1.85 |
+| **Total** | | **252.4 min** | **1.69** | **1.01** | **0.13** | **USD 2.83** |
+
+The billed GPU time matches the running time (2.756 T4 hours for the teacher). The disk, about 5 % of the cost, is not in the list price of the smoke test above, so the real cost is a little higher than the USD 2.61 of the list price. The education credits covered USD 2.80 of it.
+
+```sql
+SELECT (SELECT value FROM UNNEST(labels) WHERE key = 'submission_id') AS submission,
+       sku.description, SUM(cost) AS cost
+FROM `tsmmachledata-projet.billing_export.gcp_billing_export_v1_01FE24_7664CE_7D86A8`
+WHERE DATE(_PARTITIONTIME) >= '2026-11-21' AND service.description LIKE '%Vertex%'
+GROUP BY 1, 2 ORDER BY 1, 2
+```
 
 The teacher took 2 h 39 of training for 50,000 rows and 2 epochs, 5,499 characters per second. Its two archives (1.1 GB each) are stored twice, in the training bucket and in the DVC remote, about USD 0.09 per month together.
 
