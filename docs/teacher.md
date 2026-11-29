@@ -157,3 +157,22 @@ Strict recall, with the protected entities in brackets. The character precision 
 - **On T1 and the Swiss set**, the teacher finds almost every entity. These sets come from the same datasets as the training subset (other splits), so this measures what it learned from them.
 - **On T2-dev, the teacher is 8.7 points below GLiNER2-PII as published.** It gains the types it was trained on and that the card lacks: AVS numbers (47 → 83 of 84), titles (6 → 17 of 43), sex (0 → 5 of 5) and gender (1 → 3 of 3). It loses on types GLiNER2-PII already found: first names (44 → 25 of 44), last names (42 → 26 of 45), IBANs (72 → 53 of 72), cities (73 → 57 of 76), dates (76 → 62 of 86), employee ids (34 → 20 of 39), account ids (23 → 13 of 28) and user names (20 → 8 of 21). The model of the `--trial` run, trained on 2,000 rows only, had 88.5 % on T2-dev (not in `results/`). The longer the training on the public datasets, the further the teacher moves from the documents of T2.
 - **First epoch and teacher on T2-dev (#67):** 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
+
+## Why the teacher is below GLiNER2-PII on T2-dev
+
+We compared, entity by entity, what GLiNER2-PII and the teacher find on T2-dev (2026-11-29, after #56 and #60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
+
+- **No tables in training.** 74 of the 165 lost entities are in the CSV files of T2 (216 of its 1,080 entities). Our rows are sentences (OpenPII-1M) and financial documents (Gretel). In a row like `CUI-4036;Joséphine Noël;19.03.2026;…`, GLiNER2-PII marks the file number `CUI-4036`, the teacher no longer does. The same goes for employee ids, user names and cities in columns.
+- **No Swiss dates in training.** None of the 35,424 OpenPII-1M dates of the subset has the `dd.mm.yyyy` form. They are mostly birth dates in other forms (`28/10/1989`, `2. Februar 1940`, `1962-11-12T00:00:00`). The teacher misses dates like `01.01.2025` in the PDF files.
+- **Few Swiss IBANs.** The subset has 121 CH or LI IBANs out of 50,000 rows, all in Gretel documents. The teacher often marks `CH78 7210 5194 4049 5168` without the last ` 9`, so the IBAN is not fully masked, and misses some IBANs without spaces or in lower case. The training spans are right: the last group is inside them.
+- **35 labels instead of 42.** GLiNER2-PII is asked for the labels of its card, which overlap (`person`, `address`, `sensitive_account_id`, `transaction_date`…): when one label misses an entity, another often covers it. The teacher is asked for our 35 labels only. Part of the gap comes from this, not from the training.
+
+The model of the `--trial` run, trained on 2,000 rows, kept 88.5 % on T2-dev; the teacher, trained on 50,000 rows for 2 epochs, has 80.1 %.
+
+Ways for a teacher v2, not decided yet:
+
+- Add training rows in the forms of T2, generated and not copied from it: tables, Swiss dates, Swiss IBANs with and without spaces.
+- Train for less, or with a lower learning rate, to keep what GLiNER2-PII knows.
+- Distil from GLiNER2-PII and the teacher together (`regex+gliner2` already has 93.15 % on T2-dev, see `results/`).
+
+Any of these choices, made after this analysis, is informed by T2-dev. From then on, only T2-final measures the result without bias.
