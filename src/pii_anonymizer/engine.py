@@ -5,7 +5,6 @@ replaced by a placeholder such as <PERSON_1>. The mapping table stays on the dev
 """
 
 import functools
-import json
 import os
 import re
 from collections import Counter
@@ -111,28 +110,21 @@ def load_model(model_dir: Path):
     """Load the detection model of a local folder. Nothing else loads it, so the runtime of
     issue #72 only has to change this function.
 
-    The folder holds GLiNER2-PII as published, or a checkpoint of ours with its labels.json.
+    The folder holds GLiNER2-PII as published or a checkpoint of ours.
     Raises OSError if the folder is missing, ValueError if a label of the model has no
     placeholder type.
     """
     if not model_dir.is_dir():
         raise FileNotFoundError(f"No model folder at {model_dir}")
-    labels_file = model_dir / "labels.json"
-    if labels_file.is_file():
-        labels = json.loads(labels_file.read_bytes())
-    else:
-        from pii_anonymizer.baselines import GLINER2_LABELS
+    from pii_anonymizer.baselines import Gliner2Detector, resolve_gliner2_labels
+    from pii_anonymizer.teacher_labels import TARGETS
 
-        labels = GLINER2_LABELS  # GLiNER2-PII as published has no labels.json
-    if not isinstance(labels, list) or not labels:
-        raise ValueError(f"{labels_file} must hold a non-empty list of labels")
+    labels = resolve_gliner2_labels(model_dir, fallback_labels=TARGETS)
     if unknown := [label for label in labels if label not in PLACEHOLDER_TYPES]:
         raise ValueError(f"The model's labels {unknown} have no type in PLACEHOLDER_TYPES")
 
     # The model runs on this device: never ask the Hugging Face Hub for its files.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    from pii_anonymizer.baselines import Gliner2Detector
-
     return Gliner2Detector(checkpoint_dir=model_dir, labels=labels)
 
 
