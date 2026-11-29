@@ -96,6 +96,12 @@ Once the model runs in the application, we monitor how it behaves in real use wi
 - **Errors**, in the application and in the backend.
 - **User feedback**, from the star rating in the interface.
 
+What is in place (issue #65). The app and the backend start the Sentry SDK when `SENTRY_DSN` is set, from `src/pii_anonymizer/monitoring.py`. Without it, nothing is sent. For each request, the app records two metrics in milliseconds: `pseudonymization_time`, the on-device detection and replacement, and `full_response_time`, from the start of detection to the restored response. Errors reach Sentry: unreadable files, engine and backend failures in the app, and LLM failures in the backend.
+
+No prompt, file text, response or mapping value goes to Sentry. The SDK sends no request body, no user details, and of each stack frame only its file, line and function. A hook removes the message of every exception and log entry and every breadcrumb before an event leaves, because a message can quote content. `tests/test_app.py` and `tests/test_backend.py` check it on what would be sent.
+
+**The alert.** Its window and threshold are in the `monitoring` section of `params.yaml`. In Sentry, create one alert on the metric `pseudonymization_time` of the app's project: the aggregate is p95, the time window is `alert_window_minutes`, and the critical threshold is above `alert_p95_threshold_ms`. When these values change, change the rule too. To fire it in a test run, start the app with `PII_TEST_SLOWDOWN_SECONDS` set to more than the threshold, for example 15. The app then waits that long before detection. The variable is unset by default, so the slowdown is off.
+
 
 ## Tools per block
 
@@ -112,7 +118,7 @@ Once the model runs in the application, we monitor how it behaves in real use wi
 | Training | Agent Platform (custom training jobs) | chosen |
 | Experiment tracking | MLflow on Compute Engine, SQLite for runs, Cloud Storage for files | setup ready for cloud proof |
 | Model registry | MLflow on the same VM and SQLite store | setup ready for cloud proof |
-| Monitoring | Sentry | planned |
+| Monitoring | Sentry | in place, alert rule set by hand |
 
 The x86 timing in NoeBerdoz/tsm-machledata-anonymizer#73 can reopen the runtime choice.
 

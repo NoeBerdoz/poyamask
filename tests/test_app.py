@@ -6,8 +6,11 @@ from streamlit.testing.v1 import AppTest
 
 from pii_anonymizer import client, engine
 from pii_anonymizer.feedback import FEEDBACK_FILE
+from pii_anonymizer.monitoring import injected_slowdown
 
 APP = Path(engine.__file__).with_name("app.py")
+SENTRY_PROMPT = "Marie Dupont, Zorbaweg 17, Zuckerkrankheit"
+SENTRY_FORBIDDEN = ["Marie", "Dupont", "Zorbaweg", "Zuckerkrankheit", "Bonjour", "PERSON_1"]
 
 
 @pytest.fixture(autouse=True)
@@ -177,3 +180,43 @@ def test_nothing_is_sent_when_a_file_is_skipped_or_unreadable(monkeypatch, fake_
     assert name in page.error[0].value
     assert not page.code
     assert fake_model == []
+
+
+def test_sentry_gets_the_two_times_and_the_errors_without_content(monkeypatch, sentry_sent):
+    run_with_prompt(SENTRY_PROMPT)
+
+    def backend_down(text):
+        raise OSError(f"backend down while sending {text}")
+
+    monkeypatch.setattr(client, "ask_backend", backend_down)
+    run_with_prompt(SENTRY_PROMPT)
+
+    def model_down(text):
+        raise ValueError(f"cut answer for {text}")
+
+    monkeypatch.setattr(engine, "ask_model", model_down)
+    run_with_prompt(SENTRY_PROMPT)
+
+    sent = sentry_sent()
+    for expected in ["pseudonymization_time", "full_response_time", "OSError", "ValueError"]:
+        assert expected in sent
+    for word in SENTRY_FORBIDDEN:
+        assert word not in sent
+
+
+def test_injected_slowdown_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("PII_TEST_SLOWDOWN_SECONDS", raising=False)
+    assert injected_slowdown() == 0
+
+
+def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch):
+    import sentry_sdk
+
+    times = {}
+    monkeypatch.setattr(
+        sentry_sdk.metrics, "distribution", lambda name, value, unit: times.update({name: value})
+    )
+    monkeypatch.setenv("PII_TEST_SLOWDOWN_SECONDS", "0.3")
+    run_with_prompt("Marie Dupont")
+    assert times["pseudonymization_time"] >= 300
+    assert times["full_response_time"] >= times["pseudonymization_time"]

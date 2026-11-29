@@ -5,6 +5,8 @@ from pathlib import Path
 
 from streamlit.web import cli
 
+from pii_anonymizer.monitoring import init_sentry
+
 # By default Streamlit listens on the whole network, sends usage statistics, blocks the first
 # start to ask for an e-mail address, and shows a button to deploy the app to its cloud.
 sys.argv = [
@@ -16,4 +18,5 @@ sys.argv = [
     "--server.showEmailPrompt=false",
     "--client.toolbarMode=minimal",
 ]
+init_sentry()
 cli.main()
