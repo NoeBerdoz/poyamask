@@ -69,13 +69,31 @@ Before any comparison, the answer and the expected values are normalized: Unicod
 
 | `type` | Keys | Passes when |
 |---|---|---|
-| `exact` | `value`: a string or a list of strings | every value is a substring of the normalized answer |
-| `json` | `fields`: an object of key to string | the answer holds a JSON object, the first one found, optionally inside a ```` ```json ```` fence, that has every key, and the normalized value of each key (a number or other non-string value is first written as JSON) contains the expected value |
-| `label` | `options`, `expected` | exactly one of the options is a substring of the normalized answer, and it is `expected` |
+| `exact` | `value`: a string or a list of strings | every value matches in the normalized answer. Quantities must match a complete signed number, email addresses must match a complete address, and other values must match a whole token |
+| `json` | `fields`: an object of key to string | the first JSON object in the answer, optionally in a code fence, contains every expected key. Quantities compare numerically. Other fields must be strings and follow the same text matching rules as `exact` |
+| `label` | `options`, `expected` | the entire normalized answer equals the expected option, with an optional final period |
 
-`json` uses "contains" so that `342.60` matches an expected `342.6`, and `Petra Huber, Verwaltung Huber AG` matches `Petra Huber`. Expected numbers are written without trailing zeros for this reason.
+An expected value is a quantity when its whole string follows JSON number syntax before grouping separators are removed, so dates, formatted phone numbers, IBANs and dotted AVS numbers keep their text formats. The runner compares quantities as decimals. For `exact`, `210.60` and `210,60` match `210.6`. The whole number includes its sign even when separated by whitespace, so `230`, `23.5`, `-23` and `− 23` fail for `23`. In JSON a quantity can be a JSON number or a string containing only a number after normalization. So `342.60` matches `342.6` and `1342.60` fails. An email address can be wrapped in single quotes, Markdown emphasis or inline code and can be followed by sentence punctuation. Its complete local part and domain must match. For other text, a whole token has no letter or digit immediately before or after it. In a text field, `Petra Huber, Verwaltung Huber AG` matches `Petra Huber`. The label prompts ask for the option alone, so `REFUSÉE` passes for `refusée` and `pas refusée` fails.
 
 Generate the files locally with `uv run python scripts/generate_o2_prompts.py`. The test in `tests/test_o2_prompts.py` generates its own copy in a temporary directory and checks the mix of languages, tasks and files, the checks, the file extraction and the repeated values, so it runs without a DVC download.
+
+### Run O2
+
+Start Ollama with the settings in [O2 Utility](smart-goals.md#o2-utility), then run the baseline from the repository root.
+
+```sh
+uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/ --baseline
+```
+
+The runner calls the app's backend LLM code in the same process. Each run saves a new JSON report with the prompt file SHA-256, the LLM configuration, and the answer and check result for each of the three attempts per prompt. It saves the report after each attempt. A request failure is recorded and makes the run unscored. After each Ollama request, the runner reads the loaded model's context length from `/api/ps` and records it with that attempt. The LLM metadata contains the latest observed context. If the context differs from the pinned value, or if it cannot be verified for a response, the runner preserves the attempts so far and stops with an unscored report. Test and stress counts are reported separately.
+
+For NoeBerdoz/tsm-machledata-anonymizer#61, review the full baseline candidate and, once approved, save it as `results/o2/baseline-<prompts-sha256>.json` and commit it with the manifest hash. Subsequent detector runs require that frozen file and check that its prompt hash, extracted input texts and LLM settings match.
+
+```sh
+uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl models/gliner2-pii results/o2/
+```
+
+Utility uses the intersection of prompts solved in the two conditions divided by those solved in the baseline. A group with zero solved baseline prompts has undefined utility.
 
 ## Detector interface
 
