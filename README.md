@@ -94,6 +94,8 @@ The same backend also runs on Cloud Run. To use it instead of the local one, ski
 
 Write a prompt, attach files (PDF, TXT, DOCX, CSV) and press **Pseudonymize and answer**. The page shows the pseudonymized content, the response with the response time, and the mapping table. You can rate the response from 1 to 5 stars. The rating and the times go to `feedback.jsonl` in the current folder, without any prompt or response text.
 
+To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
+
 The app sends nothing when the local model fails, or when a file cannot be read or holds no text. It tells the user instead.
 
 By default the backend asks `qwen3:4b` through the local Ollama, so nothing leaves your machine, and the response keeps its placeholders. Start the interface with this command and not with `streamlit run`: it keeps the page on your machine and turns off Streamlit's usage statistics.
