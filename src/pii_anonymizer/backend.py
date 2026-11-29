@@ -59,7 +59,13 @@ def _check_token(authorization: str | None) -> None:
         raise HTTPException(401, "Missing or wrong token.")
 
 
-def ask_llm(text: str) -> str:
+def ask_llm(
+    text: str,
+    *,
+    base_url: str | None = None,
+    model: str | None = None,
+    settings: dict | None = None,
+) -> str:
     """Return the LLM's response to pseudonymized content.
 
     Raises ContentTooLong if the text is too long, OSError if the LLM cannot answer.
@@ -69,7 +75,8 @@ def ask_llm(text: str) -> str:
             f"The content is too long ({len(text)} of {MAX_ANSWER_CHARS} characters)."
         )
     body = {
-        "model": LLM_MODEL,
+        **(settings or {}),
+        "model": LLM_MODEL if model is None else model,
         "messages": [
             {"role": "system", "content": ANSWER_PROMPT},
             {"role": "user", "content": text},
@@ -78,8 +85,9 @@ def ask_llm(text: str) -> str:
     headers = {"Content-Type": "application/json"}
     if LLM_API_KEY:
         headers["Authorization"] = f"Bearer {LLM_API_KEY}"
+    endpoint = LLM_BASE_URL if base_url is None else base_url
     request = urllib.request.Request(
-        f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json.dumps(body).encode(), headers
+        f"{endpoint.rstrip('/')}/chat/completions", json.dumps(body).encode(), headers
     )
     with _opener.open(request, timeout=300) as response:
         data = response.read()
