@@ -280,6 +280,8 @@ def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_label
 def test_normal_preflight_checks_frozen_inputs_before_pulling(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     config = yaml.safe_load((REPO / "params.yaml").read_bytes())
+    settings = config["quality_gate"]
+    settings["demonstration"]["min_recall"] = None
     training_pipeline.PARAMS.write_text(yaml.safe_dump(config))
     fetch = Mock()
     monkeypatch.setattr(training_pipeline, "dvc", fetch)
@@ -293,7 +295,6 @@ def test_normal_preflight_checks_frozen_inputs_before_pulling(tmp_path, monkeypa
         training_pipeline.prepare(False)
     fetch.assert_not_called()
 
-    settings = config["quality_gate"]
     settings["t2_dev_sha256"] = "a" * 64
     settings["demonstration"]["min_recall"] = "95/100"
     training_pipeline.PARAMS.write_text(yaml.safe_dump(config))
