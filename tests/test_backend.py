@@ -166,3 +166,18 @@ def test_an_invalid_key_never_reaches_the_app(api, monkeypatch):
     reply = api.post("/answer", json={"text": "x"}, headers=AUTH)
     assert reply.status_code == 502
     assert "sk-secret-key" not in reply.text
+
+
+SENTRY_TEXT = "<PERSON_1> wohnt am Zorbaweg 17"
+
+
+def test_sentry_gets_llm_errors_without_content(api, monkeypatch, sentry_sent):
+    def llm_down(text):
+        raise OSError(f"LLM down while answering {text}")
+
+    monkeypatch.setattr(backend, "ask_llm", llm_down)
+    assert api.post("/answer", json={"text": SENTRY_TEXT}, headers=AUTH).status_code == 502
+    sent = sentry_sent()
+    assert "OSError" in sent
+    for word in ["PERSON_1", "wohnt", "Zorbaweg", TOKEN]:
+        assert word not in sent

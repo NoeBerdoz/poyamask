@@ -60,3 +60,9 @@ quality_gate:
   demonstration:
     # Frozen for the 7 December T2-dev demonstration (docs/demonstration.md).
     min_recall: "837/1080"
+
+# The O5 alert (#65). Sentry alerts when the p95 of the app's pseudonymization_time metric over
+# the window exceeds the threshold. docs/architecture.md says how the alert rule is set from them.
+monitoring:
+  alert_window_minutes: 10
+  alert_p95_threshold_ms: 10000
