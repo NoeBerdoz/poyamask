@@ -13,7 +13,8 @@ These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/ts
 - **regex+gliner2**: the two detectors together. It masks every span that either of them finds, because goal O1 measures the Swiss identifiers caught by the regex and the model together. Its size is the size of GLiNER2, since the regex has no files.
 - **privacy-filter**: `openai/privacy-filter` as published, on the CPU, in its published bfloat16 weights. We run it through the token-classification pipeline of transformers 5.22.2 with `aggregation_strategy="simple"`, the documented way to get spans with character offsets. This takes the most likely tag of each token. It does not run the constrained Viterbi decoder of OpenAI's own repo, so the operating points of the model card are not used. The pipeline only knows B- and I- tags, and the model writes B-, I-, E- and S- tags, so the last token of an entity comes back as a separate span. We join spans of the same type that touch, and we strip the space that the tokens carry before a word. We checked the offsets by hand on accented and multilingual texts: they point at the right characters.
 - **regex+privacy-filter**: the regex and Privacy Filter together, built like `regex+gliner2`.
-- **engine**: the detector of our app today (issue #29), `engine.detect()`. It has its own regex rules (AVS, IBAN, e-mail, phone) and asks qwen3:4b, through Ollama, for names, addresses, birth dates and health data. The model stands in for our student until the pipeline delivers one. It runs as in the app, so Ollama chooses the device (the GPU on a Mac). **engine-cpu** is the same detector on the CPU with the protocol's 4 threads, for the latency (see below).
+- **engine**: the detector of our app, `engine.detect()`. Since issue #66 it runs the rules of `rules.py` and the GLiNER2 model of the `PII_MODEL_DIR` folder (README), merged as the app merges them. Its runtime and size are the model's.
+- **engine-qwen3**: the rows of the engine before issue #66, kept under this name. It had its own regex rules (AVS, IBAN, e-mail, phone) and asked qwen3:4b, through Ollama, for names, addresses, birth dates and health data. It ran as in the app, so Ollama chose the device (the GPU on a Mac). **engine-qwen3-cpu** is the same detector on the CPU with the protocol's 4 threads, for the latency (see below).
 
 The code of the detectors is in `src/pii_anonymizer/baselines.py`. They need the `baselines` dependency group ([development.md](development.md)).
 
@@ -70,6 +71,29 @@ Recall per type for the main types (OpenPII-1M first, then 500k):
 | TIME | 0 / 98 | (none) / 0 % | (none) / 17 % | (none) / 0 % | (none) / 5 % |
 
 Wall time for one run of 1,000 texts on this machine, loading included: regex about 1 s, Presidio 16 s (OpenPII-1M) and 12 s (500k), GLiNER2 134 s and 105 s, Privacy Filter 184 s and 92 s (`regex+privacy-filter` 182 s and 92 s).
+
+## T2-dev
+
+T2-dev (`data/test/t2-dev.jsonl`, 100 snippets, 1,080 entities, SHA-256 `17449f07…d02595a`) holds our own app traffic: prompts, e-mails, CSV, plain text and the text extracted from PDF and DOCX files. We ran every detector on it on 2026-11-25, before any tuning (issue #56). Nothing here reads T2-final.
+
+| Detector | Strict recall | Protected / entities | Char. precision | Correct / masked chars | Size (MB) |
+|---|---|---|---|---|---|
+| regex | 31.4 % | 339 / 1,080 | 95.4 % | 6,264 / 6,569 | (rules) |
+| presidio | 59.5 % | 643 / 1,080 | 77.5 % | 8,385 / 10,826 | 2,357 |
+| gliner2 | 88.8 % | 959 / 1,080 | 92.3 % | 12,064 / 13,072 | 1,244 |
+| gliner2-int8 | 87.3 % | 943 / 1,080 | 93.3 % | 11,866 / 12,719 | 338 |
+| regex+gliner2 | 93.1 % | 1,006 / 1,080 | 92.7 % | 12,755 / 13,763 | 1,244 |
+| privacy-filter | 81.7 % | 882 / 1,080 | 93.5 % | 11,665 / 12,471 | 2,827 |
+| regex+privacy-filter | 83.1 % | 897 / 1,080 | 93.1 % | 11,887 / 12,775 | 2,827 |
+| engine-qwen3 | 68.0 % | 734 / 1,080 | 91.5 % | 10,428 / 11,391 | 2,497 |
+
+GLiNER2-PII's character precision, 12,064 of 13,072 (92.29 %), is the O2 floor of the development gate ([smart-goals.md](smart-goals.md#thresholds)). `engine-qwen3-cpu` is left out, as the issue asks. `gliner2-int8` is the published checkpoint at `1cb4166`, quantized with `quantize_gliner2`. The regex adds 47 entities to GLiNER2 here, against 5 on T1, because T2-dev holds Swiss identifiers. The per-type counts are in `results/recall_per_type.csv`.
+
+The latency sample `src/pii_anonymizer/latency_ids.txt` was drawn before these runs: 30 snippets with seed 0, each source getting its share (7 prompts, 6 e-mails, 5 each of CSV, PDF and DOCX, 2 plain text), of 6 to 167 words, 57 in the median (`python -m pii_anonymizer.latency_sample`). These runs timed it on an Intel i9-10850K desktop, not the reference laptop, so the latency in `results/results.csv` compares only with rows of that CPU. The `engine-qwen3` row let Ollama 0.40.18 choose the device, and the PC has an NVIDIA GPU.
+
+```
+uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/t2-dev.jsonl results/
+```
 
 ## The main misses
 
@@ -203,7 +227,9 @@ These samples cannot measure the Swiss part of O1: they have no Swiss IBAN and a
 
 ## The app's engine, on 200 texts per set
 
-A 4B model is slow, so we scored the engine on 200 texts per test set, 50 per language, drawn with a fixed seed by `uv run python -m pii_anonymizer.subset` (for example `data/test/t1-openpii-1m.jsonl data/test/t1-openpii-1m-200.jsonl`). Every other detector ran on the same 200 texts, so the table compares like with like. The engine ran on this Mac's GPU, as the app runs it, and no call failed. Forced on the CPU (`engine-cpu`, see the latency below), a few of its answers differ, and it scores 63.3 % / 86.6 % on OpenPII-1M.
+`engine-qwen3` is the engine before issue #66, with qwen3:4b, and the text below describes it. `engine` is the engine since issue #66, with GLiNER2-PII as published. We scored it on OpenPII-1M only, on 2026-11-25 on an Intel i5-10300H (Windows), without the latency. The other rows come from an Apple M5 Max.
+
+A 4B model is slow, so we scored the engine on 200 texts per test set, 50 per language, drawn with a fixed seed by `uv run python -m pii_anonymizer.subset` (for example `data/test/t1-openpii-1m.jsonl data/test/t1-openpii-1m-200.jsonl`). Every other detector ran on the same 200 texts, so the table compares like with like. The engine ran on this Mac's GPU, as the app runs it, and no call failed. Forced on the CPU (`engine-qwen3-cpu`, see the latency below), a few of its answers differ, and it scores 63.3 % / 86.6 % on OpenPII-1M.
 
 Strict recall / character precision on the two T1 samples, and recall on the three Swiss types (AVS, IBAN, PHONE) of the Swiss sample. The size counts every file the detector needs to run.
 
@@ -215,7 +241,8 @@ Strict recall / character precision on the two T1 samples, and recall on the thr
 | privacy-filter | 79.4 % / 97.5 % | 73.1 % / 97.1 % | 94.4 % | 2,827 MB |
 | regex+gliner2 | 82.0 % / 98.5 % | 82.6 % / 98.1 % | 99.2 % | 1,244 MB |
 | regex+privacy-filter | 79.5 % / 97.5 % | 73.3 % / 97.1 % | 100.0 % | 2,827 MB |
-| engine | 62.4 % / 87.4 % | 63.5 % / 92.3 % | 100.0 % | 2,497 MB |
+| engine-qwen3 | 62.4 % / 87.4 % | 63.5 % / 92.3 % | 100.0 % | 2,497 MB |
+| engine | 82.0 % / 98.5 % | not measured | not measured | 1,244 MB |
 
 What the engine shows:
 
@@ -228,7 +255,7 @@ What the engine shows:
 
 ## Latency on an Apple M5 Max
 
-The protocol times 30 T2-dev snippets. Until T2-dev exists, `src/pii_anonymizer/latency_ids_t1.txt` holds a temporary sample of 30 texts of `t1-openpii-1m-200.jsonl` (seed 0, written by the same `subset` command with `--latency-ids`). They have 12 to 177 words, 34 in the median. Each detector made 5 warm-up calls and then 10 runs per text, so 300 timed calls, on 4 CPU threads.
+The protocol times 30 T2-dev snippets. Before T2-dev existed, `src/pii_anonymizer/latency_ids_t1.txt` held a temporary sample of 30 texts of `t1-openpii-1m-200.jsonl` (seed 0, written by the `subset` command of the time; the file was removed in #56 and stays in the git history). They have 12 to 177 words, 34 in the median. Each detector made 5 warm-up calls and then 10 runs per text, so 300 timed calls, on 4 CPU threads.
 
 We measured on 2026-11-10 on an Apple M5 Max, a high-end laptop. A browser stayed open, and the load average stayed between 2 and 5, the run's own 4 threads included. GLiNER2, run twice, gave a p95 of 137.5 ms and then 138.3 ms. These numbers compare only with rows from the same machine. The official numbers for O3 will come from the reference laptop.
 
@@ -240,10 +267,10 @@ We measured on 2026-11-10 on an Apple M5 Max, a high-end laptop. A browser staye
 | privacy-filter | 137 ms | 360 ms | 512 ms |
 | regex+gliner2 | 76 ms | 137 ms | 425 ms |
 | regex+privacy-filter | 131 ms | 356 ms | 502 ms |
-| engine-cpu | 2,962 ms | 6,615 ms | 15,359 ms |
-| engine, on the GPU as in the app | 621 ms | 941 ms | 2,740 ms |
+| engine-qwen3-cpu | 2,962 ms | 6,615 ms | 15,359 ms |
+| engine-qwen3, on the GPU as the app ran it | 621 ms | 941 ms | 2,740 ms |
 
-`engine-cpu` passes `num_gpu` 0 and `num_thread` 4 to Ollama through `engine.OLLAMA_OPTIONS`, which the app leaves empty, so its latency compares with the other CPU rows. On the CPU, the engine takes 6.6 s at p95, 48 times GLiNER2's 138 ms. On the GPU, as the app runs it, it takes 0.94 s, still about 7 times GLiNER2 on the CPU. The regex adds nothing measurable to GLiNER2. The `engine-cpu` run, with its 200 texts scored, took 36 minutes on this Mac.
+`engine-qwen3-cpu` passed `num_gpu` 0 and `num_thread` 4 to Ollama, which the app left empty, so its latency compares with the other CPU rows. On the CPU, the engine takes 6.6 s at p95, 48 times GLiNER2's 138 ms. On the GPU, as the app runs it, it takes 0.94 s, still about 7 times GLiNER2 on the CPU. The regex adds nothing measurable to GLiNER2. The `engine-qwen3-cpu` run, with its 200 texts scored, took 36 minutes on this Mac.
 
 The per-100-words values are higher than the per-call ones because most texts are shorter than 100 words.
 
@@ -284,6 +311,4 @@ At about 154 MB, the six-layer int8 student has roughly 1–2 MB of estimated ma
 
 ## Next steps
 
-- Run the detectors on T2-dev when it exists (issue #5), and write the latency sample `src/pii_anonymizer/latency_ids.txt`.
-- Measure the latency on the reference laptop with the temporary T1 sample, `engine-cpu` included, then again on T2-dev.
-- Record the character precision threshold of O2 on T2-dev, before any tuning, and write the 30-text latency sample.
+- Measure the latency on the reference laptop on T2-dev, with `latency_ids.txt`, `engine` included (O3).
