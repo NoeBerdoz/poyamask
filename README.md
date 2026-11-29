@@ -125,6 +125,8 @@ The same backend also runs on Cloud Run. To use it instead of the local one, ski
 
 To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
 
+To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
+
 The app sends nothing when the local model fails, or when a file cannot be read or holds no text. It tells the user instead.
 
 By default the backend asks `qwen3:4b` through the local Ollama, so nothing leaves your machine, and the response keeps its placeholders.
