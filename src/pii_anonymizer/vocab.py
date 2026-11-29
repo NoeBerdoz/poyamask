@@ -15,6 +15,7 @@ docs/baselines.md.
 
 from collections import Counter
 from collections.abc import Iterable
+from itertools import batched
 
 from pii_anonymizer.baselines import GLINER2_MODEL, GLINER2_REVISION, disable_hf_telemetry
 from pii_anonymizer.public_data import LANGUAGES, SOURCES, load_validation
@@ -27,11 +28,8 @@ MIN_COUNTS = (2, 5, 10)
 def token_counts(texts: Iterable[str], tokenizer, batch: int = BATCH) -> Counter:
     """How many times each token ID occurs in the texts, special tokens excluded."""
     counts: Counter = Counter()
-    texts = list(texts)
-    for start in range(0, len(texts), batch):
-        for encoding in tokenizer.encode_batch(
-            texts[start : start + batch], add_special_tokens=False
-        ):
+    for group in batched(texts, batch, strict=False):
+        for encoding in tokenizer.encode_batch(list(group), add_special_tokens=False):
             counts.update(encoding.ids)
     return counts
 
