@@ -4,9 +4,10 @@ import os
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import uuid4
 
+import sentry_sdk
 import streamlit as st
 
 from pii_anonymizer.client import BACKEND_URL, ask_backend
@@ -20,6 +21,7 @@ from pii_anonymizer.engine import (
 from pii_anonymizer.feedback import save_feedback
 from pii_anonymizer.files import FILE_TYPES, read_text
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
+from pii_anonymizer.monitoring import injected_slowdown
 from pii_anonymizer.spans import Span
 
 
@@ -164,6 +166,7 @@ if submit:
         try:
             text = read_text(upload.name, upload.getvalue())
         except Exception as error:  # each file library raises its own errors
+            sentry_sdk.capture_exception(error)
             st.error(f"Could not read {upload.name}: {error}")
             st.stop()
         if not text.strip():
@@ -182,9 +185,12 @@ if submit:
     try:
         start = perf_counter()
         with st.spinner("Looking for personal data..."), use_installed_model(detect):
+            if slowdown := injected_slowdown():
+                sleep(slowdown)
             texts, mapping = pseudonymize([text for _, text in named_texts])
         pseudonymized = perf_counter()
     except Exception as error:  # the model's libraries raise their own errors
+        sentry_sdk.capture_exception(error)
         # Regex results alone would look complete, so nothing is shown and nothing is sent.
         if channel is None:
             st.error(
@@ -194,12 +200,16 @@ if submit:
         else:
             st.error("The local model could not finish, so nothing was sent.")
         st.stop()
+    sentry_sdk.metrics.distribution(
+        "pseudonymization_time", (pseudonymized - start) * 1000, "millisecond"
+    )
 
     try:
         with st.spinner("Waiting for the response..."):
             # Only the texts: a file name can contain personal data too.
             response = ask_backend("\n\n".join(texts))
     except OSError as error:
+        sentry_sdk.capture_exception(error)
         st.error(
             f"The backend could not answer: {error}\n\n"
             "Check that it is running (`uv run python -m pii_anonymizer.backend`) and that "
@@ -207,6 +217,9 @@ if submit:
         )
         st.stop()
     restored, unknown = restore(response, mapping, texts)
+    sentry_sdk.metrics.distribution(
+        "full_response_time", (perf_counter() - start) * 1000, "millisecond"
+    )
 
     # Clicking a star reruns this page, so the result must outlive the click on the button.
     st.session_state["result"] = {

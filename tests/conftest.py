@@ -88,3 +88,34 @@ if __name__ == "__main__":
     if run.outcome is not None:
         Path(outcome_path).write_text(json.dumps(run.outcome), encoding="utf-8")
     raise SystemExit(exit_code)
+
+
+@pytest.fixture
+def sentry_sent(monkeypatch):
+    """Start Sentry with the project's settings and a fake DSN. Returns a function that flushes
+    and gives everything that would have reached Sentry, as one decoded text."""
+    import sentry_sdk
+    from sentry_sdk.transport import Transport
+
+    from pii_anonymizer.monitoring import init_sentry
+
+    class Keep(Transport):
+        """Keeps what would be sent, as bytes, instead of sending it."""
+
+        envelopes: list[bytes] = []
+
+        def capture_envelope(self, envelope):
+            self.envelopes.append(envelope.serialize())
+
+    monkeypatch.setenv("SENTRY_DSN", "https://public@sentry.example/1")
+    keep = Keep()
+    keep.envelopes = []
+    init_sentry(transport=keep)
+
+    def sent() -> str:
+        sentry_sdk.flush()
+        return b"\n".join(keep.envelopes).decode("utf-8", errors="replace")
+
+    yield sent
+    sentry_sdk.get_client().close()
+    sentry_sdk.init(dsn=None)
