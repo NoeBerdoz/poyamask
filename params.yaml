@@ -33,6 +33,17 @@ training:
       rows: null
       holdout_rows: 0
 
+o2:
+  base_url: http://127.0.0.1:11434/v1
+  model: "qwen3:4b"
+  model_version: "sha256:359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7"
+  ollama_context_length: 16384
+  settings:
+    temperature: 0.6
+    top_p: 0.95
+    max_tokens: 4096
+    stream: false
+
 quality_gate:
   # The frozen data/test/t2-dev.jsonl (#60, docs/test-set-decision.md).
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
@@ -47,8 +58,8 @@ quality_gate:
     max_size_ratio: "1/8"
     max_p95_ratio: "2/3"
   demonstration:
-    # TODO: Freeze the recall threshold (NoeBerdoz/tsm-machledata-anonymizer#67).
-    min_recall: null
+    # Frozen for the 7 December T2-dev demonstration (docs/demonstration.md).
+    min_recall: "837/1080"
 
 # The O5 alert (#65). Sentry alerts when the p95 of the app's pseudonymization_time metric over
 # the window exceeds the threshold. docs/architecture.md says how the alert rule is set from them.

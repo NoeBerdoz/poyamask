@@ -44,11 +44,56 @@ HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 gliner2 data/test/
 
 For the delivered student, set `GLINER2_INT8_DIR` to its checkpoint folder and use `gliner2-int8` in place of `gliner2`.
 
-The harness drives the Streamlit app with the fixture uploads and runs the real file extraction, regex rules, masking and restoration. It supplies the selected model's spans in place of the app's Ollama detector. The harness maps model labels to the app's restorable labels, using `PERSON` as a fallback for categories without an app equivalent. The adapter keeps every span's original offsets. The harness captures the client request, forwards it through the backend route in process, and captures the backend's payload to the LLM. A fake reply echoes every placeholder occurrence, including literal placeholder text, so the harness can compare each displayed value with the local mapping after normalizing whitespace. The Sentry capture is reserved for the monitoring integration.
+The harness drives the Streamlit app with the fixture uploads and runs the real file extraction, regex rules, masking and restoration. It supplies the selected model's spans in place of the app's own model. The harness maps model labels to placeholder types with the app's table (`engine.PLACEHOLDER_TYPES`), using `PERSON` as a fallback for a label the table does not have. The adapter keeps every span's original offsets. The harness captures the client request, forwards it through the backend route in process, and captures the backend's payload to the LLM. A fake reply echoes every placeholder occurrence, including literal placeholder text, so the harness can compare each displayed value with the local mapping after normalizing whitespace. The Sentry capture is reserved for the monitoring integration.
 
 The JSON report traces occurrences and mask spans by source and offset. A planted ID is detected when all its occurrences meet the coverage rule below. The harness checks every planted ID against the captures from the entire run and compares IBANs without whitespace within each decoded field. Each detected ID whose full value appears in any capture counts once as an app leak. The overall leak count includes all detector misses, including partial matches. `restored` and `intact` give the restoration counts for generated placeholders. Changed literal tokens appear in the per-request restoration failures.
 
 Published GLiNER2-PII with the app rules detected 100 of 100 planted IDs, recorded zero app leaks and detector misses, and restored all 112 intact placeholders. See the [O4 results](../results/o4.md).
+
+## O2 test prompts
+
+The prompts of O2 ([smart-goals.md](smart-goals.md#o2-utility)) live in `data/test/o2_prompts/`, versioned together in DVC and never used for training. Its UTF-8 manifest, `prompts.jsonl`, has one line per prompt: 20 test prompts, 5 in each of French, German, Italian and English, and 5 stress prompts. Every value in them is synthetic.
+
+```json
+{"id":"o2-fr-01","lang":"fr","stress":false,"task":"extraction","prompt":"Voici la facture du garage pour Chloé Vuilleumier. Sur quel IBAN dois-je payer ? Réponds uniquement avec l'IBAN.","files":["facture_garage.pdf"],"check":{"type":"exact","value":"CH10 2117 2745 4686 1187 8"},"repeated":["Chloé Vuilleumier"]}
+```
+
+- `id` is unique. `lang` is `fr`, `de`, `it` or `en`.
+- `stress` is `true` for the 5 prompts that need to link two forms of one person, such as `Marie Dupont` in the prompt and `Marie` and `Dupont` in two cells. The app does not link them, so they are counted apart, outside the 90 %.
+- `task` is `summary`, `extraction` or `table`.
+- `prompt` is sent as the user typed it. `files` lists the attachments in upload order, as paths relative to the manifest. The runner reads each one with `pii_anonymizer.files.read_text(filename, bytes)`, as the app does. Ten or more test prompts have at least one file.
+- `repeated` lists values that appear verbatim in two or more sources of the prompt (the prompt text or a file), so the app gives them one placeholder. It is documentation for the reader; the runner ignores it.
+- `check` is the answer check, fixed in advance. It is applied to the answer the user sees, so after `restore()`.
+
+Before any comparison, the answer and the expected values are normalized: Unicode NFC, `casefold()`, runs of whitespace collapsed to one space, and a space, `'` or `’` between two digits removed. So `CH10 2117 …`, `ch102117…`, `1'930` and `1930` compare equal. Dots and dashes stay, so a date or an AVS number must keep its separators.
+
+| `type` | Keys | Passes when |
+|---|---|---|
+| `exact` | `value`: a string or a list of strings | every value matches in the normalized answer. Quantities must match a complete signed number, email addresses must match a complete address, and other values must match a whole token |
+| `json` | `fields`: an object of key to string | the first JSON object in the answer, optionally in a code fence, contains every expected key. Quantities compare numerically. Other fields must be strings and follow the same text matching rules as `exact` |
+| `label` | `options`, `expected` | the entire normalized answer equals the expected option, with an optional final period |
+
+An expected value is a quantity when its whole string follows JSON number syntax before grouping separators are removed, so dates, formatted phone numbers, IBANs and dotted AVS numbers keep their text formats. The runner compares quantities as decimals. For `exact`, `210.60` and `210,60` match `210.6`. The whole number includes its sign even when separated by whitespace, so `230`, `23.5`, `-23` and `− 23` fail for `23`. In JSON a quantity can be a JSON number or a string containing only a number after normalization. So `342.60` matches `342.6` and `1342.60` fails. An email address can be wrapped in single quotes, Markdown emphasis or inline code and can be followed by sentence punctuation. Its complete local part and domain must match. For other text, a whole token has no letter or digit immediately before or after it. In a text field, `Petra Huber, Verwaltung Huber AG` matches `Petra Huber`. The label prompts ask for the option alone, so `REFUSÉE` passes for `refusée` and `pas refusée` fails.
+
+Generate the files locally with `uv run python scripts/generate_o2_prompts.py`. The test in `tests/test_o2_prompts.py` generates its own copy in a temporary directory and checks the mix of languages, tasks and files, the checks, the file extraction and the repeated values, so it runs without a DVC download.
+
+### Run O2
+
+Start Ollama with the settings in [O2 Utility](smart-goals.md#o2-utility), then run the baseline from the repository root.
+
+```sh
+uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/ --baseline
+```
+
+The runner calls the app's backend LLM code in the same process. Each run saves a new JSON report with the prompt file SHA-256, the LLM configuration, and the answer and check result for each of the three attempts per prompt. It saves the report after each attempt. A request failure is recorded and makes the run unscored. After each Ollama request, the runner reads the loaded model's context length from `/api/ps` and records it with that attempt. The LLM metadata contains the latest observed context. If the context differs from the pinned value, or if it cannot be verified for a response, the runner preserves the attempts so far and stops with an unscored report. Test and stress counts are reported separately.
+
+For NoeBerdoz/tsm-machledata-anonymizer#61, review the full baseline candidate and, once approved, save it as `results/o2/baseline-<prompts-sha256>.json` and commit it with the manifest hash. Subsequent detector runs require that frozen file and check that its prompt hash, extracted input texts and LLM settings match.
+
+```sh
+uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl models/gliner2-pii results/o2/
+```
+
+Utility uses the intersection of prompts solved in the two conditions divided by those solved in the baseline. A group with zero solved baseline prompts has undefined utility.
 
 ## Detector interface
 

@@ -2,10 +2,10 @@
 
 | Model | Dataset | Strict recall | Char. precision | Size (MB) | p95 latency (ms) |
 |---|---|---|---|---|---|
-| engine | t1-open-pii-500k-200 | 63.5 % | 92.3 % | 2497.3 |  |
-| engine | t1-openpii-1m-200 | 62.4 % | 87.4 % | 2497.3 | 941.15 |
-| engine | t1-swiss-200 | 64.9 % | 84.5 % | 2497.3 |  |
-| engine-cpu | t1-openpii-1m-200 | 63.3 % | 86.6 % | 2497.3 | 6615.18 |
+| engine-qwen3 | t1-open-pii-500k-200 | 63.5 % | 92.3 % | 2497.3 |  |
+| engine-qwen3 | t1-openpii-1m-200 | 62.4 % | 87.4 % | 2497.3 | 941.15 |
+| engine-qwen3 | t1-swiss-200 | 64.9 % | 84.5 % | 2497.3 |  |
+| engine-qwen3-cpu | t1-openpii-1m-200 | 63.3 % | 86.6 % | 2497.3 | 6615.18 |
 | gliner2 | t1-open-pii-500k | 81.8 % | 96.7 % | 1244.4 |  |
 | gliner2 | t1-open-pii-500k-200 | 82.6 % | 98.1 % | 1244.4 |  |
 | gliner2 | t1-openpii-1m | 80.6 % | 98.2 % | 1244.4 | 138.27 |
@@ -46,11 +46,17 @@
 | regex+privacy-filter | t1-swiss | 78.1 % | 91.3 % | 2826.9 |  |
 | regex+privacy-filter | t1-swiss-200 | 76.7 % | 90.8 % | 2826.9 |  |
 
+## Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz
+
+| Model | Dataset | Strict recall | Char. precision | Size (MB) | p95 latency (ms) |
+|---|---|---|---|---|---|
+| engine | t1-openpii-1m-200 | 82.0 % | 98.5 % | 1244.4 |  |
+
 ## Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz
 
 | Model | Dataset | Strict recall | Char. precision | Size (MB) | p95 latency (ms) |
 |---|---|---|---|---|---|
-| engine | t2-dev | 68.0 % | 91.5 % | 2497.3 | 1806.15 |
+| engine-qwen3 | t2-dev | 68.0 % | 91.5 % | 2497.3 | 1806.15 |
 | gliner2 | t2-dev | 88.8 % | 92.3 % | 1244.4 | 441.78 |
 | gliner2-int8 (d567a2515149) | t2-dev | 87.3 % | 93.3 % | 337.6 | 449.04 |
 | presidio | t2-dev | 59.5 % | 77.5 % | 2357.4 | 25.58 |
