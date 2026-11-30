@@ -26,6 +26,7 @@ from gliner2.training.lora_targets import _resolve_targets
 from gliner2.training.trainer import ExtractorTrainer, TrainingConfig
 from huggingface_hub import snapshot_download
 from torch.optim import AdamW
+from torch.utils.data import RandomSampler
 
 if __package__:
     from pii_anonymizer.teacher_labels import TARGETS, to_example
@@ -54,12 +55,14 @@ def read_rows(pointer: Path) -> tuple[list[dict], str]:
 def split(rows: list[dict], settings: dict) -> tuple[list[dict], list[dict]]:
     """The held-out rows and the training rows, drawn with the seed."""
     rng = random.Random(settings["seed"])
-    if settings["rows"] is not None:
-        rows = rng.sample(rows, settings["rows"] + settings["holdout_rows"])
-    else:
+    count = settings["rows"]
+    holdout = settings["holdout_rows"]
+    if count is None or (count == len(rows) and holdout == 0):
+        # Use the v1 full-run shuffle when training on the whole subset.
         rows = list(rows)
         rng.shuffle(rows)
-    holdout = settings["holdout_rows"]
+    else:
+        rows = rng.sample(rows, count + holdout)
     return rows[:holdout], rows[holdout:]
 
 
@@ -115,10 +118,17 @@ class Trainer(ExtractorTrainer):
     """Train with separate head and adapter rates and export full checkpoints."""
 
     def __init__(
-        self, model, config: TrainingConfig, outputs: Path, *, checkpoint_rows: int | None = None
+        self,
+        model,
+        config: TrainingConfig,
+        outputs: Path,
+        *,
+        checkpoint_rows: int | None = None,
+        isolate_loader_rng: bool = True,
     ):
         self.outputs = outputs
         self.checkpoint_rows = checkpoint_rows
+        self.isolate_loader_rng = isolate_loader_rng
         self.rows_seen = 0
         self.checkpoints: dict[str, dict] = {}
         self.skipped_batches = 0
@@ -179,6 +189,19 @@ class Trainer(ExtractorTrainer):
             eps=self.config.adam_epsilon,
             **optimizer_kwargs,
         )
+
+    def _create_dataloader(self, dataset, batch_size, shuffle=True, is_training=True):
+        loader = super()._create_dataloader(dataset, batch_size, shuffle, is_training)
+        if self.isolate_loader_rng and is_training and isinstance(loader.sampler, RandomSampler):
+            # In v1 PyTorch drew the worker seed and then the sampler seed from the
+            # seeded CPU RNG. Recreate those draws with independent RNGs.
+            generator = torch.Generator().manual_seed(self.config.seed)
+            _, sampler_seed = (
+                torch.empty(2, dtype=torch.int64).random_(generator=generator).tolist()
+            )
+            loader.generator = generator.manual_seed(self.config.seed)
+            loader.sampler.generator = torch.Generator().manual_seed(sampler_seed)
+        return loader
 
     def _backward_one(self, batch, *args, **kwargs):
         # Count rows presented to training, including any skipped for lack of GPU memory.
@@ -308,6 +331,7 @@ def main(
             training_config(settings),
             outputs,
             checkpoint_rows=settings["checkpoint_rows"],
+            isolate_loader_rng=profile is not None,
         )
         mlflow.log_params(
             {

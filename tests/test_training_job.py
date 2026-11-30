@@ -1,5 +1,6 @@
 import hashlib
 import json
+import random
 import runpy
 from contextlib import nullcontext
 from copy import deepcopy
@@ -56,6 +57,74 @@ def tiny_model():
         model_name="local-encoder", counting_layer="count_lstm_v2", max_width=1
     )
     return AutoExtractor.from_config(config, encoder_config=encoder, tokenizer=tokenizer)
+
+
+def test_screen_training_order_matches_v1_full_epoch(tmp_path, monkeypatch, worker):
+    pytest.importorskip("peft")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    params = yaml.safe_load(Path("params.yaml").read_bytes())
+    rows = [{"id": i} for i in range(50_000)]
+    full = settings_for(params, "full")
+    v1_rows = rows.copy()
+    random.Random(full["seed"]).shuffle(v1_rows)
+
+    def loader_for(trainer, ordered_rows):
+        examples = [
+            InputExample(text=str(row["id"]), entities={"first_name": [str(row["id"])]})
+            for row in ordered_rows
+        ]
+        dataset = trainer._prepare_data(examples)
+        loader = trainer._create_dataloader(dataset, trainer.config.batch_size)
+        loader.collate_fn = list
+        return loader
+
+    def row_ids(loader):
+        return [int(row_id) for batch in loader for row_id, _ in batch]
+
+    def config(settings, name):
+        return worker["training_config"](
+            settings,
+            output_dir=str(tmp_path / name),
+            num_workers=0,
+            fp16=False,
+            pin_memory=False,
+        )
+
+    legacy = worker["ExtractorTrainer"](tiny_model(), config(full, "legacy"))
+    expected = row_ids(loader_for(legacy, v1_rows))
+    assert len(expected) == len(rows)
+
+    second_epoch = None
+    for i, profile in enumerate(("v1-legacy", "v1-fixed", "lora", "low-lr"), start=1):
+        settings = settings_for(params, "screen", profile)
+        holdout, screen_rows = worker["split"](rows, settings)
+        assert holdout == []
+        assert screen_rows[:10_000] == v1_rows[:10_000]
+        assert screen_rows == v1_rows
+        trainer = worker["Trainer"](tiny_model(), config(settings, profile), tmp_path)
+        loader = loader_for(trainer, screen_rows)
+        # The loader must be independent of the model's CPU random draws.
+        torch.rand(i)
+        rng_state = torch.get_rng_state()
+        actual = row_ids(loader)
+        assert actual[:10_000] == expected[:10_000]
+        assert actual == expected
+        assert torch.equal(torch.get_rng_state(), rng_state)
+        next_epoch = row_ids(loader)
+        assert next_epoch != expected
+        if second_epoch is None:
+            second_epoch = next_epoch
+        assert next_epoch == second_epoch
+
+
+@pytest.mark.parametrize(("count", "holdout_count"), [(7, 0), (7, 3)])
+def test_training_split_still_samples_with_a_row_limit(worker, count, holdout_count):
+    rows = [{"id": i} for i in range(10)]
+    settings = {"rows": count, "holdout_rows": holdout_count, "seed": 1}
+    expected = random.Random(1).sample(rows, count + holdout_count)
+    holdout, train = worker["split"](rows, settings)
+    assert holdout == expected[:holdout_count]
+    assert train == expected[holdout_count:]
 
 
 def test_lora_gradient_rates_and_standalone_checkpoints(tmp_path, monkeypatch, worker):
@@ -191,6 +260,7 @@ def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monke
         checkpoints={"model.tar.gz": {"sha256": "0" * 64, "step": 1}},
     )
     trainer.train.return_value = {"total_steps": 1}
+    make_trainer = Mock(return_value=trainer)
     run = Mock(return_value=nullcontext(SimpleNamespace(info=SimpleNamespace(run_id="fixture"))))
     mlflow = Mock()
     for name, replacement in {
@@ -198,13 +268,14 @@ def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monke
         "mlflow": mlflow,
         "snapshot_download": Mock(),
         "AutoExtractor": Mock(),
-        "Trainer": Mock(return_value=trainer),
+        "Trainer": make_trainer,
     }.items():
         monkeypatch.setitem(worker["main"].__globals__, name, replacement)
     outputs = tmp_path / "outputs"
     worker["main"](params_path, "0" * 40, outputs, "screen", "lora")
 
     assert run.call_args.args[1] == [pointer]
+    assert make_trainer.call_args.kwargs["isolate_loader_rng"] is True
     metadata = json.loads((outputs / "training.json").read_bytes())
     effective = metadata["settings"]
     assert effective["run_profile"] == "lora"
