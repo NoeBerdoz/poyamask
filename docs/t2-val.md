@@ -66,10 +66,10 @@ gold entities.
 
 A screen qualifies when it meets all three requirements.
 
-1. Its weighted T2-val character precision reaches Teacher v1's precision
-   on the same set, exactly 36,346 / 43,898.
-2. Its public validation recall reaches 95% of Teacher v1's recall on that
-   sample, exactly 0.95 × 6,564 / 6,870.
+1. Its weighted T2-val character precision reaches the frozen floor of
+   36,346 / 43,898 from Teacher v1 on the same set.
+2. Its public validation recall reaches the frozen floor of
+   0.95 × 6,564 / 6,870 from Teacher v1 on the same sample.
 3. Its weighted strict recall on CSV and on plain text is at most three
    percentage points below the corresponding result for `v1-fixed` at 0.50.
    A drop of exactly three points qualifies.
@@ -86,27 +86,40 @@ sweep. If no operating point qualifies, stop before the full run. The
 measured WiSE-FT settings also miss the precision floor. The next fallback
 is the two-model union for distillation, followed by Teacher v1.
 
-Run from the repository root with the published model cached, the unpacked
-Teacher v1 directory in `TEACHER_V1_DIR`, and
-`data/test/teacher-public-val.jsonl` available locally.
+Run from the repository root with the published model cached and the unpacked
+Teacher v1 directory in `TEACHER_V1_DIR`. The official run verifies the
+default T2-val and public validation files against their frozen SHA-256
+values. A Teacher v1 reference mismatch writes a partial report and exits
+with an error.
+
+For each screen, unpack its final `model.tar.gz` into a dedicated directory.
+Keep the original archive beside that run's `training.json`. The scorer
+checks the final training step and verifies the unpacked files against
+the final archive recorded for the run.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report \
-  --candidate v1-legacy=/path/to/legacy-epoch \
-  --candidate v1-fixed=/path/to/fixed-epoch \
-  --candidate lora=/path/to/lora-epoch \
-  --candidate low-lr=/path/to/low-lr-epoch \
-  --report-only lora-10k=/path/to/lora-10k \
+  uv run --offline python -m pii_anonymizer.candidate_report --official \
+  --candidate v1-legacy=/path/to/v1-legacy/final,targets \
+  --training-record v1-legacy=/path/to/v1-legacy/training.json \
+  --candidate v1-fixed=/path/to/v1-fixed/final,targets \
+  --training-record v1-fixed=/path/to/v1-fixed/training.json \
+  --candidate lora=/path/to/lora/final,targets \
+  --training-record lora=/path/to/lora/training.json \
+  --candidate low-lr=/path/to/low-lr/final,targets \
+  --training-record low-lr=/path/to/low-lr/training.json \
+  --report-only lora-10k=/path/to/lora/rows-10000,targets \
   --out-dir /tmp/teacher-screen
 ```
 
-List the `--candidate` arguments in the declared screen order. A source can
-be an unpacked checkpoint or a detector name from `pii_anonymizer.evaluate`.
-Checkpoints supply their labels through `labels.json`. Append `,card` or
-`,targets` to use the 42 published or 35 training labels. An explicit
-threshold, such as `,targets,0.45`, adds a descriptive score while screen
-selection still starts at 0.50.
+List the four `--candidate` arguments in the declared screen order. Use
+`--report-only` for 10,000-row checkpoints. Runs without `--official` and
+incomplete official inputs produce descriptive reports. A partial run can
+use detector names from `pii_anonymizer.evaluate` and custom validation
+paths. Checkpoints supply their labels through `labels.json`. Append
+`,card` or `,targets` to use the 42 published or 35 training labels.
+An explicit threshold adds a descriptive score while selection starts at
+0.50.
 
 The Markdown shows percentages next to their counts. The JSON preserves
 exact fractions. Reports include realistic and planted slices, the six

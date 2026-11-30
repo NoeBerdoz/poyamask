@@ -1,4 +1,5 @@
 import json
+import tarfile
 from dataclasses import asdict, replace
 from fractions import Fraction
 
@@ -57,8 +58,7 @@ def _result(name, protected, *, precision=90, public=95, lost=5, threshold=0.5, 
 
 
 def test_pick_checks_exact_floors_then_recall_precision_and_losses():
-    floors = report.Floors.from_teacher(_result("teacher", 80, public=100))
-    assert floors == report.Floors(Fraction(9, 10), Fraction(19, 20))
+    floors = report.Floors(Fraction(9, 10), Fraction(19, 20))
     best = _result("best recall", 90)
     better_precision = _result("precision", 88, precision=91)
     fewer_losses = _result("losses", 88, precision=91, lost=4)
@@ -169,13 +169,7 @@ class _FixtureDetector(report.Gliner2Detector):
         ]
 
 
-@pytest.mark.parametrize(
-    ("teacher_confidence", "screen_confidence", "selected_threshold"),
-    [(0.52, 0.52, 0.50), (0.48, 0.62, 0.65)],
-)
-def test_cli_selects_at_half_or_sweeps_through_65(
-    tmp_path, monkeypatch, capsys, teacher_confidence, screen_confidence, selected_threshold
-):
+def _validation_fixture(tmp_path, monkeypatch):
     t2, public = tmp_path / "t2.jsonl", tmp_path / "public.jsonl"
     rows = [
         {
@@ -189,69 +183,167 @@ def test_cli_selects_at_half_or_sweeps_through_65(
     ]
     t2.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
     public.write_text(json.dumps(rows[0]), encoding="utf-8")
-    out = tmp_path / "out"
+    monkeypatch.setattr(report, "DEFAULT_DATASET", t2)
+    monkeypatch.setattr(report, "PUBLIC_DATASET", public)
+    monkeypatch.setattr(
+        report, "VALIDATION_SHA256", {p: report.sha256_file(p) for p in (t2, public)}
+    )
+    return t2, public
 
+
+def _screen_fixture(tmp_path, name):
+    run = tmp_path / name
+    checks = {}
+    for directory, archive, step in (
+        ("final", "model.tar.gz", 6237),
+        ("mid", "rows-10000.tar.gz", 1247),
+    ):
+        checkpoint = run / directory
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "labels.json").write_text(json.dumps(report.TARGETS), encoding="utf-8")
+        (checkpoint / "model.safetensors").write_text(f"{name} {step}", encoding="utf-8")
+        with tarfile.open(run / archive, "w:gz") as packed:
+            for path in sorted(checkpoint.iterdir()):
+                packed.add(path, arcname=path.name)
+        checks[archive] = {"sha256": report.sha256_file(run / archive), "step": step, "epoch": 1}
+    checks["rows-10000.tar.gz"]["rows_seen"] = 10_000
+    record = {
+        "mode": "screen",
+        "settings": {"run_profile": name, "epochs": 1, "rows": 50_000},
+        "metrics": {"total_steps": 6237, "train_rows": 50_000},
+        "model_sha256": checks["model.tar.gz"]["sha256"],
+        "checkpoints": checks,
+    }
+    (run / "training.json").write_text(json.dumps(record), encoding="utf-8")
+    return run
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["initial", "sweep", "unofficial", "missing", "report-only", "wrong-labels", "10k", "mismatch"],
+)
+def test_cli_only_issues_verdict_for_complete_official_inputs(tmp_path, monkeypatch, capsys, case):
+    _validation_fixture(tmp_path, monkeypatch)
     published = _FixtureDetector(report.GLINER2_LABELS, 0.45)
-    # The teacher and fixture checkpoint use exactly the same labels as the target prompt.
-    teacher = _FixtureDetector(report.TARGETS, teacher_confidence)
-    checkpoint = _FixtureDetector(report.TARGETS, screen_confidence)
+    teacher = _FixtureDetector(report.TARGETS, 0.48 if case == "sweep" else 0.52)
+    screen = _FixtureDetector(report.TARGETS, 0.62 if case == "sweep" else 0.52)
     monkeypatch.setattr(
         report, "DETECTORS", {"gliner2": lambda: published, "teacher-v1": lambda: teacher}
     )
     monkeypatch.setattr(report, "set_thread_variables", lambda: None)
+    monkeypatch.setattr(report, "load_gliner2_checkpoint", lambda _: screen)
+    if case != "mismatch":
+        precision = Fraction(1) if case == "sweep" else Fraction(1, 2)
+        monkeypatch.setattr(report, "FROZEN_FLOORS", report.Floors(precision, Fraction(95, 100)))
 
-    model_dir = tmp_path / "checkpoint"
-    second_dir = tmp_path / "other-checkpoint"
-    other = _FixtureDetector(report.TARGETS, screen_confidence)
+    order = ("lora", "v1-fixed", "low-lr", "v1-legacy")
+    out = tmp_path / "out"
+    args = ["--out-dir", str(out)]
+    if case != "unofficial":
+        args += ["--official"]
+    for name in order:
+        if case == "missing" and name == "low-lr":
+            continue
+        run = _screen_fixture(tmp_path, name)
+        checkpoint = run / ("mid" if case == "10k" and name == "lora" else "final")
+        labels = "card" if case == "wrong-labels" and name == "v1-legacy" else "targets"
+        extra_threshold = ",0.55" if name == "lora" else ""
+        flag = "--report-only" if case == "report-only" and name == "v1-fixed" else "--candidate"
+        args += [flag, f"{name}={checkpoint},{labels}{extra_threshold}"]
+        args += ["--training-record", f"{name}={run / 'training.json'}"]
+        if name == "lora":
+            args += ["--report-only", f"lora-10k={run / 'mid'},targets"]
 
-    def load_checkpoint(path):
-        return {model_dir: checkpoint, second_dir: other}[path]
-
-    monkeypatch.setattr(report, "load_gliner2_checkpoint", load_checkpoint)
-    report.main(
-        [
-            "--t2-val",
-            str(t2),
-            "--public-val",
-            str(public),
-            "--out-dir",
-            str(out),
-            "--candidate",
-            f"screen={model_dir},default,0.55",
-            "--candidate",
-            f"second={second_dir}",
-            "--candidate",
-            f"third={model_dir}",
-            "--report-only",
-            f"v1-fixed={model_dir}",
-            "--report-only",
-            f"mid={model_dir},targets,0.65",
-        ]
-    )
+    if case == "mismatch":
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        assert error.value.code == 1
+    else:
+        report.main(args)
     result = json.loads((out / "candidate-report.json").read_text(encoding="utf-8"))
-    assert checkpoint.model.calls == [(["AB CD"], 0.4)] * 3
-    assert result["verdict"]["leaders"] == [f"screen @ {selected_threshold}"]
-    swept = selected_threshold == 0.65
-    assert result["verdict"]["swept"] is swept
-    considered_thresholds = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65) if swept else (0.50,)
-    assert result["verdict"]["considered"] == [
-        f"{name} @ {threshold}"
-        for name in ("screen", "second", "third")
-        for threshold in considered_thresholds
-    ]
-    assert result["floors"]["precision"] == ("1" if swept else "1/2")
+    markdown = (out / "candidate-report.md").read_text(encoding="utf-8")
+    console = capsys.readouterr().out
+    verdict = result["verdict"]
     assert result["published_42_precision"] == "1"
-    assert result["results"][2]["threshold"] == 0.55
-    assert result["results"][2]["labels"] == report.TARGETS
-    assert result["results"][2]["model"]["t2_val"]["weighted"]["gold"] == "4/3"
-    assert result["results"][2]["regex+model"]["public_val"]["gold"] == "1"
-    assert result["results"][2]["model"]["public_val"]["precision"] == ("1/2" if swept else "1")
-    screen = next(
-        row["model"]
-        for row in result["results"]
-        if row["name"] == "screen" and row["threshold"] == 0.5
-    )
-    assert screen["t2_val"]["false_positive_chars_by_label"] == {"name": "8/3"}
-    assert screen["public_val"]["false_positive_chars_by_label"] == {"name": "2"}
-    assert "Leading candidate" in capsys.readouterr().out
-    assert "| screen @ 0.5 |" in (out / "candidate-report.md").read_text(encoding="utf-8")
+    assert "T2-dev informed" in markdown
+    assert "before any screen was scored" in markdown
+    assert "T2-final is the independent evaluation" in markdown
+
+    if case in {"initial", "sweep"}:
+        swept = case == "sweep"
+        threshold = 0.65 if swept else 0.50
+        considered = report.SWEEP if swept else (0.50,)
+        assert verdict["official"] and verdict["swept"] is swept
+        assert verdict["leaders"] == [f"lora @ {threshold}"]
+        assert verdict["considered"] == [
+            f"{name} @ {value}" for name in order for value in considered
+        ]
+        assert "Official screen verdict" in console
+        assert screen.model.calls.count((["AB CD"], 0.4)) == 12
+    else:
+        assert not verdict["official"] and not verdict["swept"]
+        assert not verdict["leaders"] and not verdict["considered"]
+        assert (
+            "Partial report. No official verdict." in markdown and "No official verdict" in console
+        )
+        assert "Leading candidate" not in console and "Hold the full run" not in console
+
+    if case in {"missing", "report-only"}:
+        assert "Missing --candidate entries" in console
+    if case == "wrong-labels":
+        assert "must use the 35 target labels" in console
+        assert result["v1_fixed_minus_legacy"] == {}
+    if case == "10k":
+        assert "model archive differs from model.safetensors" in console
+        assert any(row["name"] == "lora" for row in result["results"])
+    if case == "mismatch":
+        assert result["floors"] == {"precision": "18173/21949", "public_recall": "10393/11450"}
+        assert result["measured_teacher_floors"] == {"precision": "1/2", "public_recall": "19/20"}
+        assert "measured 1/2, frozen 18173/21949" in console
+        assert "measured 19/20, frozen 10393/11450" in console
+
+    mid = next(row["model"] for row in result["results"] if row["name"] == "lora-10k")
+    assert mid["t2_val"]["weighted"]["gold"] == "4/3"
+    assert mid["t2_val"]["false_positive_chars_by_label"] == {"name": "8/3"}
+    assert mid["public_val"]["false_positive_chars_by_label"] == {"name": "2"}
+
+
+@pytest.mark.parametrize("alias", ["literal", "symlink", "hardlink", "named"])
+def test_protected_validation_inputs_never_open(tmp_path, monkeypatch, alias):
+    monkeypatch.chdir(tmp_path)
+    protected = report.Path("data/test/t2-final-holdout.json")
+    protected.parent.mkdir(parents=True)
+    protected.write_text("synthetic fixture", encoding="utf-8")
+    path = report.Path("other.jsonl")
+    if alias == "literal":
+        path = report.Path("data/test/t2-dev-override.jsonl")
+    elif alias == "named":
+        path = report.Path("scratch/Holdout_alias/public.jsonl")
+    elif alias == "symlink":
+        path.symlink_to(protected)
+    else:
+        path.hardlink_to(protected)
+
+    def forbidden(_):
+        pytest.fail("a validation input was opened before checking both paths")
+
+    monkeypatch.setattr(report, "sha256_file", forbidden)
+    monkeypatch.setattr(report, "load_dataset", forbidden)
+    with pytest.raises(ValueError, match="Holdout paths"):
+        report.ValidationSets(report.Path("valid.jsonl"), path)
+
+
+def test_official_checks_default_paths_and_hash_before_scoring(tmp_path, monkeypatch):
+    t2, public = _validation_fixture(tmp_path, monkeypatch)
+    alt = tmp_path / "alt.jsonl"
+    alt.symlink_to(public)
+
+    def forbidden(_):
+        pytest.fail("a validation input was read for scoring")
+
+    monkeypatch.setattr(report, "load_dataset", forbidden)
+    with pytest.raises(ValueError, match="requires the default validation path"):
+        report.ValidationSets(t2, alt, official=True)
+    public.write_text("wrong bytes", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256 .* differs"):
+        report.ValidationSets(t2, public, official=True)

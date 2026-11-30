@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -16,9 +18,10 @@ from pii_anonymizer.baselines import (
     Gliner2Detector,
     load_gliner2_checkpoint,
     load_regex,
+    resolve_gliner2_labels,
 )
 from pii_anonymizer.benchmark import set_thread_variables
-from pii_anonymizer.evaluate import DETECTORS, detect_example
+from pii_anonymizer.evaluate import DETECTORS, _verified_model_sha256, detect_example
 from pii_anonymizer.metrics import Scores, coverage, is_protected, score
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span, load_dataset
@@ -26,6 +29,11 @@ from pii_anonymizer.t2_val import DEFAULT_DATASET
 from pii_anonymizer.teacher_labels import TARGETS
 
 PUBLIC_DATASET = Path("data/test/teacher-public-val.jsonl")
+VALIDATION_SHA256 = {
+    DEFAULT_DATASET: "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+    PUBLIC_DATASET: "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
+}
+SCREEN_NAMES = frozenset({"v1-legacy", "v1-fixed", "lora", "low-lr"})
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS}
 FORMATS = {
@@ -45,6 +53,10 @@ V1_LEGACY = "v1-legacy"
 REGRESSION = Fraction(3, 100)
 JSON_REPORT = "candidate-report.json"
 MARKDOWN_REPORT = "candidate-report.md"
+SELECTION_PROVENANCE = (
+    "T2-dev informed the T2-val trap categories. The selection rule was amended after "
+    "reference scoring and before any screen was scored. T2-final is the independent evaluation."
+)
 
 
 def predict_at_thresholds(
@@ -248,8 +260,43 @@ class Result:
     combined: ModeScores
 
 
+def is_holdout_path(path: Path) -> bool:
+    for part in path.parts:
+        name = part.casefold().replace("_", "-")
+        if name.startswith(("t2-dev", "t2-final", "t2dev", "t2final")) or re.search(
+            r"(?:^|[-.])holdout(?:$|[-.])", name
+        ):
+            return True
+    return False
+
+
+def validation_hashes(t2_path: Path, public_path: Path, *, official: bool) -> tuple[str, str]:
+    """Check both paths before opening either validation input."""
+    paths = (t2_path, public_path)
+    for path in paths:
+        if is_holdout_path(path) or is_holdout_path(path.resolve()):
+            raise ValueError(f"Holdout paths are unavailable for candidate scoring: {path}")
+        # An alternate name can be a hard link to a protected file in data/test.
+        for holdout in PUBLIC_DATASET.parent.glob("*"):
+            if is_holdout_path(holdout) and holdout.is_file() and path.is_file():
+                if path.samefile(holdout):
+                    raise ValueError(f"Holdout paths are unavailable for candidate scoring: {path}")
+
+    if official:
+        for path, expected in zip(paths, VALIDATION_SHA256, strict=True):
+            if Path(os.path.abspath(path)) != expected.absolute():
+                raise ValueError(f"--official requires the default validation path {expected}")
+    t2_sha, public_sha = (sha256_file(path) for path in paths)
+    if official:
+        for path, actual in zip(VALIDATION_SHA256, (t2_sha, public_sha), strict=True):
+            if actual != VALIDATION_SHA256[path]:
+                raise ValueError(f"{path} SHA-256 {actual} differs from {VALIDATION_SHA256[path]}")
+    return t2_sha, public_sha
+
+
 class ValidationSets:
-    def __init__(self, t2_path: Path, public_path: Path):
+    def __init__(self, t2_path: Path, public_path: Path, *, official: bool = False):
+        t2_sha, public_sha = validation_hashes(t2_path, public_path, official=official)
         self.t2 = load_dataset(t2_path)
         self.slices = load_slices(t2_path, self.t2)
         self.public = load_dataset(public_path)
@@ -257,10 +304,10 @@ class ValidationSets:
         self.t2_regex = [detect_example(regex, row.text, row.lang) for row in self.t2]
         self.public_regex = [detect_example(regex, row.text, row.lang) for row in self.public]
         self.datasets = {
-            "t2_val": {"path": str(t2_path), "sha256": sha256_file(t2_path), "rows": len(self.t2)},
+            "t2_val": {"path": str(t2_path), "sha256": t2_sha, "rows": len(self.t2)},
             "public_val": {
                 "path": str(public_path),
-                "sha256": sha256_file(public_path),
+                "sha256": public_sha,
                 "rows": len(self.public),
             },
         }
@@ -310,14 +357,6 @@ class Floors:
     precision: Fraction
     public_recall: Fraction
 
-    @classmethod
-    def from_teacher(cls, teacher: Result) -> "Floors":
-        precision = teacher.model.t2.weighted.precision
-        public_recall = teacher.model.public.recall
-        if precision is None or public_recall is None:
-            raise ValueError("cannot establish floors from undefined reference metrics")
-        return cls(precision, Fraction(95, 100) * public_recall)
-
     def misses(self, row: Result) -> list[str]:
         precision = row.model.t2.weighted.precision
         public_recall = row.model.public.recall
@@ -332,6 +371,28 @@ class Floors:
 
     def passes(self, row: Result) -> bool:
         return not self.misses(row)
+
+
+FROZEN_FLOORS = Floors(Fraction(36346, 43898), Fraction(95, 100) * Fraction(6564, 6870))
+
+
+def measured_teacher_floors(teacher: Result) -> dict[str, Fraction | None]:
+    recall = teacher.model.public.recall
+    return {
+        "precision": teacher.model.t2.weighted.precision,
+        "public_recall": Fraction(95, 100) * recall if recall is not None else None,
+    }
+
+
+def reference_disagreement(teacher: Result, floors: Floors) -> str | None:
+    measured = measured_teacher_floors(teacher)
+    if measured == asdict(floors):
+        return None
+    return (
+        f"Teacher v1 reference disagrees with the frozen floors. "
+        f"T2-val precision measured {measured['precision']}, frozen {floors.precision}. "
+        f"Public recall floor measured {measured['public_recall']}, frozen {floors.public_recall}."
+    )
 
 
 def pick(rows: Sequence[Result], floors: Floors) -> list[Result]:
@@ -365,6 +426,8 @@ class Verdict:
     slice_flags: dict[str, dict[str, Fraction]]
     checked_slices: bool
     needs_fixed: bool
+    partial_reasons: tuple[str, ...] = ()
+    official: bool = False
 
 
 def slice_exclusions(rows: Sequence[Result], fixed: Result) -> dict[str, dict[str, Fraction]]:
@@ -443,6 +506,77 @@ def parse_candidate(value: str, *, eligible: bool) -> Candidate:
     return Candidate(alias, path_or_detector, prompt, threshold, eligible)
 
 
+def uses_target_labels(labels: Sequence[str]) -> bool:
+    return len(labels) == len(TARGETS) and set(labels) == set(TARGETS)
+
+
+def verify_screen_checkpoint(candidate: Candidate, record_path: Path) -> None:
+    """Bind the unpacked files to the final archive recorded for this screen."""
+    if not isinstance(candidate.source, Path):
+        raise ValueError("an official screen requires an unpacked checkpoint directory")
+    labels = (
+        PROMPTS[candidate.prompt] if candidate.prompt else resolve_gliner2_labels(candidate.source)
+    )
+    if not uses_target_labels(labels):
+        raise ValueError("the screen must use the 35 target labels")
+
+    if (
+        record_path.name != "training.json"
+        or is_holdout_path(record_path)
+        or is_holdout_path(record_path.resolve())
+    ):
+        raise ValueError("supply the screen run's training.json")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    try:
+        final = record["checkpoints"]["model.tar.gz"]
+        milestone = record["checkpoints"]["rows-10000.tar.gz"]
+        step, milestone_step = final["step"], milestone["step"]
+        digest = final["sha256"]
+        valid = (
+            record["mode"] == "screen"
+            and record["settings"]["run_profile"] == candidate.name
+            and record["settings"]["epochs"] == final["epoch"] == 1
+            and record["settings"]["rows"] == record["metrics"]["train_rows"] == 50_000
+            and 10_000 <= milestone["rows_seen"] < 50_000
+            and type(step) is int
+            and type(milestone_step) is int
+            and 0 < milestone_step < step == record["metrics"]["total_steps"]
+            and digest == record["model_sha256"]
+            and digest != milestone["sha256"]
+        )
+    except (KeyError, TypeError) as error:
+        raise ValueError("training record is missing the screen checkpoint metadata") from error
+    if not valid:
+        raise ValueError("training record does not identify a completed 50,000-row screen")
+    archive = record_path.with_name("model.tar.gz")
+    if _verified_model_sha256(archive, [candidate.source]) != digest:
+        raise ValueError("final archive SHA-256 differs from the training record")
+
+
+def official_input_issues(
+    candidates: Sequence[Candidate], records: dict[str, Path], *, official: bool
+) -> list[str]:
+    if not official:
+        return ["Use --official to request a verdict for the four end-of-epoch screens."]
+    submitted = {candidate.name: candidate for candidate in candidates if candidate.eligible}
+    issues = []
+    if missing := SCREEN_NAMES - submitted.keys():
+        issues.append(f"Missing --candidate entries: {', '.join(sorted(missing))}.")
+    if extras := submitted.keys() - SCREEN_NAMES:
+        issues.append(f"Use --report-only for extra candidates: {', '.join(sorted(extras))}.")
+    for name, candidate in submitted.items():
+        if name not in SCREEN_NAMES:
+            continue
+        if name not in records:
+            issues.append(f"Missing --training-record for {name}.")
+            continue
+        try:
+            verify_screen_checkpoint(candidate, records[name])
+        except (ValueError, OSError) as error:
+            issues.append(f"{name} cannot enter official selection. {error}.")
+    return issues
+
+
 def score_candidates(
     sets: ValidationSets, candidates: Sequence[Candidate]
 ) -> tuple[dict[str, Result], list[Result], list[Result]]:
@@ -479,11 +613,9 @@ def score_candidates(
                 spec.name: GLINER2_THRESHOLD if spec.threshold is None else spec.threshold
                 for spec in names
             }
-            eligible = [
-                spec
-                for spec in names
-                if spec.eligible and len(labels) == len(TARGETS) and set(labels) == set(TARGETS)
-            ]
+            eligible = (
+                [spec for spec in names if spec.eligible] if uses_target_labels(labels) else []
+            )
             thresholds = set(primary.values())
             if eligible:
                 thresholds.update(SWEEP)
@@ -586,7 +718,9 @@ def format_precision(counts: Counts) -> str:
 
 
 def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) -> list[str]:
-    lines = []
+    if verdict.partial_reasons:
+        return ["Partial report. No official verdict.", *verdict.partial_reasons]
+    lines = ["Official screen verdict."] if verdict.official else []
     for name, drops in verdict.slice_flags.items():
         details = ", ".join(
             f"{FORMATS[source]} down {float(drop * 100):.2f} points"
@@ -631,7 +765,10 @@ def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) ->
 
 
 def control_deltas(fixed: Result | None, legacy: Result | None) -> dict[str, Fraction | None]:
-    if fixed is None or legacy is None:
+    if not all(
+        row is not None and uses_target_labels(row.labels) and row.threshold == GLINER2_THRESHOLD
+        for row in (fixed, legacy)
+    ):
         return {}
 
     def values(row):
@@ -721,16 +858,20 @@ def render_markdown(
             )
 
     teacher_recall = teacher.model.public
+    measured = measured_teacher_floors(teacher)
     sections = [
         "# Candidate validation report",
         "\n".join(
             f"- {line}" for line in verdict_lines(verdict, floors, sweep_available=sweep_available)
         ),
-        "Teacher v1 sets the model-only weighted T2-val precision floor at "
-        f"{format_precision(teacher.model.t2.weighted)}. The public recall floor is "
-        f"{percent(floors.public_recall)} (95% × Teacher v1's {format_recall(teacher_recall)}). "
-        "The published GLiNER2-PII 42-label precision reference is "
-        f"{format_precision(published.model.t2.weighted)}.",
+        f"The frozen weighted T2-val precision floor is {floors.precision} "
+        f"({percent(floors.precision)}). The frozen public recall floor is "
+        f"{floors.public_recall} ({percent(floors.public_recall)}).",
+        f"Teacher v1 measured {format_precision(teacher.model.t2.weighted)} weighted T2-val "
+        f"precision and {format_recall(teacher_recall)} public recall. Its measured public "
+        f"recall floor is {measured['public_recall']}. The published GLiNER2-PII 42-label "
+        f"precision reference is {format_precision(published.model.t2.weighted)}.",
+        SELECTION_PROVENANCE,
         "Screen selection uses model predictions and pooled weighted recall after the floors "
         "and the CSV and plain-text check. Each slice can fall at most three recall points "
         "below v1-fixed at 0.50. Regex + model combines both sets of predictions. "
@@ -802,9 +943,13 @@ def write_report(
     payload = {
         "datasets": sets.datasets,
         "floors": asdict(floors),
+        "measured_teacher_floors": measured_teacher_floors(teacher),
+        "selection_provenance": SELECTION_PROVENANCE,
         "published_42_precision": published.model.t2.weighted.precision,
         "results": [result_payload(row) for row in rows],
         "verdict": {
+            "official": verdict.official,
+            "partial_reasons": verdict.partial_reasons,
             "swept": verdict.swept,
             "considered": [result_id(row) for row in verdict.rows],
             "leaders": [result_id(row) for row in verdict.leaders],
@@ -842,24 +987,25 @@ def main(argv: Sequence[str] | None = None) -> None:
             "default uses the detector or checkpoint labels. Use card for the published\n"
             "42 labels or targets to explicitly select the 35 training labels. Only candidates\n"
             "using those 35 labels enter screen selection.\n"
+            "An official verdict requires --official, the two frozen validation files, and\n"
+            "v1-legacy, v1-fixed, lora and low-lr as --candidate. Pair each unpacked final\n"
+            "checkpoint with --training-record NAME=/path/to/run/training.json. Keep that\n"
+            "run's model.tar.gz next to training.json. Use --report-only for 10k checkpoints.\n"
             "Selection starts at 0.50. An explicit THRESHOLD adds a descriptive score.\n"
-            "Use the name v1-fixed for the CSV and plain-text control. It can qualify when\n"
-            "passed as --candidate. Use --report-only to supply it for comparison alone.\n"
             "If no screen qualifies at 0.50, selection considers every screen at 0.40\n"
             "through 0.65 in steps of 0.05.\n"
             "Offline scoring uses published GLiNER2-PII from the Hugging Face cache. Set\n"
             "TEACHER_V1_DIR to the unpacked Teacher v1 reference directory, or reuse your\n"
             "existing environment setting. With no candidate options, the command scores\n"
             "those two references. Both default datasets contain multiple languages.\n\n"
-            "Example:\n"
+            "Example partial report:\n"
             "  HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \\\n"
             "    uv run --offline python -m pii_anonymizer.candidate_report \\\n"
-            "    --candidate screen=/path/to/screen-epoch,targets \\\n"
-            "    --candidate v1-fixed=/path/to/fixed-epoch,targets --out-dir /tmp/teacher-screen"
+            "    --report-only screen=/path/to/screen-epoch,targets --out-dir /tmp/teacher-screen"
         ),
     )
     for option, help_text in (
-        ("--candidate", "score an end-of-epoch checkpoint for selection"),
+        ("--candidate", "declare an end-of-epoch screen"),
         ("--report-only", "score a checkpoint or an additional reference for comparison only"),
     ):
         parser.add_argument(
@@ -869,6 +1015,16 @@ def main(argv: Sequence[str] | None = None) -> None:
             metavar="[NAME=]SOURCE[,LABELS[,THRESHOLD]]",
             help=f"{help_text} (repeatable)",
         )
+    parser.add_argument(
+        "--official", action="store_true", help="request an official screen verdict"
+    )
+    parser.add_argument(
+        "--training-record",
+        action="append",
+        default=[],
+        metavar="NAME=TRAINING.JSON",
+        help="pair an official screen with its training record (repeatable)",
+    )
     parser.add_argument(
         "--t2-val", type=Path, default=DEFAULT_DATASET, help="T2-val JSONL (default: %(default)s)"
     )
@@ -899,21 +1055,43 @@ def main(argv: Sequence[str] | None = None) -> None:
         names = {candidate.name for candidate in candidates}
         if len(names) != len(candidates):
             raise ValueError("candidate names must be unique, including the two reference names")
+        records = {}
+        for record in args.training_record:
+            name, separator, path = record.partition("=")
+            if not separator or not name or not path or name in records:
+                raise ValueError(
+                    f"expected one --training-record NAME=TRAINING.JSON per screen: {record}"
+                )
+            records[name] = Path(path)
         for candidate in candidates:
             if candidate.name in {V1_FIXED, V1_LEGACY} and candidate.threshold not in (
                 None,
                 GLINER2_THRESHOLD,
             ):
                 raise ValueError(f"{candidate.name} is a control and must start at 0.50")
-        sets = ValidationSets(args.t2_val, args.public_val)
+        sets = ValidationSets(args.t2_val, args.public_val, official=args.official)
+        issues = official_input_issues(candidates, records, official=args.official)
         set_thread_variables()
-        results, initial, sweep = score_candidates(sets, candidates)
+        scoring_inputs = (
+            [replace(spec, eligible=False) for spec in candidates] if issues else candidates
+        )
+        results, initial, sweep = score_candidates(sets, scoring_inputs)
         published, teacher = results[PUBLISHED], results[TEACHER]
         fixed, legacy = results.get(V1_FIXED), results.get(V1_LEGACY)
-        if fixed and (len(fixed.labels) != len(TARGETS) or set(fixed.labels) != set(TARGETS)):
-            raise ValueError("v1-fixed must be scored with the 35 target labels")
-        floors = Floors.from_teacher(teacher)
-        verdict = choose(initial, sweep, floors, fixed)
+        floors = FROZEN_FLOORS
+        disagreement = reference_disagreement(teacher, floors) if args.official else None
+        if disagreement:
+            issues.append(disagreement)
+        if not issues and {row.name for row in initial} != SCREEN_NAMES:
+            issues.append("All four screens must be scored at 0.50 with the 35 target labels.")
+        if not issues:
+            verdict = choose(initial, sweep, floors, fixed)
+            if verdict.needs_fixed:
+                issues.append("The v1-fixed CSV and plain-text recall comparison is unavailable.")
+        if issues:
+            verdict = Verdict(False, [], [], [], {}, False, False, tuple(issues))
+        else:
+            verdict = replace(verdict, official=True)
         primary_rows = [results[spec.name] for spec in candidates]
         rows = list(
             {result_id(row): row for row in [*primary_rows, *initial, *verdict.rows]}.values()
@@ -926,16 +1104,18 @@ def main(argv: Sequence[str] | None = None) -> None:
             teacher,
             verdict,
             floors,
-            sweep_available=bool(sweep),
+            sweep_available=verdict.official,
             fixed=fixed,
             legacy=legacy,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    for line in verdict_lines(verdict, floors, sweep_available=bool(sweep)):
+    for line in verdict_lines(verdict, floors, sweep_available=verdict.official):
         print(line)
     print(f"Markdown report · {args.out_dir / MARKDOWN_REPORT}")
     print(f"JSON report · {args.out_dir / JSON_REPORT}")
+    if disagreement:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -10,11 +10,11 @@ from pii_anonymizer import baselines
 from pii_anonymizer.benchmark import THREADS, set_thread_variables
 from pii_anonymizer.candidate_report import (
     DEFAULT_DATASET,
+    FROZEN_FLOORS,
     PUBLIC_DATASET,
     PUBLISHED,
     TEACHER,
     Candidate,
-    Floors,
     ValidationSets,
     choose,
     predict_at_thresholds,
@@ -108,7 +108,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         refs, _, _ = score_candidates(sets, REFERENCES)
         blends = list(score_blends(sets))
     published, teacher = refs[PUBLISHED], refs[TEACHER]
-    floors = Floors.from_teacher(teacher)
+    floors = FROZEN_FLOORS
     verdict = choose(blends, [], floors, require_fixed=False)
     write_report(
         args.out_dir,
