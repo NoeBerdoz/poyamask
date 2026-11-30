@@ -145,6 +145,7 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .side { border-right: 1px solid var(--hair); display: flex; flex-direction: column; padding: 18px 14px 14px; gap: 14px; min-height: 0; }
 .brand { display: flex; flex-direction: column; gap: 3px; padding: 0 6px; }
 .brand strong { font-weight: 500; font-size: 17px; letter-spacing: -.01em; }
+.brand .cow { display: inline-block; width: 30px; margin-left: 8px; vertical-align: -1px; }
 .new { display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--hair); border-radius: 8px; padding: 9px 12px; background: var(--card); transition: border-color .2s; }
 .new:hover { border-color: var(--ink); }
 .new kbd { font: 400 11px var(--mono); color: var(--muted-2); }
@@ -277,7 +278,10 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .att-chip .doc { width: 12px; height: 15px; border-width: 1.2px; }
 .att-chip .doc::after { display: none; }
 .att-chip small { font: 400 10.5px var(--mono); color: var(--muted-2); }
-.composer textarea { width: 100%; border: 0; background: none; resize: none; font: inherit; color: var(--ink); line-height: 1.5; min-height: 44px; max-height: 66px; outline: none; padding: 0; }
+.composer textarea { width: 100%; border: 0; background: none; resize: none; font: inherit; color: var(--ink); line-height: 1.5; min-height: 88px; max-height: 220px; field-sizing: content; outline: none; padding: 0; }
+/* While a message is checked and answered, its text stays visible but greyed. */
+.composer:has(textarea:read-only) { background: var(--paper); }
+.composer textarea:read-only { color: var(--muted-2); }
 .composer textarea::placeholder { color: var(--muted-2); }
 .composer .row { display: flex; align-items: center; gap: 10px; }
 .hint { font-size: 12.5px; color: var(--muted-2); }
