@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 FILE_SOURCES = ("pdf", "docx")
 SOURCES = ("prompt", "email", "csv", "txt", *FILE_SOURCES)
 T2_BASE_ID = r"t2-[0-9]{4}"
+T2_VAL_BASE_ID = r"t2val-[0-9]{4}"
+NAMESPACES = ("t2", "t2val")
 _LANGUAGES = ("fr", "de", "it", "en")
 _BRACKET = re.compile("[⟦⟧]")
 _LABEL = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
@@ -37,8 +39,8 @@ def read_rows(path: Path) -> Iterator[tuple[str, dict]]:
             yield location, row
 
 
-def check_filename(source: str, filename: object) -> None:
-    if source not in FILE_SOURCES:
+def check_filename(source: str, filename: object, *, include_csv: bool = False) -> None:
+    if source not in FILE_SOURCES and not (include_csv and source == "csv"):
         if filename is not None:
             raise ValueError("filename is only for PDF and DOCX rows")
         return
@@ -49,7 +51,29 @@ def check_filename(source: str, filename: object) -> None:
         raise ValueError(f"expected a relative .{source} filename, got {filename!r}")
 
 
-def read_marked(inputs: Sequence[Path], kind: str, output: Path) -> Iterator[tuple[str, dict]]:
+def _check_base_id(base_id: object, kind: str, namespace: str) -> None:
+    if namespace == "t2val":
+        if not isinstance(base_id, str) or not re.fullmatch(T2_VAL_BASE_ID, base_id):
+            raise ValueError("expected an id of the form t2val-NNNN")
+        first, last = (81, 120) if kind == "planted" else (1, 80)
+        if not first <= int(base_id.removeprefix("t2val-")) <= last:
+            raise ValueError(f"{kind} IDs must be in t2val-{first:04d} through t2val-{last:04d}")
+        return
+    if not isinstance(base_id, str) or not re.fullmatch(T2_BASE_ID, base_id):
+        raise ValueError("expected an id of the form t2-NNNN")
+    number = int(base_id[3:])
+    if kind == "planted":
+        if not 21 <= number <= 60:
+            raise ValueError("template IDs must be in t2-0021 through t2-0060")
+    elif not (1 <= number <= 20 or 61 <= number <= 120):
+        raise ValueError("realistic IDs must be in t2-0001..t2-0020 or t2-0061..t2-0120")
+
+
+def read_marked(
+    inputs: Sequence[Path], kind: str, output: Path, *, namespace: str = "t2"
+) -> Iterator[tuple[str, dict]]:
+    if namespace not in NAMESPACES:
+        raise ValueError(f"unknown namespace {namespace!r}")
     seen = set()
     template_groups = set()
     for path in inputs:
@@ -57,17 +81,7 @@ def read_marked(inputs: Sequence[Path], kind: str, output: Path) -> Iterator[tup
             raise ValueError(f"output aliases input: {path}")
         for location, row in read_rows(path):
             try:
-                base_id = row.get("id")
-                if not isinstance(base_id, str) or not re.fullmatch(T2_BASE_ID, base_id):
-                    raise ValueError("expected an id of the form t2-NNNN")
-                number = int(base_id[3:])
-                if kind == "planted":
-                    if not 21 <= number <= 60:
-                        raise ValueError("template IDs must be in t2-0021 through t2-0060")
-                elif not (1 <= number <= 20 or 61 <= number <= 120):
-                    raise ValueError(
-                        "realistic IDs must be in t2-0001..t2-0020 or t2-0061..t2-0120"
-                    )
+                _check_base_id(row.get("id"), kind, namespace)
                 if not isinstance(row.get("group"), str) or not row["group"].strip():
                     raise ValueError("group must be a nonempty string")
                 if row.get("kind") != kind:
@@ -178,11 +192,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     build = commands.add_parser("build", help="compile marked realistic JSONL")
     build.add_argument("input", type=Path)
     build.add_argument("output", type=Path)
+    build.add_argument("--namespace", choices=NAMESPACES, default="t2")
     args = parser.parse_args(argv)
     try:
         rows = [
             compile_row(row, location)
-            for location, row in read_marked([args.input], "realistic", args.output)
+            for location, row in read_marked(
+                [args.input], "realistic", args.output, namespace=args.namespace
+            )
         ]
         write_dataset(args.output, rows)
     except (OSError, ValueError) as error:

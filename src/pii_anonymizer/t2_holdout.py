@@ -9,10 +9,10 @@ from hashlib import sha256
 from pathlib import Path
 
 from pii_anonymizer.swiss import read_jsonl
-from pii_anonymizer.t2_marking import T2_BASE_ID
+from pii_anonymizer.t2_marking import NAMESPACES, T2_BASE_ID, T2_VAL_BASE_ID
 
 FINAL_FILENAME = "t2-final.jsonl"
-_T2_VARIANT = re.compile(rf"({T2_BASE_ID})-s[012]-ch")
+_T2_VARIANT = re.compile(rf"({T2_BASE_ID}|{T2_VAL_BASE_ID})-s[012]-ch")
 
 
 def source_id(record_id: str) -> str:
@@ -95,6 +95,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("final", type=Path, help="the frozen final T2 JSONL")
     parser.add_argument("manifest", type=Path, help="output manifest JSON")
+    parser.add_argument("--namespace", choices=NAMESPACES, help="require IDs from this namespace")
     args = parser.parse_args(argv)
     if paths_alias(args.manifest, args.final):
         parser.error(f"output aliases input: {args.manifest} and {args.final}")
@@ -102,6 +103,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     holdout = Holdout.from_records(read_jsonl(args.final))
     if not holdout.source_ids or "" in holdout.source_ids:
         parser.error("final T2 must contain rows with nonempty source ids")
+    if args.namespace is not None:
+        pattern = T2_VAL_BASE_ID if args.namespace == "t2val" else T2_BASE_ID
+        if any(not re.fullmatch(pattern, value) for value in holdout.source_ids):
+            parser.error(f"expected source IDs in the {args.namespace} namespace")
     manifest = {
         "source_ids": sorted(holdout.source_ids),
         "text_sha256": sorted(holdout.text_sha256),

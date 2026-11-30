@@ -117,8 +117,9 @@ def check_extraction(filename: str, data: bytes, expected: str) -> None:
         )
 
 
-def verify(dataset: Path) -> int:
+def verify(dataset: Path, *, include_csv: bool = False) -> int:
     root = dataset.parent.resolve()
+    file_sources = (*FILE_SOURCES, "csv") if include_csv else FILE_SOURCES
     checked = 0
     for location, row in read_rows(dataset):
         try:
@@ -126,8 +127,8 @@ def verify(dataset: Path) -> int:
             filename = row.get("filename")
             if source not in SOURCES:
                 raise ValueError("expected a T2 source")
-            check_filename(source, filename)
-            if source not in FILE_SOURCES:
+            check_filename(source, filename, include_csv=include_csv)
+            if source not in file_sources:
                 continue
             path = (root / filename).resolve()
             if not path.is_relative_to(root):
@@ -151,6 +152,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     extract.add_argument("file", type=Path)
     check = commands.add_parser("verify", help="check the document rows in a JSONL")
     check.add_argument("dataset", type=Path)
+    check.add_argument("--include-csv", action="store_true", help="also verify CSV attachments")
     args = parser.parse_args(argv)
     try:
         if args.command == "docx":
@@ -165,7 +167,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             text = _extract(args.file.name, args.file.read_bytes())
             sys.stdout.buffer.write(text.encode("utf-8"))
         else:
-            print(f"{args.dataset}: verified {verify(args.dataset)} file rows")
+            count = verify(args.dataset, include_csv=args.include_csv)
+            print(f"{args.dataset}: verified {count} file rows")
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
