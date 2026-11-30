@@ -148,3 +148,23 @@ def test_tokenizer_fingerprint_allows_changed_weights_and_layers(tmp_path, monke
     with pytest.raises(ValueError, match="tokenizer fingerprint does not match"):
         prune_gliner2.write_pruned_model(different_model, token_file, mismatch)
     assert not mismatch.exists()
+
+
+def test_min_count_drops_rare_tokens_but_keeps_required_ones(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    _tiny_model(_tokenizer(WordLevel)).save_pretrained(source)
+    subset = tmp_path / "train.jsonl"
+    # alice: 2 in the text + 1 as a word = 3; writes: 1 + 1 = 2.
+    subset.write_text('{"text": "alice writes alice"}\n', encoding="utf-8")
+    monkeypatch.setattr(prune_gliner2, "TRAINING_SUBSET", subset)
+    token_file = tmp_path / "tokens.json"
+    prune_gliner2.freeze_tokens(source, token_file, "test", min_count=3)
+    frozen = json.loads(token_file.read_bytes())
+
+    assert frozen["min_count"] == 3
+    assert b"\r\n" not in token_file.read_bytes()
+    assert "alice" in frozen["tokens"] and "writes" not in frozen["tokens"]
+    assert {"[CLS]", "[SEP]", "[UNK]", "[PAD]"} <= set(frozen["tokens"])
+    (tmp_path / "default").mkdir()
+    default = _freeze(tmp_path / "default", monkeypatch, source)
+    assert "min_count" not in json.loads(default.read_bytes())
