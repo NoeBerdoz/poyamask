@@ -18,6 +18,7 @@ stages:
       - training.epochs
       - training.batch_size
       - training.gradient_accumulation_steps
+      - training.machines.t4
       - training.modes.ci
       - tracking.experiments.training
     outs:

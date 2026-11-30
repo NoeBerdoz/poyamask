@@ -31,11 +31,11 @@ from torch.utils.data import RandomSampler
 if __package__:
     from pii_anonymizer.teacher_labels import TARGETS, to_example
     from pii_anonymizer.tracking import tracked_run
-    from pii_anonymizer.training_settings import settings_for
+    from pii_anonymizer.training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
 else:
     from teacher_labels import TARGETS, to_example
     from tracking import tracked_run
-    from training_settings import settings_for
+    from training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
 
 PASSWORD_RESOURCE = "projects/tsmmachledata-projet/secrets/mlflow-training-password/versions/latest"
 
@@ -305,7 +305,13 @@ def main(
 
     with tracked_run("training", [pointer], params_path, revision) as run:
         mlflow.set_tags({"model": "teacher-v1", "mode": mode}, synchronous=True)
-        effective = {**settings, "rows": len(train), "data_md5": data_md5}
+        effective = {
+            **settings,
+            "rows": len(train),
+            "data_md5": data_md5,
+            "machine": os.getenv("TRAINING_MACHINE", DEFAULT_MACHINE),
+            "scheduling_strategy": os.getenv("TRAINING_SCHEDULING_STRATEGY", STANDARD_SCHEDULING),
+        }
         mlflow.log_params(
             {
                 f"effective.{key}": json.dumps(value) if isinstance(value, dict | list) else value

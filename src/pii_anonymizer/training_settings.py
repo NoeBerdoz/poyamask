@@ -3,6 +3,8 @@
 import math
 
 MODES = ("ci", "trial", "full", "screen")
+DEFAULT_MACHINE = "t4"
+STANDARD_SCHEDULING = "STANDARD"
 
 # The DVC CI run and laptop runs without a named profile keep the original
 # GLiNER2 learning rates and the source-aware label conversion.
@@ -85,6 +87,7 @@ def settings_for(params: dict, mode: str, run: str | None = None) -> dict:
 
     shared = dict(params["training"])
     runs = shared.pop("runs", {})
+    shared.pop("machines", None)
     mode_settings = shared.pop("modes")[mode]
     effective = {**shared, **mode_settings, "checkpoint_rows": mode_settings.get("checkpoint_rows")}
     path = f"training.modes.{mode}"

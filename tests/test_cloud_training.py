@@ -52,12 +52,17 @@ def test_run_profiles_and_screen_settings():
 def test_ci_ignores_named_profiles_and_screen_settings():
     config = yaml.safe_load(Path("params.yaml").read_bytes())
     config["training"]["runs"] = {"lora": {}}
+    config["training"]["machines"]["l4"] = {}
     config["training"]["modes"]["screen"] = {"rows": -5}
     assert settings_for(config, "ci") == settings_for(PARAMS, "ci")
+    assert "machines" not in settings_for(config, "ci")
     assert settings_for(config, "ci")["supervision"] == "source"
     stage = yaml.safe_load(Path("dvc.yaml").read_bytes())["stages"]["train"]
     assert [path for path in stage["params"] if path.startswith("training.modes")] == [
         "training.modes.ci"
+    ]
+    assert [path for path in stage["params"] if path.startswith("training.machines")] == [
+        "training.machines.t4"
     ]
     assert not any(path.startswith("training.runs") for path in stage["params"])
 
@@ -84,19 +89,23 @@ def test_laptop_caps_skip_the_runner_budget():
         cap_seconds(4)
 
 
-def test_laptop_submissions_differ_by_name_and_mode():
+def test_laptop_submissions_differ_by_name_mode_profile_and_machine():
     ids = {
-        submission_id(mode, name, run)
+        submission_id(mode, name, run, machine=machine)
         for name in ("a", "b")
         for mode in ("screen", "full")
         for run in ("lora", "low-lr")
+        for machine in ("t4", "l4")
     }
-    assert len(ids) == 8
-    assert submission_id("trial", "a") == submission_id("trial", "a")
+    assert len(ids) == 16
+    legacy = hashlib.sha256(b"teacher:trial:a").hexdigest()[:32]
+    assert submission_id("trial", "a") == submission_id("trial", "a", machine="t4") == legacy
 
 
 def test_arguments():
-    assert parse_args([]).mode == "ci"
+    defaults = parse_args([])
+    assert defaults.mode == "ci"
+    assert (defaults.machine, defaults.max_wait_seconds) == ("t4", None)
     assert parse_args(["--full", "--id", "x"]).mode == "full"
     assert parse_args(["--screen", "--run", "lora", "--id", "x"]).run == "lora"
     for wrong in (
@@ -111,14 +120,79 @@ def test_arguments():
             parse_args(wrong)
 
 
-def test_job():
+@pytest.mark.parametrize("machine", [[], ["--machine", "t4"]])
+def test_flex_start_requires_l4(machine, capsys):
+    with pytest.raises(SystemExit, match="2"):
+        parse_args([*machine, "--flex-start"])
+    assert "--flex-start requires --machine l4" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ([], "--max-wait-seconds requires --flex-start"),
+        (["--flex-start"], "--max-wait-seconds must be non-negative"),
+    ],
+)
+def test_rejects_invalid_max_wait(options, message, capsys):
+    with pytest.raises(SystemExit, match="2"):
+        parse_args(["--machine", "l4", *options, "--max-wait-seconds", "-1"])
+    assert message in capsys.readouterr().err
+
+
+def test_default_t4_job_json_matches_the_original():
     job = build_job("abc", "trial", SHA, URI, 1224)
     spec = job["jobSpec"]
-    args = spec["workerPoolSpecs"][0]["containerSpec"]["args"]
+    pool = spec["workerPoolSpecs"][0]
+    assert pool["machineSpec"] == {
+        "machineType": "n1-standard-4",
+        "acceleratorType": "NVIDIA_TESLA_T4",
+        "acceleratorCount": 1,
+    }
+    assert "env" not in pool["containerSpec"]
+    args = pool["containerSpec"]["args"]
     assert args[2:] == [SHA, URI, "trial"]
     assert args[0].endswith("/pipeline/inputs/abc") and args[1].endswith("/pipeline/outputs/abc")
     assert spec["scheduling"] == {"timeout": "1224s", "disableRetries": True}
     assert job["labels"]["submission_id"] == "abc"
+    # Snapshot of the complete serialized request at 31cad6c.
+    assert hashlib.sha256(json.dumps(job).encode()).hexdigest() == (
+        "c713ef2158f435ba5be317429ce765b01ac14595932a191b5338d38469c956f3"
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_wait"),
+    [
+        ([], None),
+        (["--flex-start"], 86400),
+        (["--flex-start", "--max-wait-seconds", "600"], 600),
+        (["--flex-start", "--max-wait-seconds", "0"], 0),
+    ],
+)
+def test_l4_job(options, expected_wait):
+    args = parse_args(["--machine", "l4", *options])
+    assert args.max_wait_seconds == expected_wait
+    spec = build_job(
+        "abc", "ci", SHA, URI, 1800, machine=args.machine, max_wait_seconds=args.max_wait_seconds
+    )["jobSpec"]
+
+    scheduling = {"timeout": "1800s", "disableRetries": True}
+    if expected_wait is not None:
+        scheduling.update(strategy="FLEX_START", maxWaitDuration=f"{expected_wait}s")
+    assert spec["scheduling"] == scheduling
+
+    (pool,) = spec["workerPoolSpecs"]
+    assert pool["replicaCount"] == 1
+    assert pool["machineSpec"] == {
+        "machineType": "g2-standard-8",
+        "acceleratorType": "NVIDIA_L4",
+        "acceleratorCount": 1,
+    }
+    assert {env["name"]: env["value"] for env in pool["containerSpec"]["env"]} == {
+        "TRAINING_MACHINE": "l4",
+        "TRAINING_SCHEDULING_STRATEGY": scheduling.get("strategy", "STANDARD"),
+    }
 
 
 def test_the_job_copies_every_staged_file(tmp_path):

@@ -231,7 +231,13 @@ def test_worker_reads_a_configured_subset(tmp_path, worker):
         worker["read_rows"](pointer)
 
 
-def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monkeypatch, worker):
+@pytest.mark.parametrize(
+    ("machine", "strategy"),
+    [("t4", "STANDARD"), ("l4", "STANDARD"), ("l4", "FLEX_START")],
+)
+def test_worker_records_effective_settings_from_the_staged_files(
+    tmp_path, monkeypatch, worker, machine, strategy
+):
     params = yaml.safe_load(Path("params.yaml").read_bytes())
     params["training"]["data"] = "data/train/alternate.jsonl.dvc"
     params["training"]["modes"]["screen"].update(rows=1, checkpoint_rows=None)
@@ -253,6 +259,11 @@ def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monke
         raising=False,
     )
     monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "fixture")
+    monkeypatch.delenv("TRAINING_MACHINE", raising=False)
+    monkeypatch.delenv("TRAINING_SCHEDULING_STRATEGY", raising=False)
+    if machine == "l4":
+        monkeypatch.setenv("TRAINING_MACHINE", machine)
+        monkeypatch.setenv("TRAINING_SCHEDULING_STRATEGY", strategy)
     trainer = Mock(
         resolved_targets=["encoder.encoder.layer.0.attention.self.query_proj"],
         parameter_counts={"trainable": 1},
@@ -276,6 +287,7 @@ def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monke
 
     assert run.call_args.args[1] == [pointer]
     assert make_trainer.call_args.kwargs["isolate_loader_rng"] is True
+    assert make_trainer.call_args.args[1].fp16 is True
     metadata = json.loads((outputs / "training.json").read_bytes())
     effective = metadata["settings"]
     assert effective["run_profile"] == "lora"
@@ -284,7 +296,11 @@ def test_worker_records_effective_settings_from_the_staged_files(tmp_path, monke
     assert effective["supervision"] == "source"
     assert effective["rows"] == effective["epochs"] == 1
     assert effective["lora"]["lr"] == 1e-4 and effective["task_lr"] == 5e-4
+    assert effective["machine"] == machine
+    assert effective["scheduling_strategy"] == strategy
     assert metadata["checkpoints"] == trainer.checkpoints
     logged = mlflow.log_params.call_args_list[0].args[0]
     assert logged["effective.data_md5"] == digest
+    assert logged["effective.machine"] == machine
+    assert logged["effective.scheduling_strategy"] == strategy
     assert json.loads(logged["effective.lora"]) == effective["lora"]

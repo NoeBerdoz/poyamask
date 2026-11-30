@@ -223,7 +223,9 @@ The teacher took 2 h 39 of training for 50,000 rows and 2 epochs, 5,499 characte
 
 From a clean, pushed checkout with the training subset and its DVC pointer, set up the Google login and MLflow URL as described in [the teacher guide](teacher.md#the-training-job). Start a named profile with `uv run python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>`. The default screen trains on all 50,000 rows of the frozen v1 subset for one epoch. Use `--full --run <profile> --id <name>` for the two-epoch run.
 
-Re-run the same command to re-attach to the job. The submission includes the mode, profile and run name. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
+On 2026-11-30, a screen waited 36 minutes and failed because T4 capacity was exhausted in `europe-west4`. Use `--machine l4` to select one L4 on `g2-standard-8`, or keep the default T4. Add `--flex-start` on L4 to queue for capacity through Dynamic Workload Scheduler. The queue limit is 24 hours by default and can be set with `--max-wait-seconds` (0 waits indefinitely). The five-hour screen cap begins when the job runs. In `europe-west4`, Flex Start uses the Vertex training quota `custom_model_training_preemptible_nvidia_l4_gpus`. On-demand L4 uses `custom_model_training_nvidia_l4_gpus`.
+
+Re-run the same command to re-attach to the job. The submission includes the mode, profile, run name and machine. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
 
 ## Run the DVC pipeline
 
