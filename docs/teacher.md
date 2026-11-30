@@ -176,3 +176,7 @@ Ways for a teacher v2, not decided yet:
 - Distil from GLiNER2-PII and the teacher together (`regex+gliner2` already has 93.15 % on T2-dev, see `results/`).
 
 Any of these choices, made after this analysis, is informed by T2-dev. From then on, only T2-final measures the result without bias.
+
+### Schema-scoped labels
+
+For teacher v1, `to_example` gave every training row all 35 labels of `TARGETS`, with an empty list for each absent type. In GLiNER2 an empty list trains a negative, so Gretel rows taught the model that cities and titles were absent while OpenPII-1M rows taught the same for IBANs, companies, user names and account ids. `to_example` now takes the row's `source` and includes only the labels that source annotates (plus any injected Swiss label present in the row), leaving unannotated types out of the example.
