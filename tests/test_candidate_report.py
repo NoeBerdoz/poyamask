@@ -383,3 +383,181 @@ def test_official_checks_default_paths_and_hash_before_scoring(tmp_path, monkeyp
     public.write_text("wrong bytes", encoding="utf-8")
     with pytest.raises(ValueError, match="SHA-256 .* differs"):
         report.ValidationSets(t2, public, official=True)
+
+
+@pytest.mark.parametrize(
+    ("precision", "recall", "precision_source", "recall_source"),
+    [
+        (89, 96, report.PUBLISHED, report.TEACHER_31),
+        (90, 95, report.TEACHER_31, report.TEACHER),
+    ],
+)
+def test_round2_floors_take_exact_maxima_independently(
+    precision, recall, precision_source, recall_source
+):
+    teacher = _result("teacher-31", 90, precision=precision, public=recall)
+    terms = report.round2_floor_terms(teacher)
+    assert terms["precision"].baseline == Fraction(37862, 42200)
+    assert terms["public_recall"].baseline == Fraction(6564, 6870)
+    assert terms["precision"].maximum_source == precision_source
+    assert terms["public_recall"].maximum_source == recall_source
+    assert report.RoundTwoDetails(terms, []).floors == report.Floors(
+        max(Fraction(37862, 42200), Fraction(precision, 100)),
+        Fraction(95, 100) * max(Fraction(6564, 6870), Fraction(recall, 100)),
+    )
+
+
+def test_prompt_comparison_keeps_removed_gold_types_and_tracks_separate_gains_and_losses(tmp_path):
+    labels = ("company", "first_name", "time", "coordinates", "swift_bic_code")
+    spans = [Span(start * 3, start * 3 + 2, label) for start, label in enumerate(labels)]
+    rows = [
+        {
+            "id": kind,
+            "kind": kind,
+            "source": "csv",
+            "text": "AB CD EF GH IJ",
+            "entities": [asdict(span) for span in spans],
+        }
+        for kind in ("realistic", "planted")
+    ]
+    dataset = tmp_path / "validation.jsonl"
+    dataset.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    sets = report.ValidationSets(dataset, dataset)
+    old = [[spans[0]], [spans[0]]]
+    new = [[spans[1]], [spans[1], replace(spans[2], label="date")]]
+    sets.set_published(old)
+    original = sets.measure("screen-targets", report.TARGETS, 0.5, "fixture", old, old)
+    policy31 = sets.measure("screen", report.POLICY31, 0.5, "fixture", new, new)
+
+    for row in (original, policy31):
+        assert row.model.t2.weighted.gold == Fraction(20, 3)
+        assert row.model.public.gold == 10
+    change = report.compare_prompts(sets.slices, original, policy31)
+    assert change.weighted_gold_gained == Fraction(5, 3)
+    assert change.weighted_gold_lost == Fraction(4, 3)
+    assert change.weighted_recall == Fraction(1, 20)
+    assert change.weighted_precision == 0
+    assert change.public_recall == Fraction(1, 10)
+
+
+class _Round2Detector(_FixtureDetector):
+    def __init__(self, labels, policy31_confidence=0.52):
+        super().__init__(labels)
+        self.policy31_confidence = policy31_confidence
+        self.prompts_and_thresholds = []
+
+    def detect_at(self, text, labels, threshold):
+        self.prompts_and_thresholds.append((tuple(labels), threshold))
+        if labels == report.POLICY31 and self.policy31_confidence is None:
+            return []
+        self.model.false_positive_confidence = (
+            self.policy31_confidence if labels == report.POLICY31 else 0.52
+        )
+        return super().detect_at(text, labels, threshold)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["initial", "sweep", "missing", "10k", "wrong-prompts", "published", "teacher", "undefined-31"],
+)
+def test_official_round2_scores_frozen_configurations(tmp_path, monkeypatch, capsys, case):
+    _validation_fixture(tmp_path, monkeypatch)
+    published = _Round2Detector(report.GLINER2_LABELS)
+    teacher = _Round2Detector(report.TARGETS, {"sweep": 0.48, "undefined-31": None}.get(case, 0.52))
+    screen = _Round2Detector(report.TARGETS, 0.62 if case == "sweep" else 0.52)
+    monkeypatch.setattr(
+        report, "DETECTORS", {"gliner2": lambda: published, "teacher-v1": lambda: teacher}
+    )
+    monkeypatch.setattr(report, "set_thread_variables", lambda: None)
+    monkeypatch.setattr(report, "load_gliner2_checkpoint", lambda _: screen)
+    monkeypatch.setattr(report, "FROZEN_TEACHER_35_RECALL", Fraction(1))
+    monkeypatch.setattr(
+        report,
+        "FROZEN_PUBLISHED_42_PRECISION",
+        Fraction(3, 4) if case == "published" else Fraction(1, 2),
+    )
+    monkeypatch.setattr(
+        report,
+        "FROZEN_FLOORS",
+        report.Floors(Fraction(3, 4) if case == "teacher" else Fraction(1, 2), Fraction(95, 100)),
+    )
+
+    order = ("low-lr", "v1-legacy", "lora", "v1-fixed")
+    out = tmp_path / "out"
+    args = ["--out-dir", str(out), "--official-round2"]
+    for name in order:
+        if case == "missing" and name == "v1-fixed":
+            continue
+        run = _screen_fixture(tmp_path, name)
+        checkpoint = run / ("mid" if case == "10k" and name == "lora" else "final")
+        label_option = "" if name == "lora" else ",policy31"
+        if case == "wrong-prompts" and name == "v1-fixed":
+            label_option = ",targets"
+        args += ["--candidate", f"{name}={checkpoint}{label_option}"]
+        args += ["--training-record", f"{name}={run / 'training.json'}"]
+
+    if case in {"published", "teacher", "undefined-31"}:
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        assert error.value.code == 1
+    else:
+        report.main(args)
+    payload = json.loads((out / report.JSON_REPORT).read_text(encoding="utf-8"))
+    markdown = (out / report.MARKDOWN_REPORT).read_text(encoding="utf-8")
+    console = capsys.readouterr().out
+    verdict = payload["verdict"]
+    results = {(row["name"], row["threshold"]): row for row in payload["results"]}
+    assert set(published.prompts_and_thresholds) == {
+        (tuple(labels), 0.50) for labels in (report.GLINER2_LABELS, report.TARGETS, report.POLICY31)
+    }
+    assert set(teacher.prompts_and_thresholds) == {
+        (tuple(labels), 0.50) for labels in (report.TARGETS, report.POLICY31)
+    }
+
+    pairs = payload["round2"]["paired_prompt_changes"]
+    assert [(pair["original"], pair["policy31"]) for pair in pairs[:3]] == [
+        (report.TEACHER, report.TEACHER_31),
+        (report.PUBLISHED_TARGETS, report.PUBLISHED_31),
+        (report.PUBLISHED, report.PUBLISHED_31),
+    ]
+    assert "## Round 2 provenance" in markdown
+    assert "after inspection of Round 1 false-positive" in markdown
+    assert "T2-val scores are tuning results" in markdown
+    assert "Only T2-final provides an unbiased evaluation" in markdown
+    assert "## Round 2 selection floors" in markdown
+
+    if case in {"initial", "sweep"}:
+        chosen = 0.50 if case == "initial" else 0.65
+        assert verdict["official"]
+        assert verdict["swept"] is (case == "sweep")
+        assert verdict["leaders"] == [f"low-lr @ {chosen}"]
+        assert len(pairs) == 7
+        assert payload["floors"] == {
+            "precision": "1/2" if case == "initial" else "1",
+            "public_recall": "19/20",
+        }
+        for name in order:
+            assert results[(f"{name}-targets", 0.50)]["labels"] == report.TARGETS
+            for threshold in report.SWEEP:
+                assert results[(name, threshold)]["labels"] == report.POLICY31
+        assert screen.model.calls.count((["AB CD"], 0.40)) == 12
+        assert payload["v1_fixed_minus_legacy"]["T2-val weighted character precision"] == "0"
+    else:
+        assert not verdict["official"] and not verdict["leaders"] and not verdict["swept"]
+        assert "No official verdict" in console
+        if case == "missing":
+            assert "Missing --candidate entries: v1-fixed" in console
+        elif case == "10k":
+            assert "lora cannot enter official selection" in console
+            assert "model archive differs from model.safetensors" in console
+            assert ("lora", 0.50) in results and ("lora-targets", 0.50) not in results
+        elif case == "wrong-prompts":
+            assert "v1-fixed cannot enter official selection" in console
+            assert "must use the 31 policy31 prompts" in console
+        elif case == "published":
+            assert "Published-42 precision measured 1/2, frozen 3/4." in console
+        elif case == "undefined-31":
+            assert payload["floors"] is None
+            assert "Teacher v1 with policy31 has an undefined floor term" in console
+        else:
+            assert "Teacher v1 reference disagrees with the frozen floors" in console

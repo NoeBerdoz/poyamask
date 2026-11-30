@@ -143,3 +143,34 @@ recall of at least 980 / 1,080 and character precision of at least 12,064 /
 least 94%. If promotion fails, report separately whether the candidate
 protects more than 959 T2-dev entities at precision of at least 12,064 /
 13,072.
+
+### Round 2 prompt comparison
+
+Round 2 opened after inspecting false-positive characters by predicted
+label in Round 1. The Round 1 verdict stands. Round 2 uses T2-val for
+tuning and reserves T2-final for unbiased evaluation.
+
+Use the same four final checkpoints and training records with
+`--official-round2` in place of `--official`. Round 2 uses `policy31`
+for the four screens. It keeps the 35 training prompts in order and
+removes `company`, `time`, `coordinates` and `swift_bic_code`. This is
+the prompt configuration under test. The published 42 prompts contain none
+of these four, so the published model receives the same `policy31` list as
+the screens and Teacher v1. All gold entities stay in the denominators.
+
+The report includes each model's original prompt configuration and paired
+changes at 0.50. It also includes the published model with 35 prompts for a
+35-to-31 comparison. All evaluated operating points are included, even when
+selection ends at 0.50.
+
+The exact precision floor is the higher of published-42 precision
+(37,862 / 42,200) and Teacher v1's weighted T2-val precision with 31 prompts.
+The public recall floor is 95% of the higher of Teacher v1's frozen
+35-prompt recall (6,564 / 6,870) and its measured recall with 31 prompts.
+The scorer verifies the frozen Teacher v1 35-prompt measurements and
+published-42 precision before issuing the official verdict.
+
+The format check uses `v1-fixed` at 0.50 with the same 31 prompts. Ranking,
+tie-breakers and the conditional sweep follow the rules above. The same
+promotion checks apply, including the 94% Swiss recall requirement. If a
+screen qualifies, the plan allows at most one two-epoch full run.

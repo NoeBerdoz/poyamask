@@ -26,7 +26,7 @@ from pii_anonymizer.metrics import Scores, coverage, is_protected, score
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span, load_dataset
 from pii_anonymizer.t2_val import DEFAULT_DATASET
-from pii_anonymizer.teacher_labels import TARGETS
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 PUBLIC_DATASET = Path("data/test/teacher-public-val.jsonl")
 VALIDATION_SHA256 = {
@@ -35,7 +35,7 @@ VALIDATION_SHA256 = {
 }
 SCREEN_NAMES = frozenset({"v1-legacy", "v1-fixed", "lora", "low-lr"})
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
-PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS}
+PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
     "prompt": "Prompt",
     "email": "Email",
@@ -48,6 +48,9 @@ KINDS = {"realistic": Fraction(1), "planted": Fraction(1, 3)}
 SWISS_LABELS = {"AVS", "IBAN", "PHONE"}
 PUBLISHED = "gliner2-card"
 TEACHER = "teacher-v1-reference"
+PUBLISHED_TARGETS = "gliner2-targets"
+PUBLISHED_31 = "gliner2-policy31"
+TEACHER_31 = "teacher-v1-policy31"
 V1_FIXED = "v1-fixed"
 V1_LEGACY = "v1-legacy"
 REGRESSION = Fraction(3, 100)
@@ -56,6 +59,17 @@ MARKDOWN_REPORT = "candidate-report.md"
 SELECTION_PROVENANCE = (
     "T2-dev informed the T2-val trap categories. The selection rule was amended after "
     "reference scoring and before any screen was scored. T2-final is the independent evaluation."
+)
+ROUND2_PROVENANCE = (
+    "Round 1 found no qualifying screen and its verdict stands. Round 2 opened after inspection "
+    "of Round 1 false-positive characters by predicted label. T2-dev informed the T2-val trap "
+    "categories. Round 2's T2-val scores are tuning results. Only T2-final provides an "
+    "unbiased evaluation. The four omitted prompts had no matching label in the T2 label "
+    "table, the OpenPII-1M source labels, or the published model's 42-label list. "
+    "Policy31 is the prompt configuration tested here. "
+    "The alternative using published precision alone, rebasing public recall on Teacher v1 "
+    "with 31 prompts alone, and treating Swiss recall as descriptive was set aside to preserve "
+    "the existing bars."
 )
 
 
@@ -177,6 +191,7 @@ class T2Scores:
     by_label_group: dict[str, Recall]
     lost: Fraction
     false_positive_chars_by_label: dict[str, Fraction] = field(default_factory=dict)
+    protected_by_row: list[set[int]] = field(default_factory=list)
 
     @property
     def mean_kind_recall(self) -> Fraction | None:
@@ -238,8 +253,9 @@ def score_t2(
             group = result.by_label_group["Swiss" if label in SWISS_LABELS else "Other"]
             group.protected += protected * weight
             group.gold += gold * weight
-        if reference:
-            result.lost += len(reference - protected_indices(row, predicted)) * weight
+        protected = protected_indices(row, predicted)
+        result.protected_by_row.append(protected)
+        result.lost += len(reference - protected) * weight
     return result
 
 
@@ -373,14 +389,100 @@ class Floors:
         return not self.misses(row)
 
 
-FROZEN_FLOORS = Floors(Fraction(36346, 43898), Fraction(95, 100) * Fraction(6564, 6870))
+PUBLIC_RECALL_FACTOR = Fraction(95, 100)
+FROZEN_TEACHER_35_RECALL = Fraction(6564, 6870)
+FROZEN_PUBLISHED_42_PRECISION = Fraction(37862, 42200)
+FROZEN_FLOORS = Floors(Fraction(36346, 43898), PUBLIC_RECALL_FACTOR * FROZEN_TEACHER_35_RECALL)
+
+
+@dataclass(frozen=True)
+class FloorMaximum:
+    baseline_source: str
+    baseline: Fraction
+    teacher_v1_policy31: Fraction | None
+    multiplier: Fraction = Fraction(1)
+
+    @property
+    def floor(self) -> Fraction | None:
+        if self.teacher_v1_policy31 is None:
+            return None
+        return self.multiplier * max(self.baseline, self.teacher_v1_policy31)
+
+    @property
+    def maximum_source(self) -> str | None:
+        if self.teacher_v1_policy31 is None:
+            return None
+        if self.baseline == self.teacher_v1_policy31:
+            return "both"
+        return self.baseline_source if self.baseline > self.teacher_v1_policy31 else TEACHER_31
+
+
+def round2_floor_terms(teacher31: Result) -> dict[str, FloorMaximum]:
+    return {
+        "precision": FloorMaximum(
+            PUBLISHED, FROZEN_PUBLISHED_42_PRECISION, teacher31.model.t2.weighted.precision
+        ),
+        "public_recall": FloorMaximum(
+            TEACHER, FROZEN_TEACHER_35_RECALL, teacher31.model.public.recall, PUBLIC_RECALL_FACTOR
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class PromptChange:
+    original: str
+    policy31: str
+    original_labels: int
+    weighted_recall: Fraction | None
+    weighted_precision: Fraction | None
+    public_recall: Fraction | None
+    weighted_gold_gained: Fraction
+    weighted_gold_lost: Fraction
+
+
+def compare_prompts(slices: Sequence[RowSlice], original: Result, policy31: Result) -> PromptChange:
+    before, after = original.model, policy31.model
+    gained = lost = Fraction(0)
+    for row, old, new in zip(
+        slices, before.t2.protected_by_row, after.t2.protected_by_row, strict=True
+    ):
+        gained += KINDS[row.kind] * len(new - old)
+        lost += KINDS[row.kind] * len(old - new)
+
+    def change(old: Fraction | None, new: Fraction | None) -> Fraction | None:
+        return new - old if old is not None and new is not None else None
+
+    return PromptChange(
+        original.name,
+        policy31.name,
+        len(original.labels),
+        change(before.t2.weighted.recall, after.t2.weighted.recall),
+        change(before.t2.weighted.precision, after.t2.weighted.precision),
+        change(before.public.recall, after.public.recall),
+        gained,
+        lost,
+    )
+
+
+@dataclass(frozen=True)
+class RoundTwoDetails:
+    floor_terms: dict[str, FloorMaximum]
+    prompt_changes: Sequence[PromptChange]
+
+    @property
+    def floors(self) -> Floors | None:
+        precision = self.floor_terms["precision"].floor
+        public_recall = self.floor_terms["public_recall"].floor
+        if precision is None or public_recall is None:
+            return None
+        return Floors(precision, public_recall)
 
 
 def measured_teacher_floors(teacher: Result) -> dict[str, Fraction | None]:
     recall = teacher.model.public.recall
     return {
         "precision": teacher.model.t2.weighted.precision,
-        "public_recall": Fraction(95, 100) * recall if recall is not None else None,
+        "public_recall": PUBLIC_RECALL_FACTOR * recall if recall is not None else None,
     }
 
 
@@ -498,7 +600,9 @@ def parse_candidate(value: str, *, eligible: bool) -> Candidate:
         raise ValueError(f"candidate must have a name and a source: {value!r}")
     prompt = fields[1] if len(fields) > 1 and fields[1] != "default" else None
     if prompt is not None and prompt not in PROMPTS:
-        raise ValueError(f"unknown label choice {prompt!r}. Use default, card or targets.")
+        raise ValueError(
+            f"unknown label choice {prompt!r}. Use default, card, targets or policy31."
+        )
     threshold = float(fields[2]) if len(fields) == 3 else None
     if threshold is not None and not 0.0 <= threshold <= 1.0:
         raise ValueError(f"threshold must be between 0 and 1: {threshold}")
@@ -506,18 +610,24 @@ def parse_candidate(value: str, *, eligible: bool) -> Candidate:
     return Candidate(alias, path_or_detector, prompt, threshold, eligible)
 
 
-def uses_target_labels(labels: Sequence[str]) -> bool:
+def uses_screen_labels(labels: Sequence[str], prompt: str) -> bool:
+    if prompt == "policy31":
+        return list(labels) == POLICY31
     return len(labels) == len(TARGETS) and set(labels) == set(TARGETS)
 
 
-def verify_screen_checkpoint(candidate: Candidate, record_path: Path) -> None:
+def verify_screen_checkpoint(
+    candidate: Candidate, record_path: Path, *, screen_prompt: str = "targets"
+) -> None:
     """Bind the unpacked files to the final archive recorded for this screen."""
     if not isinstance(candidate.source, Path):
         raise ValueError("an official screen requires an unpacked checkpoint directory")
     labels = (
         PROMPTS[candidate.prompt] if candidate.prompt else resolve_gliner2_labels(candidate.source)
     )
-    if not uses_target_labels(labels):
+    if not uses_screen_labels(labels, screen_prompt):
+        if screen_prompt == "policy31":
+            raise ValueError("the screen must use the 31 policy31 prompts in order")
         raise ValueError("the screen must use the 35 target labels")
 
     if (
@@ -554,7 +664,11 @@ def verify_screen_checkpoint(candidate: Candidate, record_path: Path) -> None:
 
 
 def check_official_inputs(
-    candidates: Sequence[Candidate], records: dict[str, Path], *, official: bool
+    candidates: Sequence[Candidate],
+    records: dict[str, Path],
+    *,
+    official: bool,
+    screen_prompt: str = "targets",
 ) -> tuple[list[str], set[str]]:
     verified = set()
     if not official:
@@ -572,7 +686,7 @@ def check_official_inputs(
             issues.append(f"Missing --training-record for {name}.")
             continue
         try:
-            verify_screen_checkpoint(candidate, records[name])
+            verify_screen_checkpoint(candidate, records[name], screen_prompt=screen_prompt)
         except (ValueError, OSError) as error:
             issues.append(f"{name} cannot enter official selection. {error}.")
         else:
@@ -581,7 +695,7 @@ def check_official_inputs(
 
 
 def score_candidates(
-    sets: ValidationSets, candidates: Sequence[Candidate]
+    sets: ValidationSets, candidates: Sequence[Candidate], *, screen_prompt: str = "targets"
 ) -> tuple[dict[str, Result], list[Result], list[Result]]:
     """Share a model load across prompts and an inference run across thresholds."""
     by_source = defaultdict(list)
@@ -617,7 +731,9 @@ def score_candidates(
                 for spec in names
             }
             eligible = (
-                [spec for spec in names if spec.eligible] if uses_target_labels(labels) else []
+                [spec for spec in names if spec.eligible]
+                if uses_screen_labels(labels, screen_prompt)
+                else []
             )
             thresholds = set(primary.values())
             if eligible:
@@ -720,7 +836,7 @@ def format_precision(counts: Counts) -> str:
     return metric(counts.precision, counts.correct_chars, counts.predicted_chars)
 
 
-def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) -> list[str]:
+def verdict_lines(verdict: Verdict, floors: Floors | None, *, sweep_available: bool) -> list[str]:
     if verdict.partial_reasons:
         return ["Partial report. No official verdict.", *verdict.partial_reasons]
     lines = ["Official screen verdict."] if verdict.official else []
@@ -736,7 +852,7 @@ def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) ->
             "plain text. Supply it with --candidate v1-fixed=/path/to/fixed-epoch."
         )
         return lines
-    if verdict.swept:
+    if verdict.swept and floors is not None:
         for row in verdict.initial:
             precision = percent(row.model.t2.weighted.precision)
             recall = percent(row.model.public.recall)
@@ -767,9 +883,13 @@ def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) ->
     return lines
 
 
-def control_deltas(fixed: Result | None, legacy: Result | None) -> dict[str, Fraction | None]:
+def control_deltas(
+    fixed: Result | None, legacy: Result | None, *, screen_prompt: str = "targets"
+) -> dict[str, Fraction | None]:
     if not all(
-        row is not None and uses_target_labels(row.labels) and row.threshold == GLINER2_THRESHOLD
+        row is not None
+        and uses_screen_labels(row.labels, screen_prompt)
+        and row.threshold == GLINER2_THRESHOLD
         for row in (fixed, legacy)
     ):
         return {}
@@ -800,15 +920,86 @@ def markdown_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str
     return "\n".join([line(headers), line(["---"] * len(headers)), *(line(row) for row in rows)])
 
 
+def percentage_point_change(delta: Fraction | None) -> str:
+    return "undefined" if delta is None else f"{float(delta * 100):+.2f}"
+
+
+def render_round2_details(round2: RoundTwoDetails) -> list[str]:
+    def exact(value: Fraction | None) -> str:
+        return f"{value} ({percent(value)})" if value is not None else "undefined"
+
+    names = {
+        PUBLISHED: "Published GLiNER2-PII (42)",
+        TEACHER: "Teacher v1 (35)",
+        TEACHER_31: "Teacher v1 (31)",
+        "both": "Both terms",
+        None: "undefined",
+    }
+    floor_rows = []
+    for metric, title in (
+        ("precision", "Weighted T2-val precision"),
+        ("public_recall", "Public recall"),
+    ):
+        terms = round2.floor_terms[metric]
+        floor_rows.append(
+            [
+                title,
+                f"{names[terms.baseline_source]} · {exact(terms.baseline)}",
+                exact(terms.teacher_v1_policy31),
+                names[terms.maximum_source],
+                str(terms.multiplier),
+                exact(terms.floor),
+            ]
+        )
+    return [
+        "## Round 2 provenance\n\n" + ROUND2_PROVENANCE,
+        "## Round 2 selection floors",
+        markdown_table(
+            ("Metric", "Frozen reference", "Teacher v1 (31)", "Maximum", "Multiplier", "Floor"),
+            floor_rows,
+        ),
+        "## Paired prompt changes at 0.50\n\n"
+        "Changes use model predictions with the same weights and gold entities in both runs. "
+        "Recall and precision differences are in percentage points. Gains and losses are "
+        "weighted T2-val gold entity counts.",
+        markdown_table(
+            (
+                "Original",
+                "Original labels",
+                "Policy31",
+                "Weighted recall Δ",
+                "Weighted precision Δ",
+                "Public recall Δ",
+                "Gold gained",
+                "Gold lost",
+            ),
+            [
+                (
+                    pair.original,
+                    str(pair.original_labels),
+                    pair.policy31,
+                    percentage_point_change(pair.weighted_recall),
+                    percentage_point_change(pair.weighted_precision),
+                    percentage_point_change(pair.public_recall),
+                    str(pair.weighted_gold_gained),
+                    str(pair.weighted_gold_lost),
+                )
+                for pair in round2.prompt_changes
+            ],
+        ),
+    ]
+
+
 def render_markdown(
     rows: Sequence[Result],
-    floors: Floors,
+    floors: Floors | None,
     published: Result,
     teacher: Result,
     verdict: Verdict,
     *,
     sweep_available: bool,
     deltas: dict[str, Fraction | None] | None = None,
+    round2: RoundTwoDetails | None = None,
 ) -> str:
     def false_positive_cell(counts: dict[str, Fraction]) -> str:
         labels = sorted(counts, key=lambda label: (-counts[label], label))
@@ -819,7 +1010,13 @@ def render_markdown(
         for mode, scores in (("Model", row.model), ("Regex + model", row.combined)):
             name = result_id(row)
             t2, public = scores.t2, scores.public
-            floor_status = (", ".join(floors.misses(row)) or "Pass") if mode == "Model" else "—"
+            floor_status = "—"
+            if (
+                floors is not None
+                and mode == "Model"
+                and (round2 is None or row.labels == tuple(POLICY31))
+            ):
+                floor_status = ", ".join(floors.misses(row)) or "Pass"
             overview.append(
                 [
                     name,
@@ -862,19 +1059,26 @@ def render_markdown(
 
     teacher_recall = teacher.model.public
     measured = measured_teacher_floors(teacher)
+    floor_sections = []
+    if round2 is not None:
+        floor_sections = render_round2_details(round2)
+    elif floors is not None:
+        floor_sections = [
+            f"The frozen weighted T2-val precision floor is {floors.precision} "
+            f"({percent(floors.precision)}). The frozen public recall floor is "
+            f"{floors.public_recall} ({percent(floors.public_recall)})."
+        ]
     sections = [
         "# Candidate validation report",
         "\n".join(
             f"- {line}" for line in verdict_lines(verdict, floors, sweep_available=sweep_available)
         ),
-        f"The frozen weighted T2-val precision floor is {floors.precision} "
-        f"({percent(floors.precision)}). The frozen public recall floor is "
-        f"{floors.public_recall} ({percent(floors.public_recall)}).",
+        *floor_sections,
         f"Teacher v1 measured {format_precision(teacher.model.t2.weighted)} weighted T2-val "
         f"precision and {format_recall(teacher_recall)} public recall. Its measured public "
         f"recall floor is {measured['public_recall']}. The published GLiNER2-PII 42-label "
         f"precision reference is {format_precision(published.model.t2.weighted)}.",
-        SELECTION_PROVENANCE,
+        *([SELECTION_PROVENANCE] if round2 is None else []),
         "Screen selection uses model predictions and pooled weighted recall after the floors "
         "and the CSV and plain-text check. Each slice can fall at most three recall points "
         "below v1-fixed at 0.50. Regex + model combines both sets of predictions. "
@@ -907,7 +1111,8 @@ def render_markdown(
         markdown_table(("Candidate", "Mode", "Swiss recall", "Other recall"), groups),
         "## False-positive characters by predicted label\n\n"
         "Each count covers non-whitespace characters outside gold spans. A character counts "
-        "once per label, and overlapping labels can each count it. T2-val counts use row weights.",
+        "once per label, and overlapping labels can each count it. "
+        "T2-val counts use row weights.",
         markdown_table(
             ("Candidate", "Mode", "T2-val (weighted)", "Public validation"), false_positives
         ),
@@ -918,10 +1123,7 @@ def render_markdown(
                 "## Effect of the supervision fix\n\nThe differences are v1-fixed minus v1-legacy.",
                 markdown_table(
                     ("Model-only metric", "Change (percentage points)"),
-                    [
-                        (label, "undefined" if delta is None else f"{float(delta * 100):+.2f}")
-                        for label, delta in deltas.items()
-                    ],
+                    [(label, percentage_point_change(delta)) for label, delta in deltas.items()],
                 ),
             ]
         )
@@ -935,19 +1137,22 @@ def write_report(
     published: Result,
     teacher: Result,
     verdict: Verdict,
-    floors: Floors,
+    floors: Floors | None,
     *,
     sweep_available: bool,
     verified_fixed: Result | None = None,
     verified_legacy: Result | None = None,
+    round2: RoundTwoDetails | None = None,
 ) -> None:
-    deltas = control_deltas(verified_fixed, verified_legacy)
+    deltas = control_deltas(
+        verified_fixed, verified_legacy, screen_prompt="policy31" if round2 else "targets"
+    )
     out.mkdir(parents=True, exist_ok=True)
     payload = {
         "datasets": sets.datasets,
-        "floors": asdict(floors),
+        "floors": asdict(floors) if floors is not None else None,
         "measured_teacher_floors": measured_teacher_floors(teacher),
-        "selection_provenance": SELECTION_PROVENANCE,
+        "selection_provenance": ROUND2_PROVENANCE if round2 else SELECTION_PROVENANCE,
         "published_42_precision": published.model.t2.weighted.precision,
         "results": [result_payload(row) for row in rows],
         "verdict": {
@@ -962,6 +1167,18 @@ def write_report(
         },
         "v1_fixed_minus_legacy": deltas,
     }
+    if round2 is not None:
+        payload["round2"] = {
+            "floor_terms": {
+                metric: {
+                    **asdict(terms),
+                    "maximum_source": terms.maximum_source,
+                    "floor": terms.floor,
+                }
+                for metric, terms in round2.floor_terms.items()
+            },
+            "paired_prompt_changes": [asdict(pair) for pair in round2.prompt_changes],
+        }
     (out / JSON_REPORT).write_text(
         json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8"
     )
@@ -974,6 +1191,7 @@ def write_report(
             verdict,
             sweep_available=sweep_available,
             deltas=deltas,
+            round2=round2,
         ),
         encoding="utf-8",
     )
@@ -988,13 +1206,15 @@ def main(argv: Sequence[str] | None = None) -> None:
             "SOURCE is a detector name or an unpacked GLiNER2 checkpoint directory.\n"
             "NAME defaults to the detector or directory name. Omitting LABELS or passing\n"
             "default uses the detector or checkpoint labels. Use card for the published\n"
-            "42 labels or targets to explicitly select the 35 training labels. Only candidates\n"
-            "using those 35 labels enter screen selection.\n"
-            "An official verdict requires --official, the two frozen validation files, and\n"
-            "v1-legacy, v1-fixed, lora and low-lr as --candidate. Pair each unpacked final\n"
+            "42 labels, targets for the 35 training labels, or policy31 for Round 2.\n"
+            "Use --official for Round 1 (35 prompts) or --official-round2 for Round 2\n"
+            "(31 prompts with automatic original-prompt comparisons). Official Round 2\n"
+            "uses policy31 by default for --candidate. Both rounds require the two frozen\n"
+            "validation files and v1-legacy, v1-fixed, lora and low-lr as --candidate.\n"
+            "Pair each unpacked final\n"
             "checkpoint with --training-record NAME=/path/to/run/training.json. Keep that\n"
             "run's model.tar.gz next to training.json. Use --report-only for 10k checkpoints.\n"
-            "Selection starts at 0.50. An explicit THRESHOLD adds a descriptive score.\n"
+            "Selection starts at 0.50. Use --report-only for extra Round 2 thresholds.\n"
             "If no screen qualifies at 0.50, selection considers every screen at 0.40\n"
             "through 0.65 in steps of 0.05.\n"
             "Offline scoring uses published GLiNER2-PII from the Hugging Face cache. Set\n"
@@ -1018,8 +1238,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             metavar="[NAME=]SOURCE[,LABELS[,THRESHOLD]]",
             help=f"{help_text} (repeatable)",
         )
-    parser.add_argument(
-        "--official", action="store_true", help="request an official screen verdict"
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--official", action="store_true", help="request the official Round 1 verdict"
+    )
+    mode.add_argument(
+        "--official-round2", action="store_true", help="request the official Round 2 verdict"
     )
     parser.add_argument(
         "--training-record",
@@ -1045,14 +1269,38 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
+    official = args.official or args.official_round2
+    screen_prompt = "policy31" if args.official_round2 else "targets"
     references = [
         Candidate(PUBLISHED, "gliner2", "card"),
         Candidate(TEACHER, "teacher-v1", "targets"),
     ]
+    prompt_pairs = []
+    if args.official_round2:
+        references.extend(
+            [
+                Candidate(TEACHER_31, "teacher-v1", "policy31"),
+                Candidate(PUBLISHED_TARGETS, "gliner2", "targets"),
+                Candidate(PUBLISHED_31, "gliner2", "policy31"),
+            ]
+        )
+        prompt_pairs.extend(
+            [
+                (TEACHER, TEACHER_31),
+                (PUBLISHED_TARGETS, PUBLISHED_31),
+                (PUBLISHED, PUBLISHED_31),
+            ]
+        )
     try:
+        screens = [parse_candidate(value, eligible=True) for value in args.candidate]
+        if args.official_round2:
+            screens = [
+                replace(candidate, prompt="policy31") if candidate.prompt is None else candidate
+                for candidate in screens
+            ]
         candidates = [
             *references,
-            *(parse_candidate(value, eligible=True) for value in args.candidate),
+            *screens,
             *(parse_candidate(value, eligible=False) for value in args.report_only),
         ]
         names = {candidate.name for candidate in candidates}
@@ -1067,27 +1315,62 @@ def main(argv: Sequence[str] | None = None) -> None:
                 )
             records[name] = Path(path)
         for candidate in candidates:
-            if candidate.name in {V1_FIXED, V1_LEGACY} and candidate.threshold not in (
-                None,
-                GLINER2_THRESHOLD,
-            ):
-                raise ValueError(f"{candidate.name} is a control and must start at 0.50")
-        sets = ValidationSets(args.t2_val, args.public_val, official=args.official)
-        issues, verified = check_official_inputs(candidates, records, official=args.official)
+            if candidate.threshold not in (None, GLINER2_THRESHOLD):
+                if args.official_round2 and candidate.eligible:
+                    raise ValueError(f"{candidate.name} must start at 0.50 in Round 2")
+                if candidate.name in {V1_FIXED, V1_LEGACY}:
+                    raise ValueError(f"{candidate.name} is a control and must start at 0.50")
+        sets = ValidationSets(args.t2_val, args.public_val, official=official)
+        issues, verified = check_official_inputs(
+            candidates, records, official=official, screen_prompt=screen_prompt
+        )
+        if args.official_round2:
+            for candidate in screens:
+                if candidate.name not in verified:
+                    continue
+                original_name = f"{candidate.name}-targets"
+                if original_name in names:
+                    raise ValueError(f"Round 2 reserves the comparison name {original_name}")
+                candidates.append(Candidate(original_name, candidate.source, "targets"))
+                prompt_pairs.append((original_name, candidate.name))
         set_thread_variables()
         scoring_inputs = (
             [replace(spec, eligible=False) for spec in candidates] if issues else candidates
         )
-        results, initial, sweep = score_candidates(sets, scoring_inputs)
+        results, initial, sweep = score_candidates(
+            sets, scoring_inputs, screen_prompt=screen_prompt
+        )
         published, teacher = results[PUBLISHED], results[TEACHER]
         fixed, legacy = results.get(V1_FIXED), results.get(V1_LEGACY)
-        floors = FROZEN_FLOORS
-        disagreement = reference_disagreement(teacher, floors) if args.official else None
-        if disagreement:
-            issues.append(disagreement)
+        floors: Floors | None = FROZEN_FLOORS
+        reference_errors = []
+        if official and (disagreement := reference_disagreement(teacher, FROZEN_FLOORS)):
+            reference_errors.append(disagreement)
+        round2 = None
+        if args.official_round2:
+            round2 = RoundTwoDetails(
+                round2_floor_terms(results[TEACHER_31]),
+                [
+                    compare_prompts(sets.slices, results[old], results[new])
+                    for old, new in prompt_pairs
+                ],
+            )
+            floors = round2.floors
+            published_precision = published.model.t2.weighted.precision
+            if published_precision != FROZEN_PUBLISHED_42_PRECISION:
+                reference_errors.append(
+                    f"Published-42 precision measured {published_precision}, "
+                    f"frozen {FROZEN_PUBLISHED_42_PRECISION}."
+                )
+            if floors is None:
+                reference_errors.append("Teacher v1 with policy31 has an undefined floor term.")
+        issues.extend(reference_errors)
         if not issues and {row.name for row in initial} != SCREEN_NAMES:
-            issues.append("All four screens must be scored at 0.50 with the 35 target labels.")
-        if not issues:
+            label_rule = (
+                "the 31 policy31 prompts" if args.official_round2 else "the 35 target labels"
+            )
+            issues.append(f"All four screens must be scored at 0.50 with {label_rule}.")
+        if not issues and floors is not None:
             verdict = choose(initial, sweep, floors, fixed)
             if verdict.needs_fixed:
                 issues.append("The v1-fixed CSV and plain-text recall comparison is unavailable.")
@@ -1096,9 +1379,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         else:
             verdict = replace(verdict, official=True)
         primary_rows = [results[spec.name] for spec in candidates]
-        rows = list(
-            {result_id(row): row for row in [*primary_rows, *initial, *verdict.rows]}.values()
-        )
+        examined = sweep if args.official_round2 else verdict.rows
+        rows = list({result_id(row): row for row in [*primary_rows, *initial, *examined]}.values())
         write_report(
             args.out_dir,
             sets,
@@ -1110,6 +1392,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             sweep_available=verdict.official,
             verified_fixed=fixed if V1_FIXED in verified else None,
             verified_legacy=legacy if V1_LEGACY in verified else None,
+            round2=round2,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -1117,7 +1400,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(line)
     print(f"Markdown report · {args.out_dir / MARKDOWN_REPORT}")
     print(f"JSON report · {args.out_dir / JSON_REPORT}")
-    if disagreement:
+    if reference_errors:
         raise SystemExit(1)
 
 
