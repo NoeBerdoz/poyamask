@@ -98,8 +98,11 @@ def test_actions_submission_id_ignores_run_attempt(monkeypatch):
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     first = cloud_training.submission_id()
+    first_l4 = cloud_training.submission_id(machine="l4")
+    assert first_l4 != first
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     assert cloud_training.submission_id() == first
+    assert cloud_training.submission_id(machine="l4") == first_l4
 
 
 @pytest.mark.parametrize("value", [None, True, "0.5", 0, -1, float("inf"), float("nan")])
@@ -123,6 +126,17 @@ def test_slow_setup_reduces_the_remaining_training_cap(monkeypatch):
         cloud_training.cap_seconds(0.5, runner_deadline=deadline)
 
 
+def test_actions_budget_includes_the_flex_start_wait():
+    cap = cloud_training.cap_seconds
+    queue = cloud_training.QUEUE_WAIT_SECONDS
+    assert cap(0.5, queue_wait_seconds=queue + 15 * 60) == 1800
+    with pytest.raises(cloud_training.TrainingError, match="Actions runner budget"):
+        cap(0.5, queue_wait_seconds=queue + 86400)
+    with pytest.raises(cloud_training.TrainingError, match="finite --max-wait-seconds"):
+        cap(0.5, queue_wait_seconds=None)
+    assert cap(0.5, runner=False, queue_wait_seconds=None) == 1800
+
+
 def test_runner_deadline_reserves_time_to_cancel(monkeypatch):
     monkeypatch.setattr(cloud_training.time, "monotonic", lambda: 1000)
     request = Mock()
@@ -135,14 +149,17 @@ def test_runner_deadline_reserves_time_to_cancel(monkeypatch):
 
 
 @pytest.mark.parametrize("staging_minutes", [0, 30])
-def test_submission_respects_budget_after_staging(tmp_path, monkeypatch, staging_minutes):
+@pytest.mark.parametrize("flex_start", [False, True])
+def test_submission_respects_budget_after_staging(
+    tmp_path, monkeypatch, staging_minutes, flex_start
+):
     now = 1000
     monkeypatch.chdir(REPO)
     monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
     monkeypatch.setattr(cloud_training, "validate_dataset", Mock())
     monkeypatch.setattr(cloud_training, "validate_gate_inputs", Mock())
     monkeypatch.setattr(cloud_training, "git_sha", lambda: SHA)
-    monkeypatch.setattr(cloud_training, "submission_id", lambda *_: "abc")
+    monkeypatch.setattr(cloud_training, "submission_id", Mock(return_value="abc"))
     # The training subset is pulled with DVC in the pipeline, not in the test checkout.
     monkeypatch.setattr(cloud_training, "check_data", Mock())
     monkeypatch.setattr(cloud_training, "submission_fingerprint", Mock(return_value=SHA))
@@ -170,14 +187,21 @@ def test_submission_respects_budget_after_staging(tmp_path, monkeypatch, staging
         now += staging_minutes * 60
 
     monkeypatch.setattr(cloud_training, "stage_inputs", stage_inputs)
+    options = ["--machine", "l4", "--flex-start", "--max-wait-seconds", "600"] if flex_start else []
     if staging_minutes:
         with pytest.raises(SystemExit, match="Actions runner budget"):
-            cloud_training.main([])
+            cloud_training.main(options)
         session.request.assert_not_called()
     else:
-        cloud_training.main([])
+        cloud_training.main(options)
         job = session.request.call_args.kwargs["json"]["jobSpec"]
-        assert job["scheduling"]["timeout"] == "1800s"
+        scheduling = {"timeout": "1800s", "disableRetries": True}
+        if flex_start:
+            scheduling.update(strategy="FLEX_START", maxWaitDuration="600s")
+        assert job["scheduling"] == scheduling
+        assert cloud_training.wait_for_job.call_args.kwargs["queue_wait_seconds"] == (
+            cloud_training.QUEUE_WAIT_SECONDS + (600 if flex_start else 0)
+        )
         args = job["workerPoolSpecs"][0]["containerSpec"]["args"]
         assert args[:2] == [
             f"/gcs/{cloud_training.BUCKET}/pipeline/inputs/abc",
@@ -196,6 +220,44 @@ def test_agent_platform_deadline_reports_the_configured_cap(monkeypatch):
     monkeypatch.setattr(cloud_training, "request", request)
     with pytest.raises(cloud_training.TrainingError, match="Training cap of 1800 seconds reached"):
         cloud_training.wait_for_job(Mock(), "job-1", cloud_training.cap_seconds(0.5))
+
+
+@pytest.mark.parametrize(
+    ("queue_wait_seconds", "pending_seconds"), [(86400 + 1200, 86400), (None, 2 * 86400)]
+)
+def test_flex_start_polls_through_a_long_pending_state(
+    monkeypatch, queue_wait_seconds, pending_seconds
+):
+    polls = iter(
+        [
+            (0, {"state": "JOB_STATE_PENDING"}),
+            (pending_seconds, {"state": "JOB_STATE_PENDING"}),
+            (pending_seconds + 10, {"state": "JOB_STATE_RUNNING"}),
+            (pending_seconds + 1810, {"state": "JOB_STATE_SUCCEEDED"}),
+        ]
+    )
+    now = 0
+
+    def request(_session, method, _url):
+        nonlocal now
+        assert method == "GET"
+        now, job = next(polls)
+        return job
+
+    monkeypatch.setattr(cloud_training, "request", request)
+    monkeypatch.setattr(cloud_training.time, "monotonic", lambda: now)
+    monkeypatch.setattr(cloud_training.time, "sleep", lambda _: None)
+
+    cloud_training.wait_for_job(Mock(), "job-1", 1800, queue_wait_seconds=queue_wait_seconds)
+    assert now == pending_seconds + 1810
+
+
+def test_pending_queue_expiration_is_reported_as_an_expired_job(monkeypatch):
+    request = Mock(return_value={"state": "JOB_STATE_EXPIRED", "error": {"code": 4}})
+    monkeypatch.setattr(cloud_training, "request", request)
+
+    with pytest.raises(cloud_training.TrainingError, match="job ended in JOB_STATE_EXPIRED"):
+        cloud_training.wait_for_job(Mock(), "job-1", 1800, queue_wait_seconds=86400 + 1200)
 
 
 @pytest.mark.parametrize("invalid", ["../other.json", "/tmp/other.json", "symlink"])

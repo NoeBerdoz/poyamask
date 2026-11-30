@@ -1,10 +1,11 @@
-"""Train the teacher v1 (#46) in one capped Agent Platform job and recover its outputs.
+"""Train the teacher in one capped Agent Platform job and recover its outputs.
 
     python -m pii_anonymizer.cloud_training                       # ci: the `dvc repro` stage
     python -m pii_anonymizer.cloud_training --trial --id <name>   # the short run, from a laptop
-    python -m pii_anonymizer.cloud_training --full --id <name>    # the teacher, from a laptop
+    python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>
+    python -m pii_anonymizer.cloud_training --full --run <profile> --id <name>
 
-The three modes run the same job (scripts/training/) on the training subset, with the settings
+The modes run the same job (scripts/training/) on the training subset, with the settings
 of `training.modes` in params.yaml. The ci mode needs the frozen T2-dev and fits in the
 90-minute GitHub Actions runner; it writes into `.pipeline/`. The laptop modes need a clean,
 pushed commit and the group's Google login; they write into `.pipeline/teacher/<id>/`.
@@ -17,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import time
 from datetime import datetime
@@ -32,6 +34,7 @@ from requests.exceptions import HTTPError
 
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
+from pii_anonymizer.training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
 
 JOB_DIR = Path("scripts/training")
 PARAMS = Path("params.yaml")
@@ -43,35 +46,38 @@ SERVICE_ACCOUNT = f"mlflow-training@{PROJECT}.iam.gserviceaccount.com"
 JOB_ENDPOINT = f"https://{REGION}-aiplatform.googleapis.com/v1"
 JOBS = f"{JOB_ENDPOINT}/projects/{PROJECT}/locations/{REGION}/customJobs"
 SUBMISSION_LABEL = "submission_id"
-MODES = ("ci", "trial", "full")
 RUNNER_TIMEOUT_MINUTES = 90
 SETUP_RESERVE_SECONDS = 10 * 60
 QUEUE_WAIT_SECONDS = 20 * 60
 FINISH_RESERVE_SECONDS = 15 * 60
+FLEX_DEFAULT_WAIT_SECONDS = 24 * 60 * 60
 
 
 class TrainingError(RuntimeError):
     pass
 
 
-def settings_for(params: dict, mode: str) -> dict:
-    """The training settings of params.yaml, with the values of this mode."""
-    settings = dict(params["training"])
-    settings.update(settings.pop("modes")[mode])
-    return settings
-
-
-def cap_seconds(hours: object, *, runner: bool = True, runner_deadline: float | None = None) -> int:
+def cap_seconds(
+    hours: object,
+    *,
+    runner: bool = True,
+    runner_deadline: float | None = None,
+    queue_wait_seconds: int | None = QUEUE_WAIT_SECONDS,
+) -> int:
     """The job cap in seconds. With `runner`, it must fit in the Actions runner."""
     if type(hours) not in (int, float) or not 0 < hours <= 168:
         raise TrainingError("training.max_hours must be a positive number up to 168")
     seconds = math.ceil(hours * 3600)
     if not runner:
         return seconds
+    if queue_wait_seconds is None:
+        raise TrainingError(
+            "The Actions runner requires a finite --max-wait-seconds for Flex Start"
+        )
     remaining = RUNNER_TIMEOUT_MINUTES * 60 - SETUP_RESERVE_SECONDS
     if runner_deadline is not None:
         remaining = min(remaining, runner_deadline - time.monotonic())
-    available = max(0, math.floor(remaining - QUEUE_WAIT_SECONDS - FINISH_RESERVE_SECONDS))
+    available = max(0, math.floor(remaining - queue_wait_seconds - FINISH_RESERVE_SECONDS))
     if seconds > available:
         raise TrainingError(
             f"training.max_hours exceeds the Actions runner budget ({available} seconds available "
@@ -84,15 +90,26 @@ def git_sha() -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
 
-def submission_id(mode: str = "ci", name: str | None = None) -> str:
+def submission_id(
+    mode: str = "ci",
+    name: str | None = None,
+    run: str | None = None,
+    *,
+    machine: str = DEFAULT_MACHINE,
+) -> str:
     if mode != "ci":
         key = f"teacher:{mode}:{name}"
+        if run is not None:
+            key = json.dumps(["teacher", mode, name, run])
     elif run := os.getenv("GITHUB_RUN_ID"):
         key = f"github:{os.environ['GITHUB_REPOSITORY']}:{run}"
     elif local_id := os.getenv("TRAINING_SUBMISSION_ID"):
         key = f"local:{local_id}"
     else:
         raise TrainingError("Set TRAINING_SUBMISSION_ID and reuse it when retrying this run")
+    # Keep the established submission IDs as the T4 namespace.
+    if machine != DEFAULT_MACHINE:
+        key = json.dumps([key, machine])
     return hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
@@ -176,9 +193,18 @@ def submit_once(session, bucket, submission: str, fingerprint: str, job: dict, s
     raise TrainingError(f"No confirmed job for submission {submission}. Reconcile by label.")
 
 
-def wait_for_job(session, name: str, seconds: int, *, runner_deadline: float | None = None) -> None:
+def wait_for_job(
+    session,
+    name: str,
+    seconds: int,
+    *,
+    runner_deadline: float | None = None,
+    queue_wait_seconds: int | None = QUEUE_WAIT_SECONDS,
+) -> None:
     url = f"{JOB_ENDPOINT}/{name}"
-    deadline = time.monotonic() + seconds + QUEUE_WAIT_SECONDS
+    deadline = math.inf
+    if queue_wait_seconds is not None:
+        deadline = time.monotonic() + queue_wait_seconds + seconds
     if runner_deadline is not None:
         deadline = min(deadline, runner_deadline - FINISH_RESERVE_SECONDS)
     while time.monotonic() < deadline:
@@ -227,24 +253,57 @@ def staged_paths(pointer: Path) -> tuple[Path, ...]:
         PARAMS,
         package / "tracking.py",
         package / "teacher_labels.py",
+        package / "training_settings.py",
         pointer.with_suffix(""),
         pointer,
     )
 
 
-def build_job(submission: str, mode: str, revision: str, uri: str, seconds: int) -> dict:
+def build_job(
+    submission: str,
+    mode: str,
+    revision: str,
+    uri: str,
+    seconds: int,
+    run: str | None = None,
+    *,
+    machine: str = DEFAULT_MACHINE,
+    max_wait_seconds: int | None = None,
+    config: dict | None = None,
+) -> dict:
+    if config is None:
+        config = yaml.safe_load(PARAMS.read_bytes())
     settings = yaml.safe_load((JOB_DIR / "job.yaml").read_bytes())
     settings["serviceAccount"] = SERVICE_ACCOUNT
-    settings["scheduling"] = {"timeout": f"{seconds}s", "disableRetries": True}
-    settings["workerPoolSpecs"][0]["containerSpec"]["args"] = [
+    scheduling = {"timeout": f"{seconds}s", "disableRetries": True}
+    if max_wait_seconds is not None:
+        scheduling.update(strategy="FLEX_START", maxWaitDuration=f"{max_wait_seconds}s")
+    settings["scheduling"] = scheduling
+    pool = settings["workerPoolSpecs"][0]
+    pool["machineSpec"] = config["training"]["machines"][machine]
+    container = pool["containerSpec"]
+    # The worker supplies the T4 and STANDARD defaults for the existing request shape.
+    if machine != DEFAULT_MACHINE:
+        container["env"] = [
+            {"name": "TRAINING_MACHINE", "value": machine},
+            {
+                "name": "TRAINING_SCHEDULING_STRATEGY",
+                "value": scheduling.get("strategy", STANDARD_SCHEDULING),
+            },
+        ]
+    args = [
         f"/gcs/{BUCKET}/pipeline/inputs/{submission}",
         f"/gcs/{BUCKET}/pipeline/outputs/{submission}",
         revision,
         uri,
         mode,
     ]
+    if run is not None:
+        args.append(run)
+    container["args"] = args
+    display = f"{mode}-{run}" if run is not None else mode
     return {
-        "displayName": f"teacher-v1-{mode}-{submission[:8]}",
+        "displayName": f"teacher-v1-{display}-{submission[:8]}",
         "labels": {SUBMISSION_LABEL: submission, "model": "teacher-v1", "mode": mode},
         "jobSpec": settings,
     }
@@ -264,16 +323,32 @@ def stage_inputs(bucket, prefix: str, paths: tuple[Path, ...]) -> None:
 
 
 def download_outputs(
-    bucket, submission: str, revision: str, name: str, folder: Path, *, epoch_1: bool = False
+    bucket,
+    submission: str,
+    revision: str,
+    name: str,
+    folder: Path,
+    *,
+    all_checkpoints: bool = False,
 ) -> None:
-    """Download the model (and the first-epoch checkpoint) and check them against training.json."""
+    """Download and verify the final model and, for laptop runs, intermediate checkpoints."""
     prefix = f"pipeline/outputs/{submission}"
     metadata = json.loads(bucket.blob(f"{prefix}/training.json").download_as_text(timeout=30))
     if metadata.get("git_sha") != revision or not metadata.get("run_id"):
         raise TrainingError(f"Missing matching training metadata for job {name}")
     expected = {"model.tar.gz": metadata.get("model_sha256")}
-    if epoch_1 and metadata.get("epoch_1"):
-        expected["epoch-1.tar.gz"] = metadata["epoch_1"]["sha256"]
+    if all_checkpoints:
+        checkpoints = metadata.get("checkpoints")
+        if checkpoints is None and metadata.get("epoch_1"):
+            checkpoints = {"epoch-1.tar.gz": metadata["epoch_1"]}
+        for archive, checkpoint in (checkpoints or {}).items():
+            if archive == "model.tar.gz":
+                if checkpoint["sha256"] != expected[archive]:
+                    raise TrainingError(f"Inconsistent final checkpoint checksum for job {name}")
+                continue
+            if not re.fullmatch(r"(?:epoch|rows)-[1-9][0-9]*\.tar\.gz", archive):
+                raise TrainingError(f"Invalid checkpoint archive name for job {name}: {archive}")
+            expected[archive] = checkpoint["sha256"]
 
     folder.mkdir(parents=True, exist_ok=True)
     for archive, digest in expected.items():
@@ -294,28 +369,53 @@ def download_outputs(
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train the teacher v1 on Agent Platform.")
+    parser = argparse.ArgumentParser(description="Train the teacher on Agent Platform.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--trial", action="store_const", const="trial", dest="mode")
     mode.add_argument("--full", action="store_const", const="full", dest="mode")
+    mode.add_argument("--screen", action="store_const", const="screen", dest="mode")
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
+    parser.add_argument("--run", help="a recipe from training.runs in params.yaml")
+    parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
+    parser.add_argument("--flex-start", action="store_true", help="queue for capacity on L4")
+    parser.add_argument(
+        "--max-wait-seconds",
+        type=int,
+        help="Flex Start queue limit in seconds (default: 86400, 0 waits indefinitely)",
+    )
     parser.set_defaults(mode="ci")
     args = parser.parse_args(argv)
     if (args.mode == "ci") == bool(args.id):
-        parser.error("--trial and --full need --id; the ci mode takes no --id")
+        parser.error("--trial, --full and --screen need --id. CI takes no --id")
+    if args.mode == "screen" and not args.run:
+        parser.error("--screen needs --run")
+    if args.run is not None and args.mode not in ("screen", "full"):
+        parser.error("--run is available with --screen or --full")
+    if args.flex_start and args.machine != "l4":
+        parser.error("--flex-start requires --machine l4")
+    if args.max_wait_seconds is not None:
+        if not args.flex_start:
+            parser.error("--max-wait-seconds requires --flex-start")
+        if args.max_wait_seconds < 0:
+            parser.error("--max-wait-seconds must be non-negative")
+    elif args.flex_start:
+        args.max_wait_seconds = FLEX_DEFAULT_WAIT_SECONDS
     return args
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     ci = args.mode == "ci"
+    # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
+    max_wait = args.max_wait_seconds
+    queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
     OUTPUT.mkdir(exist_ok=True)
     status = OUTPUT / "training-status.txt"
     status.unlink(missing_ok=True)
     identifier = "unassigned"
     try:
         config = yaml.safe_load(PARAMS.read_bytes())
-        settings = settings_for(config, args.mode)
+        settings = settings_for(config, args.mode, args.run)
         runner_deadline = None
         if ci:
             validate_dataset(validate_gate_inputs(config))
@@ -323,15 +423,30 @@ def main(argv: list[str] | None = None) -> None:
                 remaining = int(started) + RUNNER_TIMEOUT_MINUTES * 60 - time.time()
                 runner_deadline = time.monotonic() + remaining
         hours = settings["max_hours"]
-        seconds = cap_seconds(hours, runner=ci, runner_deadline=runner_deadline)
+        budget = {
+            "runner": ci,
+            "runner_deadline": runner_deadline,
+            "queue_wait_seconds": queue_wait_seconds,
+        }
+        seconds = cap_seconds(hours, **budget)
         pointer = Path(settings["data"])
         check_data(pointer)
         revision = git_sha() if ci else check_git()
-        identifier = submission_id(args.mode, args.id)
+        identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
         folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
         uri = os.environ["MLFLOW_TRACKING_URI"]
         validate_tracking_uri(uri)
-        job = build_job(identifier, args.mode, revision, uri, seconds)
+        job = build_job(
+            identifier,
+            args.mode,
+            revision,
+            uri,
+            seconds,
+            args.run,
+            machine=args.machine,
+            max_wait_seconds=max_wait,
+            config=config,
+        )
         paths = staged_paths(pointer)
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -340,7 +455,7 @@ def main(argv: list[str] | None = None) -> None:
 
         def stage_and_check_budget(bucket, prefix):
             stage_inputs(bucket, prefix, paths)
-            cap_seconds(hours, runner=ci, runner_deadline=runner_deadline)
+            cap_seconds(hours, **budget)
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
@@ -351,8 +466,14 @@ def main(argv: list[str] | None = None) -> None:
             status.write_text(f"Agent Platform job {name}\n")
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
-            wait_for_job(session, name, seconds, runner_deadline=runner_deadline)
-            download_outputs(bucket, identifier, revision, name, folder, epoch_1=not ci)
+            wait_for_job(
+                session,
+                name,
+                seconds,
+                runner_deadline=runner_deadline,
+                queue_wait_seconds=queue_wait_seconds,
+            )
+            download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
     except (
         GoogleAPICallError,
         TrainingError,

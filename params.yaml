@@ -16,6 +16,15 @@ training:
   # 4 rows per step, 2 steps per update: the batch of 8 of the trial with less GPU memory.
   batch_size: 4
   gradient_accumulation_steps: 2
+  machines:
+    t4:
+      machineType: n1-standard-4
+      acceleratorType: NVIDIA_TESLA_T4
+      acceleratorCount: 1
+    l4:
+      machineType: g2-standard-8
+      acceleratorType: NVIDIA_L4
+      acceleratorCount: 1
   modes:
     # `dvc repro` in GitHub Actions: a pipeline check that fits in the 90-minute runner.
     ci:
@@ -32,6 +41,40 @@ training:
       max_hours: 5
       rows: null
       holdout_rows: 0
+    screen:
+      max_hours: 5
+      rows: 50000
+      epochs: 1
+      holdout_rows: 0
+      checkpoint_rows: 10000
+  runs:
+    v1-legacy:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: all_targets
+    v1-fixed:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+    lora:
+      recipe: lora
+      # The base encoder is frozen. Its adapters use lora.lr.
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        lr: 1.0e-4
+        target_modules: [encoder.query, encoder.key, encoder.value]
+    low-lr:
+      recipe: full
+      encoder_lr: 3.0e-6
+      task_lr: 3.0e-5
+      supervision: source
 
 o2:
   base_url: http://127.0.0.1:11434/v1

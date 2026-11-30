@@ -8,8 +8,9 @@ stages:
       - src/pii_anonymizer/cloud_training.py
       - src/pii_anonymizer/teacher_labels.py
       - src/pii_anonymizer/tracking.py
+      - src/pii_anonymizer/training_settings.py
     params:
-      # Only the values of the ci mode, so a change to --trial or --full does not retrain.
+      # Only the shared and CI settings are parameters of this stage.
       - training.seed
       - training.data
       - training.base_model
@@ -17,6 +18,7 @@ stages:
       - training.epochs
       - training.batch_size
       - training.gradient_accumulation_steps
+      - training.machines.t4
       - training.modes.ci
       - tracking.experiments.training
     outs:
