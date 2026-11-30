@@ -126,9 +126,8 @@ The x86 timing in NoeBerdoz/tsm-machledata-anonymizer#73 can reopen the runtime 
 
 ## Still to decide
 
-Since 2026-11-02, we decided the datasets and T1 ([test-set-decision.md](test-set-decision.md)), the teacher GLiNER2-PII and the goals ([smart-goals.md](smart-goals.md)), the metrics ([evaluation.md](evaluation.md)) and the model registry, MLflow ([smart-goals.md](smart-goals.md), O5). These points are still open:
+Since 2026-11-02, we decided the datasets and T1 ([test-set-decision.md](test-set-decision.md)), the teacher GLiNER2-PII and the goals ([smart-goals.md](smart-goals.md)), the metrics ([evaluation.md](evaluation.md)) and the model registry, MLflow ([smart-goals.md](smart-goals.md), O5). The student has 6 layers, and its candidate starting weights, vocabularies and loss weights are in [distillation.md](distillation.md). These points are still open:
 
-- How we build the student: how many layers it has, and how its weights start. The size estimates assume 6 layers.
 - The values of the thresholds that depend on T2-dev.
 - The tools marked "to decide" in the table above.
 - How and when the local application checks for a new model.
