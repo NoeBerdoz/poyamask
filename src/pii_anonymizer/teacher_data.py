@@ -37,9 +37,12 @@ from pii_anonymizer.public_data import (
     sample_rows,
     write_jsonl,
 )
+from pii_anonymizer.public_data import (
+    GRETEL_NAME as GRETEL_TEST_NAME,
+)
 from pii_anonymizer.swiss import read_jsonl
 from pii_anonymizer.swiss_training import inject_share
-from pii_anonymizer.t2_holdout import FINAL_FILENAME, Holdout
+from pii_anonymizer.t2_holdout import FINAL_FILENAME, Holdout, paths_alias, source_id, text_hash
 from pii_anonymizer.teacher_labels import gliner_label
 
 OPENPII_ID = "ai4privacy/pii-masking-openpii-1m"
@@ -49,6 +52,16 @@ OPENPII_PER_LANGUAGE = 10_000
 GRETEL_PER_LANGUAGE = 2_500
 # The test samples use seed 42 (public_data.py) and the Swiss test set seed 0.
 SEED = 1
+VALIDATION_SEED = 4
+VALIDATION_EXCLUSIONS = (
+    Path("data/train/teacher-v1.jsonl"),
+    Path("data/test/t1-openpii-1m.jsonl"),
+    Path("data/test/t1-open-pii-500k.jsonl"),
+    Path("data/test/gretel-test-iban.jsonl"),
+    Path("data/test/t1-swiss.jsonl"),
+    Path("data/test/t2-dev.jsonl"),
+)
+FINAL_MANIFEST = Path("data/test/t2-final-holdout.json")
 
 
 def sample_gretel_train(
@@ -138,33 +151,129 @@ def load_train(dataset_id: str, columns: Sequence[str], filters=None):
     )
 
 
+def validation_counts(rows: int) -> tuple[int, int]:
+    """Return per-language OpenPII-1M and Gretel quotas for an exact 80/20 mix."""
+    if rows <= 0 or rows % (5 * len(LANGUAGES)):
+        raise ValueError("Validation rows must be a positive multiple of 20")
+    gretel = rows // (5 * len(LANGUAGES))
+    return 4 * gretel, gretel
+
+
+def build_validation(
+    openpii_rows: Iterable[Mapping],
+    gretel_rows: Iterable[Mapping],
+    excluded: Iterable[Mapping],
+    manifest: Holdout,
+    rows: int,
+) -> list[dict]:
+    """Sample seed 4 from the eligible public training rows, balanced by source and language."""
+    openpii_quota, gretel_quota = validation_counts(rows)
+    holdout = Holdout.from_records(excluded)
+    holdout.source_ids |= manifest.source_ids
+    holdout.text_sha256 |= manifest.text_sha256
+
+    # Public evaluation records prefix the same upstream ids with their split's name.
+    for train_prefix, test_prefix in (
+        (f"{OPENPII_NAME}-", "t1-openpii-1m-"),
+        (f"{GRETEL_NAME}-", f"{GRETEL_TEST_NAME}-"),
+    ):
+        holdout.source_ids |= {
+            train_prefix + key.removeprefix(test_prefix)
+            for key in holdout.source_ids
+            if key.startswith(test_prefix)
+        }
+
+    def eligible(candidates: Iterable[Mapping], source: str, key: str, text: str):
+        for row in candidates:
+            if (
+                source_id(f"{source}-{row[key]}") not in holdout.source_ids
+                and text_hash(row[text]) not in holdout.text_sha256
+            ):
+                yield row
+
+    openpii, _ = convert(
+        sample_rows(
+            eligible(openpii_rows, OPENPII_NAME, "uid", "source_text"),
+            openpii_quota,
+            VALIDATION_SEED,
+        ),
+        convert_row,
+        OPENPII_NAME,
+    )
+    gretel, _ = convert(
+        sample_gretel_train(
+            eligible(gretel_rows, GRETEL_NAME, "index", "generated_text"),
+            gretel_quota,
+            VALIDATION_SEED,
+        ),
+        convert_gretel_row,
+        GRETEL_NAME,
+    )
+    if len(gretel) != gretel_quota * len(GRETEL_LANGUAGES):
+        raise ValueError(f"Validation needs {gretel_quota} eligible Gretel rows per language")
+    records = openpii + gretel
+    holdout.check_disjoint(records)
+    check_labels(records)
+    return records
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Write the training subset of the teacher v1.")
-    parser.add_argument("out", type=Path, help="the training JSONL file")
+    parser = argparse.ArgumentParser(description="Write a public training or validation sample.")
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("out", type=Path, nargs="?", help="the training JSONL file")
+    destination.add_argument("--validation", type=Path, help="the held-out validation JSONL file")
+    parser.add_argument("--rows", type=int, help="validation sample size (default: 1000)")
     parser.add_argument(
         "--exclude",
         type=Path,
         action="append",
-        required=True,
-        help="a test file whose rows must not be in training (repeat for each test file)",
+        default=[],
+        help="an exclusion JSONL file (repeatable)",
     )
     parser.add_argument(
         "--exclude-manifest", type=Path, help="the frozen T2-final manifest (t2-final-holdout.json)"
     )
     args = parser.parse_args(argv)
-    if any(path.name == FINAL_FILENAME for path in args.exclude):
+    if args.validation is None and (args.rows is not None or not args.exclude):
+        parser.error("training needs --exclude, and --rows is available with --validation")
+    out = args.validation or args.out
+    exclusions = [*args.exclude]
+    manifest_path = args.exclude_manifest
+    if args.validation is not None:
+        args.rows = 1000 if args.rows is None else args.rows
+        try:
+            validation_counts(args.rows)
+        except ValueError as exc:
+            parser.error(str(exc))
+        exclusions = list(dict.fromkeys([*VALIDATION_EXCLUSIONS, *exclusions]))
+        manifest_path = manifest_path or FINAL_MANIFEST
+    inputs = exclusions + ([manifest_path] if manifest_path is not None else [])
+    raw_final = FINAL_MANIFEST.with_name(FINAL_FILENAME)
+    if any(
+        path.name == FINAL_FILENAME
+        or path.resolve().name == FINAL_FILENAME
+        or paths_alias(path, raw_final)
+        for path in [out, *inputs]
+    ):
         parser.error("keep t2-final.jsonl on the freeze side and give --exclude-manifest")
+    if any(paths_alias(out, path) for path in inputs):
+        parser.error(f"output aliases an exclusion input: {out}")
 
-    test_sets = [read_jsonl(path) for path in args.exclude]
-    manifest = Holdout.read(args.exclude_manifest) if args.exclude_manifest else None
+    test_sets = [read_jsonl(path) for path in exclusions]
+    manifest = Holdout.read(manifest_path) if manifest_path is not None else None
     openpii_rows = load_train(OPENPII_ID, COLUMNS, [("language", "in", list(LANGUAGES))])
     gretel_rows = load_train(GRETEL_ID, GRETEL_COLUMNS)
-    records = build(openpii_rows, gretel_rows, test_sets, manifest=manifest)
-    write_jsonl(records, args.out)
+    if args.validation is None:
+        records = build(openpii_rows, gretel_rows, test_sets, manifest=manifest)
+    else:
+        records = build_validation(
+            openpii_rows, gretel_rows, chain.from_iterable(test_sets), manifest, args.rows
+        )
+    write_jsonl(records, out)
 
     per_source = Counter((r["source"], r["lang"]) for r in records)
     swiss = sum(r["id"].endswith("-ch") for r in records)
-    print(f"{args.out}: {len(records)} rows, {swiss} with Swiss values")
+    print(f"{out}: {len(records)} rows, {swiss} with Swiss values")
     for (source, lang), n in sorted(per_source.items()):
         print(f"  {source} {lang}: {n}")
     print(json.dumps({"rows": len(records), "swiss_rows": swiss}))

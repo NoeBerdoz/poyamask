@@ -97,28 +97,51 @@ The most frequent teacher labels are `date` (48,575 entities), `first_name` (34,
 
 ## The training job
 
-One launcher, `src/pii_anonymizer/cloud_training.py`, runs every training job on Agent Platform. It has three modes, with the settings of `training.modes` in `params.yaml`:
+One launcher, `src/pii_anonymizer/cloud_training.py`, runs every training job on Agent Platform. Its modes are configured in `training.modes` in `params.yaml`.
 
-| Mode | Started by | Rows | Cap | Outputs |
-|---|---|---|---|---|
-| `ci` | `dvc repro` in GitHub Actions | 1,000 (100 held out) | 30 min, inside the 90-minute runner | `.pipeline/` |
-| `--trial` | a laptop | 2,000 (200 held out) | 30 min | `.pipeline/teacher/<id>/` |
-| `--full` | a laptop | the 50,000 rows | 5 hours | `.pipeline/teacher/<id>/` |
+| Mode | Started by | Training rows | Epochs | Cap | Outputs |
+|---|---|---|---|---|---|
+| `ci` | `dvc repro` in GitHub Actions | 1,000, plus 100 held out | 2 | 30 min, inside the 90-minute runner | `.pipeline/` |
+| `--trial` | a laptop | 2,000, plus 200 held out | 2 | 30 min | `.pipeline/teacher/<submission>/` |
+| `--screen` | a laptop | 50,000 | 1 | 5 hours | `.pipeline/teacher/<submission>/` |
+| `--full` | a laptop | 50,000 | 2 | 5 hours | `.pipeline/teacher/<submission>/` |
 
 ```sh
 gcloud auth application-default login   # once, with the group account
 export MLFLOW_TRACKING_URI='<tracking HTTPS URL>'
 uv run python -m pii_anonymizer.cloud_training --trial --id <name>   # the short run
-uv run python -m pii_anonymizer.cloud_training --full --id <name>    # the teacher
+uv run python -m pii_anonymizer.cloud_training --screen --run lora --id <name>
+uv run python -m pii_anonymizer.cloud_training --full --run lora --id <name>
 ```
 
+Choose a recipe from `training.runs`. Use `--run` for every screen and to select a recipe for a full run. CI, trial and full runs without a named profile use the `v1-fixed` training settings.
+
+| Profile | Recipe | Encoder learning rate | Head learning rate | Label supervision |
+|---|---|---|---|---|
+| `v1-legacy` | Full fine-tuning | 1e-5 | 5e-4 | All teacher labels, as in v1 |
+| `v1-fixed` | Full fine-tuning | 1e-5 | 5e-4 | Labels annotated by the row's source and any injected positives |
+| `lora` | Encoder attention LoRA | 1e-4 for adapters | 5e-4 | Source-aware |
+| `low-lr` | Full fine-tuning | 3e-6 | 3e-5 | Source-aware |
+
+The two v1 profiles form a matched comparison. LoRA adapts the encoder attention's query, key and value projections at rank 16, alpha 32 and dropout 0.05. Its task heads train in full at the baseline rate, so the screen tests the effect of adapting the encoder with LoRA.
+
 - The launcher checks that the subset matches its DVC pointer. The `ci` mode also checks the frozen T2-dev and that the cap fits in the Actions runner; the laptop modes check that the tree is clean and the commit pushed. It uploads the job's files to `pipeline/inputs/<id>/` of the training bucket, creates one Agent Platform job, waits for it, and downloads the model and `training.json`, checked against their SHA-256. Running it again with the same `--id` (or the same Actions run) finds the first job instead of creating a second one.
-- `scripts/training/job.yaml` is the machine of the first cloud run: one n1-standard-4 with one T4 in europe-west4, the same image and libraries.
-- `scripts/training/train.py` fine-tunes GLiNER2-PII for 2 epochs (batches of 4 rows, 2 per update, fp16) and logs the run to MLflow, with the commit, `params.yaml` and the DVC hash of the subset. It writes `epoch-1.tar.gz` as soon as the first epoch ends, so a cap during the second epoch keeps it, then `model.tar.gz` and `training.json`. The laptop modes download `epoch-1.tar.gz` too.
-- Both checkpoint archives include `labels.json`, the list of labels used in training. The `evaluate` stage reads this list. For older teacher archives, it uses `teacher_labels.TARGETS`.
-- The `train` stage of `dvc.yaml` depends only on the shared values and `training.modes.ci`, so changing `--trial` or `--full` does not retrain in the CI. `training_pipeline prepare` pulls the subset with DVC.
+- `training.machines` in `params.yaml` defines the GPU configurations in europe-west4. The default is one T4 on `n1-standard-4`. See the [cloud training guide](cloud-training.md#run-a-teacher-screen) for L4 and Flex Start.
+- `training.data` points to the DVC pointer for the subset. The screens and full run use the frozen `data/train/teacher-v1.jsonl`. The worker verifies its md5 and logs the effective recipe, learning rates, subset hash, row count, epochs, machine and scheduling strategy to MLflow and `training.json`.
+- The worker trains in fp16 with batches of four rows and two batches per update. It exports a standalone model at the end of every epoch. It names intermediate archives `epoch-N.tar.gz` and the final archive `model.tar.gz`. A default screen also writes `rows-10000.tar.gz` at the first optimizer update at or after 10,000 rows. Set `training.modes.screen.checkpoint_rows` to null to disable that checkpoint.
+- Every archive contains the full model and `labels.json`. For LoRA, the worker merges a copy for each intermediate archive and merges the trained model for the final archive. `training.json` records the SHA-256 and optimizer step of each archive. Laptop runs download them all. CI downloads the final archive for evaluation.
+- The DVC `train` stage tracks the shared training parameters, `training.modes.ci` and `training.machines.t4`. `training_pipeline prepare` pulls the subset with DVC.
 
 **The short run.** `--trial` trains on 2,000 rows of the subset, with 200 more held out to measure the recall before and after, and a cap of 30 minutes (`training.modes.trial`). It measures the speed on our data: `training.json` gives the characters per second and `full_run_hours_estimate`, the training time of the full subset at that speed. Our rows are longer than those of the first cloud run, because of the Gretel documents, so its 18 rows per second does not apply.
+
+**Public validation for screens.** With the subset, T1, Swiss, Gretel-IBAN and T2-dev files and the frozen T2-final manifest in place, run the following command.
+
+```sh
+uv run --group baselines python -m pii_anonymizer.teacher_data \
+    --validation data/test/teacher-public-val.jsonl --rows 1000
+```
+
+The sampler draws from the pinned public training splits with seed 4, using 80% OpenPII-1M and 20% Gretel, balanced across French, German, Italian and English for each source. It excludes matching source IDs and text hashes from the training subset, evaluation files and final manifest. Use a multiple of 20 rows to keep the balance exact.
 
 ## The run
 

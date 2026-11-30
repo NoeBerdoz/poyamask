@@ -109,17 +109,23 @@ def gliner_label(label: str) -> str:
     return LABELS[label]
 
 
-def to_example(text: str, entities: Iterable[Mapping], source: str) -> dict[str, list[str]]:
+def to_example(
+    text: str, entities: Iterable[Mapping], source: str, *, supervision: str = "source"
+) -> dict[str, list[str]]:
     """The entities of one row as GLiNER2 wants them: label -> the distinct values, in order.
 
     Only the labels that `source` annotates start as empty lists, so the row does not teach the
     model that unannotated types are absent. An injected Swiss value (such as `IBAN` in an
     OpenPII-1M row) still gets its label when present. Values lose their outer spaces: OpenPII-1M
-    writes some phone numbers with a trailing space in the span.
+    writes some phone numbers with a trailing space in the span. With `all_targets`,
+    every teacher label starts as an empty list, as in the original v1 run.
     """
     if source not in SOURCE_TARGETS:
         raise ValueError(f"unknown source {source!r}")
-    out: dict[str, list[str]] = {label: [] for label in SOURCE_TARGETS[source]}
+    if supervision not in ("source", "all_targets"):
+        raise ValueError(f"unknown supervision {supervision!r}")
+    targets = SOURCE_TARGETS[source] if supervision == "source" else TARGETS
+    out: dict[str, list[str]] = {label: [] for label in targets}
     for entity in sorted(entities, key=lambda e: (e["start"], e["end"])):
         value = text[entity["start"] : entity["end"]].strip()
         label = gliner_label(entity["label"])
