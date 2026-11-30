@@ -1,0 +1,6 @@
+outs:
+- md5: d9ffdc9b084a389c7cb555224879a992.dir
+  size: 1820060
+  nfiles: 131
+  hash: md5
+  path: t2-val
