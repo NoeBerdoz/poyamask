@@ -5,7 +5,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -34,6 +34,12 @@ VALIDATION_SHA256 = {
     PUBLIC_DATASET: "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
 }
 SCREEN_NAMES = frozenset({"v1-legacy", "v1-fixed", "lora", "low-lr"})
+FULL_RUN_RECIPES = ("v1-fixed", "lora", "low-lr")
+FULL_RUN_ORDER = {
+    f"{recipe}-e{epoch}": (epoch, order)
+    for order, recipe in enumerate(FULL_RUN_RECIPES)
+    for epoch in (1, 2)
+}
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
@@ -71,6 +77,15 @@ ROUND2_PROVENANCE = (
     "with 31 prompts alone, and treating Swiss recall as descriptive was set aside to preserve "
     "the existing bars."
 )
+ROUND3_PROVENANCE = (
+    "The extension to two epochs was decided after Round 2 because a one-epoch screen can "
+    "favor recipes that learn faster. T2-dev informed the T2-val trap categories. Comparing "
+    "more checkpoints on T2-val makes these tuning results. Only T2-final provides an unbiased "
+    "evaluation."
+)
+ROUND2_WINNER = "the Round 2 v1-fixed screen with policy31 at 0.40"
+# Model-only v1-fixed with policy31 at 0.50 in the frozen Round 2 report.
+ROUND3_SLICE_RECALL = {"csv": Fraction(314, 459), "txt": Fraction(89, 102)}
 
 
 def predict_at_thresholds(
@@ -393,6 +408,9 @@ PUBLIC_RECALL_FACTOR = Fraction(95, 100)
 FROZEN_TEACHER_35_RECALL = Fraction(6564, 6870)
 FROZEN_PUBLISHED_42_PRECISION = Fraction(37862, 42200)
 FROZEN_FLOORS = Floors(Fraction(36346, 43898), PUBLIC_RECALL_FACTOR * FROZEN_TEACHER_35_RECALL)
+ROUND3_FLOORS = Floors(Fraction(18931, 21100), Fraction(10393, 11450))
+FROZEN_TEACHER_31_PRECISION = Fraction(35918, 40175)
+FROZEN_TEACHER_31_RECALL = Fraction(6332, 6870)
 
 
 @dataclass(frozen=True)
@@ -429,10 +447,7 @@ def round2_floor_terms(teacher31: Result) -> dict[str, FloorMaximum]:
 
 
 @dataclass(frozen=True)
-class PromptChange:
-    original: str
-    policy31: str
-    original_labels: int
+class ScoreChange:
     weighted_recall: Fraction | None
     weighted_precision: Fraction | None
     public_recall: Fraction | None
@@ -440,8 +455,21 @@ class PromptChange:
     weighted_gold_lost: Fraction
 
 
-def compare_prompts(slices: Sequence[RowSlice], original: Result, policy31: Result) -> PromptChange:
-    before, after = original.model, policy31.model
+@dataclass(frozen=True)
+class PromptChange(ScoreChange):
+    original: str
+    policy31: str
+    original_labels: int
+
+
+@dataclass(frozen=True)
+class EpochChange(ScoreChange):
+    recipe: str
+    threshold: float
+
+
+def compare_scores(slices: Sequence[RowSlice], original: Result, changed: Result) -> ScoreChange:
+    before, after = original.model, changed.model
     gained = lost = Fraction(0)
     for row, old, new in zip(
         slices, before.t2.protected_by_row, after.t2.protected_by_row, strict=True
@@ -452,16 +480,53 @@ def compare_prompts(slices: Sequence[RowSlice], original: Result, policy31: Resu
     def change(old: Fraction | None, new: Fraction | None) -> Fraction | None:
         return new - old if old is not None and new is not None else None
 
-    return PromptChange(
-        original.name,
-        policy31.name,
-        len(original.labels),
+    return ScoreChange(
         change(before.t2.weighted.recall, after.t2.weighted.recall),
         change(before.t2.weighted.precision, after.t2.weighted.precision),
         change(before.public.recall, after.public.recall),
         gained,
         lost,
     )
+
+
+def compare_prompts(slices: Sequence[RowSlice], original: Result, policy31: Result) -> PromptChange:
+    return PromptChange(
+        **asdict(compare_scores(slices, original, policy31)),
+        original=original.name,
+        policy31=policy31.name,
+        original_labels=len(original.labels),
+    )
+
+
+def compare_epochs(
+    slices: Sequence[RowSlice], rows: Sequence[Result], verified: set[str]
+) -> list[EpochChange]:
+    by_point = {(row.name, row.threshold): row for row in rows}
+    changes = []
+    for recipe in FULL_RUN_RECIPES:
+        first, second = f"{recipe}-e1", f"{recipe}-e2"
+        if not {first, second} <= verified:
+            continue
+        for threshold in SWEEP:
+            if (first, threshold) in by_point and (second, threshold) in by_point:
+                changes.append(
+                    EpochChange(
+                        **asdict(
+                            compare_scores(
+                                slices, by_point[(first, threshold)], by_point[(second, threshold)]
+                            )
+                        ),
+                        recipe=recipe,
+                        threshold=threshold,
+                    )
+                )
+    return changes
+
+
+@dataclass(frozen=True)
+class RoundThreeDetails:
+    teacher31: Result
+    epoch_changes: Sequence[EpochChange]
 
 
 @dataclass(frozen=True)
@@ -497,8 +562,20 @@ def reference_disagreement(teacher: Result, floors: Floors) -> str | None:
     )
 
 
-def pick(rows: Sequence[Result], floors: Floors) -> list[Result]:
-    """Rank eligible rows in declared screen order after applying the two floors."""
+def teacher31_disagreement(teacher: Result) -> str | None:
+    precision = teacher.model.t2.weighted.precision
+    recall = teacher.model.public.recall
+    if precision == FROZEN_TEACHER_31_PRECISION and recall == FROZEN_TEACHER_31_RECALL:
+        return None
+    return (
+        f"Teacher v1 with policy31 disagrees with Round 2. T2-val precision measured "
+        f"{precision}, frozen {FROZEN_TEACHER_31_PRECISION}. "
+        f"Public recall measured {recall}, frozen {FROZEN_TEACHER_31_RECALL}."
+    )
+
+
+def pick(rows: Sequence[Result], floors: Floors, *, full_run: bool = False) -> list[Result]:
+    """Rank eligible rows after applying the two floors."""
     passing = [row for row in rows if floors.passes(row)]
     if not passing:
         return []
@@ -509,11 +586,18 @@ def pick(rows: Sequence[Result], floors: Floors) -> list[Result]:
         for row in passing
         if best_recall - row.model.t2.weighted.recall <= 2 / row.model.t2.weighted.gold
     ]
-    order = {name: index for index, name in enumerate(dict.fromkeys(row.name for row in rows))}
+    order = (
+        FULL_RUN_ORDER
+        if full_run
+        else {
+            name: (0, index) for index, name in enumerate(dict.fromkeys(row.name for row in rows))
+        }
+    )
 
     def tie_break(row: Result) -> tuple:
         distance = abs(Fraction(str(row.threshold)) - Fraction(1, 2))
-        return row.model.t2.weighted.precision, -row.model.t2.lost, -distance, -order[row.name]
+        epoch, index = order[row.name]
+        return row.model.t2.weighted.precision, -row.model.t2.lost, -distance, -epoch, -index
 
     best_tie_break = max(map(tie_break, tied))
     return [row for row in tied if tie_break(row) == best_tie_break]
@@ -532,12 +616,14 @@ class Verdict:
     official: bool = False
 
 
-def slice_exclusions(rows: Sequence[Result], fixed: Result) -> dict[str, dict[str, Fraction]]:
+def slice_exclusions(
+    rows: Sequence[Result], reference_recalls: Mapping[str, Fraction | None]
+) -> dict[str, dict[str, Fraction]]:
     exclusions = {}
     for row in rows:
         drops = {}
         for source in ("csv", "txt"):
-            reference = fixed.model.t2.by_format[source].recall
+            reference = reference_recalls[source]
             candidate = row.model.t2.by_format[source].recall
             if (
                 reference is not None
@@ -557,21 +643,31 @@ def choose(
     fixed: Result | None = None,
     *,
     require_fixed: bool = True,
+    full_run: bool = False,
 ) -> Verdict:
-    checked_slices = fixed is not None and all(
-        fixed.model.t2.by_format[source].recall is not None for source in ("csv", "txt")
-    )
+    reference_recalls: Mapping[str, Fraction | None] = {}
+    if full_run:
+        reference_recalls = ROUND3_SLICE_RECALL
+    elif fixed is not None:
+        reference_recalls = {
+            source: fixed.model.t2.by_format[source].recall for source in ("csv", "txt")
+        }
+    checked_slices = all(reference_recalls.get(source) is not None for source in ("csv", "txt"))
     if initial and require_fixed and not checked_slices:
         return Verdict(False, list(initial), list(initial), [], {}, False, True)
 
-    flags = slice_exclusions(initial, fixed) if checked_slices else {}
-    leaders = pick([row for row in initial if result_id(row) not in flags], floors)
+    flags = slice_exclusions(initial, reference_recalls) if checked_slices else {}
+    leaders = pick(
+        [row for row in initial if result_id(row) not in flags], floors, full_run=full_run
+    )
     swept = not leaders and bool(sweep)
     rows = list(sweep if swept else initial)
     if swept:
         if checked_slices:
-            flags.update(slice_exclusions(rows, fixed))
-        leaders = pick([row for row in rows if result_id(row) not in flags], floors)
+            flags.update(slice_exclusions(rows, reference_recalls))
+        leaders = pick(
+            [row for row in rows if result_id(row) not in flags], floors, full_run=full_run
+        )
     return Verdict(swept, list(initial), rows, leaders, flags, checked_slices, False)
 
 
@@ -616,17 +712,14 @@ def uses_screen_labels(labels: Sequence[str], prompt: str) -> bool:
     return len(labels) == len(TARGETS) and set(labels) == set(TARGETS)
 
 
-def verify_screen_checkpoint(
-    candidate: Candidate, record_path: Path, *, screen_prompt: str = "targets"
-) -> None:
-    """Bind the unpacked files to the final archive recorded for this screen."""
+def read_checkpoint_record(candidate: Candidate, record_path: Path, prompt: str) -> dict:
     if not isinstance(candidate.source, Path):
         raise ValueError("an official screen requires an unpacked checkpoint directory")
     labels = (
         PROMPTS[candidate.prompt] if candidate.prompt else resolve_gliner2_labels(candidate.source)
     )
-    if not uses_screen_labels(labels, screen_prompt):
-        if screen_prompt == "policy31":
+    if not uses_screen_labels(labels, prompt):
+        if prompt == "policy31":
             raise ValueError("the screen must use the 31 policy31 prompts in order")
         raise ValueError("the screen must use the 35 target labels")
 
@@ -635,8 +728,15 @@ def verify_screen_checkpoint(
         or is_holdout_path(record_path)
         or is_holdout_path(record_path.resolve())
     ):
-        raise ValueError("supply the screen run's training.json")
-    record = json.loads(record_path.read_text(encoding="utf-8"))
+        raise ValueError("supply the run's training.json")
+    return json.loads(record_path.read_text(encoding="utf-8"))
+
+
+def verify_screen_checkpoint(
+    candidate: Candidate, record_path: Path, *, screen_prompt: str = "targets"
+) -> None:
+    """Bind the unpacked files to the final archive recorded for this screen."""
+    record = read_checkpoint_record(candidate, record_path, screen_prompt)
     try:
         final = record["checkpoints"]["model.tar.gz"]
         milestone = record["checkpoints"]["rows-10000.tar.gz"]
@@ -663,30 +763,75 @@ def verify_screen_checkpoint(
         raise ValueError("final archive SHA-256 differs from the training record")
 
 
+def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str, str]:
+    """Verify the declared epoch and identify the full run by its two archive digests."""
+    record = read_checkpoint_record(candidate, record_path, "policy31")
+    recipe, _ = candidate.name.rsplit("-e", 1)
+    epoch, _ = FULL_RUN_ORDER[candidate.name]
+    try:
+        first = record["checkpoints"]["epoch-1.tar.gz"]
+        final = record["checkpoints"]["model.tar.gz"]
+        first_step, final_step = first["step"], final["step"]
+        valid = (
+            record["mode"] == "full"
+            and record["settings"]["run_profile"] == recipe
+            and record["settings"]["epochs"] == final["epoch"] == 2
+            and record["settings"]["rows"] == record["metrics"]["train_rows"] == 50_000
+            and first["epoch"] == 1
+            and record.get("epoch_1", first) == first
+            and type(first_step) is int
+            and type(final_step) is int
+            and 0 < first_step < final_step == record["metrics"]["total_steps"]
+            and final["sha256"] == record["model_sha256"]
+            and first["sha256"] != final["sha256"]
+        )
+    except (KeyError, TypeError) as error:
+        raise ValueError("training record is missing a full-run checkpoint record") from error
+    if not valid:
+        raise ValueError("training record does not identify both epochs of the completed full run")
+    archive_name, checkpoint = ("epoch-1.tar.gz", first) if epoch == 1 else ("model.tar.gz", final)
+    if (
+        _verified_model_sha256(record_path.with_name(archive_name), [candidate.source])
+        != checkpoint["sha256"]
+    ):
+        raise ValueError(f"{archive_name} SHA-256 differs from the training record")
+    return first["sha256"], final["sha256"]
+
+
 def check_official_inputs(
     candidates: Sequence[Candidate],
     records: dict[str, Path],
     *,
     official: bool,
     screen_prompt: str = "targets",
+    full_run: bool = False,
 ) -> tuple[list[str], set[str]]:
     verified = set()
     if not official:
         return ["Use --official to request a verdict for the four end-of-epoch screens."], verified
     submitted = {candidate.name: candidate for candidate in candidates if candidate.eligible}
+    expected = FULL_RUN_ORDER.keys() if full_run else SCREEN_NAMES
     issues = []
-    if missing := SCREEN_NAMES - submitted.keys():
+    if missing := expected - submitted.keys():
         issues.append(f"Missing --candidate entries: {', '.join(sorted(missing))}.")
-    if extras := submitted.keys() - SCREEN_NAMES:
+    if extras := submitted.keys() - expected:
         issues.append(f"Use --report-only for extra candidates: {', '.join(sorted(extras))}.")
+    run_digests = {}
     for name, candidate in submitted.items():
-        if name not in SCREEN_NAMES:
+        if name not in expected:
             continue
         if name not in records:
             issues.append(f"Missing --training-record for {name}.")
             continue
         try:
-            verify_screen_checkpoint(candidate, records[name], screen_prompt=screen_prompt)
+            if full_run:
+                digests = verify_full_checkpoint(candidate, records[name])
+                recipe, _ = name.rsplit("-e", 1)
+                if run_digests.setdefault(recipe, digests) != digests:
+                    verified.difference_update((f"{recipe}-e1", f"{recipe}-e2"))
+                    raise ValueError("both epochs must come from the same full run")
+            else:
+                verify_screen_checkpoint(candidate, records[name], screen_prompt=screen_prompt)
         except (ValueError, OSError) as error:
             issues.append(f"{name} cannot enter official selection. {error}.")
         else:
@@ -836,16 +981,20 @@ def format_precision(counts: Counts) -> str:
     return metric(counts.precision, counts.correct_chars, counts.predicted_chars)
 
 
-def verdict_lines(verdict: Verdict, floors: Floors | None, *, sweep_available: bool) -> list[str]:
+def verdict_lines(
+    verdict: Verdict, floors: Floors | None, *, sweep_available: bool, full_run: bool = False
+) -> list[str]:
     if verdict.partial_reasons:
         return ["Partial report. No official verdict.", *verdict.partial_reasons]
-    lines = ["Official screen verdict."] if verdict.official else []
+    heading = "Official full-run verdict." if full_run else "Official screen verdict."
+    lines = [heading] if verdict.official else []
+    reference = "frozen Round 2 v1-fixed" if full_run else "v1-fixed"
     for name, drops in verdict.slice_flags.items():
         details = ", ".join(
             f"{FORMATS[source]} down {float(drop * 100):.2f} points"
             for source, drop in drops.items()
         )
-        lines.append(f"{name} is excluded by the v1-fixed slice check ({details}).")
+        lines.append(f"{name} is excluded by the {reference} slice check ({details}).")
     if verdict.needs_fixed:
         lines.append(
             "Screen selection requires v1-fixed at 0.50 with gold entities in both CSV and "
@@ -870,11 +1019,20 @@ def verdict_lines(verdict: Verdict, floors: Floors | None, *, sweep_available: b
         names = ", ".join(result_id(row) for row in verdict.leaders)
         label = "Leading candidate" if len(verdict.leaders) == 1 else "Candidates still tied"
         qualification = (
-            " Meets both floors and the v1-fixed slice check." if verdict.checked_slices else ""
+            f" Meets both floors and the {reference} slice check." if verdict.checked_slices else ""
         )
         lines.append(f"{label} · {names}.{qualification}")
+        if full_run and len(verdict.leaders) == 1:
+            lines.append(
+                "Lock the checkpoint, policy31 and the threshold for the single T2-dev check."
+            )
     elif verdict.rows:
-        if sweep_available:
+        if full_run:
+            lines.append(
+                "No full-run checkpoint qualifies. "
+                f"Send {ROUND2_WINNER} to the single T2-dev check."
+            )
+        elif sweep_available:
             lines.append("No screen qualifies. Hold the full run.")
         else:
             lines.append("No candidate clears both floors at the evaluated operating points.")
@@ -990,6 +1148,46 @@ def render_round2_details(round2: RoundTwoDetails) -> list[str]:
     ]
 
 
+def render_round3_details(round3: RoundThreeDetails) -> list[str]:
+    teacher31 = round3.teacher31.model
+    return [
+        "## Round 3 provenance\n\n" + ROUND3_PROVENANCE,
+        f"Teacher v1 with policy31 measured {format_precision(teacher31.t2.weighted)} weighted "
+        f"T2-val precision and {format_recall(teacher31.public)} public recall. "
+        f"The frozen values are {FROZEN_TEACHER_31_PRECISION} and {FROZEN_TEACHER_31_RECALL}.",
+        "The slice check uses model-only v1-fixed with policy31 at 0.50 from Round 2. "
+        f"Its weighted recall was {ROUND3_SLICE_RECALL['csv']} on CSV and "
+        f"{ROUND3_SLICE_RECALL['txt']} on plain text.",
+        "## Paired epoch changes\n\n"
+        "Each model-only comparison subtracts epoch 1 from epoch 2 at the same threshold and "
+        "uses the same prompts and gold entities. Recall and precision differences are in "
+        "percentage points. Gains and losses are weighted T2-val gold entity counts.",
+        markdown_table(
+            (
+                "Recipe",
+                "Threshold",
+                "Weighted recall Δ",
+                "Weighted precision Δ",
+                "Public recall Δ",
+                "Gold gained",
+                "Gold lost",
+            ),
+            [
+                (
+                    pair.recipe,
+                    f"{pair.threshold:.2f}",
+                    percentage_point_change(pair.weighted_recall),
+                    percentage_point_change(pair.weighted_precision),
+                    percentage_point_change(pair.public_recall),
+                    str(pair.weighted_gold_gained),
+                    str(pair.weighted_gold_lost),
+                )
+                for pair in round3.epoch_changes
+            ],
+        ),
+    ]
+
+
 def render_markdown(
     rows: Sequence[Result],
     floors: Floors | None,
@@ -1000,6 +1198,7 @@ def render_markdown(
     sweep_available: bool,
     deltas: dict[str, Fraction | None] | None = None,
     round2: RoundTwoDetails | None = None,
+    round3: RoundThreeDetails | None = None,
 ) -> str:
     def false_positive_cell(counts: dict[str, Fraction]) -> str:
         labels = sorted(counts, key=lambda label: (-counts[label], label))
@@ -1014,7 +1213,7 @@ def render_markdown(
             if (
                 floors is not None
                 and mode == "Model"
-                and (round2 is None or row.labels == tuple(POLICY31))
+                and ((round2 is None and round3 is None) or row.labels == tuple(POLICY31))
             ):
                 floor_status = ", ".join(floors.misses(row)) or "Pass"
             overview.append(
@@ -1071,17 +1270,22 @@ def render_markdown(
     sections = [
         "# Candidate validation report",
         "\n".join(
-            f"- {line}" for line in verdict_lines(verdict, floors, sweep_available=sweep_available)
+            f"- {line}"
+            for line in verdict_lines(
+                verdict, floors, sweep_available=sweep_available, full_run=round3 is not None
+            )
         ),
         *floor_sections,
         f"Teacher v1 measured {format_precision(teacher.model.t2.weighted)} weighted T2-val "
         f"precision and {format_recall(teacher_recall)} public recall. Its measured public "
         f"recall floor is {measured['public_recall']}. The published GLiNER2-PII 42-label "
         f"precision reference is {format_precision(published.model.t2.weighted)}.",
-        *([SELECTION_PROVENANCE] if round2 is None else []),
-        "Screen selection uses model predictions and pooled weighted recall after the floors "
+        *([SELECTION_PROVENANCE] if round2 is None and round3 is None else []),
+        *(render_round3_details(round3) if round3 is not None else []),
+        "Selection uses model predictions and pooled weighted recall after the floors "
         "and the CSV and plain-text check. Each slice can fall at most three recall points "
-        "below v1-fixed at 0.50. Regex + model combines both sets of predictions. "
+        f"below {'the frozen Round 2 ' if round3 is not None else ''}v1-fixed at 0.50. "
+        "Regex + model combines both sets of predictions. "
         "The 50/50 mean of realistic and planted recall is descriptive. Bracketed values are "
         "counts. Realistic rows count once and planted variants count one third each. Losses "
         "are weighted gold entities the published model protects and the candidate misses. "
@@ -1143,6 +1347,7 @@ def write_report(
     verified_fixed: Result | None = None,
     verified_legacy: Result | None = None,
     round2: RoundTwoDetails | None = None,
+    round3: RoundThreeDetails | None = None,
 ) -> None:
     deltas = control_deltas(
         verified_fixed, verified_legacy, screen_prompt="policy31" if round2 else "targets"
@@ -1152,7 +1357,9 @@ def write_report(
         "datasets": sets.datasets,
         "floors": asdict(floors) if floors is not None else None,
         "measured_teacher_floors": measured_teacher_floors(teacher),
-        "selection_provenance": ROUND2_PROVENANCE if round2 else SELECTION_PROVENANCE,
+        "selection_provenance": (
+            ROUND3_PROVENANCE if round3 else ROUND2_PROVENANCE if round2 else SELECTION_PROVENANCE
+        ),
         "published_42_precision": published.model.t2.weighted.precision,
         "results": [result_payload(row) for row in rows],
         "verdict": {
@@ -1179,6 +1386,23 @@ def write_report(
             },
             "paired_prompt_changes": [asdict(pair) for pair in round2.prompt_changes],
         }
+    if round3 is not None:
+        payload["round3"] = {
+            "fixed_slice_reference": {
+                "candidate": V1_FIXED,
+                "round": 2,
+                "prompts": "policy31",
+                "threshold": GLINER2_THRESHOLD,
+                "weighted_recall": ROUND3_SLICE_RECALL,
+            },
+            "paired_epoch_changes": [asdict(pair) for pair in round3.epoch_changes],
+        }
+        if verdict.official and not verdict.leaders:
+            payload["round3"]["round2_winner_for_t2_dev_check"] = {
+                "candidate": V1_FIXED,
+                "prompts": "policy31",
+                "threshold": 0.40,
+            }
     (out / JSON_REPORT).write_text(
         json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8"
     )
@@ -1192,6 +1416,7 @@ def write_report(
             sweep_available=sweep_available,
             deltas=deltas,
             round2=round2,
+            round3=round3,
         ),
         encoding="utf-8",
     )
@@ -1211,11 +1436,13 @@ def main(argv: Sequence[str] | None = None) -> None:
             "(31 prompts with automatic original-prompt comparisons). Official Round 2\n"
             "uses policy31 by default for --candidate. Both rounds require the two frozen\n"
             "validation files and v1-legacy, v1-fixed, lora and low-lr as --candidate.\n"
-            "Pair each unpacked final\n"
-            "checkpoint with --training-record NAME=/path/to/run/training.json. Keep that\n"
-            "run's model.tar.gz next to training.json. Use --report-only for 10k checkpoints.\n"
-            "Selection starts at 0.50. Use --report-only for extra Round 2 thresholds.\n"
-            "If no screen qualifies at 0.50, selection considers every screen at 0.40\n"
+            "Use --official-round3 for v1-fixed-e1, v1-fixed-e2, lora-e1, lora-e2,\n"
+            "low-lr-e1 and low-lr-e2. Round 3 uses policy31 and the frozen validation files.\n"
+            "Pair each checkpoint with --training-record NAME=/path/to/run/training.json.\n"
+            "Keep model.tar.gz next to training.json, plus epoch-1.tar.gz for Round 3.\n"
+            "Use --report-only for 10k checkpoints. Selection starts at 0.50. Use\n"
+            "--report-only for extra thresholds in Rounds 2 and 3.\n"
+            "If no checkpoint qualifies at 0.50, selection considers each checkpoint at 0.40\n"
             "through 0.65 in steps of 0.05.\n"
             "Offline scoring uses published GLiNER2-PII from the Hugging Face cache. Set\n"
             "TEACHER_V1_DIR to the unpacked Teacher v1 reference directory, or reuse your\n"
@@ -1245,12 +1472,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     mode.add_argument(
         "--official-round2", action="store_true", help="request the official Round 2 verdict"
     )
+    mode.add_argument(
+        "--official-round3", action="store_true", help="request the official Round 3 verdict"
+    )
     parser.add_argument(
         "--training-record",
         action="append",
         default=[],
         metavar="NAME=TRAINING.JSON",
-        help="pair an official screen with its training record (repeatable)",
+        help="pair an official checkpoint with its training record (repeatable)",
     )
     parser.add_argument(
         "--t2-val", type=Path, default=DEFAULT_DATASET, help="T2-val JSONL (default: %(default)s)"
@@ -1269,17 +1499,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    official = args.official or args.official_round2
-    screen_prompt = "policy31" if args.official_round2 else "targets"
+    full_run = args.official_round3
+    use_policy31 = args.official_round2 or full_run
+    official = args.official or use_policy31
+    screen_prompt = "policy31" if use_policy31 else "targets"
     references = [
         Candidate(PUBLISHED, "gliner2", "card"),
         Candidate(TEACHER, "teacher-v1", "targets"),
     ]
     prompt_pairs = []
+    if use_policy31:
+        references.append(Candidate(TEACHER_31, "teacher-v1", "policy31"))
     if args.official_round2:
         references.extend(
             [
-                Candidate(TEACHER_31, "teacher-v1", "policy31"),
                 Candidate(PUBLISHED_TARGETS, "gliner2", "targets"),
                 Candidate(PUBLISHED_31, "gliner2", "policy31"),
             ]
@@ -1293,7 +1526,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     try:
         screens = [parse_candidate(value, eligible=True) for value in args.candidate]
-        if args.official_round2:
+        if use_policy31:
             screens = [
                 replace(candidate, prompt="policy31") if candidate.prompt is None else candidate
                 for candidate in screens
@@ -1316,14 +1549,16 @@ def main(argv: Sequence[str] | None = None) -> None:
             records[name] = Path(path)
         for candidate in candidates:
             if candidate.threshold not in (None, GLINER2_THRESHOLD):
-                if args.official_round2 and candidate.eligible:
-                    raise ValueError(f"{candidate.name} must start at 0.50 in Round 2")
+                if use_policy31 and candidate.eligible:
+                    raise ValueError(f"{candidate.name} must start at 0.50 with policy31")
                 if candidate.name in {V1_FIXED, V1_LEGACY}:
                     raise ValueError(f"{candidate.name} is a control and must start at 0.50")
         sets = ValidationSets(args.t2_val, args.public_val, official=official)
         issues, verified = check_official_inputs(
-            candidates, records, official=official, screen_prompt=screen_prompt
+            candidates, records, official=official, screen_prompt=screen_prompt, full_run=full_run
         )
+        if full_run:
+            candidates = [spec for spec in candidates if not spec.eligible or spec.name in verified]
         if args.official_round2:
             for candidate in screens:
                 if candidate.name not in verified:
@@ -1342,9 +1577,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
         published, teacher = results[PUBLISHED], results[TEACHER]
         fixed, legacy = results.get(V1_FIXED), results.get(V1_LEGACY)
-        floors: Floors | None = FROZEN_FLOORS
+        floors: Floors | None = ROUND3_FLOORS if full_run else FROZEN_FLOORS
         reference_errors = []
         if official and (disagreement := reference_disagreement(teacher, FROZEN_FLOORS)):
+            reference_errors.append(disagreement)
+        if use_policy31:
+            published_precision = published.model.t2.weighted.precision
+            if published_precision != FROZEN_PUBLISHED_42_PRECISION:
+                reference_errors.append(
+                    f"Published-42 precision measured {published_precision}, "
+                    f"frozen {FROZEN_PUBLISHED_42_PRECISION}."
+                )
+        if full_run and (disagreement := teacher31_disagreement(results[TEACHER_31])):
             reference_errors.append(disagreement)
         round2 = None
         if args.official_round2:
@@ -1356,22 +1600,16 @@ def main(argv: Sequence[str] | None = None) -> None:
                 ],
             )
             floors = round2.floors
-            published_precision = published.model.t2.weighted.precision
-            if published_precision != FROZEN_PUBLISHED_42_PRECISION:
-                reference_errors.append(
-                    f"Published-42 precision measured {published_precision}, "
-                    f"frozen {FROZEN_PUBLISHED_42_PRECISION}."
-                )
             if floors is None:
                 reference_errors.append("Teacher v1 with policy31 has an undefined floor term.")
         issues.extend(reference_errors)
-        if not issues and {row.name for row in initial} != SCREEN_NAMES:
-            label_rule = (
-                "the 31 policy31 prompts" if args.official_round2 else "the 35 target labels"
-            )
-            issues.append(f"All four screens must be scored at 0.50 with {label_rule}.")
+        expected = FULL_RUN_ORDER.keys() if full_run else SCREEN_NAMES
+        if not issues and {row.name for row in initial} != expected:
+            label_rule = "the 31 policy31 prompts" if use_policy31 else "the 35 target labels"
+            cohort = "six full-run checkpoints" if full_run else "four screens"
+            issues.append(f"All {cohort} must be scored at 0.50 with {label_rule}.")
         if not issues and floors is not None:
-            verdict = choose(initial, sweep, floors, fixed)
+            verdict = choose(initial, sweep, floors, fixed, full_run=full_run)
             if verdict.needs_fixed:
                 issues.append("The v1-fixed CSV and plain-text recall comparison is unavailable.")
         if issues:
@@ -1379,8 +1617,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         else:
             verdict = replace(verdict, official=True)
         primary_rows = [results[spec.name] for spec in candidates]
-        examined = sweep if args.official_round2 else verdict.rows
+        examined = sweep if use_policy31 else verdict.rows
         rows = list({result_id(row): row for row in [*primary_rows, *initial, *examined]}.values())
+        round3 = None
+        if full_run:
+            round3 = RoundThreeDetails(
+                results[TEACHER_31], compare_epochs(sets.slices, rows, verified)
+            )
         write_report(
             args.out_dir,
             sets,
@@ -1393,10 +1636,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             verified_fixed=fixed if V1_FIXED in verified else None,
             verified_legacy=legacy if V1_LEGACY in verified else None,
             round2=round2,
+            round3=round3,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    for line in verdict_lines(verdict, floors, sweep_available=verdict.official):
+    for line in verdict_lines(verdict, floors, sweep_available=verdict.official, full_run=full_run):
         print(line)
     print(f"Markdown report · {args.out_dir / MARKDOWN_REPORT}")
     print(f"JSON report · {args.out_dir / JSON_REPORT}")

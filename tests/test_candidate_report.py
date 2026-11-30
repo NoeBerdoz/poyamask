@@ -561,3 +561,234 @@ def test_official_round2_scores_frozen_configurations(tmp_path, monkeypatch, cap
             assert "Teacher v1 with policy31 has an undefined floor term" in console
         else:
             assert "Teacher v1 reference disagrees with the frozen floors" in console
+
+
+def test_round3_ties_use_epoch_before_frozen_recipe_order():
+    floors = report.Floors(Fraction(9, 10), Fraction(19, 20))
+    fixed_e2 = _result("v1-fixed-e2", 90)
+    lora_e1 = _result("lora-e1", 90)
+    low_lr_e1 = _result("low-lr-e1", 90)
+    assert report.pick([fixed_e2, low_lr_e1, lora_e1], floors, full_run=True) == [lora_e1]
+    fixed_closer = replace(fixed_e2, threshold=0.5)
+    lora_farther = replace(lora_e1, threshold=0.55)
+    assert report.pick([lora_farther, fixed_closer], floors, full_run=True) == [fixed_closer]
+
+
+def test_round3_format_guard_uses_frozen_round2_recalls():
+    assert report.ROUND3_SLICE_RECALL == {"csv": Fraction(314, 459), "txt": Fraction(89, 102)}
+    floors = report.Floors(Fraction(9, 10), Fraction(19, 20))
+    permissive_full_run = _result("v1-fixed-e1", 80, csv=10, plain=10)
+    low_csv = _result("lora-e1", 95, csv=65, plain=85)
+    low_plain = _result("low-lr-e1", 96, csv=66, plain=84)
+    exact_boundary = _result(
+        "v1-fixed-e2",
+        81,
+        csv=100 * report.ROUND3_SLICE_RECALL["csv"] - 3,
+        plain=100 * report.ROUND3_SLICE_RECALL["txt"] - 3,
+    )
+    verdict = report.choose(
+        [low_csv, low_plain, exact_boundary], [], floors, permissive_full_run, full_run=True
+    )
+    assert verdict.leaders == [exact_boundary]
+    assert verdict.slice_flags == {
+        "lora-e1 @ 0.5": {"csv": Fraction(314, 459) - Fraction(65, 100)},
+        "low-lr-e1 @ 0.5": {"txt": Fraction(89, 102) - Fraction(84, 100)},
+    }
+
+
+def _full_run_fixture(tmp_path, recipe):
+    run = tmp_path / recipe
+    checkpoints = {}
+    for epoch, directory, archive, step in (
+        (1, "epoch-1", "epoch-1.tar.gz", 6237),
+        (2, "final", "model.tar.gz", 12474),
+    ):
+        checkpoint = run / directory
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "labels.json").write_text(json.dumps(report.TARGETS), encoding="utf-8")
+        (checkpoint / "model.safetensors").write_text(f"{run} {epoch}", encoding="utf-8")
+        with tarfile.open(run / archive, "w:gz") as packed:
+            for path in sorted(checkpoint.iterdir()):
+                packed.add(path, arcname=path.name)
+        checkpoints[archive] = {
+            "sha256": report.sha256_file(run / archive),
+            "step": step,
+            "epoch": epoch,
+        }
+    record = {
+        "mode": "full",
+        "settings": {"run_profile": recipe, "epochs": 2, "rows": 50_000},
+        "metrics": {"total_steps": 12474, "train_rows": 50_000},
+        "model_sha256": checkpoints["model.tar.gz"]["sha256"],
+        "epoch_1": checkpoints["epoch-1.tar.gz"],
+        "checkpoints": checkpoints,
+    }
+    (run / "training.json").write_text(json.dumps(record), encoding="utf-8")
+    return run
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "initial",
+        "sweep",
+        "fallback",
+        "missing",
+        "missing-files",
+        "swapped",
+        "mixed-runs",
+        "wrong-prompts",
+        "published-mismatch",
+        "teacher35-mismatch",
+        "teacher31-precision",
+        "teacher31-recall",
+    ],
+)
+def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeypatch, capsys, case):
+    _validation_fixture(tmp_path, monkeypatch)
+    published = _Round2Detector(report.GLINER2_LABELS)
+    teacher = _Round2Detector(report.TARGETS, 0.48)
+    confidence = {"fallback": 0.9, "sweep": 0.62}.get(case, 0.48)
+    checkpoint = _Round2Detector(report.TARGETS, confidence)
+    changed_epoch = _Round2Detector(report.TARGETS, 0.52)
+    monkeypatch.setattr(
+        report, "DETECTORS", {"gliner2": lambda: published, "teacher-v1": lambda: teacher}
+    )
+    monkeypatch.setattr(report, "set_thread_variables", lambda: None)
+
+    def load_checkpoint(path):
+        assert path.is_dir()
+        if case == "initial" and path.parent.name == "v1-fixed" and path.name == "final":
+            return changed_epoch
+        return checkpoint
+
+    monkeypatch.setattr(report, "load_gliner2_checkpoint", load_checkpoint)
+    monkeypatch.setattr(
+        report,
+        "FROZEN_PUBLISHED_42_PRECISION",
+        Fraction(3, 4) if case == "published-mismatch" else Fraction(1, 2),
+    )
+    monkeypatch.setattr(
+        report,
+        "FROZEN_FLOORS",
+        report.Floors(
+            Fraction(3, 4) if case == "teacher35-mismatch" else Fraction(1, 2), Fraction(95, 100)
+        ),
+    )
+    monkeypatch.setattr(
+        report,
+        "FROZEN_TEACHER_31_PRECISION",
+        Fraction(3, 4) if case == "teacher31-precision" else Fraction(1),
+    )
+    monkeypatch.setattr(
+        report,
+        "FROZEN_TEACHER_31_RECALL",
+        Fraction(9, 10) if case == "teacher31-recall" else Fraction(1),
+    )
+    floor = Fraction(1) if case in {"sweep", "fallback"} else Fraction(1, 2)
+    monkeypatch.setattr(report, "ROUND3_FLOORS", report.Floors(floor, Fraction(95, 100)))
+
+    out = tmp_path / "out"
+    args = ["--out-dir", str(out), "--official-round3"]
+    for recipe in reversed(report.FULL_RUN_RECIPES):
+        run = _full_run_fixture(tmp_path, recipe)
+        for epoch in (2, 1):
+            name = f"{recipe}-e{epoch}"
+            if case == "missing" and name == "low-lr-e2":
+                continue
+            actual_epoch = 3 - epoch if case == "swapped" and recipe == "lora" else epoch
+            directory = "epoch-1" if actual_epoch == 1 else "final"
+            checkpoint_run = run
+            if case == "mixed-runs" and name == "lora-e1":
+                checkpoint_run = _full_run_fixture(tmp_path / "duplicate", recipe)
+            path = checkpoint_run / directory
+            if case == "missing-files" and name == "low-lr-e2":
+                path /= "missing-directory"
+            prompt = "targets" if case == "wrong-prompts" and name == "lora-e1" else "policy31"
+            args += ["--candidate", f"{name}={path},{prompt}"]
+            args += ["--training-record", f"{name}={checkpoint_run / 'training.json'}"]
+
+    if case in {
+        "published-mismatch",
+        "teacher35-mismatch",
+        "teacher31-precision",
+        "teacher31-recall",
+    }:
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        assert error.value.code == 1
+    else:
+        report.main(args)
+    payload = json.loads((out / report.JSON_REPORT).read_text(encoding="utf-8"))
+    markdown = (out / report.MARKDOWN_REPORT).read_text(encoding="utf-8")
+    console = capsys.readouterr().out
+    verdict = payload["verdict"]
+    details = payload["round3"]
+    assert "extension to two epochs was decided after Round 2" in markdown
+    assert "tuning results. Only T2-final" in markdown
+    assert "## Paired epoch changes" in markdown
+    assert details["fixed_slice_reference"]["weighted_recall"] == {
+        "csv": "314/459",
+        "txt": "89/102",
+    }
+    assert set(published.prompts_and_thresholds) == {(tuple(report.GLINER2_LABELS), 0.50)}
+    assert set(teacher.prompts_and_thresholds) == {
+        (tuple(labels), 0.50) for labels in (report.TARGETS, report.POLICY31)
+    }
+
+    if case in {"initial", "sweep", "fallback"}:
+        assert verdict["official"] and verdict["checked_slices"]
+        assert verdict["swept"] is (case != "initial")
+        assert len(details["paired_epoch_changes"]) == 18
+        assert {
+            (row["name"], row["threshold"])
+            for row in payload["results"]
+            if row["name"] in report.FULL_RUN_ORDER
+        } == {(name, threshold) for name in report.FULL_RUN_ORDER for threshold in report.SWEEP}
+        if case == "fallback":
+            assert not verdict["leaders"]
+            assert details["round2_winner_for_t2_dev_check"] == {
+                "candidate": "v1-fixed",
+                "prompts": "policy31",
+                "threshold": 0.40,
+            }
+            assert "No full-run checkpoint qualifies." in console
+            assert (
+                "the Round 2 v1-fixed screen with policy31 at 0.40 to the single T2-dev check"
+                in markdown
+            )
+            assert "Leading candidate" not in console
+        else:
+            threshold = 0.50 if case == "initial" else 0.65
+            assert verdict["leaders"] == [f"v1-fixed-e1 @ {threshold}"]
+            assert "the single T2-dev check" in console
+            assert "round2_winner_for_t2_dev_check" not in details
+        if case == "initial":
+            pair = next(
+                pair
+                for pair in details["paired_epoch_changes"]
+                if pair["recipe"] == "v1-fixed" and pair["threshold"] == 0.50
+            )
+            assert pair["weighted_precision"] == "-1/2"
+    else:
+        assert not verdict["official"] and not verdict["leaders"] and not verdict["swept"]
+        assert "No official verdict" in console
+        assert "round2_winner_for_t2_dev_check" not in details
+        if case == "missing":
+            assert "Missing --candidate entries: low-lr-e2." in console
+        elif case == "missing-files":
+            assert "detector file is missing" in console
+        elif case == "swapped":
+            assert "lora-e1 cannot enter official selection" in console
+            assert "lora-e2 cannot enter official selection" in console
+            assert "model archive differs from model.safetensors" in console
+        elif case == "mixed-runs":
+            assert "both epochs must come from the same full run" in console
+        elif case == "wrong-prompts":
+            assert "must use the 31 policy31 prompts in order" in console
+        elif case == "published-mismatch":
+            assert "Published-42 precision measured 1/2, frozen 3/4." in console
+        elif case == "teacher35-mismatch":
+            assert "Teacher v1 reference disagrees with the frozen floors" in console
+        else:
+            assert "Teacher v1 with policy31 disagrees with Round 2" in console

@@ -135,9 +135,8 @@ non-whitespace character outside a gold span once per predicted label.
 Overlaps across labels can contribute to each label. The same row weights
 apply on T2-val.
 
-Use the same selection rule for the full-run epochs and declare the
-earlier epoch first to resolve an exact tie. Lock the epoch, labels and
-threshold before the one T2-dev check. Promotion requires T2-dev strict
+Lock the checkpoint, labels and threshold before the one T2-dev check.
+Promotion requires T2-dev strict
 recall of at least 980 / 1,080 and character precision of at least 12,064 /
 13,072, T1 OpenPII-1M recall of at least 95%, and Swiss-set recall of at
 least 94%. If promotion fails, report separately whether the candidate
@@ -172,5 +171,39 @@ published-42 precision before issuing the official verdict.
 
 The format check uses `v1-fixed` at 0.50 with the same 31 prompts. Ranking,
 tie-breakers and the conditional sweep follow the rules above. The same
-promotion checks apply, including the 94% Swiss recall requirement. If a
-screen qualifies, the plan allows at most one two-epoch full run.
+promotion checks apply, including the 94% Swiss recall requirement. The
+Round 2 plan allowed one two-epoch run of a qualifying screen.
+
+### Round 3 full-run selection
+
+After Round 2, the plan extended the comparison to two epochs for
+`v1-fixed`, `lora` and `low-lr`. A one-epoch screen can favor recipes
+that learn faster. The expanded T2-val comparison measures tuning
+performance, and T2-final is the unbiased evaluation.
+
+Use `--official-round3` and declare both epochs of each recipe as
+`--candidate` with names ending in `-e1` and `-e2`, such as
+`v1-fixed-e1` and `v1-fixed-e2`. Both candidates must use `policy31`
+and come from the same run. Supply a `--training-record` for each.
+Keep the run's `training.json`, `epoch-1.tar.gz` and `model.tar.gz`
+together. Unpack the two archives into separate directories. The scorer
+verifies the archive and unpacked files for each declared epoch.
+
+The frozen floors are 18,931 / 21,100 for weighted T2-val character
+precision and 10,393 / 11,450 for public recall. The scorer verifies
+published-42 precision and Teacher v1's precision and recall with 35
+and 31 prompts. The format check uses the Round 2 `v1-fixed` screen at
+0.50 with 31 prompts. Its weighted recall was 314 / 459 on CSV and
+89 / 102 on plain text.
+
+The same recall, precision, loss and threshold tie-breaks apply. The final
+tie-breaks prefer the earlier epoch, then recipe order `v1-fixed`,
+`lora`, `low-lr`. Selection uses the 0.40–0.65 sweep when every
+checkpoint misses at 0.50. All six thresholds appear in the report,
+with paired epoch comparisons for each recipe.
+
+Lock the selected checkpoint, 31 prompts and threshold before the single
+T2-dev check. If no full-run checkpoint qualifies, send the Round 2
+`v1-fixed` screen at 0.40 with 31 prompts to that check. Apply the same
+promotion gates above. If the selected candidate misses a gate, the next
+fallback is the existing union for distillation, followed by Teacher v1.
