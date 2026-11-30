@@ -749,7 +749,7 @@ def read_checkpoint_record(candidate: Candidate, record_path: Path, prompt: str)
 
 def verify_screen_checkpoint(
     candidate: Candidate, record_path: Path, *, screen_prompt: str = "targets"
-) -> None:
+) -> str:
     """Bind the unpacked files to the final archive recorded for this screen."""
     record = read_checkpoint_record(candidate, record_path, screen_prompt)
     try:
@@ -776,6 +776,7 @@ def verify_screen_checkpoint(
     archive = record_path.with_name("model.tar.gz")
     if _verified_model_sha256(archive, [candidate.source]) != digest:
         raise ValueError("final archive SHA-256 differs from the training record")
+    return digest
 
 
 def effective_settings_bytes(value: object) -> bytes:

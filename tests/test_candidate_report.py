@@ -2,12 +2,14 @@ import json
 import tarfile
 from dataclasses import asdict, replace
 from fractions import Fraction
+from hashlib import md5
 from pathlib import Path
 
 import pytest
 import yaml
 
 from pii_anonymizer import candidate_report as report
+from pii_anonymizer import t2_dev_check as dev
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.training_settings import settings_for
 
@@ -883,3 +885,198 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
             assert "Teacher v1 reference disagrees with the frozen floors" in console
         else:
             assert "Teacher v1 with policy31 disagrees with Round 2" in console
+
+
+@pytest.fixture
+def promotion_inputs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    screen = _screen_fixture(tmp_path / "screens", report.V1_FIXED)
+    monkeypatch.setattr(dev, "SCREEN", screen)
+    monkeypatch.setattr(dev, "SCREEN_SHA256", report.sha256_file(screen / "model.tar.gz"))
+
+    def record(uid, text, end, **metadata):
+        return {"id": uid, "text": text, "entities": [asdict(Span(0, end, "company"))], **metadata}
+
+    def write(path, *rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+
+    write(
+        dev.T2_DEV,
+        record("csv", "A B", 3, source="csv", kind="realistic"),
+        record("txt", "TEST", 4, source="txt", kind="planted"),
+    )
+    t1, swiss = dev.AUX_DATASETS
+    write(t1, record("t1", "T1", 2))
+    write(swiss, record("swiss", "CH", 2))
+    monkeypatch.setattr(dev, "AUX_DATASETS", {p: report.sha256_file(p) for p in (t1, swiss)})
+    dev.PARAMS.write_text(
+        yaml.safe_dump({"quality_gate": {"t2_dev_sha256": report.sha256_file(dev.T2_DEV)}}),
+        encoding="utf-8",
+    )
+    pointer = dev.T2_DEV.with_suffix(".jsonl.dvc")
+    pointer.write_text(
+        yaml.safe_dump(
+            {
+                "outs": [
+                    {
+                        "hash": "md5",
+                        "md5": md5(dev.T2_DEV.read_bytes()).hexdigest(),
+                        "path": dev.T2_DEV.name,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    return screen, t1, swiss, pointer
+
+
+@pytest.mark.parametrize("miss_t1", [False, True])
+def test_t2_dev_check_scores_once_with_locked_inputs(
+    promotion_inputs, monkeypatch, capsys, miss_t1
+):
+    screen, _, _, _ = promotion_inputs
+    calls = []
+
+    class Detector:
+        runtime = "synthetic"
+
+        def detect_at(self, text, labels, threshold):
+            assert labels == report.POLICY31
+            assert threshold == 0.40
+            calls.append(text)
+            if text == "A B":
+                return [Span(0, 1, "city"), Span(2, 3, "date")]
+            if miss_t1 and text == "T1":
+                return []
+            return [Span(0, len(text), "city")]
+
+    class Regex:
+        def detect(self, text):
+            return [Span(0, 2, "RULE")] if text == "T1" else []
+
+    def load(checkpoint):
+        assert checkpoint == screen / "final"
+        return Detector()
+
+    monkeypatch.setattr(dev, "load_gliner2_checkpoint", load)
+    monkeypatch.setattr(dev, "load_regex", Regex)
+    monkeypatch.setattr(dev, "set_thread_variables", lambda: None)
+    out = Path("reports")
+    argv = ["--out-dir", str(out)]
+    dev.main(argv)
+    assert calls == ["A B", "TEST", "T1", "CH"]
+    payload = json.loads((out / dev.JSON_REPORT).read_text())
+    verdict = "NO PROMOTION" if miss_t1 else "PROMOTE"
+    assert payload["verdict"] == verdict
+    assert payload["candidate"]["archive_sha256"] == dev.SCREEN_SHA256
+    assert [gate["passed"] for gate in payload["gates"]] == [True, True, not miss_t1, True]
+    assert payload["scores"]["model"]["t2-dev"]["protected"] == "2"
+    assert payload["scores"]["model"]["t1-openpii-1m"]["gold"] == "1"
+    assert payload["scores"]["regex+model"]["t1-openpii-1m"]["recall"] == "1"
+    assert payload["t2_dev_by_format"]["model"]["csv"]["correct_chars"] == "2"
+    assert payload["t2_dev_by_format"]["model"]["txt"]["protected"] == "1"
+    assert not payload["published_comparison"]["passed"]
+    assert f"**{verdict}**" in (out / dev.MARKDOWN_REPORT).read_text()
+    assert verdict in capsys.readouterr().out.splitlines()
+
+    monkeypatch.setattr(dev, "verify_datasets", lambda: pytest.fail("verified twice"))
+    with pytest.raises(SystemExit) as result:
+        dev.main(argv)
+    assert result.value.code == 2
+    assert "report already exists" in capsys.readouterr().err
+    assert calls == ["A B", "TEST", "T1", "CH"]
+
+
+def test_t2_dev_exact_floors_and_secondary_comparison():
+    t2 = report.Counts(*map(Fraction, (980, 1080, 12064, 13072)))
+    model = {
+        "t2-dev": t2,
+        "t1-openpii-1m": report.Counts(Fraction(95), Fraction(100)),
+        "t1-swiss": report.Counts(Fraction(94), Fraction(100)),
+    }
+    gates, secondary = dev.promotion_checks(model)
+    assert all(gate["passed"] for gate in gates)
+    assert secondary
+
+    t2.protected = Fraction(960)
+    gates, secondary = dev.promotion_checks(model)
+    assert [gate["passed"] for gate in gates] == [False, True, True, True]
+    assert secondary
+    t2.protected = Fraction(959)
+    assert not dev.promotion_checks(model)[1]
+
+    t2.protected = Fraction(980)
+    t2.correct_chars -= 1
+    gates, secondary = dev.promotion_checks(model)
+    assert [gate["passed"] for gate in gates] == [True, False, True, True]
+    assert not secondary
+
+
+@pytest.mark.parametrize(
+    "option", ["--candidate", "--training-record", "--t2-val", "--threshold", "--prompts"]
+)
+def test_t2_dev_check_refuses_configuration_overrides(monkeypatch, capsys, option):
+    monkeypatch.setattr(dev, "run_check", lambda _: pytest.fail("accepted an override"))
+    with pytest.raises(SystemExit) as result:
+        dev.main(["--out-dir", "reports", option, "substitute"])
+    assert result.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        ("t2-dev", "SHA-256 of .*t2-dev"),
+        ("t1", "SHA-256 of .*t1-openpii-1m"),
+        ("swiss", "SHA-256 of .*t1-swiss"),
+        ("pointer", "MD5 of .*t2-dev"),
+        ("unpacked", "model archive differs"),
+        ("paired-screen", "differs from the locked v1-fixed checkpoint"),
+    ],
+)
+def test_t2_dev_check_refuses_substitutions_before_loading(
+    promotion_inputs, monkeypatch, changed, message
+):
+    screen, t1, swiss, pointer = promotion_inputs
+    if changed == "pointer":
+        data = yaml.safe_load(pointer.read_text())
+        data["outs"][0]["md5"] = "0" * 32
+        pointer.write_text(yaml.safe_dump(data))
+    elif changed == "paired-screen":
+        monkeypatch.setattr(dev, "SCREEN_SHA256", "0" * 64)
+    else:
+        paths = {
+            "t2-dev": dev.T2_DEV,
+            "t1": t1,
+            "swiss": swiss,
+            "unpacked": screen / "final/model.safetensors",
+        }
+        paths[changed].write_text("substitute", encoding="utf-8")
+    monkeypatch.setattr(dev, "load_dataset", lambda _: pytest.fail("loaded unverified data"))
+    monkeypatch.setattr(dev, "load_gliner2_checkpoint", lambda _: pytest.fail("loaded model"))
+    with pytest.raises(ValueError, match=message):
+        dev.run_check(Path("reports"))
+    assert list(Path("reports").iterdir()) == []
+
+
+@pytest.mark.parametrize("alias", ["symlink", "hardlink"])
+def test_t2_dev_check_refuses_holdout_aliases_before_hashing(promotion_inputs, monkeypatch, alias):
+    final = dev.T2_DEV.with_name("t2-final-holdout.json")
+    final.write_text("synthetic holdout", encoding="utf-8")
+    dev.T2_DEV.unlink()
+    if alias == "symlink":
+        dev.T2_DEV.symlink_to(final.name)
+    else:
+        dev.T2_DEV.hardlink_to(final)
+    monkeypatch.setattr(dev, "sha256_file", lambda _: pytest.fail("opened a holdout file"))
+    with pytest.raises(ValueError, match="[Hh]oldout"):
+        dev.run_check(Path("reports"))
+
+
+def test_t2_dev_check_refuses_an_in_progress_run(monkeypatch, tmp_path):
+    (tmp_path / ".t2-dev-check-in-progress").mkdir()
+    monkeypatch.setattr(dev, "verify_datasets", lambda: pytest.fail("ran concurrently"))
+    with pytest.raises(ValueError, match="already in progress"):
+        dev.run_check(tmp_path)
