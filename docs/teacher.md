@@ -69,10 +69,11 @@ uv run --group baselines python -m pii_anonymizer.public_data data/test/
 uv run python -m pii_anonymizer.swiss data/test/t1-openpii-1m.jsonl data/test/gretel-test-iban.jsonl data/test/t1-swiss.jsonl --seed 0
 uv run --group baselines python -m pii_anonymizer.teacher_data data/train/teacher-v1.jsonl \
     --exclude data/test/t1-openpii-1m.jsonl --exclude data/test/t1-open-pii-500k.jsonl \
-    --exclude data/test/gretel-test-iban.jsonl --exclude data/test/t1-swiss.jsonl
+    --exclude data/test/gretel-test-iban.jsonl --exclude data/test/t1-swiss.jsonl \
+    --exclude data/test/t2-dev.jsonl --exclude-manifest data/test/t2-final-holdout.json
 ```
 
-The first two commands rebuild the test sets, which the third one reads to check that no training row is a test row.
+The first two commands rebuild the T1 and Swiss test sets. `uv run dvc pull data/test/t2-dev.jsonl.dvc data/test/t2-final-holdout.json.dvc` gets T2-dev and the manifest of T2-final. The third command reads them to check that no training row is a test row. It reads T2-final only through its manifest, and refuses `t2-final.jsonl` itself.
 
 | Source | Split | Rows | Per language (FR, DE, IT, EN) |
 |---|---|---|---|
@@ -89,7 +90,7 @@ The file written on 2026-11-22 (DVC md5 `467749555317968ee6a14428ff71129c`, 49,4
 - 50,000 rows: 10,000 OpenPII-1M rows and 2,500 Gretel documents per language. 26.3 million characters, 13.9 million from OpenPII-1M and 12.4 million from Gretel.
 - No OpenPII-1M entity dropped. 76 Gretel entities dropped, because their span is empty, does not fit the text or has outer spaces (`convert_gretel_row` in `public_data.py`).
 - 4,206 rows with Swiss values: 1,322 AVS numbers, 3,471 phone numbers and 121 IBANs. Every AVS number and IBAN passes the validators of `rules.py`.
-- No training row has the id or the text of a row of T1 (both samples), the Gretel test sample or the Swiss test set. T2 does not exist yet: its files must be added with `--exclude` when it does (issue #43), and the subset rebuilt if a row is shared.
+- No training row has the source id or the text of a row of T1 (both samples), the Gretel test sample, the Swiss test set, T2-dev or T2-final, before and after the Swiss values. The check against the frozen T2 was added after the subset was built; the rebuild gave the same file, with the same md5.
 - 665 OpenPII-1M phone numbers have a trailing space inside their span, as in the dataset. `to_example` strips it, so the teacher learns the number without the space.
 
 The most frequent teacher labels are `date` (48,575 entities), `first_name` (34,013) and `last_name` (29,645). The rarest are Gretel's: `coordinates` (152) and `password` (142).
@@ -118,3 +119,60 @@ uv run python -m pii_anonymizer.cloud_training --full --id <name>    # the teach
 - The `train` stage of `dvc.yaml` depends only on the shared values and `training.modes.ci`, so changing `--trial` or `--full` does not retrain in the CI. `training_pipeline prepare` pulls the subset with DVC.
 
 **The short run.** `--trial` trains on 2,000 rows of the subset, with 200 more held out to measure the recall before and after, and a cap of 30 minutes (`training.modes.trial`). It measures the speed on our data: `training.json` gives the characters per second and `full_run_hours_estimate`, the training time of the full subset at that speed. Our rows are longer than those of the first cloud run, because of the Gretel documents, so its 18 rows per second does not apply.
+
+## The run
+
+The teacher v1 was trained on 2026-11-28 by `cloud_training --full` at commit `8c76c9c` (MLflow run `dae301b6953445f3b756dccfa1995ba6`): 50,000 rows, 2 epochs, 12,359 updates in 2 h 39 (5,499 characters per second), 15.4 GB of GPU memory at most. The first full run had stopped at update 4,012: a batch of long documents ran out of GPU memory inside DeBERTa's TorchScript code, which raises a plain `RuntimeError` that GLiNER2 does not skip. The trainer now skips such a batch and counts it (`skipped_batches`), and stops on any other error. The teacher skipped 173 batches of 4 rows out of about 25,000, 0.7 % of the batches.
+
+`models/teacher-v1/` holds both archives, versioned with DVC (remote `data`), and the `training.json` of the run:
+
+| Archive | DVC md5 | SHA-256 |
+|---|---|---|
+| `model.tar.gz`, the teacher v1 | `91c273c657759469077982e11433d87c` | `5911bc56afd9…` |
+| `epoch-1.tar.gz`, the end of the first epoch (update 6,184) | `61104a0867700cf69267beac108a5c65` | `bb3ba5d0a110…` |
+
+To score them, unpack each archive and give its folder to the detector:
+
+```sh
+uv run dvc pull models/teacher-v1/model.tar.gz.dvc models/teacher-v1/epoch-1.tar.gz.dvc
+mkdir -p teacher-v1 && tar -xzf models/teacher-v1/model.tar.gz -C teacher-v1
+TEACHER_V1_DIR=teacher-v1 uv run --group baselines python -m pii_anonymizer.evaluate teacher-v1 data/test/t2-dev.jsonl results/
+```
+
+`teacher-v1-epoch-1` reads `TEACHER_V1_EPOCH_1_DIR` the same way.
+
+## Results
+
+Scored on 2026-11-28 on a laptop CPU (Intel i7-1255U), in `results/`. The GLiNER2-PII rows of T1 and the Swiss set are those of [baselines.md](baselines.md), on the same files (same SHA-256). Nothing was tuned on T2-dev, and nothing read T2-final.
+
+| Dataset | GLiNER2-PII | Teacher v1 | First epoch |
+|---|---|---|---|
+| T1, OpenPII-1M (7,275 entities) | 80.65 % (5,867) | **99.12 %** (7,211) | |
+| T1, open-pii-masking-500k (2,324) | 81.80 % (1,901) | **95.35 %** (2,216) | |
+| Swiss set (5,614) | 78.25 % (4,393) | **96.24 %** (5,403) | |
+| T2-dev (1,080) | **88.80 %** (959) | 80.09 % (865) | 74.63 % (806) |
+
+Strict recall, with the protected entities in brackets. The character precision of the teacher is 99.6 %, 99.0 %, 95.3 % and 94.5 % on the four sets.
+
+- **On T1 and the Swiss set**, the teacher finds almost every entity. These sets come from the same datasets as the training subset (other splits), so this measures what it learned from them.
+- **On T2-dev, the teacher is 8.7 points below GLiNER2-PII as published.** It gains the types it was trained on and that the card lacks: AVS numbers (47 → 83 of 84), titles (6 → 17 of 43), sex (0 → 5 of 5) and gender (1 → 3 of 3). It loses on types GLiNER2-PII already found: first names (44 → 25 of 44), last names (42 → 26 of 45), IBANs (72 → 53 of 72), cities (73 → 57 of 76), dates (76 → 62 of 86), employee ids (34 → 20 of 39), account ids (23 → 13 of 28) and user names (20 → 8 of 21). The model of the `--trial` run, trained on 2,000 rows only, had 88.5 % on T2-dev (not in `results/`). The longer the training on the public datasets, the further the teacher moves from the documents of T2.
+- **First epoch and teacher on T2-dev (#67):** 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
+
+## Why the teacher is below GLiNER2-PII on T2-dev
+
+We compared, entity by entity, what GLiNER2-PII and the teacher find on T2-dev (2026-11-29, after #56 and #60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
+
+- **No tables in training.** 74 of the 165 lost entities are in the CSV files of T2 (216 of its 1,080 entities). Our rows are sentences (OpenPII-1M) and financial documents (Gretel). In a row like `CUI-4036;Joséphine Noël;19.03.2026;…`, GLiNER2-PII marks the file number `CUI-4036`, the teacher no longer does. The same goes for employee ids, user names and cities in columns.
+- **No Swiss dates in training.** None of the 35,424 OpenPII-1M dates of the subset has the `dd.mm.yyyy` form. They are mostly birth dates in other forms (`28/10/1989`, `2. Februar 1940`, `1962-11-12T00:00:00`). The teacher misses dates like `01.01.2025` in the PDF files.
+- **Few Swiss IBANs.** The subset has 121 CH or LI IBANs out of 50,000 rows, all in Gretel documents. The teacher often marks `CH78 7210 5194 4049 5168` without the last ` 9`, so the IBAN is not fully masked, and misses some IBANs without spaces or in lower case. The training spans are right: the last group is inside them.
+- **35 labels instead of 42.** GLiNER2-PII is asked for the labels of its card, which overlap (`person`, `address`, `sensitive_account_id`, `transaction_date`…): when one label misses an entity, another often covers it. The teacher is asked for our 35 labels only. Part of the gap comes from this, not from the training.
+
+The model of the `--trial` run, trained on 2,000 rows, kept 88.5 % on T2-dev; the teacher, trained on 50,000 rows for 2 epochs, has 80.1 %.
+
+Ways for a teacher v2, not decided yet:
+
+- Add training rows in the forms of T2, generated and not copied from it: tables, Swiss dates, Swiss IBANs with and without spaces.
+- Train for less, or with a lower learning rate, to keep what GLiNER2-PII knows.
+- Distil from GLiNER2-PII and the teacher together (`regex+gliner2` already has 93.15 % on T2-dev, see `results/`).
+
+Any of these choices, made after this analysis, is informed by T2-dev. From then on, only T2-final measures the result without bias.
