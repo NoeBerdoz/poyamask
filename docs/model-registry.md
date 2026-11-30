@@ -115,7 +115,7 @@ protects version moves and cleanup. Each active staging directory holds its own
 SQLite write lock until the install finishes, so cleanup can skip concurrent
 downloads and extraction.
 
-The **Installed models** panel shows the version, archive SHA-256, local install
-time and gate run ID. The history stores the timestamp in UTC and contains only
+The **Installed models** sheet (click the version in the app's Pilot header) shows
+the version, archive SHA-256, local install time and gate run ID. The history stores the timestamp in UTC and contains only
 model installation metadata. Use those fields to match each install to its
 MLflow PASS when checking O5.

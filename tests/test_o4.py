@@ -88,14 +88,15 @@ def test_counts_every_echo_of_a_placeholder_with_a_missing_mapping(monkeypatch, 
     detector = FakeDetector(
         {planted["value"] for planted in french["values"] if planted["label"] == "PERSON"}
     )
-    original_pseudonymize = engine.pseudonymize
+    original_mask = engine.mask
 
-    def lose_mapping_entry(texts):
-        masked, mapping = original_pseudonymize(texts)
-        del mapping["<PERSON_2>"]
-        return masked, mapping
+    def lose_mapping_entry(texts, *args, **kwargs):
+        masked = original_mask(texts, *args, **kwargs)
+        masked.mapping.pop("<PERSON_2>", None)
+        return masked
 
-    monkeypatch.setattr(engine, "pseudonymize", lose_mapping_entry)
+    # The function that the app calls (it was pseudonymize() before the chat).
+    monkeypatch.setattr(engine, "mask", lose_mapping_entry)
     run = o4.run_request(french, tmp_path, detector)
 
     assert "<PERSON_1>" in run.captures["backend"][0]["body"]["text"]
@@ -246,3 +247,43 @@ def test_restores_a_literal_tagged_as_account_id(tmp_path):
         *engine.MODEL_LABELS,
         *engine.RULE_LABELS,
     }
+
+
+def test_a_monitoring_run_scans_the_real_sentry_envelopes(monkeypatch, tmp_path):
+    subprocess.run([sys.executable, str(GENERATOR), str(tmp_path)], check=True)
+    manifest = tmp_path / "requests.jsonl"
+    with manifest.open(encoding="utf-8") as requests:
+        french = json.loads(next(requests))
+    write_manifest(manifest, french)
+    detector = FakeDetector(
+        {planted["value"] for planted in french["values"] if planted["label"] == "PERSON"}
+    )
+    report = o4.run(manifest, detector, with_monitoring=True)
+
+    assert report["monitoring"] is True
+    assert report["all_leaks"] == []
+    counts = report["requests"][0]["capture_counts"]
+    assert counts["backend"] == counts["llm"] == 1 and counts["sentry"] > 0
+    assert report["restored"] == report["intact"]
+
+
+def test_a_value_in_a_sentry_envelope_counts_as_a_leak(monkeypatch, tmp_path):
+    from pii_anonymizer import client
+
+    request = single_value_request("err", "Write to Ada Green.", "Ada Green")
+    manifest = write_manifest(tmp_path / "requests.jsonl", request)
+    original = client.ask_backend
+
+    def leaky(text):
+        # A careless tag would let a value through in an error's metadata.
+        import sentry_sdk
+
+        with sentry_sdk.new_scope() as scope:
+            scope.set_tag("planted", "Ada Green")
+            sentry_sdk.capture_exception(RuntimeError())
+        return original(text)
+
+    monkeypatch.setattr(client, "ask_backend", leaky)
+    report = o4.run(manifest, FakeDetector(["Ada Green"]), with_monitoring=True)
+    assert report["app_leaks"] == ["err-1"]
+    assert report["requests"][0]["values"][0]["found_in"] == ["sentry"]

@@ -37,6 +37,7 @@ To make the model small and fast, we will use two techniques:
 ├── .github/workflows/ci.yml     lint and tests on every pull request
 ├── docs/
 │   ├── architecture.md          the app, the backend and the MLOps pipeline
+│   ├── ui.md                    the chat interface: the design chosen, what it shows, how it is checked
 │   ├── smart-goals.md           our goals, thresholds and test sets
 │   ├── datasets.md              the datasets we plan to use, with their licences
 │   ├── test-set-decision.md     why we build our own test set T2, and its format
@@ -71,13 +72,23 @@ DVC comes with `uv sync`. To get the data, log in once per machine with the grou
 
 ## Run the local interface
 
-The app finds personal data on your device using regex rules and a local detection model.
+The app is a chat with an LLM. Before a message leaves your laptop, it finds the personal data in it and in the attached files (regex rules and a local detection model) and replaces each value with a placeholder such as `<PERSON_1>`. The answer comes back with the placeholders, and the app puts your values back on the laptop.
+
+`uv run python -m pii_anonymizer` starts it on `http://127.0.0.1:8501` and opens that page in your browser. Set `PII_APP_PORT` to use another port. The page has three columns:
+
+- **Conversations** of this run of the app, and the card of the detection model: loading, ready, or what to do, with the install button in managed mode. The conversations live in the app's memory only and are gone when it stops.
+- **The chat.** Write a message, attach PDF, TXT, DOCX or CSV files, or both. While it is sent, the values found turn red, flip into their placeholders, and flip back in the answer. Under each answer: copy, thumbs up, thumbs down. A thumbs down asks what went wrong (five reasons) and an optional comment, which is pseudonymized on the laptop before it is saved. Each choice goes to `feedback.jsonl` in the current folder with the model version and the times, never with the prompt or the answer.
+- **Masking and Pilot.** The values of the last message by type, whether a rule or the model found them, and the button **Text sent to the LLM**, which shows the exact text that left. Under it: the model version, the masking time of each message with the session median and p95, the values per type, the CPU and memory of the app, and the LLM round trip. These numbers stay in memory and hold no prompt content.
+
+A follow-up message sends the earlier messages of the conversation along, as the LLM needs them: the text of each earlier message as it was masked, and the LLM's earlier answers as it wrote them, with any new value in them masked on the laptop. The oldest messages are left out first when the whole would pass 14,000 characters.
+
+The app is for one person on their own laptop. It listens on `127.0.0.1` only, refuses requests sent under another host name, and its page carries a token made at each start that every request must send back, so another website open in the same browser cannot use it. Another account on the same laptop could open the page, so use it on a laptop that only you use. The page, its fonts and its scripts are part of the repository: nothing is loaded from elsewhere, and only the pseudonymized text leaves the laptop.
 
 ### Install an approved model
 
 Ask the backend operator for the service URL and access token for your channel. Set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` to those values, set `PII_MODEL_CHANNEL=release`, and start `uv run python -m pii_anonymizer`. For the rehearsal, set `PII_MODEL_CHANNEL=demo` and use the demo service URL and token. The laptop uses the backend token and needs no Google account.
 
-Click **Install latest approved detection model**. The app shows the active version above the prompt and records each installation under **Installed models**. Use **Install any available model update** to update it. If an update fails, you can keep using the previous version.
+Click **Install latest approved detection model** on the model card at the bottom left. The app shows the active version in the Pilot header; click it to see each installation under **Installed models**. Use **Install any available model update** to update it. If an update fails, you can keep using the previous version.
 
 | App setting | Purpose |
 | --- | --- |
@@ -106,19 +117,21 @@ uv run python -m pii_anonymizer.backend       # terminal 1: the backend on http:
 uv run python -m pii_anonymizer               # terminal 2: opens the interface in your browser
 ```
 
-The model loads on the first request, which takes about 20 seconds, and longer the very first time.
+The model loads when the app starts, which takes about 20 seconds, and longer the very first time. You can write meanwhile; **Send** waits for the model.
 
 The app finds the backend at `PII_BACKEND_URL` (default `http://127.0.0.1:8000`). The backend refuses every request without the token, and it never logs a prompt or a response.
 
 The same backend also runs on Cloud Run. To use it instead of the local one, skip terminal 1 and set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` as described in [docs/gcp-setup.md](docs/gcp-setup.md#use-it-from-the-app). It cannot reach your local Ollama, so it answers through the free tier of the Gemini API instead. Only pseudonymized content goes there.
 
-Write a prompt, attach files (PDF, TXT, DOCX, CSV), or do both. Press **Pseudonymize and answer** in manual mode or **Replace personal details and answer** in managed mode. The page shows the pseudonymized content, the response with the response time, and the mapping table. You can rate the response from 1 to 5 stars. The rating and the times go to `feedback.jsonl` in the current folder, without any prompt or response text.
+To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
 
 To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
 
 The app sends nothing when the local model fails, or when a file cannot be read or holds no text. It tells the user instead.
 
-By default the backend asks `qwen3:4b` through the local Ollama, so nothing leaves your machine, and the response keeps its placeholders. Start the interface with this command and not with `streamlit run`: it keeps the page on your machine and turns off Streamlit's usage statistics.
+By default the backend asks `qwen3:4b` through the local Ollama, so nothing leaves your machine, and the response keeps its placeholders.
+
+`uv run python scripts/check_ui.py check` checks the page in a real browser, with a fake model and a fake backend. It needs Chrome and the [agent-browser](https://agent-browser.dev) command, which are not project dependencies.
 
 ### Use a hosted LLM
 

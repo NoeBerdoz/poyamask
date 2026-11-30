@@ -6,3 +6,5 @@
 !params.yaml
 !src/
 **/__pycache__/
+# The local interface is not part of the backend.
+src/pii_anonymizer/web/

@@ -1,17 +1,22 @@
 import json
+import socket
 from pathlib import Path
 
 import pytest
-from streamlit.testing.v1 import AppTest
+from fastapi.testclient import TestClient
+from google.protobuf import json_format
+from google.protobuf.empty_pb2 import Empty
 
 from pii_anonymizer import client, engine
+from pii_anonymizer.app import WEB, create_app
 from pii_anonymizer.feedback import FEEDBACK_FILE
+from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.monitoring import injected_slowdown
 from pii_anonymizer.spans import Span
 
-APP = Path(engine.__file__).with_name("app.py")
 SENTRY_PROMPT = "Marie Dupont, Zorbaweg 17, Zuckerkrankheit"
 SENTRY_FORBIDDEN = ["Marie", "Dupont", "Zorbaweg", "Zuckerkrankheit", "Bonjour", "PERSON_1"]
+BASE_URL = "http://127.0.0.1:8501"
 
 
 def find(*names):
@@ -25,8 +30,8 @@ def find(*names):
 
 @pytest.fixture(autouse=True)
 def fake_model(monkeypatch, tmp_path):
-    """Replace Ollama and the backend, record what the backend receives, and keep the feedback
-    file out of the repo."""
+    """Replace the local model and the backend, record what the backend receives, and keep the
+    feedback file out of the repo."""
     monkeypatch.chdir(tmp_path)
     received = []
 
@@ -39,40 +44,97 @@ def fake_model(monkeypatch, tmp_path):
     return received
 
 
-def run_with_prompt(prompt):
-    page = AppTest.from_file(str(APP), default_timeout=30).run()
-    page.text_area[0].set_value(prompt)
-    return page.button[0].click().run()
+@pytest.fixture
+def api(monkeypatch):
+    """The app in manual mode, as started with PII_MODEL_DIR, with the token of the page."""
+    monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
+    app = create_app(model=LocalModel(None), load_model=False)
+    test_client = TestClient(app, base_url=BASE_URL)
+    test_client.headers["X-PII-Session"] = app.state.token
+    return test_client
 
 
-def test_shows_pseudonymized_content_response_and_mapping():
-    page = run_with_prompt("Marie Dupont, marie@example.ch")
-    assert page.code[0].value == "<PERSON_1>, <EMAIL_1>"
-    assert page.code[1].value == "Bonjour Marie Dupont"
-    assert not page.warning
-    assert any("Response time:" in element.value for element in page.caption)
-    assert page.dataframe[0].value["Real value"].tolist() == ["Marie Dupont", "marie@example.ch"]
+def post_message(api, prompt, files=(), conversation_id=""):
+    """Post a message as the page does (multipart) and return the response and its events."""
+    form = [("prompt", (None, prompt)), ("conversation_id", (None, conversation_id))]
+    form += [("files", (name, data)) for name, data in files]
+    response = api.post("/api/messages", files=form)
+    events = {}
+    if response.headers["content-type"].startswith("application/x-ndjson"):
+        for line in response.text.splitlines():
+            event = json.loads(line)
+            events[event["event"]] = event
+    return response, events
 
 
-def test_the_backend_only_receives_pseudonymized_content(fake_model):
-    run_with_prompt("Marie Dupont, marie@example.ch")
+def answer_text(events):
+    return "".join(part["text"] for part in events["answer"]["parts"])
+
+
+def found_values(events):
+    return [
+        (segment["value"], segment["placeholder"])
+        for source in events["detected"]["sources"]
+        for segment in source["segments"]
+        if "value" in segment
+    ]
+
+
+def test_shows_pseudonymized_content_response_and_mapping(api):
+    _, events = post_message(api, "Marie Dupont, marie@example.ch")
+    assert events["masked"]["texts"] == ["<PERSON_1>, <EMAIL_1>"]
+    assert answer_text(events) == "Bonjour Marie Dupont"
+    assert events["answer"]["unknown"] == [] and not events["answer"]["warning"]
+    assert events["answer"]["round_trip_s"] >= 0 and events["detected"]["masking_ms"] >= 0
+    # The masking list of the page replaces the mapping table.
+    assert found_values(events) == [
+        ("Marie Dupont", "<PERSON_1>"),
+        ("marie@example.ch", "<EMAIL_1>"),
+    ]
+
+
+def test_the_backend_only_receives_pseudonymized_content(api, fake_model):
+    post_message(api, "Marie Dupont, marie@example.ch")
     assert fake_model == ["<PERSON_1>, <EMAIL_1>"]
 
 
-def test_rating_keeps_the_result_and_records_no_content():
-    page = run_with_prompt("Marie Dupont")
-    page = page.feedback[0].set_value(3).run()
-    assert page.code[0].value == "<PERSON_1>"
+def test_rating_keeps_the_result_and_records_no_content(api):
+    _, events = post_message(api, "Marie Dupont")
+    response_id = events["answer"]["response_id"]
+    reply = api.post("/api/feedback", json={"response_id": response_id, "rating": "up"})
+    assert reply.json()["saved"]
+    turns = api.get(f"/api/conversations/{events['read']['conversation_id']}").json()["turns"]
+    assert [turn["response_id"] for turn in turns] == [response_id]
 
     line = FEEDBACK_FILE.read_text(encoding="utf-8")
-    assert json.loads(line)["stars"] == 4
+    assert json.loads(line)["rating"] == "up"
     assert "PERSON" not in line
     assert "Marie" not in line
 
+    # The comment of a thumbs down is the only field that may hold a placeholder.
+    reply = api.post(
+        "/api/feedback",
+        json={
+            "response_id": response_id,
+            "rating": "down",
+            "reasons": ["wrong_answer"],
+            "comment": "Marie Dupont forgot me",
+        },
+    )
+    assert reply.json()["comment_saved"]
+    last = json.loads(FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()[-1])
+    assert (last["rating"], last["reasons"], last["comment"]) == (
+        "down",
+        ["wrong_answer"],
+        "<PERSON_1> forgot me",
+    )
+    assert "Marie" not in FEEDBACK_FILE.read_text(encoding="utf-8")
 
-def test_removing_a_rating_records_nothing():
-    page = run_with_prompt("Marie Dupont")
-    page.feedback[0].set_value(None).run()
+
+def test_removing_a_rating_records_nothing(api):
+    _, events = post_message(api, "Marie Dupont")
+    response_id = events["answer"]["response_id"]
+    api.post("/api/feedback", json={"response_id": response_id, "rating": None})
     assert not FEEDBACK_FILE.exists()
 
 
@@ -86,53 +148,72 @@ def test_removing_a_rating_records_nothing():
         pytest.param(RuntimeError("torch failed"), id="runtime-error"),
     ],
 )
-def test_nothing_is_sent_when_the_engine_fails(monkeypatch, fake_model, error):
+def test_nothing_is_sent_when_the_engine_fails(monkeypatch, api, fake_model, error):
     def fail(_):
         raise error
 
     monkeypatch.setattr(engine, "ask_model", fail)
-    page = run_with_prompt("marie@example.ch")
-    message = page.error[0].value
+    _, events = post_message(api, "marie@example.ch")
+    message = events["error"]["message"]
+    assert events["error"]["stage"] == "detect"
     assert "The local model could not finish, so nothing was sent" in message
     assert str(error) in message
-    assert not page.code
+    assert not {"detected", "masked", "sent", "answer"} & set(events)
     assert fake_model == []
 
 
-def test_shows_nothing_when_the_backend_fails(monkeypatch):
+def test_shows_nothing_when_the_backend_fails(monkeypatch, api):
     def fail(_):
         raise OSError("HTTP Error 401: Unauthorized")
 
     monkeypatch.setattr(client, "ask_backend", fail)
     # The fake model finds "Marie Dupont": it must be in the prompt, or nothing is sent at all.
-    page = run_with_prompt("Marie Dupont")
-    assert "401" in page.error[0].value
-    assert not page.code
+    _, events = post_message(api, "Marie Dupont")
+    assert events["error"]["stage"] == "send"
+    assert "401" in events["error"]["message"]
+    assert "answer" not in events
+    assert api.get("/api/conversations").json() == []
 
 
-def test_a_failed_run_removes_the_previous_result(monkeypatch):
-    page = run_with_prompt("Marie Dupont")
+def test_a_failed_run_removes_the_previous_result(monkeypatch, api, fake_model):
+    _, first = post_message(api, "Marie Dupont")
+    conversation = first["read"]["conversation_id"]
 
-    def fail(_):
+    def fail(text):
+        fake_model.append(text)
         raise OSError("connection refused")
 
     monkeypatch.setattr(client, "ask_backend", fail)
-    page = page.button[0].click().run()
-    assert page.error
-    assert not page.code
+    _, failed = post_message(api, "Ceci échoue", conversation_id=conversation)
+    assert failed["error"]["stage"] == "send"
+    assert "answer" not in failed
+
+    # The failed turn never goes out again with the next message.
+    monkeypatch.setattr(client, "ask_backend", lambda text: fake_model.append(text) or "Oui.")
+    post_message(api, "Et maintenant ?", conversation_id=conversation)
+    assert "Ceci échoue" in fake_model[-2]
+    assert "Ceci échoue" not in fake_model[-1]
+    assert len(api.get(f"/api/conversations/{conversation}").json()["turns"]) == 2
 
 
-def test_asks_for_input_when_empty():
-    assert run_with_prompt("  ").warning
+def test_asks_for_input_when_empty(api, fake_model):
+    response, _ = post_message(api, "  ")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Write a message or attach a file first."
+    assert fake_model == []
 
 
-def test_response_with_an_image_is_shown_as_plain_text(monkeypatch):
+def test_response_with_an_image_is_shown_as_plain_text(monkeypatch, api):
     """Markdown would load the image, and send the restored name in its address."""
     image = "![](https://example.com/x.png?q=<PERSON_1>)"
     monkeypatch.setattr(client, "ask_backend", lambda _: image)
-    page = run_with_prompt("Marie Dupont")
-    assert page.code[1].value == "![](https://example.com/x.png?q=Marie Dupont)"
-    assert not any("example.com" in element.value for element in page.markdown)
+    response, events = post_message(api, "Marie Dupont")
+    assert answer_text(events) == "![](https://example.com/x.png?q=Marie Dupont)"
+    # The page writes the answer as text only, and could not load an image from elsewhere.
+    script = (WEB / "app.js").read_text(encoding="utf-8")
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert sink not in script
+    assert "img-src 'self'" in response.headers["content-security-policy"]
 
 
 @pytest.mark.parametrize(
@@ -149,58 +230,69 @@ def test_response_with_an_image_is_shown_as_plain_text(monkeypatch):
         pytest.param("<email-1>", id="email-case-and-separator"),
     ],
 )
-def test_response_corruption_is_shown_with_a_warning(monkeypatch, token):
+def test_response_corruption_is_shown_with_a_warning(monkeypatch, api, token):
     monkeypatch.setattr(engine, "ask_model", find("Marie Dupont", "Hans Müller"))
     monkeypatch.setattr(client, "ask_backend", lambda _: f"<PERSON_1> et {token}.")
-    page = run_with_prompt("Marie Dupont, Hans Müller, marie@example.ch")
-    assert page.code[0].value == "<PERSON_1>, <PERSON_2>, <EMAIL_1>"
-    assert page.code[1].value == f"Marie Dupont et {token}."
-    warning = page.warning[0].value
+    _, events = post_message(api, "Marie Dupont, Hans Müller, marie@example.ch")
+    assert events["masked"]["texts"] == ["<PERSON_1>, <PERSON_2>, <EMAIL_1>"]
+    assert answer_text(events) == f"Marie Dupont et {token}."
+    assert events["answer"]["unknown"] == [token.strip("[]")]
+    warning = events["answer"]["warning"]
     assert warning.startswith("The response contains placeholders")
     assert warning.partition("They are shown as they are: ")[2] == f"`{token.strip('[]')}`"
 
 
-class FakeUpload:
-    def __init__(self, name, data):
-        self.name, self._data = name, data
-
-    def getvalue(self):
-        return self._data
-
-
 @pytest.mark.parametrize("data", [b"   ", b"%PDF-broken"])
-def test_nothing_is_sent_when_a_file_is_skipped_or_unreadable(monkeypatch, fake_model, data):
-    """AppTest cannot upload files, so the uploader returns them directly."""
-    import streamlit as st
-
+def test_nothing_is_sent_when_a_file_is_skipped_or_unreadable(api, fake_model, data):
     name = "scan.pdf" if data.startswith(b"%PDF") else "empty.txt"
-    monkeypatch.setattr(st, "file_uploader", lambda *_, **__: [FakeUpload(name, data)])
-    page = run_with_prompt("Marie Dupont")
-    assert name in page.error[0].value
-    assert not page.code
+    _, events = post_message(api, "Marie Dupont", files=[(name, data)])
+    assert events["error"]["stage"] == "read"
+    assert name in events["error"]["message"]
+    assert not {"detected", "masked", "answer"} & set(events)
     assert fake_model == []
 
 
-def test_sentry_gets_the_two_times_and_the_errors_without_content(monkeypatch, sentry_sent):
-    run_with_prompt(SENTRY_PROMPT)
+def test_sentry_gets_the_two_times_and_the_errors_without_content(monkeypatch, api, sentry_sent):
+    post_message(api, SENTRY_PROMPT)
 
     def backend_down(text):
         raise OSError(f"backend down while sending {text}")
 
     monkeypatch.setattr(client, "ask_backend", backend_down)
-    run_with_prompt(SENTRY_PROMPT)
+    post_message(api, SENTRY_PROMPT)
 
     def model_down(text):
         raise ValueError(f"cut answer for {text}")
 
     monkeypatch.setattr(engine, "ask_model", model_down)
-    run_with_prompt(SENTRY_PROMPT)
+    post_message(api, SENTRY_PROMPT)
 
     sent = sentry_sent()
     for expected in ["pseudonymization_time", "full_response_time", "OSError", "ValueError"]:
         assert expected in sent
-    for word in SENTRY_FORBIDDEN:
+    # Nor the token of the page, the host name, or an address with a query.
+    for word in [*SENTRY_FORBIDDEN, api.headers["X-PII-Session"], socket.gethostname(), "?q="]:
         assert word not in sent
+
+
+def test_sentry_scrubs_filenames_of_namespace_package_frames(monkeypatch, api, sentry_sent):
+    def model_down(_):
+        json_format.Parse('{"unexpected": true}', Empty())
+
+    monkeypatch.setattr(engine, "ask_model", model_down)
+    _, events = post_message(api, SENTRY_PROMPT)
+    assert events["error"]["stage"] == "detect"
+
+    lines = [json.loads(line) for line in sentry_sent().splitlines() if line.startswith("{")]
+    errors = [error for line in lines for error in line.get("exception", {}).get("values", [])]
+    parsed = next(error for error in errors if error["type"] == "ParseError")
+    frames = parsed["stacktrace"]["frames"]
+    assert any(frame["filename"] == "json_format.py" for frame in frames)
+    for frame in frames:
+        assert "abs_path" not in frame
+        filename = frame.get("filename", "")
+        assert filename == Path(filename).name
+        assert "\\" not in filename
 
 
 def test_injected_slowdown_is_off_by_default(monkeypatch):
@@ -208,7 +300,7 @@ def test_injected_slowdown_is_off_by_default(monkeypatch):
     assert injected_slowdown() == 0
 
 
-def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch):
+def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch, api):
     import sentry_sdk
 
     times = {}
@@ -216,6 +308,6 @@ def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch):
         sentry_sdk.metrics, "distribution", lambda name, value, unit: times.update({name: value})
     )
     monkeypatch.setenv("PII_TEST_SLOWDOWN_SECONDS", "0.3")
-    run_with_prompt("Marie Dupont")
+    post_message(api, "Marie Dupont")
     assert times["pseudonymization_time"] >= 300
     assert times["full_response_time"] >= times["pseudonymization_time"]

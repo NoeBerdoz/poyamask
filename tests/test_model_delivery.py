@@ -17,9 +17,11 @@ import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import Forbidden, NotFound
 from mlflow.tracking import MlflowClient
-from streamlit.testing.v1 import AppTest
 
 from pii_anonymizer import backend, client, delivery_service, engine, model_delivery, registry
+from pii_anonymizer.app import create_app
+from pii_anonymizer.feedback import FEEDBACK_FILE
+from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
 from pii_anonymizer.spans import Span
 
@@ -27,7 +29,6 @@ AUTH = {"Authorization": "Bearer delivery-test"}
 TRAINING_ID = "a" * 32
 BUCKET = delivery_service.ARTIFACT_BUCKET
 TRAINING_URI = f"gs://{BUCKET}/runs/training/{TRAINING_ID}/artifacts"
-APP = Path(engine.__file__).with_name("app.py")
 
 
 def checkpoint(version, *, entry=None, extracted_bytes=0):
@@ -479,9 +480,75 @@ def test_next_install_removes_abandoned_staging_and_uncommitted_version(delivery
     assert [record.version for record in store.installed()] == [3, 1]
 
 
-def test_streamlit_uses_the_installed_model_and_shows_a_single_failure(
+def app_client(channel):
+    """The app as the page sees it, with its token, for a channel or manual mode (None)."""
+    app = create_app(model=LocalModel(channel), load_model=False)
+    page = TestClient(app, base_url="http://127.0.0.1:8501")
+    page.headers["X-PII-Session"] = app.state.token
+    return page
+
+
+def send(page, prompt):
+    reply = page.post("/api/messages", files=[("prompt", (None, prompt))])
+    if reply.status_code != 200:
+        return reply.status_code, {}
+    events = {}
+    for line in reply.text.splitlines():
+        event = json.loads(line)
+        events[event["event"]] = event
+    return 200, events
+
+
+def warnings_of(status):
+    return [status["message"]] if status["tone"] == "warning" else []
+
+
+def test_one_active_record_pins_detection_and_feedback_during_an_update(
     delivery, tmp_path, monkeypatch
 ):
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path))
+    store = ModelStore("demo")
+    for version in (1, 2):
+        delivery.publish("demo", version)
+        assert store.update(read_config)
+    latest, earlier = store.installed()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        engine,
+        "load_model",
+        lambda path: SimpleNamespace(
+            detect=lambda _: [Span(0, read_config(path)["version"], "first_name")]
+        ),
+    )
+    sent = Mock(return_value="Hi <PERSON_1>")
+    monkeypatch.setattr(client, "ask_backend", sent)
+    page = app_client("demo")
+    installed = Mock(side_effect=([earlier], [latest, earlier]))
+    monkeypatch.setattr(page.app.state.model.store, "installed", installed)
+
+    code, events = send(page, "Marie")
+    assert code == 200
+    sent.assert_called_once_with("<PERSON_1>arie")
+    installed.assert_called_once_with()
+    assert events["answer"]["model"] == "pii-teacher-demo v1"
+
+    status = page.get("/api/status").json()
+    assert (status["version"], status["sha256"]) == ("pii-teacher-demo v2", latest.sha256)
+    response_id = events["answer"]["response_id"]
+    assert page.post("/api/feedback", json={"response_id": response_id, "rating": "up"}).json()[
+        "saved"
+    ]
+    saved = json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))
+    assert (saved["model"], saved["model_sha256"], saved["model_gate_run_id"]) == (
+        "pii-teacher-demo v1",
+        earlier.sha256,
+        earlier.gate_run_id,
+    )
+    assert installed.call_count == 2
+
+
+def test_app_uses_the_installed_model_and_shows_a_single_failure(delivery, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
     monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path / "store"))
@@ -501,63 +568,66 @@ def test_streamlit_uses_the_installed_model_and_shows_a_single_failure(
     monkeypatch.setattr(engine, "load_model", load)
     sent = Mock(return_value="Hi <PERSON_1>")
     monkeypatch.setattr(client, "ask_backend", sent)
-    app = AppTest.from_file(str(APP)).run()
-    assert app.button[0].label == "Install latest approved detection model"
-    assert app.button[1].disabled
-    app.button[0].click().run()
-    assert [warning.value for warning in app.warning] == [
-        "The backend has no approved model for this channel, so retry with **Install latest "
-        "approved detection model** to get the approved model you need before sending."
+    page = app_client("demo")
+    status = page.get("/api/status").json()
+    assert status["action"] == "Install latest approved detection model"
+    assert not status["can_send"]
+    status = page.post("/api/model/install").json()
+    assert warnings_of(status) == [
+        "The backend has no approved model for this channel, so retry with Install latest "
+        "approved detection model to get the approved model you need before sending."
     ]
-    assert app.button[1].disabled
+    assert not status["can_send"]
+    assert send(page, "Marie")[0] == 409
     sent.assert_not_called()
     installed = delivery.publish("demo", 1)
-    app.button[0].click().run()
-    assert not app.warning
-    assert any("pii-teacher-demo v1" in caption.value for caption in app.caption)
-    assert installed.tags["model_sha256"] in app.dataframe[0].value["Archive SHA-256"].to_list()
-    assert app.button[0].label == "Install any available model update"
-    assert not app.button[1].disabled
+    status = page.post("/api/model/install").json()
+    assert not warnings_of(status)
+    assert "pii-teacher-demo v1" in status["caption"]
+    assert installed.tags["model_sha256"] in [row["sha256"] for row in status["history"]]
+    assert status["action"] == "Install any available model update"
+    assert status["can_send"]
     broken = delivery.publish("demo", 2)
     delivery.downloads[broken.url] = TimeoutError("signed URL must not appear")
-    app.button[0].click().run()
+    status = page.post("/api/model/install").json()
     failure = "The download for v2 could not start, so the app is still using pii-teacher-demo v1."
-    assert [warning.value for warning in app.warning] == [failure]
-    app.text_area[0].set_value("Marie")
-    app.button[1].click().run()
-    assert [warning.value for warning in app.warning] == [failure]
+    assert warnings_of(status) == [failure]
+    assert "signed URL" not in json.dumps(status)
+    _, events = send(page, "Marie")
+    assert warnings_of(page.get("/api/status").json()) == [failure]
     sent.assert_called_once_with("<PERSON_1>")
-    assert app.code[1].value == "Hi Marie"
+    assert "".join(part["text"] for part in events["answer"]["parts"]) == "Hi Marie"
+    assert events["answer"]["model"] == "pii-teacher-demo v1"
     store = ModelStore("demo")
     assert loaded[-1] == store.path(store.installed()[0])
 
 
-def test_streamlit_manual_screen_matches_main(monkeypatch):
+def test_manual_mode_uses_the_model_folder_and_offers_no_install(monkeypatch):
     monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
     monkeypatch.setattr(client, "BACKEND_URL", "https://manual-backend.example.invalid")
     monkeypatch.setattr(engine, "MODEL", "manual-checkpoint")
     monkeypatch.setattr(engine, "ask_model", lambda _: [])
     monkeypatch.setattr(client, "ask_backend", lambda _: "Hello")
-    page = AppTest.from_file(str(APP)).run()
-    assert [caption.value for caption in page.caption] == [
+    page = app_client(None)
+    status = page.get("/api/status").json()
+    assert status["mode"] == "manual"
+    assert status["caption"] == (
         "Personal data is found on this device, with the model manual-checkpoint. "
         "Only the pseudonymized content goes to the backend (https://manual-backend.example.invalid)."
-    ]
-    [prompt] = page.text_area
-    assert prompt.label == "Prompt"
-    assert [upload.proto.label for upload in page.get("file_uploader")] == ["Files"]
-    assert [button.label for button in page.button] == ["Pseudonymize and answer"]
-    assert not page.button[0].disabled
-    assert not page.get("expander")
-    prompt.set_value("Hello")
-    page.button[0].click().run()
-    assert not page.exception
-    assert page.subheader[0].value == "Pseudonymized content"
-    assert page.caption[1].value == "Privacy boundary: only this content may leave the device."
+    )
+    assert status["version"] == "manual-checkpoint"
+    assert status["backend"] == "https://manual-backend.example.invalid"
+    assert status["action"] is None and status["history"] == []
+    assert status["can_send"]
+    assert page.post("/api/model/install").status_code == 409
+    code, events = send(page, "Hello")
+    assert code == 200 and "error" not in events
+    assert events["masked"]["texts"] == ["Hello"]
+    assert "".join(part["text"] for part in events["answer"]["parts"]) == "Hello"
 
 
 @pytest.mark.parametrize("damage", ["missing", "unloadable"])
-def test_streamlit_falls_back_and_repairs_the_highest_committed_version(
+def test_app_falls_back_and_repairs_the_highest_committed_version(
     delivery, tmp_path, monkeypatch, damage
 ):
     monkeypatch.setenv("PII_MODEL_CHANNEL", "release")
@@ -568,41 +638,47 @@ def test_streamlit_falls_back_and_repairs_the_highest_committed_version(
     newest_offer = delivery.publish("release", 2)
     assert store.update(read_config)
     latest, earlier = store.installed()
+    loaded = []
 
     def load(path):
         version = read_config(path)["version"]
+        loaded.append(version)
         return SimpleNamespace(detect=lambda _: [Span(0, version, "first_name")])
 
     monkeypatch.setattr(engine, "load_model", load)
     sent = Mock(return_value="Hi <PERSON_1>")
     monkeypatch.setattr(client, "ask_backend", sent)
-    page = AppTest.from_file(str(APP)).run()
-    assert any("Using pii-student v2" in caption.value for caption in page.caption)
+    page = app_client("release")
+    assert "Using pii-student v2" in page.get("/api/status").json()["caption"]
     if damage == "missing":
         store.path(latest).rename(tmp_path / "missing-version")
     else:
         (store.path(latest) / "config.json").write_text("invalid model configuration")
-    page.run()
-    assert not page.exception
-    assert [warning.value for warning in page.warning] == [
-        "Model v2 is unavailable, so the app is using pii-student v1."
-    ]
-    assert not page.button[1].disabled
+    status = page.get("/api/status").json()
+    assert warnings_of(status) == ["Model v2 is unavailable, so the app is using pii-student v1."]
+    assert status["can_send"]
 
     newest_offer.gate.data.params["gate_status"] = "FAIL"
-    page.button[0].click().run()
-    assert [warning.value for warning in page.warning] == [
+    status = page.post("/api/model/install").json()
+    assert warnings_of(status) == [
         "The backend offered an older or conflicting version, so the app is still using "
         "pii-student v1."
     ]
-    page.text_area[0].set_value("Marie")
-    page.button[1].click().run()
-    sent.assert_called_once_with("<PERSON_1>arie")
+    # The failed gate leaves both installation records as they were.
     assert store.installed() == [latest, earlier]
+    send(page, "Marie")
+    sent.assert_called_once_with("<PERSON_1>arie")
 
     newest_offer.gate.data.params["gate_status"] = "PASS"
-    page.button[0].click().run()
-    assert not page.warning
-    assert any("Using pii-student v2" in caption.value for caption in page.caption)
+    loaded.clear()
+    status = page.post("/api/model/install").json()
+    assert not warnings_of(status)
+    assert "Using pii-student v2" in status["caption"]
+    # The repaired v2 configuration loads, and serves the next message.
     assert read_config(store.path(latest)) == {"version": 2}
+    assert 2 in loaded
+    sent.reset_mock()
+    send(page, "Marie")
+    sent.assert_called_once_with("<PERSON_1>rie")
     assert [record.version for record in store.installed()] == [2, 1]
+    assert [row["version"] for row in status["history"]] == ["pii-student v2", "pii-student v1"]
