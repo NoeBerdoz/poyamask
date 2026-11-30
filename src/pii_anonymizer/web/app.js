@@ -310,8 +310,7 @@
     if (hintError) return
     if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
     else if (!s.can_send) setHint('Sending needs a working model: see the card on the left.')
-    else if (state.busy) setHint('')
-    else if (state.turnCount) setHint('Ask a follow-up question.')
+    else if (state.busy || state.turnCount) setHint('')
     else setHint('Checked on this laptop before anything is sent.')
   }
 
