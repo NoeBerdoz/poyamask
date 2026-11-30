@@ -236,9 +236,12 @@ class Gliner2Detector:
         self._no_grad = torch.inference_mode
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
+        return self.detect_at(text, self.labels, GLINER2_THRESHOLD)
+
+    def detect_at(self, text: str, labels: list[str], threshold: float) -> list[Span]:
         with self._no_grad():
             result = self.model.extract_entities_long(
-                text, self.labels, threshold=GLINER2_THRESHOLD, include_spans=True
+                text, labels, threshold=threshold, include_spans=True
             )
         spans = []
         for label, found in result["entities"].items():

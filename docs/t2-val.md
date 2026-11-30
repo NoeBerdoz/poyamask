@@ -70,3 +70,37 @@ both model-only and combined `regex+model` predictions.
 Compare candidates using the mean of realistic recall and template-weighted
 planted recall. Check the precision of each candidate and review CSV and plain
 text results for regressions before making the selection.
+
+Score the screen checkpoints with the published GLiNER2-PII and Teacher v1
+references. Point `TEACHER_V1_DIR` to the unpacked Teacher v1 checkpoint and
+make `data/test/teacher-public-val.jsonl` available locally.
+
+```sh
+HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
+  uv run --offline python -m pii_anonymizer.candidate_report \
+  --candidate v1-legacy=/path/to/legacy-epoch \
+  --candidate v1-fixed=/path/to/fixed-epoch \
+  --candidate screen=/path/to/screen-epoch \
+  --report-only screen-10k=/path/to/screen-10k \
+  --out-dir /tmp/teacher-screen
+```
+
+Repeat `--candidate` for each end-of-epoch checkpoint. A candidate source can
+also be a detector name from `pii_anonymizer.evaluate`. GLiNER2 uses the
+checkpoint's `labels.json` and threshold 0.50 by default. Append
+`,card` or `,targets` to choose 42 or 35 labels, or append
+`,default,0.45` to change only the starting threshold. Screen selection
+considers candidates scored with the 35 target labels.
+
+The JSON records exact fractions, and the Markdown shows percentages alongside
+their counts. The model-only precision floor is published GLiNER2-PII's
+weighted character precision with 42 labels. The public recall floor is 95%
+of Teacher v1's recall. Public character precision is descriptive because
+some Gretel types have no gold annotation. For the two-entity tie window,
+multiply the gap in selection recall by the total weighted gold count. Break
+ties by higher weighted character precision, then by fewer losses against
+published GLiNER2-PII. If the starting thresholds miss the floors, compare 0.40 through
+0.60 in steps of 0.05 using cached chunk predictions on both validation sets.
+The report flags drops of more than three recall points on CSV or plain text
+against `v1-fixed` at 0.50. Supply both control checkpoints to see the effect
+of the supervision fix.
