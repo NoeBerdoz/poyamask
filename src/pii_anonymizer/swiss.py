@@ -23,6 +23,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from pii_anonymizer.rules import ean13_ok, iban_ok
+from pii_anonymizer.t2_marking import NAMESPACES
 
 # Gold label of the public datasets -> the Swiss label it becomes.
 KINDS = {
@@ -256,8 +257,10 @@ def _template_variant(row: Mapping, location: str, seed: int) -> tuple[dict, dic
     return result, {name: slot[2] for name, slot in slots.items()}
 
 
-def _build_templates(inputs: Sequence[Path], output: Path, assets_dir: Path | None) -> None:
-    from pii_anonymizer.t2_marking import read_marked, write_dataset
+def render_templates(
+    inputs: Sequence[Path], output: Path, assets_dir: Path | None, *, namespace: str = "t2"
+) -> tuple[list[dict], dict[Path, bytes]]:
+    from pii_anonymizer.t2_marking import read_marked
 
     root = output.parent.resolve()
     protected = {path.resolve() for path in [*inputs, output]}
@@ -267,7 +270,7 @@ def _build_templates(inputs: Sequence[Path], output: Path, assets_dir: Path | No
             raise ValueError("--assets-dir must be inside the output dataset directory")
     rows = []
     documents = {}
-    for location, row in read_marked(inputs, "planted", output):
+    for location, row in read_marked(inputs, "planted", output, namespace=namespace):
         filename = row.get("filename")
         base = None
         if filename is not None:
@@ -295,6 +298,15 @@ def _build_templates(inputs: Sequence[Path], output: Path, assets_dir: Path | No
                     raise ValueError(f"{location}: {variant['id']}: {error}") from error
                 documents[document] = data
             rows.append(variant)
+    return rows, documents
+
+
+def _build_templates(
+    inputs: Sequence[Path], output: Path, assets_dir: Path | None, *, namespace: str = "t2"
+) -> None:
+    from pii_anonymizer.t2_marking import write_dataset
+
+    rows, documents = render_templates(inputs, output, assets_dir, namespace=namespace)
     write_dataset(output, rows, documents)
     print(f"{output}: {len(rows)} variants from {len(rows) // len(_TEMPLATE_SEEDS)} templates")
 
@@ -310,6 +322,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--assets-dir", type=Path, help="directory for T2 template layouts and files"
     )
+    parser.add_argument("--namespace", choices=NAMESPACES, help="ID namespace for template mode")
     args = parser.parse_args(argv)
     if len(args.paths) < 2:
         parser.error("give at least one input file and the output file")
@@ -317,12 +330,14 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     if args.template_slots:
         try:
-            _build_templates(inputs, output, args.assets_dir)
+            _build_templates(inputs, output, args.assets_dir, namespace=args.namespace or "t2")
         except (OSError, ValueError) as error:
             parser.error(str(error))
         return
     if args.assets_dir is not None:
         parser.error("--assets-dir requires --template-slots")
+    if args.namespace is not None:
+        parser.error("--namespace requires --template-slots")
 
     records = [record for path in inputs for record in read_jsonl(path)]
     injected = inject_all(records, args.seed)
