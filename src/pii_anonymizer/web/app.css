@@ -146,6 +146,20 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .brand { display: flex; flex-direction: column; gap: 3px; padding: 0 6px; }
 .brand strong { font-weight: 500; font-size: 17px; letter-spacing: -.01em; }
 .brand .cow { display: inline-block; width: 30px; margin-left: 8px; vertical-align: -1px; }
+
+/* Easter egg: the message "cow" starts a poya over the whole page (app.js, cowParade). */
+.cow-parade { position: fixed; inset: 0; z-index: 1000; background: var(--paper); cursor: pointer; animation: cow-fade 5s linear forwards; }
+.cow-parade .poya { width: 100%; height: 100%; --pa-red: var(--red); }
+.cow-parade .cow-ground { stroke: var(--pa-ink); stroke-width: 1.5; }
+.cow-walk { animation: cow-walk 5s linear forwards; }
+.cow-step { animation: cow-step .34s ease-in-out infinite alternate; }
+@keyframes cow-fade { 0% { opacity: 0; } 10%, 88% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes cow-walk { from { transform: translateX(var(--from)); } to { transform: translateX(var(--to)); } }
+@keyframes cow-step { from { transform: translateY(0); } to { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .cow-walk { animation: none; transform: translateX(var(--from)); }
+  .cow-step { animation: none; }
+}
 .new { display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--hair); border-radius: 8px; padding: 9px 12px; background: var(--card); transition: border-color .2s; }
 .new:hover { border-color: var(--ink); }
 .new kbd { font: 400 11px var(--mono); color: var(--muted-2); }

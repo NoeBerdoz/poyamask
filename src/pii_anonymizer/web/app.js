@@ -367,7 +367,71 @@
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); composer.requestSubmit() }
   })
-  composer.addEventListener('submit', (event) => { event.preventDefault(); if (!sendButton.disabled) sendMessage() })
+  composer.addEventListener('submit', (event) => {
+    event.preventDefault()
+    // Easter egg: the message "cow" alone is never sent, it starts a poya instead.
+    if (!state.busy && !draftFiles().length && textarea.value.trim().toLowerCase() === 'cow') {
+      textarea.value = ''
+      saveDraft()
+      cowParade()
+      return
+    }
+    if (!sendButton.disabled) sendMessage()
+  })
+
+  // ---------- easter egg: a poya, the herd's climb to the alp, for about 5 seconds ----------
+
+  const HERD = ['manLead', 'cowLead', 'cowS1', 'cowB1', 'goatA', 'cowS2', 'cowB3', 'calf', 'dog',
+    'cowS3', 'heifer', 'goatW', 'cowB2', 'cowS4', 'bull', 'manBoy']
+  const HERD_WIDTH = { manLead: 40, manBoy: 40, goatA: 62, goatW: 62, dog: 56 } // cows: 110
+  const PEAKS = 'M0 330 120 250 210 290 330 140 420 220 520 170 640 300 760 200 880 90 1000 230 ' +
+    '1100 180 1220 280 1340 150 1460 240 1600 190 1600 362 0 362z'
+  const SNOW = 'M330 140 302 178 318 172 331 188 346 170 361 177zM880 90 846 138 866 130 881 150 ' +
+    '898 128 916 138zM1340 150 1312 188 1328 182 1341 198 1356 180 1371 187z'
+
+  function svg(tag, attributes = {}, ...children) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value)
+    node.append(...children)
+    return node
+  }
+  const figure = (id, transform) => svg('use', { href: `#pa-${id}`, transform })
+
+  function herdRow(y, scale, flip, from) {
+    const walk = svg('g', { class: 'cow-walk' })
+    // Custom properties from script: the page's CSP refuses style attributes in markup.
+    walk.style.setProperty('--from', `${from}px`)
+    walk.style.setProperty('--to', `${from + 480}px`)
+    let x = 0
+    HERD.forEach((id, index) => {
+      const step = svg('g', { class: 'cow-step' }, figure(id))
+      step.style.animationDelay = `${-index * 0.17}s`
+      walk.append(svg('g', { transform: `translate(${x} 0)` }, step))
+      x += (HERD_WIDTH[id] ?? 110) + 26
+    })
+    // A flipped row walks right to left, as the rows of a poya painting zigzag up the slope.
+    const place = `translate(${flip ? 1600 : 0} ${y}) scale(${flip ? -scale : scale} ${scale})`
+    return svg('g', { transform: place },
+      svg('line', { x1: -2000, x2: 4000, y1: 1, y2: 1, class: 'cow-ground' }), walk)
+  }
+
+  function cowParade() {
+    if ($('.cow-parade')) return
+    const scene = svg('svg', { class: 'poya', viewBox: '0 0 1600 900', preserveAspectRatio: 'xMidYMid slice' },
+      svg('path', { d: PEAKS, fill: 'var(--pa-ink)' }), svg('path', { d: SNOW, fill: 'var(--pa-hole)' }))
+    for (let x = 10; x < 1600; x += 46) scene.append(figure(`fir${'ACACE'[x % 5]}`, `translate(${x} 430) scale(.85)`))
+    scene.append(figure('chalet', 'translate(1470 500) scale(1.1)'),
+      herdRow(530, 1.05, false, -760), herdRow(705, 1.2, true, -900), herdRow(880, 1.4, false, -640))
+    const parade = el('div', 'cow-parade')
+    parade.setAttribute('aria-hidden', 'true')
+    parade.append(scene)
+    const close = () => { parade.remove(); removeEventListener('keydown', onKey) }
+    const onKey = (event) => { if (event.key === 'Escape') close() }
+    parade.addEventListener('click', close)
+    addEventListener('keydown', onKey)
+    setTimeout(close, 5000)
+    document.body.append(parade)
+  }
 
   // ---------- one message ----------
 
