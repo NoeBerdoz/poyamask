@@ -16,6 +16,8 @@ Some non-personal look-alike categories were added after a reviewer compared
 T2-val with T2-dev. The new examples use freshly written content. They cover
 shared mailboxes, institutions and office addresses, document dates,
 deadlines, amounts, times and technical codes.
+The four adjusted trap categories follow the per-category row-frequency
+ranges specified in the T2-dev review.
 
 The [marked sources and attachment recipes](../data/val/t2-val/) use realistic
 base IDs `t2val-0001` through `t2val-0080` and template base IDs
@@ -42,7 +44,7 @@ shasum -a 256 data/val/t2-val.jsonl
 
 The builder checks each attachment against the text returned by the app's
 extractor before publishing the JSONL. The SHA-256 of that JSONL is
-`9d1590ba3f7f247ba49fedd0089be33ae69e43fdb5b439f4233bf1da42011235`.
+`b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca`.
 
 The overlap check compares source IDs and exact UTF-8 text hashes. For T2-dev
 it also compares normalized gold names, AVS numbers, IBANs, phones, emails,
