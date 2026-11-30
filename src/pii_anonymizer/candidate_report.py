@@ -4,7 +4,7 @@ import argparse
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from struct import pack, unpack
@@ -26,7 +26,7 @@ from pii_anonymizer.t2_val import DEFAULT_DATASET
 from pii_anonymizer.teacher_labels import TARGETS
 
 PUBLIC_DATASET = Path("data/test/teacher-public-val.jsonl")
-SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60)
+SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS}
 FORMATS = {
     "prompt": "Prompt",
@@ -164,9 +164,10 @@ class T2Scores:
     by_format: dict[str, Counts]
     by_label_group: dict[str, Recall]
     lost: Fraction
+    false_positive_chars_by_label: dict[str, Fraction] = field(default_factory=dict)
 
     @property
-    def selection_recall(self) -> Fraction | None:
+    def mean_kind_recall(self) -> Fraction | None:
         realistic = self.by_kind["realistic"].recall
         planted = self.by_kind["planted"].recall
         if realistic is None or planted is None:
@@ -179,6 +180,23 @@ def protected_indices(example: Example, spans: Sequence[Span]) -> set[int]:
     return {
         i for i, entity in enumerate(example.entities) if is_protected(example.text, entity, mask)
     }
+
+
+def add_false_positives(
+    totals: dict[str, Fraction],
+    example: Example,
+    predicted: Sequence[Span],
+    weight: Fraction = Fraction(1),
+) -> None:
+    """Count each non-gold, non-whitespace position once per predicted label."""
+    gold = coverage(example.text, example.entities)
+    by_label = defaultdict(set)
+    for span in predicted:
+        by_label[span.label].update(
+            i for i in range(span.start, span.end) if not gold[i] and not example.text[i].isspace()
+        )
+    for label, positions in by_label.items():
+        totals[label] = totals.get(label, Fraction(0)) + len(positions) * weight
 
 
 def score_t2(
@@ -203,6 +221,7 @@ def score_t2(
         result.weighted.add(counts)
         result.by_kind[row_slice.kind].add(counts)
         result.by_format[row_slice.format].add(counts)
+        add_false_positives(result.false_positive_chars_by_label, row, predicted, weight)
         for label, (gold, protected) in scores.per_type.items():
             group = result.by_label_group["Swiss" if label in SWISS_LABELS else "Other"]
             group.protected += protected * weight
@@ -216,6 +235,7 @@ def score_t2(
 class ModeScores:
     t2: T2Scores
     public: Counts
+    public_false_positive_chars_by_label: dict[str, Fraction] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -261,9 +281,14 @@ class ValidationSets:
         public: list[list[Span]],
     ) -> Result:
         def mode(t2_spans, public_spans):
+            public_counts = Counts.from_score(score(self.public, public_spans))
+            false_positives = {}
+            for row, spans in zip(self.public, public_spans, strict=True):
+                add_false_positives(false_positives, row, spans)
             return ModeScores(
                 score_t2(self.t2, self.slices, t2_spans, self.published),
-                Counts.from_score(score(self.public, public_spans)),
+                public_counts,
+                false_positives,
             )
 
         # The mask union has the same coverage as UnionDetector, including overlapping spans.
@@ -286,8 +311,8 @@ class Floors:
     public_recall: Fraction
 
     @classmethod
-    def from_references(cls, published: Result, teacher: Result) -> "Floors":
-        precision = published.model.t2.weighted.precision
+    def from_teacher(cls, teacher: Result) -> "Floors":
+        precision = teacher.model.t2.weighted.precision
         public_recall = teacher.model.public.recall
         if precision is None or public_recall is None:
             raise ValueError("cannot establish floors from undefined reference metrics")
@@ -301,8 +326,8 @@ class Floors:
             missing.append("T2-val precision")
         if public_recall is None or public_recall < self.public_recall:
             missing.append("public recall")
-        if row.model.t2.selection_recall is None:
-            missing.append("undefined selection recall")
+        if row.model.t2.weighted.recall is None:
+            missing.append("undefined weighted recall")
         return missing
 
     def passes(self, row: Result) -> bool:
@@ -310,20 +335,22 @@ class Floors:
 
 
 def pick(rows: Sequence[Result], floors: Floors) -> list[Result]:
-    """Return the leading candidates, keeping exact ties for the user to resolve."""
+    """Rank eligible rows in declared screen order after applying the two floors."""
     passing = [row for row in rows if floors.passes(row)]
     if not passing:
         return []
-    best_recall = max(row.model.t2.selection_recall for row in passing)
-    # Convert the selection recall gap to equivalent entities on the weighted set.
+    best_recall = max(row.model.t2.weighted.recall for row in passing)
+    # All rows share the weighted gold denominator. The window is 2/933 on T2-val.
     tied = [
         row
         for row in passing
-        if (best_recall - row.model.t2.selection_recall) * row.model.t2.weighted.gold <= 2
+        if best_recall - row.model.t2.weighted.recall <= 2 / row.model.t2.weighted.gold
     ]
+    order = {name: index for index, name in enumerate(dict.fromkeys(row.name for row in rows))}
 
     def tie_break(row: Result) -> tuple:
-        return row.model.t2.weighted.precision, -row.model.t2.lost
+        distance = abs(Fraction(str(row.threshold)) - Fraction(1, 2))
+        return row.model.t2.weighted.precision, -row.model.t2.lost, -distance, -order[row.name]
 
     best_tie_break = max(map(tie_break, tied))
     return [row for row in tied if tie_break(row) == best_tie_break]
@@ -337,6 +364,25 @@ class Verdict:
     leaders: list[Result]
     slice_flags: dict[str, dict[str, Fraction]]
     checked_slices: bool
+    needs_fixed: bool
+
+
+def slice_exclusions(rows: Sequence[Result], fixed: Result) -> dict[str, dict[str, Fraction]]:
+    exclusions = {}
+    for row in rows:
+        drops = {}
+        for source in ("csv", "txt"):
+            reference = fixed.model.t2.by_format[source].recall
+            candidate = row.model.t2.by_format[source].recall
+            if (
+                reference is not None
+                and candidate is not None
+                and reference - candidate > REGRESSION
+            ):
+                drops[source] = reference - candidate
+        if drops:
+            exclusions[result_id(row)] = drops
+    return exclusions
 
 
 def choose(
@@ -344,27 +390,24 @@ def choose(
     sweep: Sequence[Result],
     floors: Floors,
     fixed: Result | None = None,
+    *,
+    require_fixed: bool = True,
 ) -> Verdict:
-    leaders = pick(initial, floors)
+    checked_slices = fixed is not None and all(
+        fixed.model.t2.by_format[source].recall is not None for source in ("csv", "txt")
+    )
+    if initial and require_fixed and not checked_slices:
+        return Verdict(False, list(initial), list(initial), [], {}, False, True)
+
+    flags = slice_exclusions(initial, fixed) if checked_slices else {}
+    leaders = pick([row for row in initial if result_id(row) not in flags], floors)
     swept = not leaders and bool(sweep)
     rows = list(sweep if swept else initial)
     if swept:
-        leaders = pick(rows, floors)
-
-    flags = {}
-    if fixed is not None:
-        for row in rows:
-            drops = {}
-            for source in ("csv", "txt"):
-                reference = fixed.model.t2.by_format[source].recall
-                candidate = row.model.t2.by_format[source].recall
-                if reference is not None and candidate is not None:
-                    drop = reference - candidate
-                    if drop > REGRESSION:
-                        drops[source] = drop
-            if drops:
-                flags[result_id(row)] = drops
-    return Verdict(swept, list(initial), rows, leaders, flags, fixed is not None)
+        if checked_slices:
+            flags.update(slice_exclusions(rows, fixed))
+        leaders = pick([row for row in rows if result_id(row) not in flags], floors)
+    return Verdict(swept, list(initial), rows, leaders, flags, checked_slices, False)
 
 
 def result_id(row: Result) -> str:
@@ -468,12 +511,15 @@ def score_candidates(
                 row = replace(measured[primary[spec.name]], name=spec.name)
                 results[spec.name] = row
                 if spec in eligible:
-                    initial.append(row)
+                    initial.append(replace(measured[GLINER2_THRESHOLD], name=spec.name))
                     sweep.extend(
                         replace(measured[threshold], name=spec.name) for threshold in SWEEP
                     )
         del detector
 
+    order = {spec.name: index for index, spec in enumerate(candidates)}
+    initial.sort(key=lambda row: order[row.name])
+    sweep.sort(key=lambda row: order[row.name])
     return results, initial, sweep
 
 
@@ -489,7 +535,8 @@ def mode_payload(mode: ModeScores) -> dict:
     return {
         "t2_val": {
             "weighted": metric_payload(t2.weighted),
-            "selection_recall": t2.selection_recall,
+            "selection_recall": t2.weighted.recall,
+            "mean_kind_recall": t2.mean_kind_recall,
             "by_kind": {kind: metric_payload(counts) for kind, counts in t2.by_kind.items()},
             "by_format": {
                 source: metric_payload(counts) for source, counts in t2.by_format.items()
@@ -498,8 +545,12 @@ def mode_payload(mode: ModeScores) -> dict:
                 label: metric_payload(counts) for label, counts in t2.by_label_group.items()
             },
             "lost_vs_published": t2.lost,
+            "false_positive_chars_by_label": t2.false_positive_chars_by_label,
         },
-        "public_val": metric_payload(mode.public),
+        "public_val": {
+            **metric_payload(mode.public),
+            "false_positive_chars_by_label": mode.public_false_positive_chars_by_label,
+        },
     }
 
 
@@ -541,42 +592,41 @@ def verdict_lines(verdict: Verdict, floors: Floors, *, sweep_available: bool) ->
             f"{FORMATS[source]} down {float(drop * 100):.2f} points"
             for source, drop in drops.items()
         )
-        lines.append(f"{name} exceeds the regression limit against v1-fixed ({details}).")
+        lines.append(f"{name} is excluded by the v1-fixed slice check ({details}).")
+    if verdict.needs_fixed:
+        lines.append(
+            "Screen selection requires v1-fixed at 0.50 with gold entities in both CSV and "
+            "plain text. Supply it with --candidate v1-fixed=/path/to/fixed-epoch."
+        )
+        return lines
     if verdict.swept:
         for row in verdict.initial:
             precision = percent(row.model.t2.weighted.precision)
             recall = percent(row.model.public.recall)
+            misses = floors.misses(row)
+            if result_id(row) in verdict.slice_flags:
+                misses.append("the CSV/plain-text requirement")
             lines.append(
-                f"{result_id(row)} missed {', '.join(floors.misses(row))}. "
+                f"{result_id(row)} missed {', '.join(misses)}. "
                 f"T2-val precision {precision} (floor {percent(floors.precision)}). "
                 f"Public recall {recall} (floor {percent(floors.public_recall)})."
             )
-        lines.append("Compared cached predictions at 0.40, 0.45, 0.50, 0.55 and 0.60.")
+        cutoffs = ", ".join(f"{threshold:.2f}" for threshold in SWEEP)
+        lines.append(f"Compared cached predictions at thresholds {cutoffs}.")
     if verdict.leaders:
         names = ", ".join(result_id(row) for row in verdict.leaders)
         label = "Leading candidate" if len(verdict.leaders) == 1 else "Candidates still tied"
-        lines.append(f"{label} · {names}.")
+        qualification = (
+            " Meets both floors and the v1-fixed slice check." if verdict.checked_slices else ""
+        )
+        lines.append(f"{label} · {names}.{qualification}")
     elif verdict.rows:
         if sweep_available:
-            lines.extend(
-                [
-                    "No candidate clears both floors. Hold the full run.",
-                    "For the WiSE-FT fallback, set TEACHER_V1_DIR and TEACHER_V1_EPOCH_1_DIR to "
-                    "the unpacked checkpoints. Run HF_HUB_OFFLINE=1 uv run --offline python "
-                    "scripts/diagnostics/teacher_v2_references.py "
-                    "--out-dir /tmp/teacher-v2-references",
-                ]
-            )
+            lines.append("No screen qualifies. Hold the full run.")
         else:
             lines.append("No candidate clears both floors at the evaluated operating points.")
     else:
         lines.append("No eligible candidate was submitted for selection.")
-    if verdict.leaders and sweep_available and not verdict.checked_slices:
-        lines.append(
-            "Before choosing a screen, rerun the command with "
-            "--report-only v1-fixed=/path/to/fixed-epoch to check CSV and plain-text recall "
-            "against the fixed-supervision control."
-        )
     return lines
 
 
@@ -586,7 +636,8 @@ def control_deltas(fixed: Result | None, legacy: Result | None) -> dict[str, Fra
 
     def values(row):
         return {
-            "Selection recall": row.model.t2.selection_recall,
+            "T2-val weighted strict recall": row.model.t2.weighted.recall,
+            "T2-val 50/50 mean recall": row.model.t2.mean_kind_recall,
             "T2-val weighted character precision": row.model.t2.weighted.precision,
             "Public recall": row.model.public.recall,
             "Public character precision": row.model.public.precision,
@@ -619,7 +670,11 @@ def render_markdown(
     sweep_available: bool,
     deltas: dict[str, Fraction | None] | None = None,
 ) -> str:
-    overview, formats, groups = [], [], []
+    def false_positive_cell(counts: dict[str, Fraction]) -> str:
+        labels = sorted(counts, key=lambda label: (-counts[label], label))
+        return ", ".join(f"{label} ({counts[label]})" for label in labels if counts[label]) or "—"
+
+    overview, formats, groups, false_positives = [], [], [], []
     for row in rows:
         for mode, scores in (("Model", row.model), ("Regex + model", row.combined)):
             name = result_id(row)
@@ -630,7 +685,7 @@ def render_markdown(
                     name,
                     str(len(row.labels)) if row.labels else "—",
                     mode,
-                    percent(t2.selection_recall),
+                    percent(t2.mean_kind_recall),
                     format_recall(t2.by_kind["realistic"]),
                     format_recall(t2.by_kind["planted"]),
                     format_recall(t2.weighted),
@@ -656,6 +711,14 @@ def render_markdown(
             groups.append(
                 [name, mode, *(format_recall(counts) for counts in t2.by_label_group.values())]
             )
+            false_positives.append(
+                [
+                    name,
+                    mode,
+                    false_positive_cell(t2.false_positive_chars_by_label),
+                    false_positive_cell(scores.public_false_positive_chars_by_label),
+                ]
+            )
 
     teacher_recall = teacher.model.public
     sections = [
@@ -663,23 +726,27 @@ def render_markdown(
         "\n".join(
             f"- {line}" for line in verdict_lines(verdict, floors, sweep_available=sweep_available)
         ),
-        "Published GLiNER2-PII with 42 labels sets the model-only weighted T2-val "
-        "precision floor at "
-        f"{format_precision(published.model.t2.weighted)}. The public recall floor is "
-        f"{percent(floors.public_recall)} (95% × Teacher v1's {format_recall(teacher_recall)}).",
-        "Selection ranks floor-clearing candidates by the mean of realistic and planted recall. "
-        "Bracketed values are counts. Realistic rows count once and planted variants count one "
-        "third each. Losses are weighted counts of gold entities the published model protects "
-        "and the candidate misses. The floor column lists missed floors for model-only scores.",
+        "Teacher v1 sets the model-only weighted T2-val precision floor at "
+        f"{format_precision(teacher.model.t2.weighted)}. The public recall floor is "
+        f"{percent(floors.public_recall)} (95% × Teacher v1's {format_recall(teacher_recall)}). "
+        "The published GLiNER2-PII 42-label precision reference is "
+        f"{format_precision(published.model.t2.weighted)}.",
+        "Screen selection uses model predictions and pooled weighted recall after the floors "
+        "and the CSV and plain-text check. Each slice can fall at most three recall points "
+        "below v1-fixed at 0.50. Regex + model combines both sets of predictions. "
+        "The 50/50 mean of realistic and planted recall is descriptive. Bracketed values are "
+        "counts. Realistic rows count once and planted variants count one third each. Losses "
+        "are weighted gold entities the published model protects and the candidate misses. "
+        "The floor column lists missed floors for model-only scores.",
         markdown_table(
             (
                 "Candidate",
                 "Labels",
                 "Mode",
-                "Selection recall",
+                "50/50 mean recall",
                 "Realistic recall",
                 "Planted recall",
-                "Weighted recall",
+                "Pooled weighted recall",
                 "Realistic precision",
                 "Planted precision",
                 "Weighted precision",
@@ -694,6 +761,12 @@ def render_markdown(
         markdown_table(("Candidate", "Mode", *FORMATS.values()), formats),
         "## Gold label groups\n\nSwiss recall covers AVS, IBAN and PHONE.",
         markdown_table(("Candidate", "Mode", "Swiss recall", "Other recall"), groups),
+        "## False-positive characters by predicted label\n\n"
+        "Each count covers non-whitespace characters outside gold spans. A character counts "
+        "once per label, and overlapping labels can each count it. T2-val counts use row weights.",
+        markdown_table(
+            ("Candidate", "Mode", "T2-val (weighted)", "Public validation"), false_positives
+        ),
     ]
     if deltas:
         sections.extend(
@@ -729,12 +802,14 @@ def write_report(
     payload = {
         "datasets": sets.datasets,
         "floors": asdict(floors),
+        "published_42_precision": published.model.t2.weighted.precision,
         "results": [result_payload(row) for row in rows],
         "verdict": {
             "swept": verdict.swept,
             "considered": [result_id(row) for row in verdict.rows],
             "leaders": [result_id(row) for row in verdict.leaders],
             "checked_slices": verdict.checked_slices,
+            "needs_fixed": verdict.needs_fixed,
             "slice_flags": verdict.slice_flags,
         },
         "v1_fixed_minus_legacy": deltas,
@@ -767,16 +842,20 @@ def main(argv: Sequence[str] | None = None) -> None:
             "default uses the detector or checkpoint labels. Use card for the published\n"
             "42 labels or targets to explicitly select the 35 training labels. Only candidates\n"
             "using those 35 labels enter screen selection.\n"
-            "The starting threshold defaults to 0.50. If all candidates miss the floors,\n"
-            "the report compares thresholds from 0.40 to 0.60 in steps of 0.05.\n"
-            "The two references are published GLiNER2-PII and unpacked Teacher v1. Set\n"
+            "Selection starts at 0.50. An explicit THRESHOLD adds a descriptive score.\n"
+            "Use the name v1-fixed for the CSV and plain-text control. It can qualify when\n"
+            "passed as --candidate. Use --report-only to supply it for comparison alone.\n"
+            "If no screen qualifies at 0.50, selection considers every screen at 0.40\n"
+            "through 0.65 in steps of 0.05.\n"
+            "Offline scoring uses published GLiNER2-PII from the Hugging Face cache. Set\n"
             "TEACHER_V1_DIR to the unpacked Teacher v1 reference directory, or reuse your\n"
             "existing environment setting. With no candidate options, the command scores\n"
             "those two references. Both default datasets contain multiple languages.\n\n"
             "Example:\n"
             "  HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \\\n"
             "    uv run --offline python -m pii_anonymizer.candidate_report \\\n"
-            "    --candidate screen=/path/to/screen-epoch,targets --out-dir /tmp/teacher-screen"
+            "    --candidate screen=/path/to/screen-epoch,targets \\\n"
+            "    --candidate v1-fixed=/path/to/fixed-epoch,targets --out-dir /tmp/teacher-screen"
         ),
     )
     for option, help_text in (
@@ -831,12 +910,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         results, initial, sweep = score_candidates(sets, candidates)
         published, teacher = results[PUBLISHED], results[TEACHER]
         fixed, legacy = results.get(V1_FIXED), results.get(V1_LEGACY)
-        floors = Floors.from_references(published, teacher)
+        if fixed and (len(fixed.labels) != len(TARGETS) or set(fixed.labels) != set(TARGETS)):
+            raise ValueError("v1-fixed must be scored with the 35 target labels")
+        floors = Floors.from_teacher(teacher)
         verdict = choose(initial, sweep, floors, fixed)
-        rows = [results[spec.name] for spec in candidates]
-        if verdict.swept:
-            ids = {result_id(row) for row in rows}
-            rows.extend(row for row in verdict.rows if result_id(row) not in ids)
+        primary_rows = [results[spec.name] for spec in candidates]
+        rows = list(
+            {result_id(row): row for row in [*primary_rows, *initial, *verdict.rows]}.values()
+        )
         write_report(
             args.out_dir,
             sets,

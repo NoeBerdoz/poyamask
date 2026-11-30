@@ -54,53 +54,79 @@ Teacher v1 training, T1, Swiss or Gretel-IBAN file with a message.
 
 ## Teacher v2 selection
 
-For each candidate, report strict entity recall and character precision for
-both model-only and combined `regex+model` predictions.
+Start with the four end-of-epoch screen checkpoints at threshold 0.50. Use
+model-only predictions and the 35 training labels. Score the 10,000-row
+checkpoints for comparison.
 
-- Show realistic and planted results separately. Give each realistic row
-  weight 1 and each planted variant weight 1/3. Apply the weights to the
-  protected and gold entity counts and to the correct and predicted character
-  counts before computing each metric. The three variants together count as
-  one template.
-- Show the same metrics for prompt, email, PDF, DOCX, CSV and plain text
-  (including code and logs), using the same row weights.
-- Show recall for the Swiss labels `AVS`, `IBAN` and `PHONE` and for the
-  remaining labels.
+On T2-val, give each realistic row weight 1 and each planted variant weight
+1/3. Add the weighted protected and gold entity counts before dividing to
+get pooled strict recall. Add weighted correct and predicted character
+counts the same way to get character precision. T2-val has 933 weighted
+gold entities.
 
-Compare candidates using the mean of realistic recall and template-weighted
-planted recall. Check the precision of each candidate and review CSV and plain
-text results for regressions before making the selection.
+A screen qualifies when it meets all three requirements.
 
-Score the screen checkpoints with the published GLiNER2-PII and Teacher v1
-references. Point `TEACHER_V1_DIR` to the unpacked Teacher v1 checkpoint and
-make `data/test/teacher-public-val.jsonl` available locally.
+1. Its weighted T2-val character precision reaches Teacher v1's precision
+   on the same set, exactly 36,346 / 43,898.
+2. Its public validation recall reaches 95% of Teacher v1's recall on that
+   sample, exactly 0.95 × 6,564 / 6,870.
+3. Its weighted strict recall on CSV and on plain text is at most three
+   percentage points below the corresponding result for `v1-fixed` at 0.50.
+   A drop of exactly three points qualifies.
+
+Find the qualifying screen with the highest pooled weighted strict recall.
+Treat candidates within 2 / 933 of that recall as tied. Prefer higher
+weighted precision, then fewer weighted gold entities lost relative to
+published GLiNER2-PII with 42 labels, then the threshold closest to 0.50,
+then the order in which the screens were declared.
+
+If no screen qualifies at 0.50, apply the same rule to thresholds 0.40, 0.45,
+0.50, 0.55, 0.60 and 0.65. Use the same `v1-fixed` reference throughout the
+sweep. If no operating point qualifies, stop before the full run. The
+measured WiSE-FT settings also miss the precision floor. The next fallback
+is the two-model union for distillation, followed by Teacher v1.
+
+Run from the repository root with the published model cached, the unpacked
+Teacher v1 directory in `TEACHER_V1_DIR`, and
+`data/test/teacher-public-val.jsonl` available locally.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
   uv run --offline python -m pii_anonymizer.candidate_report \
   --candidate v1-legacy=/path/to/legacy-epoch \
   --candidate v1-fixed=/path/to/fixed-epoch \
-  --candidate screen=/path/to/screen-epoch \
-  --report-only screen-10k=/path/to/screen-10k \
+  --candidate lora=/path/to/lora-epoch \
+  --candidate low-lr=/path/to/low-lr-epoch \
+  --report-only lora-10k=/path/to/lora-10k \
   --out-dir /tmp/teacher-screen
 ```
 
-Repeat `--candidate` for each end-of-epoch checkpoint. A candidate source can
-also be a detector name from `pii_anonymizer.evaluate`. GLiNER2 uses the
-checkpoint's `labels.json` and threshold 0.50 by default. Append
-`,card` or `,targets` to choose 42 or 35 labels, or append
-`,default,0.45` to change only the starting threshold. Screen selection
-considers candidates scored with the 35 target labels.
+List the `--candidate` arguments in the declared screen order. A source can
+be an unpacked checkpoint or a detector name from `pii_anonymizer.evaluate`.
+Checkpoints supply their labels through `labels.json`. Append `,card` or
+`,targets` to use the 42 published or 35 training labels. An explicit
+threshold, such as `,targets,0.45`, adds a descriptive score while screen
+selection still starts at 0.50.
 
-The JSON records exact fractions, and the Markdown shows percentages alongside
-their counts. The model-only precision floor is published GLiNER2-PII's
-weighted character precision with 42 labels. The public recall floor is 95%
-of Teacher v1's recall. Public character precision is descriptive because
-some Gretel types have no gold annotation. For the two-entity tie window,
-multiply the gap in selection recall by the total weighted gold count. Break
-ties by higher weighted character precision, then by fewer losses against
-published GLiNER2-PII. If the starting thresholds miss the floors, compare 0.40 through
-0.60 in steps of 0.05 using cached chunk predictions on both validation sets.
-The report flags drops of more than three recall points on CSV or plain text
-against `v1-fixed` at 0.50. Supply both control checkpoints to see the effect
-of the supervision fix.
+The Markdown shows percentages next to their counts. The JSON preserves
+exact fractions. Reports include realistic and planted slices, the six
+formats, Swiss labels (`AVS`, `IBAN`, `PHONE`) and the remaining labels.
+They also show published-42 precision, the 50/50 mean of realistic and
+planted recall, public character precision, and the difference between
+`v1-legacy` and `v1-fixed`. The selection rule uses the pooled recall and
+Teacher v1 floors above. Combined `regex+model` scores are listed alongside
+model-only scores.
+
+False-positive character counts use the predicted label. Count each
+non-whitespace character outside a gold span once per predicted label.
+Overlaps across labels can contribute to each label. The same row weights
+apply on T2-val.
+
+Use the same selection rule for the full-run epochs and declare the
+earlier epoch first to resolve an exact tie. Lock the epoch, labels and
+threshold before the one T2-dev check. Promotion requires T2-dev strict
+recall of at least 980 / 1,080 and character precision of at least 12,064 /
+13,072, T1 OpenPII-1M recall of at least 95%, and Swiss-set recall of at
+least 94%. If promotion fails, report separately whether the candidate
+protects more than 959 T2-dev entities at precision of at least 12,064 /
+13,072.

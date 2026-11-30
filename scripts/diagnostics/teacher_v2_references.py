@@ -108,8 +108,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         refs, _, _ = score_candidates(sets, REFERENCES)
         blends = list(score_blends(sets))
     published, teacher = refs[PUBLISHED], refs[TEACHER]
-    floors = Floors.from_references(published, teacher)
-    verdict = choose(blends, [], floors)
+    floors = Floors.from_teacher(teacher)
+    verdict = choose(blends, [], floors, require_fixed=False)
     write_report(
         args.out_dir,
         sets,
