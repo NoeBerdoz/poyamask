@@ -12,6 +12,11 @@ annotation policy. Each realistic snippet is its own group. The three variants
 of a template share a group. Template seeds 0, 1 and 2 are combined with the
 `t2val` base IDs to seed Swiss identifier generation separately from T2.
 
+Some non-personal look-alike categories were added after a reviewer compared
+T2-val with T2-dev. The new examples use freshly written content. They cover
+shared mailboxes, institutions and office addresses, document dates,
+deadlines, amounts, times and technical codes.
+
 The [marked sources and attachment recipes](../data/val/t2-val/) use realistic
 base IDs `t2val-0001` through `t2val-0080` and template base IDs
 `t2val-0081` through `t2val-0120`. Planting appends `-s0-ch`, `-s1-ch` or
@@ -19,7 +24,14 @@ base IDs `t2val-0001` through `t2val-0080` and template base IDs
 relative to `data/val/`. PDFs were built with Typst 0.15.1 and embedded
 Libertinus Serif.
 
-From the repository root, with the project dependencies and Typst installed:
+Fetch the compiled dataset and its sources and attachments from the repository
+root.
+
+```sh
+uv run dvc pull data/val/t2-val.jsonl.dvc data/val/t2-val.dvc
+```
+
+With the project dependencies and Typst installed, rebuild and verify locally.
 
 ```sh
 uv run python -m pii_anonymizer.t2_val
@@ -30,10 +42,29 @@ shasum -a 256 data/val/t2-val.jsonl
 
 The builder checks each attachment against the text returned by the app's
 extractor before publishing the JSONL. The SHA-256 of that JSONL is
-`4324a6372ef806afc988a6462812a2b360a69dcf96cf7554e9dd25479e7d9f19`.
+`9d1590ba3f7f247ba49fedd0089be33ae69e43fdb5b439f4233bf1da42011235`.
 
 The overlap check compares source IDs and exact UTF-8 text hashes. For T2-dev
 it also compares normalized gold names, AVS numbers, IBANs, phones, emails,
 usernames and other personal IDs. The T2-final manifest contains source IDs
 and text hashes only. The checker prints counts and skips any absent
 Teacher v1 training, T1, Swiss or Gretel-IBAN file with a message.
+
+## Teacher v2 selection
+
+For each candidate, report strict entity recall and character precision for
+both model-only and combined `regex+model` predictions.
+
+- Show realistic and planted results separately. Give each realistic row
+  weight 1 and each planted variant weight 1/3. Apply the weights to the
+  protected and gold entity counts and to the correct and predicted character
+  counts before computing each metric. The three variants together count as
+  one template.
+- Show the same metrics for prompt, email, PDF, DOCX, CSV and plain text
+  (including code and logs), using the same row weights.
+- Show recall for the Swiss labels `AVS`, `IBAN` and `PHONE` and for the
+  remaining labels.
+
+Compare candidates using the mean of realistic recall and template-weighted
+planted recall. Check the precision of each candidate and review CSV and plain
+text results for regressions before making the selection.
