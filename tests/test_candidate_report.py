@@ -220,7 +220,18 @@ def _screen_fixture(tmp_path, name):
 
 @pytest.mark.parametrize(
     "case",
-    ["initial", "sweep", "unofficial", "missing", "report-only", "wrong-labels", "10k", "mismatch"],
+    [
+        "initial",
+        "sweep",
+        "unofficial",
+        "missing",
+        "report-only",
+        "wrong-labels",
+        "10k",
+        "v1-legacy-10k",
+        "v1-fixed-10k",
+        "mismatch",
+    ],
 )
 def test_cli_only_issues_verdict_for_complete_official_inputs(tmp_path, monkeypatch, capsys, case):
     _validation_fixture(tmp_path, monkeypatch)
@@ -231,7 +242,18 @@ def test_cli_only_issues_verdict_for_complete_official_inputs(tmp_path, monkeypa
         report, "DETECTORS", {"gliner2": lambda: published, "teacher-v1": lambda: teacher}
     )
     monkeypatch.setattr(report, "set_thread_variables", lambda: None)
-    monkeypatch.setattr(report, "load_gliner2_checkpoint", lambda _: screen)
+    substituted_control = {
+        "v1-legacy-10k": "v1-legacy",
+        "v1-fixed-10k": "v1-fixed",
+    }.get(case)
+    mid_control = _FixtureDetector(report.TARGETS, 0.48)
+
+    def load_checkpoint(path):
+        if path.name == "mid" and path.parent.name == substituted_control:
+            return mid_control
+        return screen
+
+    monkeypatch.setattr(report, "load_gliner2_checkpoint", load_checkpoint)
     if case != "mismatch":
         precision = Fraction(1) if case == "sweep" else Fraction(1, 2)
         monkeypatch.setattr(report, "FROZEN_FLOORS", report.Floors(precision, Fraction(95, 100)))
@@ -245,7 +267,8 @@ def test_cli_only_issues_verdict_for_complete_official_inputs(tmp_path, monkeypa
         if case == "missing" and name == "low-lr":
             continue
         run = _screen_fixture(tmp_path, name)
-        checkpoint = run / ("mid" if case == "10k" and name == "lora" else "final")
+        use_mid = (case == "10k" and name == "lora") or name == substituted_control
+        checkpoint = run / ("mid" if use_mid else "final")
         labels = "card" if case == "wrong-labels" and name == "v1-legacy" else "targets"
         extra_threshold = ",0.55" if name == "lora" else ""
         flag = "--report-only" if case == "report-only" and name == "v1-fixed" else "--candidate"
@@ -292,10 +315,23 @@ def test_cli_only_issues_verdict_for_complete_official_inputs(tmp_path, monkeypa
         assert "Missing --candidate entries" in console
     if case == "wrong-labels":
         assert "must use the 35 target labels" in console
-        assert result["v1_fixed_minus_legacy"] == {}
     if case == "10k":
         assert "model archive differs from model.safetensors" in console
         assert any(row["name"] == "lora" for row in result["results"])
+    if substituted_control:
+        assert f"{substituted_control} cannot enter official selection" in console
+        assert "model archive differs from model.safetensors" in console
+        control = next(row for row in result["results"] if row["name"] == substituted_control)
+        assert control["model"]["t2_val"]["weighted"]["precision"] == "1"
+        assert f"| {substituted_control} @ 0.5 |" in markdown
+
+    if substituted_control or case in {"unofficial", "report-only", "wrong-labels"}:
+        assert result["v1_fixed_minus_legacy"] == {}
+        assert "## Effect of the supervision fix" not in markdown
+    else:
+        assert result["v1_fixed_minus_legacy"]["T2-val weighted character precision"] == "0"
+        assert "## Effect of the supervision fix" in markdown
+
     if case == "mismatch":
         assert result["floors"] == {"precision": "18173/21949", "public_recall": "10393/11450"}
         assert result["measured_teacher_floors"] == {"precision": "1/2", "public_recall": "19/20"}

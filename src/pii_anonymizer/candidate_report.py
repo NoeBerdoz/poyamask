@@ -553,11 +553,12 @@ def verify_screen_checkpoint(candidate: Candidate, record_path: Path) -> None:
         raise ValueError("final archive SHA-256 differs from the training record")
 
 
-def official_input_issues(
+def check_official_inputs(
     candidates: Sequence[Candidate], records: dict[str, Path], *, official: bool
-) -> list[str]:
+) -> tuple[list[str], set[str]]:
+    verified = set()
     if not official:
-        return ["Use --official to request a verdict for the four end-of-epoch screens."]
+        return ["Use --official to request a verdict for the four end-of-epoch screens."], verified
     submitted = {candidate.name: candidate for candidate in candidates if candidate.eligible}
     issues = []
     if missing := SCREEN_NAMES - submitted.keys():
@@ -574,7 +575,9 @@ def official_input_issues(
             verify_screen_checkpoint(candidate, records[name])
         except (ValueError, OSError) as error:
             issues.append(f"{name} cannot enter official selection. {error}.")
-    return issues
+        else:
+            verified.add(name)
+    return issues, verified
 
 
 def score_candidates(
@@ -935,10 +938,10 @@ def write_report(
     floors: Floors,
     *,
     sweep_available: bool,
-    fixed: Result | None = None,
-    legacy: Result | None = None,
+    verified_fixed: Result | None = None,
+    verified_legacy: Result | None = None,
 ) -> None:
-    deltas = control_deltas(fixed, legacy)
+    deltas = control_deltas(verified_fixed, verified_legacy)
     out.mkdir(parents=True, exist_ok=True)
     payload = {
         "datasets": sets.datasets,
@@ -1070,7 +1073,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             ):
                 raise ValueError(f"{candidate.name} is a control and must start at 0.50")
         sets = ValidationSets(args.t2_val, args.public_val, official=args.official)
-        issues = official_input_issues(candidates, records, official=args.official)
+        issues, verified = check_official_inputs(candidates, records, official=args.official)
         set_thread_variables()
         scoring_inputs = (
             [replace(spec, eligible=False) for spec in candidates] if issues else candidates
@@ -1105,8 +1108,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             verdict,
             floors,
             sweep_available=verdict.official,
-            fixed=fixed,
-            legacy=legacy,
+            verified_fixed=fixed if V1_FIXED in verified else None,
+            verified_legacy=legacy if V1_LEGACY in verified else None,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

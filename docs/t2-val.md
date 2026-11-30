@@ -125,10 +125,10 @@ The Markdown shows percentages next to their counts. The JSON preserves
 exact fractions. Reports include realistic and planted slices, the six
 formats, Swiss labels (`AVS`, `IBAN`, `PHONE`) and the remaining labels.
 They also show published-42 precision, the 50/50 mean of realistic and
-planted recall, public character precision, and the difference between
-`v1-legacy` and `v1-fixed`. The selection rule uses the pooled recall and
-Teacher v1 floors above. Combined `regex+model` scores are listed alongside
-model-only scores.
+planted recall, and public character precision. The fixed-minus-legacy
+difference requires both verified final checkpoints. The selection rule
+uses the pooled recall and Teacher v1 floors above. Combined `regex+model`
+scores are listed alongside model-only scores.
 
 False-positive character counts use the predicted label. Count each
 non-whitespace character outside a gold span once per predicted label.
