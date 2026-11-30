@@ -117,6 +117,18 @@ def test_openpii_row_omits_unannotated_labels_unless_swiss_iban_injected():
         assert label not in with_iban
 
 
+def test_openpii_row_omits_time():
+    example = to_example(
+        "(09:15) : Salut Anna",
+        [{"start": 16, "end": 20, "label": "GIVENNAME"}],
+        "openpii-1m-train",
+    )
+    assert "time" not in example
+    assert len(example) == 19
+    assert "time" in SOURCE_TARGETS["gretel-train"]
+    assert gliner_label("TIME") == "time"
+
+
 def test_to_example_rejects_unknown_source():
     with pytest.raises(ValueError, match="unknown source"):
         to_example("Anna", [], "other-source")

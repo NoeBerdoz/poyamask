@@ -76,9 +76,13 @@ SWISS = {
 LABELS: dict[str, str] = {**OPENPII, **GRETEL, **SWISS}
 # What the teacher is asked to find, in a fixed order.
 TARGETS: list[str] = sorted(set(LABELS.values()))
+# Types in OPENPII that only open-pii-masking-500k annotates, not OpenPII-1M.
+_OPENPII_500K_ONLY = frozenset({"TIME"})
 # Labels each training source annotates, in a fixed order.
 SOURCE_TARGETS: dict[str, list[str]] = {
-    "openpii-1m-train": sorted(set(OPENPII.values())),
+    "openpii-1m-train": sorted(
+        {label for key, label in OPENPII.items() if key not in _OPENPII_500K_ONLY}
+    ),
     "gretel-train": sorted(set(GRETEL.values())),
 }
 # The labels that GLiNER2-PII's model card does not have.
