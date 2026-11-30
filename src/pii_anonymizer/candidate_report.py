@@ -40,6 +40,31 @@ FULL_RUN_ORDER = {
     for order, recipe in enumerate(FULL_RUN_RECIPES)
     for epoch in (1, 2)
 }
+# Freeze the effective settings of the Round 3 runs independently of later params.yaml edits.
+ROUND3_TRAINING_SETTINGS = {
+    "seed": 1,
+    "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
+    "rows": 50_000,
+    "epochs": 2,
+    "supervision": "source",
+    "machine": "l4",
+}
+ROUND3_PROFILE_SETTINGS = {
+    "v1-fixed": {"recipe": "full", "encoder_lr": 1e-5, "task_lr": 5e-4, "lora": None},
+    "lora": {
+        "recipe": "lora",
+        "encoder_lr": 1e-5,
+        "task_lr": 5e-4,
+        "lora": {
+            "r": 16,
+            "alpha": 32,
+            "dropout": 0.05,
+            "lr": 1e-4,
+            "target_modules": ["encoder.query", "encoder.key", "encoder.value"],
+        },
+    },
+    "low-lr": {"recipe": "full", "encoder_lr": 3e-6, "task_lr": 3e-5, "lora": None},
+}
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
@@ -769,14 +794,25 @@ def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str
     recipe, _ = candidate.name.rsplit("-e", 1)
     epoch, _ = FULL_RUN_ORDER[candidate.name]
     try:
+        settings = record["settings"]
+        if not isinstance(settings, dict):
+            raise ValueError("training record must contain the effective settings")
+        expected_settings = ROUND3_TRAINING_SETTINGS | ROUND3_PROFILE_SETTINGS[recipe]
+        for key, expected in expected_settings.items():
+            actual = settings.get(key)
+            if actual != expected or (type(expected) is int and type(actual) is not int):
+                raise ValueError(
+                    f"Training setting {key} is {actual!r}. Round 3 requires {expected!r}"
+                )
+
         first = record["checkpoints"]["epoch-1.tar.gz"]
         final = record["checkpoints"]["model.tar.gz"]
         first_step, final_step = first["step"], final["step"]
         valid = (
             record["mode"] == "full"
-            and record["settings"]["run_profile"] == recipe
-            and record["settings"]["epochs"] == final["epoch"] == 2
-            and record["settings"]["rows"] == record["metrics"]["train_rows"] == 50_000
+            and settings["run_profile"] == recipe
+            and final["epoch"] == expected_settings["epochs"]
+            and record["metrics"]["train_rows"] == expected_settings["rows"]
             and first["epoch"] == 1
             and record.get("epoch_1", first) == first
             and type(first_step) is int

@@ -2,11 +2,14 @@ import json
 import tarfile
 from dataclasses import asdict, replace
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
+import yaml
 
 from pii_anonymizer import candidate_report as report
 from pii_anonymizer.spans import Example, Span
+from pii_anonymizer.training_settings import settings_for
 
 
 def test_t2_weights_entity_char_and_loss_counts_before_aggregation():
@@ -596,7 +599,7 @@ def test_round3_format_guard_uses_frozen_round2_recalls():
     }
 
 
-def _full_run_fixture(tmp_path, recipe):
+def _full_run_fixture(tmp_path, recipe, setting_change=None):
     run = tmp_path / recipe
     checkpoints = {}
     for epoch, directory, archive, step in (
@@ -615,9 +618,21 @@ def _full_run_fixture(tmp_path, recipe):
             "step": step,
             "epoch": epoch,
         }
+    params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
+    settings = settings_for(params, "full", recipe) | {
+        "rows": 50_000,
+        "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
+        "machine": "l4",
+    }
+    if setting_change is not None:
+        field, value = setting_change
+        if field == "lora":
+            settings["lora"]["lr"] = value
+        else:
+            settings[field] = value
     record = {
         "mode": "full",
-        "settings": {"run_profile": recipe, "epochs": 2, "rows": 50_000},
+        "settings": settings,
         "metrics": {"total_steps": 12474, "train_rows": 50_000},
         "model_sha256": checkpoints["model.tar.gz"]["sha256"],
         "epoch_1": checkpoints["epoch-1.tar.gz"],
@@ -625,6 +640,20 @@ def _full_run_fixture(tmp_path, recipe):
     }
     (run / "training.json").write_text(json.dumps(record), encoding="utf-8")
     return run
+
+
+ROUND3_SETTING_CHANGES = {
+    "seed-mismatch": ("v1-fixed", "seed", 2),
+    "data-mismatch": ("v1-fixed", "data_md5", "0" * 32),
+    "row-count-mismatch": ("v1-fixed", "rows", 49_999),
+    "epoch-count-mismatch": ("v1-fixed", "epochs", 1),
+    "recipe-mismatch": ("v1-fixed", "recipe", "lora"),
+    "encoder-rate-mismatch": ("low-lr", "encoder_lr", 1e-5),
+    "task-rate-mismatch": ("v1-fixed", "task_lr", 1e-4),
+    "adapter-rate-mismatch": ("lora", "lora", 2e-4),
+    "supervision-mismatch": ("v1-fixed", "supervision", "all_targets"),
+    "machine-mismatch": ("v1-fixed", "machine", "t4"),
+}
 
 
 @pytest.mark.parametrize(
@@ -642,6 +671,7 @@ def _full_run_fixture(tmp_path, recipe):
         "teacher35-mismatch",
         "teacher31-precision",
         "teacher31-recall",
+        *ROUND3_SETTING_CHANGES,
     ],
 )
 def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeypatch, capsys, case):
@@ -690,8 +720,10 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
 
     out = tmp_path / "out"
     args = ["--out-dir", str(out), "--official-round3"]
+    changed_recipe, field, value = ROUND3_SETTING_CHANGES.get(case, (None, None, None))
     for recipe in reversed(report.FULL_RUN_RECIPES):
-        run = _full_run_fixture(tmp_path, recipe)
+        setting_change = (field, value) if recipe == changed_recipe else None
+        run = _full_run_fixture(tmp_path, recipe, setting_change)
         for epoch in (2, 1):
             name = f"{recipe}-e{epoch}"
             if case == "missing" and name == "low-lr-e2":
@@ -786,6 +818,14 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
             assert "both epochs must come from the same full run" in console
         elif case == "wrong-prompts":
             assert "must use the 31 policy31 prompts in order" in console
+        elif changed_recipe:
+            for epoch in (1, 2):
+                name = f"{changed_recipe}-e{epoch}"
+                assert any(
+                    name in reason and f"Training setting {field}" in reason
+                    for reason in verdict["partial_reasons"]
+                )
+                assert all(row["name"] != name for row in payload["results"])
         elif case == "published-mismatch":
             assert "Published-42 precision measured 1/2, frozen 3/4." in console
         elif case == "teacher35-mismatch":
