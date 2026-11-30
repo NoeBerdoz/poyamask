@@ -22,6 +22,10 @@ from pii_anonymizer.teacher_labels import TARGETS
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
+DEFAULT_ENDPOINT = "https://europe-west4-aiplatform.googleapis.com/v1"
+DEFAULT_JOBS_URL = (
+    f"{DEFAULT_ENDPOINT}/projects/tsmmachledata-projet/locations/europe-west4/customJobs"
+)
 
 
 def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch):
@@ -44,7 +48,9 @@ def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch):
         with pytest.raises(
             cloud_training.TrainingError, match="No confirmed job for submission abc"
         ):
-            cloud_training.submit_once(session, bucket, "abc", SHA, {}, stage_inputs)
+            cloud_training.submit_once(
+                session, bucket, "abc", SHA, {}, stage_inputs, jobs_url=DEFAULT_JOBS_URL
+            )
 
     assert calls[0] == "POST"
     assert calls.count("POST") == 1
@@ -64,7 +70,9 @@ def test_create_rejection_reports_http_status_without_lookup(capsys, status):
     with pytest.raises(
         cloud_training.TrainingError, match=f"rejected job creation \\(HTTP {status}\\)"
     ):
-        cloud_training.submit_once(session, Mock(), "abc", SHA, {}, Mock())
+        cloud_training.submit_once(
+            session, Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+        )
 
     assert session.request.call_count == 1
     assert session.request.call_args.args[0] == "POST"
@@ -80,7 +88,10 @@ def test_ambiguous_http_response_looks_up_the_job(status):
     session = Mock()
     session.request.side_effect = [error, found]
 
-    assert cloud_training.submit_once(session, Mock(), "abc", SHA, {}, Mock()) == "job-1"
+    name = cloud_training.submit_once(
+        session, Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+    )
+    assert name == "job-1"
     assert [call.args[0] for call in session.request.call_args_list] == ["POST", "GET"]
 
 
@@ -89,7 +100,10 @@ def test_ambiguous_create_can_resume_a_confirmed_job(monkeypatch):
     monkeypatch.setattr(cloud_training, "request", request)
     monkeypatch.setattr(cloud_training.time, "sleep", lambda _: None)
 
-    assert cloud_training.submit_once(Mock(), Mock(), "abc", SHA, {}, Mock()) == "job-1"
+    name = cloud_training.submit_once(
+        Mock(), Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+    )
+    assert name == "job-1"
     assert [call.args[1] for call in request.call_args_list] == ["POST", "GET", "GET"]
 
 
@@ -143,9 +157,11 @@ def test_runner_deadline_reserves_time_to_cancel(monkeypatch):
     monkeypatch.setattr(cloud_training, "request", request)
     deadline = 1000 + cloud_training.FINISH_RESERVE_SECONDS
     with pytest.raises(cloud_training.TrainingError, match="Requested cancellation"):
-        cloud_training.wait_for_job(Mock(), "job-1", 1800, runner_deadline=deadline)
+        cloud_training.wait_for_job(
+            Mock(), "job-1", 1800, job_endpoint=DEFAULT_ENDPOINT, runner_deadline=deadline
+        )
     assert request.call_count == 1
-    assert request.call_args.args[1:] == ("POST", f"{cloud_training.JOB_ENDPOINT}/job-1:cancel")
+    assert request.call_args.args[1:] == ("POST", f"{DEFAULT_ENDPOINT}/job-1:cancel")
 
 
 @pytest.mark.parametrize("staging_minutes", [0, 30])
@@ -209,6 +225,53 @@ def test_submission_respects_budget_after_staging(
         ]
 
 
+@pytest.mark.parametrize(
+    ("options", "region"), [([], "europe-west4"), (["--region", "europe-west1"], "europe-west1")]
+)
+def test_screen_uses_the_chosen_region_for_all_requests(tmp_path, monkeypatch, options, region):
+    monkeypatch.chdir(REPO)
+    monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cloud_training, "check_git", Mock(return_value=SHA))
+    monkeypatch.setattr(cloud_training, "check_data", Mock())
+    monkeypatch.setattr(cloud_training, "submission_fingerprint", Mock(return_value=SHA))
+    monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
+    monkeypatch.setattr(cloud_training, "download_outputs", Mock())
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
+    monkeypatch.setattr(cloud_training.storage, "Client", Mock())
+
+    job_path = f"projects/tsmmachledata-projet/locations/{region}/customJobs"
+    name = f"{job_path}/123"
+    session = Mock()
+    session.request.side_effect = [
+        Timeout(),
+        Mock(json=Mock(return_value={"customJobs": [{"name": name}]})),
+        Mock(json=Mock(return_value={"state": "JOB_STATE_SUCCEEDED"})),
+    ]
+    monkeypatch.setattr(
+        cloud_training, "AuthorizedSession", Mock(return_value=nullcontext(session))
+    )
+
+    cloud_training.main(
+        ["--screen", "--run", "lora", "--id", "example", "--machine", "l4", *options]
+    )
+
+    endpoint = f"https://{region}-aiplatform.googleapis.com/v1"
+    create, find, poll = session.request.call_args_list
+    assert create.args == ("POST", f"{endpoint}/{job_path}")
+    assert find.args == ("GET", f"{endpoint}/{job_path}")
+    assert poll.args == ("GET", f"{endpoint}/{name}")
+    submission = cloud_training.submission_id("screen", "example", "lora", machine="l4")
+    assert create.kwargs["json"]["labels"]["submission_id"] == submission
+    assert find.kwargs["params"]["filter"] == f"labels.submission_id={submission}"
+
+
+def test_unknown_training_region_is_refused(capsys):
+    with pytest.raises(SystemExit, match="2"):
+        cloud_training.parse_args(["--region", "europe-west2"])
+    assert "argument --region: invalid choice: 'europe-west2'" in capsys.readouterr().err
+
+
 def test_agent_platform_deadline_reports_the_configured_cap(monkeypatch):
     request = Mock(
         return_value={
@@ -219,7 +282,9 @@ def test_agent_platform_deadline_reports_the_configured_cap(monkeypatch):
     )
     monkeypatch.setattr(cloud_training, "request", request)
     with pytest.raises(cloud_training.TrainingError, match="Training cap of 1800 seconds reached"):
-        cloud_training.wait_for_job(Mock(), "job-1", cloud_training.cap_seconds(0.5))
+        cloud_training.wait_for_job(
+            Mock(), "job-1", cloud_training.cap_seconds(0.5), job_endpoint=DEFAULT_ENDPOINT
+        )
 
 
 @pytest.mark.parametrize(
@@ -248,7 +313,9 @@ def test_flex_start_polls_through_a_long_pending_state(
     monkeypatch.setattr(cloud_training.time, "monotonic", lambda: now)
     monkeypatch.setattr(cloud_training.time, "sleep", lambda _: None)
 
-    cloud_training.wait_for_job(Mock(), "job-1", 1800, queue_wait_seconds=queue_wait_seconds)
+    cloud_training.wait_for_job(
+        Mock(), "job-1", 1800, job_endpoint=DEFAULT_ENDPOINT, queue_wait_seconds=queue_wait_seconds
+    )
     assert now == pending_seconds + 1810
 
 
@@ -257,7 +324,9 @@ def test_pending_queue_expiration_is_reported_as_an_expired_job(monkeypatch):
     monkeypatch.setattr(cloud_training, "request", request)
 
     with pytest.raises(cloud_training.TrainingError, match="job ended in JOB_STATE_EXPIRED"):
-        cloud_training.wait_for_job(Mock(), "job-1", 1800, queue_wait_seconds=86400 + 1200)
+        cloud_training.wait_for_job(
+            Mock(), "job-1", 1800, job_endpoint=DEFAULT_ENDPOINT, queue_wait_seconds=86400 + 1200
+        )
 
 
 @pytest.mark.parametrize("invalid", ["../other.json", "/tmp/other.json", "symlink"])
