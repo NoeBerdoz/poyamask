@@ -599,6 +599,18 @@ def test_round3_format_guard_uses_frozen_round2_recalls():
     }
 
 
+REMOVE_SETTING = object()
+
+
+def test_round3_expected_settings_reject_later_profile_changes(tmp_path, monkeypatch):
+    params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
+    params["training"]["batch_size"] = 8
+    (tmp_path / "params.yaml").write_text(yaml.safe_dump(params), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="params.yaml does not match the frozen Round 3 settings"):
+        report.round3_expected_settings("v1-fixed")
+
+
 def _full_run_fixture(tmp_path, recipe, setting_change=None):
     run = tmp_path / recipe
     checkpoints = {}
@@ -623,10 +635,13 @@ def _full_run_fixture(tmp_path, recipe, setting_change=None):
         "rows": 50_000,
         "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
         "machine": "l4",
+        "scheduling_strategy": "STANDARD",
     }
     if setting_change is not None:
         field, value = setting_change
-        if field == "lora":
+        if value is REMOVE_SETTING:
+            del settings[field]
+        elif field == "lora":
             settings["lora"]["lr"] = value
         else:
             settings[field] = value
@@ -643,6 +658,13 @@ def _full_run_fixture(tmp_path, recipe, setting_change=None):
 
 
 ROUND3_SETTING_CHANGES = {
+    "base-model-mismatch": ("v1-fixed", "base_model", "fastino/gliner2-base-v1"),
+    "model-revision-mismatch": ("v1-fixed", "model_revision", "0" * 40),
+    "batch-size-mismatch": ("v1-fixed", "batch_size", 8),
+    "gradient-accumulation-mismatch": ("v1-fixed", "gradient_accumulation_steps", 1),
+    "scheduling-mismatch": ("v1-fixed", "scheduling_strategy", "FLEX_START"),
+    "missing-setting": ("v1-fixed", "checkpoint_rows", REMOVE_SETTING),
+    "extra-setting": ("v1-fixed", "unexpected_setting", True),
     "seed-mismatch": ("v1-fixed", "seed", 2),
     "data-mismatch": ("v1-fixed", "data_md5", "0" * 32),
     "row-count-mismatch": ("v1-fixed", "rows", 49_999),

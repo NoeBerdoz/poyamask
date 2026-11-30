@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
+from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 from unittest.mock import patch
@@ -27,6 +28,7 @@ from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span, load_dataset
 from pii_anonymizer.t2_val import DEFAULT_DATASET
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_anonymizer.training_settings import STANDARD_SCHEDULING, settings_for
 
 PUBLIC_DATASET = Path("data/test/teacher-public-val.jsonl")
 VALIDATION_SHA256 = {
@@ -40,30 +42,18 @@ FULL_RUN_ORDER = {
     for order, recipe in enumerate(FULL_RUN_RECIPES)
     for epoch in (1, 2)
 }
-# Freeze the effective settings of the Round 3 runs independently of later params.yaml edits.
-ROUND3_TRAINING_SETTINGS = {
-    "seed": 1,
+# The worker's settings are the resolved profile plus these run facts.
+ROUND3_RUN_FACTS = {
     "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
     "rows": 50_000,
-    "epochs": 2,
-    "supervision": "source",
     "machine": "l4",
+    "scheduling_strategy": STANDARD_SCHEDULING,
 }
-ROUND3_PROFILE_SETTINGS = {
-    "v1-fixed": {"recipe": "full", "encoder_lr": 1e-5, "task_lr": 5e-4, "lora": None},
-    "lora": {
-        "recipe": "lora",
-        "encoder_lr": 1e-5,
-        "task_lr": 5e-4,
-        "lora": {
-            "r": 16,
-            "alpha": 32,
-            "dropout": 0.05,
-            "lr": 1e-4,
-            "target_modules": ["encoder.query", "encoder.key", "encoder.value"],
-        },
-    },
-    "low-lr": {"recipe": "full", "encoder_lr": 3e-6, "task_lr": 3e-5, "lora": None},
+# Pin the complete resolved blocks so a later params.yaml edit cannot move the comparison.
+ROUND3_EFFECTIVE_SETTINGS_SHA256 = {
+    "v1-fixed": "49ba688916bdbf084fa70c45681e2a4b08b4746c7c24805ec8be62ef2461777c",
+    "lora": "428ed2c77f32df8247390cbfe7f2cb2c14462adf04d17453520590494e3d4bb5",
+    "low-lr": "91b47ca94ff183a4215d0bd3e9f266b8ce8863d2e9a7589990c878dad0a7d15d",
 }
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
@@ -788,6 +778,28 @@ def verify_screen_checkpoint(
         raise ValueError("final archive SHA-256 differs from the training record")
 
 
+def effective_settings_bytes(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def round3_expected_settings(recipe: str) -> dict:
+    import yaml
+
+    try:
+        params = yaml.safe_load(Path("params.yaml").read_bytes())
+        expected = settings_for(params, "full", recipe) | ROUND3_RUN_FACTS
+    except (KeyError, TypeError, yaml.YAMLError) as error:
+        raise ValueError(
+            "params.yaml cannot resolve the frozen Round 3 training settings"
+        ) from error
+    if (
+        sha256(effective_settings_bytes(expected)).hexdigest()
+        != ROUND3_EFFECTIVE_SETTINGS_SHA256[recipe]
+    ):
+        raise ValueError(f"params.yaml does not match the frozen Round 3 settings for {recipe}")
+    return expected
+
+
 def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str, str]:
     """Verify the declared epoch and identify the full run by its two archive digests."""
     record = read_checkpoint_record(candidate, record_path, "policy31")
@@ -797,10 +809,14 @@ def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str
         settings = record["settings"]
         if not isinstance(settings, dict):
             raise ValueError("training record must contain the effective settings")
-        expected_settings = ROUND3_TRAINING_SETTINGS | ROUND3_PROFILE_SETTINGS[recipe]
-        for key, expected in expected_settings.items():
-            actual = settings.get(key)
-            if actual != expected or (type(expected) is int and type(actual) is not int):
+        expected_settings = round3_expected_settings(recipe)
+        for key in sorted(expected_settings.keys() | settings.keys()):
+            if key not in expected_settings:
+                raise ValueError(f"Training setting {key} is unexpected in Round 3")
+            if key not in settings:
+                raise ValueError(f"Training setting {key} is missing from the record")
+            actual, expected = settings[key], expected_settings[key]
+            if effective_settings_bytes(actual) != effective_settings_bytes(expected):
                 raise ValueError(
                     f"Training setting {key} is {actual!r}. Round 3 requires {expected!r}"
                 )
@@ -810,7 +826,6 @@ def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str
         first_step, final_step = first["step"], final["step"]
         valid = (
             record["mode"] == "full"
-            and settings["run_profile"] == recipe
             and final["epoch"] == expected_settings["epochs"]
             and record["metrics"]["train_rows"] == expected_settings["rows"]
             and first["epoch"] == 1

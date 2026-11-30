@@ -188,9 +188,9 @@ and come from the same run. Supply a `--training-record` for each.
 Keep the run's `training.json`, `epoch-1.tar.gz` and `model.tar.gz`
 together. Unpack the two archives into separate directories. The scorer
 verifies the archive and unpacked files for each declared epoch.
-It also checks the recorded seed, training data digest, row and epoch
-counts, source supervision, L4 machine and the frozen recipe and learning
-rates for that profile.
+It checks the entire effective settings block against the frozen profile
+resolved from `params.yaml`. This includes the base weights and revision,
+batch size, gradient accumulation, training data digest and launch settings.
 
 The frozen floors are 18,931 / 21,100 for weighted T2-val character
 precision and 10,393 / 11,450 for public recall. The scorer verifies
