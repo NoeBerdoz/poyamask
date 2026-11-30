@@ -99,8 +99,12 @@ def _required_ids(processor, source: Path, spec: dict, configs: tuple) -> set[in
     return ids
 
 
-def freeze_tokens(source: Path, destination: Path, revision: str) -> None:
-    """Count token IDs on the fixed training subset and freeze their token strings."""
+def freeze_tokens(source: Path, destination: Path, revision: str, min_count: int = 1) -> None:
+    """Count token IDs on the fixed training subset and freeze their token strings.
+
+    A token counts once per occurrence in the texts and once per distinct word that uses it.
+    Tokens counted fewer than `min_count` times are dropped, except the required ones.
+    """
     digest = sha256()
     words = set()
     rows = 0
@@ -122,17 +126,20 @@ def freeze_tokens(source: Path, destination: Path, revision: str) -> None:
                 rows += 1
                 yield text
 
-    ids = required | set(token_counts(training_texts(), backend))
-    ids.update(token_counts(words, backend))
+    counts = token_counts(training_texts(), backend) + token_counts(words, backend)
+    ids = required | {index for index, count in counts.items() if count >= min_count}
     artifact = {
         "training_subset": TRAINING_SUBSET.as_posix(),
         "training_sha256": digest.hexdigest(),
         "training_rows": rows,
         "tokenizer_revision": revision,
         "tokenizer_sha256": _tokenizer_sha256(tokenizer, spec),
+        # Only for a reduced list, so the #71 list rebuilds byte for byte.
+        **({"min_count": min_count} if min_count > 1 else {}),
         "tokens": [backend.id_to_token(index) for index in sorted(ids)],
     }
-    with destination.open("x", encoding="utf-8") as file:
+    # LF on every OS, so the DVC hash does not depend on who froze the list.
+    with destination.open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -261,6 +268,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     freeze.add_argument("source", type=Path)
     freeze.add_argument("destination", type=Path)
     freeze.add_argument("--tokenizer-revision", required=True)
+    freeze.add_argument("--min-count", type=int, default=1, help="drop rarer tokens")
     prune = commands.add_parser("prune", help="Write a local checkpoint with the frozen vocabulary")
     prune.add_argument("source", type=Path)
     prune.add_argument("tokens", type=Path)
@@ -268,7 +276,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     disable_hf_telemetry()
     if args.command == "freeze":
-        freeze_tokens(args.source, args.destination, args.tokenizer_revision)
+        freeze_tokens(args.source, args.destination, args.tokenizer_revision, args.min_count)
     else:
         write_pruned_model(args.source, args.tokens, args.destination)
 
