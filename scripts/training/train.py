@@ -154,7 +154,10 @@ def main(params_path: Path, revision: str, outputs: Path, mode: str) -> None:
         all_rows = read_rows()
         holdout, train = split(all_rows, settings)
         examples = [
-            InputExample(text=row["text"], entities=to_example(row["text"], row["entities"]))
+            InputExample(
+                text=row["text"],
+                entities=to_example(row["text"], row["entities"], row["source"]),
+            )
             for row in train
         ]
 

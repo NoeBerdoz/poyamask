@@ -7,6 +7,7 @@ from pii_anonymizer.teacher_labels import (
     LABELS,
     NEW_LABELS,
     OPENPII,
+    SOURCE_TARGETS,
     SWISS,
     TARGETS,
     gliner_label,
@@ -69,8 +70,8 @@ def test_to_example():
         {"start": 16, "end": 18, "label": "AGE"},
         {"start": 20, "end": 24, "label": "GIVENNAME"},
     ]
-    example = to_example(text, entities)
-    assert list(example) == TARGETS
+    example = to_example(text, entities, "openpii-1m-train")
+    assert list(example) == SOURCE_TARGETS["openpii-1m-train"]
     assert example["first_name"] == ["Anna"]
     assert example["last_name"] == ["Muster"]
     assert example["title"] == ["Dr"]
@@ -81,5 +82,41 @@ def test_to_example():
 
 def test_values_lose_their_outer_spaces():
     text = "Call 03432 84389  now"
-    example = to_example(text, [{"start": 5, "end": 17, "label": "TELEPHONENUM"}])
+    entities = [{"start": 5, "end": 17, "label": "TELEPHONENUM"}]
+    example = to_example(text, entities, "openpii-1m-train")
     assert example["phone_number"] == ["03432 84389"]
+
+
+def test_gretel_row_omits_unannotated_labels():
+    text = "Acme AG in Bern, IBAN CH93 0076 2011 6238 5295 7"
+    entities = [
+        {"start": 0, "end": 7, "label": "company"},
+        {"start": 22, "end": 48, "label": "IBAN"},
+    ]
+    example = to_example(text, entities, "gretel-train")
+    assert list(example) == SOURCE_TARGETS["gretel-train"]
+    assert example["company"] == ["Acme AG"]
+    assert example["iban"] == ["CH93 0076 2011 6238 5295 7"]
+    for label in ("city", "postal_code", "title", "age", "sex", "gender", "building_number"):
+        assert label not in example
+
+
+def test_openpii_row_omits_unannotated_labels_unless_swiss_iban_injected():
+    text = "Anna works at Acme AG, CH93 0076 2011 6238 5295 7"
+    base = to_example(text, [{"start": 0, "end": 4, "label": "GIVENNAME"}], "openpii-1m-train")
+    for label in ("iban", "company", "username", "account_id", "full_name"):
+        assert label not in base
+
+    entities = [
+        {"start": 0, "end": 4, "label": "GIVENNAME"},
+        {"start": 23, "end": 49, "label": "IBAN"},
+    ]
+    with_iban = to_example(text, entities, "openpii-1m-train")
+    assert with_iban["iban"] == ["CH93 0076 2011 6238 5295 7"]
+    for label in ("company", "username", "account_id", "full_name"):
+        assert label not in with_iban
+
+
+def test_to_example_rejects_unknown_source():
+    with pytest.raises(ValueError, match="unknown source"):
+        to_example("Anna", [], "other-source")

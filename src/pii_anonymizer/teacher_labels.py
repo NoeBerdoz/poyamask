@@ -76,6 +76,11 @@ SWISS = {
 LABELS: dict[str, str] = {**OPENPII, **GRETEL, **SWISS}
 # What the teacher is asked to find, in a fixed order.
 TARGETS: list[str] = sorted(set(LABELS.values()))
+# Labels each training source annotates, in a fixed order.
+SOURCE_TARGETS: dict[str, list[str]] = {
+    "openpii-1m-train": sorted(set(OPENPII.values())),
+    "gretel-train": sorted(set(GRETEL.values())),
+}
 # The labels that GLiNER2-PII's model card does not have.
 NEW_LABELS = frozenset(
     {
@@ -100,17 +105,22 @@ def gliner_label(label: str) -> str:
     return LABELS[label]
 
 
-def to_example(text: str, entities: Iterable[Mapping]) -> dict[str, list[str]]:
+def to_example(text: str, entities: Iterable[Mapping], source: str) -> dict[str, list[str]]:
     """The entities of one row as GLiNER2 wants them: label -> the distinct values, in order.
 
-    Every target label is present, empty when the row has none, so the row also teaches the
-    model what is not there. Values lose their outer spaces: OpenPII-1M writes some phone
-    numbers with a trailing space in the span.
+    Only the labels that `source` annotates start as empty lists, so the row does not teach the
+    model that unannotated types are absent. An injected Swiss value (such as `IBAN` in an
+    OpenPII-1M row) still gets its label when present. Values lose their outer spaces: OpenPII-1M
+    writes some phone numbers with a trailing space in the span.
     """
-    out: dict[str, list[str]] = {label: [] for label in TARGETS}
+    if source not in SOURCE_TARGETS:
+        raise ValueError(f"unknown source {source!r}")
+    out: dict[str, list[str]] = {label: [] for label in SOURCE_TARGETS[source]}
     for entity in sorted(entities, key=lambda e: (e["start"], e["end"])):
         value = text[entity["start"] : entity["end"]].strip()
-        values = out[gliner_label(entity["label"])]
-        if value and value not in values:
-            values.append(value)
+        label = gliner_label(entity["label"])
+        if value:
+            values = out.setdefault(label, [])
+            if value not in values:
+                values.append(value)
     return out
