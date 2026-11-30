@@ -1,3 +1,6 @@
+import hashlib
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -9,12 +12,14 @@ from pii_anonymizer.cloud_training import (
     build_job,
     cap_seconds,
     check_data,
+    download_outputs,
     parse_args,
     settings_for,
     staged_paths,
     submission_fingerprint,
     submission_id,
 )
+from pii_anonymizer.training_settings import MODES
 
 PARAMS = yaml.safe_load(Path("params.yaml").read_bytes())
 SHA = "0" * 40
@@ -22,17 +27,51 @@ URI = "https://mlflow.example"
 
 
 def test_every_mode_shares_the_training_values():
-    ci, trial, full = (settings_for(PARAMS, mode) for mode in cloud_training.MODES)
+    assert MODES == ("ci", "trial", "full", "screen")
+    ci, trial, full = (settings_for(PARAMS, mode) for mode in MODES[:3])
     assert "modes" not in ci
     assert full["rows"] is None and trial["rows"] == 2000 and ci["rows"] == 1000
     assert ci["epochs"] == trial["epochs"] == full["epochs"] == 2
     assert ci["data"] == full["data"]
 
 
-def test_the_job_script_reads_the_same_settings():
-    # train.py runs in the job, without our package, so it has its own copy of settings_for.
-    source = Path("scripts/training/train.py").read_text(encoding="utf-8")
-    assert 'settings.update(settings.pop("modes")[mode])' in source
+def test_run_profiles_and_screen_settings():
+    settings = {name: settings_for(PARAMS, "screen", name) for name in PARAMS["training"]["runs"]}
+    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"}
+    for profile, run in settings.items():
+        assert (run["rows"], run["epochs"], run["checkpoint_rows"]) == (50_000, 1, 10_000)
+        assert run["run_profile"] == profile
+        assert run["data"] == "data/train/teacher-v1.jsonl.dvc"
+        assert run["supervision"] == ("all_targets" if profile == "v1-legacy" else "source")
+    assert [settings["low-lr"][key] for key in ("encoder_lr", "task_lr")] == [3e-6, 3e-5]
+    assert settings["lora"]["lora"]["lr"] == 1e-4
+    assert settings["lora"]["task_lr"] == 5e-4
+    assert settings_for(PARAMS, "full", "lora")["epochs"] == 2
+
+
+def test_ci_ignores_named_profiles_and_screen_settings():
+    config = yaml.safe_load(Path("params.yaml").read_bytes())
+    config["training"]["runs"] = {"lora": {}}
+    config["training"]["modes"]["screen"] = {"rows": -5}
+    assert settings_for(config, "ci") == settings_for(PARAMS, "ci")
+    assert settings_for(config, "ci")["supervision"] == "source"
+    stage = yaml.safe_load(Path("dvc.yaml").read_bytes())["stages"]["train"]
+    assert [path for path in stage["params"] if path.startswith("training.modes")] == [
+        "training.modes.ci"
+    ]
+    assert not any(path.startswith("training.runs") for path in stage["params"])
+
+
+def test_required_run_settings_fail_clearly():
+    config = yaml.safe_load(Path("params.yaml").read_bytes())
+    config["training"]["runs"]["lora"]["lora"].pop("r")
+    with pytest.raises(ValueError, match=r"Missing training.runs.lora.lora.r"):
+        settings_for(config, "full", "lora")
+    with pytest.raises(ValueError, match="Unknown training run profile"):
+        settings_for(config, "screen", "missing")
+    config["training"]["modes"]["screen"].update(rows=200, epochs=3, checkpoint_rows=None)
+    screen = settings_for(config, "screen", "low-lr")
+    assert (screen["rows"], screen["epochs"], screen["checkpoint_rows"]) == (200, 3, None)
 
 
 def test_the_ci_cap_fits_the_runner():
@@ -46,15 +85,28 @@ def test_laptop_caps_skip_the_runner_budget():
 
 
 def test_laptop_submissions_differ_by_name_and_mode():
-    ids = {submission_id(m, n) for n in ("a", "b") for m in ("trial", "full")}
-    assert len(ids) == 4
+    ids = {
+        submission_id(mode, name, run)
+        for name in ("a", "b")
+        for mode in ("screen", "full")
+        for run in ("lora", "low-lr")
+    }
+    assert len(ids) == 8
     assert submission_id("trial", "a") == submission_id("trial", "a")
 
 
 def test_arguments():
     assert parse_args([]).mode == "ci"
     assert parse_args(["--full", "--id", "x"]).mode == "full"
-    for wrong in (["--trial"], ["--id", "x"], ["--trial", "--full", "--id", "x"]):
+    assert parse_args(["--screen", "--run", "lora", "--id", "x"]).run == "lora"
+    for wrong in (
+        ["--trial"],
+        ["--id", "x"],
+        ["--trial", "--full", "--id", "x"],
+        ["--screen", "--id", "x"],
+        ["--run", "lora"],
+        ["--trial", "--id", "x", "--run", "lora"],
+    ):
         with pytest.raises(SystemExit):
             parse_args(wrong)
 
@@ -69,11 +121,62 @@ def test_job():
     assert job["labels"]["submission_id"] == "abc"
 
 
-def test_the_job_copies_every_staged_file():
+def test_the_job_copies_every_staged_file(tmp_path):
+    inputs = tmp_path / "inputs"
+    work = tmp_path / "work"
+    inputs.mkdir()
+    work.mkdir()
     command = yaml.safe_load(Path("scripts/training/job.yaml").read_bytes())
     script = command["workerPoolSpecs"][0]["containerSpec"]["command"][2]
-    for path in staged_paths(Path(PARAMS["training"]["data"])):
-        assert path.name in script
+    paths = staged_paths(Path("another/directory/alternate.jsonl.dvc"))
+    for path in paths:
+        (inputs / path.name).touch()
+    copy = script[script.index('cp "$inputs"') : script.index("curl -fsSL")]
+    subprocess.run(
+        ["bash", "-eu", "-c", f"inputs=$1; work=$2\n{copy}", "copy", inputs, work], check=True
+    )
+    assert {file.name for file in work.iterdir()} == {path.name for path in paths}
+
+
+def test_job_forwards_profile_to_the_worker():
+    job = build_job("abc", "screen", SHA, URI, 3600, "lora")
+    args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
+    assert args[2:] == [SHA, URI, "screen", "lora"]
+    assert "screen-lora" in job["displayName"]
+
+
+@pytest.mark.parametrize("all_checkpoints", [True, False])
+def test_download_verifies_checkpoints_and_preserves_ci_outputs(tmp_path, all_checkpoints):
+    import types
+
+    data = b"archive"
+    digest = hashlib.sha256(data).hexdigest()
+    archives = ["rows-10000.tar.gz", "epoch-1.tar.gz", "model.tar.gz"]
+    metadata = {
+        "git_sha": SHA,
+        "run_id": "run",
+        "model_sha256": digest,
+        "checkpoints": {archive: {"sha256": digest, "step": 1} for archive in archives},
+    }
+
+    def blob(_):
+        return types.SimpleNamespace(
+            download_as_text=lambda **_: json.dumps(metadata),
+            download_to_filename=lambda path, **_: path.write_bytes(data),
+        )
+
+    download_outputs(
+        types.SimpleNamespace(blob=blob),
+        "abc",
+        SHA,
+        "job",
+        tmp_path,
+        all_checkpoints=all_checkpoints,
+    )
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "training.json",
+        *(archives if all_checkpoints else ["model.tar.gz"]),
+    }
 
 
 def test_fingerprint_changes_with_the_files(tmp_path):

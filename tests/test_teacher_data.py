@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 
 import pytest
 
@@ -92,3 +93,59 @@ def test_gretel_takes_all_rows_when_a_language_has_fewer():
     sample = sample_gretel_train(GRETEL, per_language=10, seed=1)
     assert len(sample) == 12
     assert "Spanish" not in {r["language"] for r in sample}
+
+
+def test_validation_is_balanced_deterministic_and_disjoint():
+    excluded = [
+        {"id": "openpii-1m-train-0-ch", "text": "Training text after Swiss injection"},
+        {"id": "t1-openpii-1m-11", "text": "Different text with the same public ID"},
+        {"id": "t1-open-pii-500k-12", "text": f"{TEXT} #12"},
+        {"id": "gretel-test-iban-0", "text": "Different Gretel text"},
+        {"id": "t1-swiss-1", "text": "IBAN DE12 3456 of Acme AG #11"},
+        {"id": "t2-0021", "text": "IBAN DE12 3456 of Acme AG #12"},
+    ]
+    manifest = Holdout({"openpii-1m-train-3"}, {text_hash(f"{TEXT} #13")})
+    sample = teacher_data.build_validation(OPENPII, GRETEL, excluded, manifest, 20)
+    assert sample == teacher_data.build_validation(
+        reversed(OPENPII), reversed(GRETEL), excluded, manifest, 20
+    )
+    assert Counter((r["source"], r["lang"]) for r in sample) == {
+        (source, lang): quota
+        for lang in LANGS
+        for source, quota in (("openpii-1m-train", 4), ("gretel-train", 1))
+    }
+    Holdout.from_records(excluded).check_disjoint(sample)
+    manifest.check_disjoint(sample)
+    assert {row["id"] for row in sample}.isdisjoint({"openpii-1m-train-11", "gretel-train-0"})
+
+
+def test_validation_cli_uses_the_frozen_exclusions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for index, path in enumerate(teacher_data.VALIDATION_EXCLUSIONS):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        record = {"id": "other", "text": f"{TEXT} #{index}", "entities": []}
+        path.write_text(json.dumps(record) + "\n")
+    teacher_data.FINAL_MANIFEST.write_text(
+        json.dumps({"source_ids": ["gretel-train-10"], "text_sha256": [text_hash("final text")]})
+    )
+
+    def load_train(dataset, columns, filters=None):
+        return OPENPII if dataset == teacher_data.OPENPII_ID else GRETEL
+
+    monkeypatch.setattr(teacher_data, "load_train", load_train)
+    out = tmp_path / "validation.jsonl"
+    teacher_data.main(["--validation", str(out), "--rows", "20"])
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len(records) == 20
+    assert "gretel-train-10" not in {row["id"] for row in records}
+    assert not {row["text"] for row in records}.intersection(f"{TEXT} #{i}" for i in range(6))
+
+
+def test_validation_requires_exact_quotas_and_all_exclusions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="positive multiple of 20"):
+        teacher_data.build_validation(OPENPII, GRETEL, [], Holdout(set(), set()), 21)
+    with pytest.raises(ValueError, match="eligible Gretel"):
+        teacher_data.build_validation(OPENPII, [], [], Holdout(set(), set()), 20)
+    with pytest.raises(FileNotFoundError, match="teacher-v1.jsonl"):
+        teacher_data.main(["--validation", "validation.jsonl"])

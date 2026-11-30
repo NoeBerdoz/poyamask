@@ -87,6 +87,18 @@ def test_values_lose_their_outer_spaces():
     assert example["phone_number"] == ["03432 84389"]
 
 
+def test_all_targets_recreates_v1_negative_supervision():
+    entities = [{"start": 0, "end": 4, "label": "GIVENNAME"}]
+    fixed = to_example("Anna", entities, "openpii-1m-train")
+    legacy = to_example("Anna", entities, "openpii-1m-train", supervision="all_targets")
+    assert list(legacy) == TARGETS
+    assert fixed["first_name"] == legacy["first_name"] == ["Anna"]
+    assert "company" not in fixed
+    assert legacy["company"] == legacy["time"] == []
+    with pytest.raises(ValueError, match="unknown supervision"):
+        to_example("Anna", entities, "openpii-1m-train", supervision="missing")
+
+
 def test_gretel_row_omits_unannotated_labels():
     text = "Acme AG in Bern, IBAN CH93 0076 2011 6238 5295 7"
     entities = [

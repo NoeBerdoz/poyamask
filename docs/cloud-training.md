@@ -219,6 +219,12 @@ GROUP BY 1, 2 ORDER BY 1, 2
 
 The teacher took 2 h 39 of training for 50,000 rows and 2 epochs, 5,499 characters per second. Its two archives (1.1 GB each) are stored twice, in the training bucket and in the DVC remote, about USD 0.09 per month together.
 
+## Run a teacher screen
+
+From a clean, pushed checkout with the training subset and its DVC pointer, set up the Google login and MLflow URL as described in [the teacher guide](teacher.md#the-training-job). Start a named profile with `uv run python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>`. The default screen trains on all 50,000 rows of the frozen v1 subset for one epoch. Use `--full --run <profile> --id <name>` for the two-epoch run.
+
+Re-run the same command to re-attach to the job. The submission includes the mode, profile and run name. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
+
 ## Run the DVC pipeline
 
 Complete the [training setup](gcp-setup.md#training-from-github-actions) first.

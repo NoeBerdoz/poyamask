@@ -1,10 +1,11 @@
-"""Train the teacher v1 (#46) in one capped Agent Platform job and recover its outputs.
+"""Train the teacher in one capped Agent Platform job and recover its outputs.
 
     python -m pii_anonymizer.cloud_training                       # ci: the `dvc repro` stage
     python -m pii_anonymizer.cloud_training --trial --id <name>   # the short run, from a laptop
-    python -m pii_anonymizer.cloud_training --full --id <name>    # the teacher, from a laptop
+    python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>
+    python -m pii_anonymizer.cloud_training --full --run <profile> --id <name>
 
-The three modes run the same job (scripts/training/) on the training subset, with the settings
+The modes run the same job (scripts/training/) on the training subset, with the settings
 of `training.modes` in params.yaml. The ci mode needs the frozen T2-dev and fits in the
 90-minute GitHub Actions runner; it writes into `.pipeline/`. The laptop modes need a clean,
 pushed commit and the group's Google login; they write into `.pipeline/teacher/<id>/`.
@@ -17,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import time
 from datetime import datetime
@@ -32,6 +34,7 @@ from requests.exceptions import HTTPError
 
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
+from pii_anonymizer.training_settings import settings_for
 
 JOB_DIR = Path("scripts/training")
 PARAMS = Path("params.yaml")
@@ -43,7 +46,6 @@ SERVICE_ACCOUNT = f"mlflow-training@{PROJECT}.iam.gserviceaccount.com"
 JOB_ENDPOINT = f"https://{REGION}-aiplatform.googleapis.com/v1"
 JOBS = f"{JOB_ENDPOINT}/projects/{PROJECT}/locations/{REGION}/customJobs"
 SUBMISSION_LABEL = "submission_id"
-MODES = ("ci", "trial", "full")
 RUNNER_TIMEOUT_MINUTES = 90
 SETUP_RESERVE_SECONDS = 10 * 60
 QUEUE_WAIT_SECONDS = 20 * 60
@@ -52,13 +54,6 @@ FINISH_RESERVE_SECONDS = 15 * 60
 
 class TrainingError(RuntimeError):
     pass
-
-
-def settings_for(params: dict, mode: str) -> dict:
-    """The training settings of params.yaml, with the values of this mode."""
-    settings = dict(params["training"])
-    settings.update(settings.pop("modes")[mode])
-    return settings
 
 
 def cap_seconds(hours: object, *, runner: bool = True, runner_deadline: float | None = None) -> int:
@@ -84,9 +79,11 @@ def git_sha() -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
 
-def submission_id(mode: str = "ci", name: str | None = None) -> str:
+def submission_id(mode: str = "ci", name: str | None = None, run: str | None = None) -> str:
     if mode != "ci":
         key = f"teacher:{mode}:{name}"
+        if run is not None:
+            key = json.dumps(["teacher", mode, name, run])
     elif run := os.getenv("GITHUB_RUN_ID"):
         key = f"github:{os.environ['GITHUB_REPOSITORY']}:{run}"
     elif local_id := os.getenv("TRAINING_SUBMISSION_ID"):
@@ -227,24 +224,31 @@ def staged_paths(pointer: Path) -> tuple[Path, ...]:
         PARAMS,
         package / "tracking.py",
         package / "teacher_labels.py",
+        package / "training_settings.py",
         pointer.with_suffix(""),
         pointer,
     )
 
 
-def build_job(submission: str, mode: str, revision: str, uri: str, seconds: int) -> dict:
+def build_job(
+    submission: str, mode: str, revision: str, uri: str, seconds: int, run: str | None = None
+) -> dict:
     settings = yaml.safe_load((JOB_DIR / "job.yaml").read_bytes())
     settings["serviceAccount"] = SERVICE_ACCOUNT
     settings["scheduling"] = {"timeout": f"{seconds}s", "disableRetries": True}
-    settings["workerPoolSpecs"][0]["containerSpec"]["args"] = [
+    args = [
         f"/gcs/{BUCKET}/pipeline/inputs/{submission}",
         f"/gcs/{BUCKET}/pipeline/outputs/{submission}",
         revision,
         uri,
         mode,
     ]
+    if run is not None:
+        args.append(run)
+    settings["workerPoolSpecs"][0]["containerSpec"]["args"] = args
+    display = f"{mode}-{run}" if run is not None else mode
     return {
-        "displayName": f"teacher-v1-{mode}-{submission[:8]}",
+        "displayName": f"teacher-v1-{display}-{submission[:8]}",
         "labels": {SUBMISSION_LABEL: submission, "model": "teacher-v1", "mode": mode},
         "jobSpec": settings,
     }
@@ -264,16 +268,32 @@ def stage_inputs(bucket, prefix: str, paths: tuple[Path, ...]) -> None:
 
 
 def download_outputs(
-    bucket, submission: str, revision: str, name: str, folder: Path, *, epoch_1: bool = False
+    bucket,
+    submission: str,
+    revision: str,
+    name: str,
+    folder: Path,
+    *,
+    all_checkpoints: bool = False,
 ) -> None:
-    """Download the model (and the first-epoch checkpoint) and check them against training.json."""
+    """Download and verify the final model and, for laptop runs, intermediate checkpoints."""
     prefix = f"pipeline/outputs/{submission}"
     metadata = json.loads(bucket.blob(f"{prefix}/training.json").download_as_text(timeout=30))
     if metadata.get("git_sha") != revision or not metadata.get("run_id"):
         raise TrainingError(f"Missing matching training metadata for job {name}")
     expected = {"model.tar.gz": metadata.get("model_sha256")}
-    if epoch_1 and metadata.get("epoch_1"):
-        expected["epoch-1.tar.gz"] = metadata["epoch_1"]["sha256"]
+    if all_checkpoints:
+        checkpoints = metadata.get("checkpoints")
+        if checkpoints is None and metadata.get("epoch_1"):
+            checkpoints = {"epoch-1.tar.gz": metadata["epoch_1"]}
+        for archive, checkpoint in (checkpoints or {}).items():
+            if archive == "model.tar.gz":
+                if checkpoint["sha256"] != expected[archive]:
+                    raise TrainingError(f"Inconsistent final checkpoint checksum for job {name}")
+                continue
+            if not re.fullmatch(r"(?:epoch|rows)-[1-9][0-9]*\.tar\.gz", archive):
+                raise TrainingError(f"Invalid checkpoint archive name for job {name}: {archive}")
+            expected[archive] = checkpoint["sha256"]
 
     folder.mkdir(parents=True, exist_ok=True)
     for archive, digest in expected.items():
@@ -294,15 +314,21 @@ def download_outputs(
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train the teacher v1 on Agent Platform.")
+    parser = argparse.ArgumentParser(description="Train the teacher on Agent Platform.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--trial", action="store_const", const="trial", dest="mode")
     mode.add_argument("--full", action="store_const", const="full", dest="mode")
+    mode.add_argument("--screen", action="store_const", const="screen", dest="mode")
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
+    parser.add_argument("--run", help="a recipe from training.runs in params.yaml")
     parser.set_defaults(mode="ci")
     args = parser.parse_args(argv)
     if (args.mode == "ci") == bool(args.id):
-        parser.error("--trial and --full need --id; the ci mode takes no --id")
+        parser.error("--trial, --full and --screen need --id. CI takes no --id")
+    if args.mode == "screen" and not args.run:
+        parser.error("--screen needs --run")
+    if args.run is not None and args.mode not in ("screen", "full"):
+        parser.error("--run is available with --screen or --full")
     return args
 
 
@@ -315,7 +341,7 @@ def main(argv: list[str] | None = None) -> None:
     identifier = "unassigned"
     try:
         config = yaml.safe_load(PARAMS.read_bytes())
-        settings = settings_for(config, args.mode)
+        settings = settings_for(config, args.mode, args.run)
         runner_deadline = None
         if ci:
             validate_dataset(validate_gate_inputs(config))
@@ -327,11 +353,11 @@ def main(argv: list[str] | None = None) -> None:
         pointer = Path(settings["data"])
         check_data(pointer)
         revision = git_sha() if ci else check_git()
-        identifier = submission_id(args.mode, args.id)
+        identifier = submission_id(args.mode, args.id, args.run)
         folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
         uri = os.environ["MLFLOW_TRACKING_URI"]
         validate_tracking_uri(uri)
-        job = build_job(identifier, args.mode, revision, uri, seconds)
+        job = build_job(identifier, args.mode, revision, uri, seconds, args.run)
         paths = staged_paths(pointer)
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -352,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
             wait_for_job(session, name, seconds, runner_deadline=runner_deadline)
-            download_outputs(bucket, identifier, revision, name, folder, epoch_1=not ci)
+            download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
     except (
         GoogleAPICallError,
         TrainingError,
