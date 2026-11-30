@@ -611,7 +611,9 @@ def test_round3_expected_settings_reject_later_profile_changes(tmp_path, monkeyp
         report.round3_expected_settings("v1-fixed")
 
 
-def _full_run_fixture(tmp_path, recipe, setting_change=None):
+def _full_run_fixture(
+    tmp_path, recipe, setting_change=None, *, launch_settings=None, job_region=None
+):
     run = tmp_path / recipe
     checkpoints = {}
     for epoch, directory, archive, step in (
@@ -631,12 +633,16 @@ def _full_run_fixture(tmp_path, recipe, setting_change=None):
             "epoch": epoch,
         }
     params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
-    settings = settings_for(params, "full", recipe) | {
-        "rows": 50_000,
-        "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
-        "machine": "l4",
-        "scheduling_strategy": "STANDARD",
-    }
+    settings = (
+        settings_for(params, "full", recipe)
+        | {
+            "rows": 50_000,
+            "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
+            "machine": "l4",
+            "scheduling_strategy": "STANDARD",
+        }
+        | (launch_settings or {})
+    )
     if setting_change is not None:
         field, value = setting_change
         if value is REMOVE_SETTING:
@@ -653,6 +659,8 @@ def _full_run_fixture(tmp_path, recipe, setting_change=None):
         "epoch_1": checkpoints["epoch-1.tar.gz"],
         "checkpoints": checkpoints,
     }
+    if job_region is not None:
+        record["job"] = f"projects/123/locations/{job_region}/customJobs/456"
     (run / "training.json").write_text(json.dumps(record), encoding="utf-8")
     return run
 
@@ -662,7 +670,9 @@ ROUND3_SETTING_CHANGES = {
     "model-revision-mismatch": ("v1-fixed", "model_revision", "0" * 40),
     "batch-size-mismatch": ("v1-fixed", "batch_size", 8),
     "gradient-accumulation-mismatch": ("v1-fixed", "gradient_accumulation_steps", 1),
-    "scheduling-mismatch": ("v1-fixed", "scheduling_strategy", "FLEX_START"),
+    "scheduling-mismatch": ("v1-fixed", "scheduling_strategy", "UNSUPPORTED"),
+    "region-mismatch": ("v1-fixed", "region", "asia-east1"),
+    "flex-batch-mismatch": ("v1-fixed", "batch_size", 8),
     "missing-setting": ("v1-fixed", "checkpoint_rows", REMOVE_SETTING),
     "extra-setting": ("v1-fixed", "unexpected_setting", True),
     "seed-mismatch": ("v1-fixed", "seed", 2),
@@ -682,6 +692,7 @@ ROUND3_SETTING_CHANGES = {
     "case",
     [
         "initial",
+        "mixed-launches",
         "sweep",
         "fallback",
         "missing",
@@ -689,6 +700,7 @@ ROUND3_SETTING_CHANGES = {
         "swapped",
         "mixed-runs",
         "wrong-prompts",
+        "job-region-mismatch",
         "published-mismatch",
         "teacher35-mismatch",
         "teacher31-precision",
@@ -743,9 +755,24 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
     out = tmp_path / "out"
     args = ["--out-dir", str(out), "--official-round3"]
     changed_recipe, field, value = ROUND3_SETTING_CHANGES.get(case, (None, None, None))
+    mixed_launches = {
+        "v1-fixed": (
+            {"scheduling_strategy": "FLEX_START", "max_wait_seconds": 86_400},
+            "europe-west4",
+        ),
+        "lora": ({"region": "us-central1"}, "us-central1"),
+        "low-lr": ({"scheduling_strategy": "FLEX_START", "queue_wait_seconds": 0}, "europe-west1"),
+    }
     for recipe in reversed(report.FULL_RUN_RECIPES):
         setting_change = (field, value) if recipe == changed_recipe else None
-        run = _full_run_fixture(tmp_path, recipe, setting_change)
+        launch_settings, job_region = (None, None)
+        if case in {"mixed-launches", "flex-batch-mismatch"}:
+            launch_settings, job_region = mixed_launches[recipe]
+        if case == "job-region-mismatch" and recipe == "v1-fixed":
+            job_region = "asia-east1"
+        run = _full_run_fixture(
+            tmp_path, recipe, setting_change, launch_settings=launch_settings, job_region=job_region
+        )
         for epoch in (2, 1):
             name = f"{recipe}-e{epoch}"
             if case == "missing" and name == "low-lr-e2":
@@ -790,9 +817,9 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
         (tuple(labels), 0.50) for labels in (report.TARGETS, report.POLICY31)
     }
 
-    if case in {"initial", "sweep", "fallback"}:
+    if case in {"initial", "mixed-launches", "sweep", "fallback"}:
         assert verdict["official"] and verdict["checked_slices"]
-        assert verdict["swept"] is (case != "initial")
+        assert verdict["swept"] is (case in {"sweep", "fallback"})
         assert len(details["paired_epoch_changes"]) == 18
         assert {
             (row["name"], row["threshold"])
@@ -813,7 +840,7 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
             )
             assert "Leading candidate" not in console
         else:
-            threshold = 0.50 if case == "initial" else 0.65
+            threshold = 0.65 if case == "sweep" else 0.50
             assert verdict["leaders"] == [f"v1-fixed-e1 @ {threshold}"]
             assert "the single T2-dev check" in console
             assert "round2_winner_for_t2_dev_check" not in details
@@ -840,11 +867,13 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
             assert "both epochs must come from the same full run" in console
         elif case == "wrong-prompts":
             assert "must use the 31 policy31 prompts in order" in console
+        elif case == "job-region-mismatch":
+            assert "Launch setting region is 'asia-east1'" in console
         elif changed_recipe:
             for epoch in (1, 2):
                 name = f"{changed_recipe}-e{epoch}"
                 assert any(
-                    name in reason and f"Training setting {field}" in reason
+                    name in reason and f"setting {field}" in reason
                     for reason in verdict["partial_reasons"]
                 )
                 assert all(row["name"] != name for row in payload["results"])

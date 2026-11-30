@@ -42,19 +42,19 @@ FULL_RUN_ORDER = {
     for order, recipe in enumerate(FULL_RUN_RECIPES)
     for epoch in (1, 2)
 }
-# The worker's settings are the resolved profile plus these run facts.
+# Freeze the training settings apart from the launch metadata.
 ROUND3_RUN_FACTS = {
     "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
     "rows": 50_000,
     "machine": "l4",
-    "scheduling_strategy": STANDARD_SCHEDULING,
 }
-# Pin the complete resolved blocks so a later params.yaml edit cannot move the comparison.
-ROUND3_EFFECTIVE_SETTINGS_SHA256 = {
-    "v1-fixed": "49ba688916bdbf084fa70c45681e2a4b08b4746c7c24805ec8be62ef2461777c",
-    "lora": "428ed2c77f32df8247390cbfe7f2cb2c14462adf04d17453520590494e3d4bb5",
-    "low-lr": "91b47ca94ff183a4215d0bd3e9f266b8ce8863d2e9a7589990c878dad0a7d15d",
+ROUND3_TRAINING_SETTINGS_SHA256 = {
+    "v1-fixed": "493f6c25d969570afe8e1c7b4228c948a362b8119f0834dcccbf189f6eef64a3",
+    "lora": "7e8a8f3c259a20618a2bc648831be89ce6fa22c30df9f2e413c55328e796d8ab",
+    "low-lr": "aa6ef1120a84dc62704099a192e7e961a8ab8ddc7175faf15946e34248cc8295",
 }
+ROUND3_LAUNCH_SETTINGS = {"scheduling_strategy", "region", "queue_wait_seconds", "max_wait_seconds"}
+ROUND3_LAUNCH_REGIONS = ("europe-west4", "us-central1", "europe-west1")
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
@@ -794,10 +794,39 @@ def round3_expected_settings(recipe: str) -> dict:
         ) from error
     if (
         sha256(effective_settings_bytes(expected)).hexdigest()
-        != ROUND3_EFFECTIVE_SETTINGS_SHA256[recipe]
+        != ROUND3_TRAINING_SETTINGS_SHA256[recipe]
     ):
         raise ValueError(f"params.yaml does not match the frozen Round 3 settings for {recipe}")
     return expected
+
+
+def round3_recorded_training_settings(record: dict) -> dict:
+    settings = record["settings"]
+    if not isinstance(settings, dict):
+        raise ValueError("training record must contain the effective settings")
+    strategy = settings.get("scheduling_strategy")
+    if strategy not in (STANDARD_SCHEDULING, "FLEX_START"):
+        raise ValueError(
+            f"Launch setting scheduling_strategy is {strategy!r}. Use STANDARD or FLEX_START"
+        )
+
+    regions = [metadata["region"] for metadata in (settings, record) if "region" in metadata]
+    job = record.get("job")
+    if job is not None:
+        match = (
+            re.fullmatch(r"projects/[^/]+/locations/([^/]+)/customJobs/[^/]+", job)
+            if isinstance(job, str)
+            else None
+        )
+        if match is None:
+            raise ValueError("Round 3 expects a Vertex custom job resource name in training.json")
+        regions.append(match[1])
+    for region in regions:
+        if region not in ROUND3_LAUNCH_REGIONS:
+            allowed = ", ".join(ROUND3_LAUNCH_REGIONS)
+            raise ValueError(f"Launch setting region is {region!r}. Round 3 allows {allowed}")
+
+    return {key: value for key, value in settings.items() if key not in ROUND3_LAUNCH_SETTINGS}
 
 
 def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str, str]:
@@ -806,9 +835,7 @@ def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str
     recipe, _ = candidate.name.rsplit("-e", 1)
     epoch, _ = FULL_RUN_ORDER[candidate.name]
     try:
-        settings = record["settings"]
-        if not isinstance(settings, dict):
-            raise ValueError("training record must contain the effective settings")
+        settings = round3_recorded_training_settings(record)
         expected_settings = round3_expected_settings(recipe)
         for key in sorted(expected_settings.keys() | settings.keys()):
             if key not in expected_settings:
