@@ -1080,3 +1080,88 @@ def test_t2_dev_check_refuses_an_in_progress_run(monkeypatch, tmp_path):
     monkeypatch.setattr(dev, "verify_datasets", lambda: pytest.fail("ran concurrently"))
     with pytest.raises(ValueError, match="already in progress"):
         dev.run_check(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def t2_dev_marker_dir(tmp_path, monkeypatch):
+    """Keep the permanent T2-dev marker inside the test folder, never in the home cache."""
+    monkeypatch.setattr(dev, "MARKER_DIR", tmp_path / ".t2-dev-check-marker")
+
+
+def fake_scoring(monkeypatch, screen, calls, *, fail_on=None):
+    """Score with a synthetic detector that records every text it is asked about."""
+
+    class Detector:
+        runtime = "synthetic"
+
+        def detect_at(self, text, labels, threshold):
+            assert labels == report.POLICY31
+            assert threshold == 0.40
+            if fail_on is not None and text == fail_on:
+                raise RuntimeError("detector failed")
+            calls.append(text)
+            return [Span(0, len(text), "city")]
+
+    class Regex:
+        def detect(self, text):
+            return []
+
+    def load(checkpoint):
+        assert checkpoint == screen / "final"
+        return Detector()
+
+    monkeypatch.setattr(dev, "load_gliner2_checkpoint", load)
+    monkeypatch.setattr(dev, "load_regex", Regex)
+    monkeypatch.setattr(dev, "set_thread_variables", lambda: None)
+    return calls
+
+
+def t2_dev_marker():
+    return dev.MARKER_DIR / f"{dev.SCREEN_SHA256}.started"
+
+
+def test_t2_dev_check_refuses_a_second_out_dir(promotion_inputs, monkeypatch):
+    screen, _, _, _ = promotion_inputs
+    calls: list[str] = []
+    fake_scoring(monkeypatch, screen, calls)
+    first, second = Path("reports-first"), Path("reports-second")
+    verdict, failed = dev.run_check(first)
+    assert verdict == "PROMOTE"
+    assert failed == []
+    assert calls == ["A B", "TEST", "T1", "CH"]
+
+    calls.clear()
+    with pytest.raises(ValueError, match="already scored"):
+        dev.run_check(second)
+    assert calls == []
+    assert not (second / dev.MARKDOWN_REPORT).exists()
+    assert not (second / dev.JSON_REPORT).exists()
+    assert json.loads(t2_dev_marker().read_text(encoding="utf-8"))["out_dir"] == str(
+        first.resolve()
+    )
+
+
+def test_t2_dev_check_refuses_a_retry_after_a_failed_run(promotion_inputs, monkeypatch):
+    screen, _, _, _ = promotion_inputs
+    calls: list[str] = []
+    fake_scoring(monkeypatch, screen, calls, fail_on="T1")
+    out = Path("reports")
+    with pytest.raises(RuntimeError, match="detector failed"):
+        dev.run_check(out)
+    assert calls == ["A B", "TEST"]
+    marker = t2_dev_marker()
+    assert json.loads(marker.read_text(encoding="utf-8"))["out_dir"] == str(out.resolve())
+
+    monkeypatch.setattr(dev, "load_gliner2_checkpoint", lambda _: pytest.fail("scored twice"))
+    with pytest.raises(ValueError, match="already scored"):
+        dev.run_check(out)
+    assert marker.exists()
+
+
+def test_t2_dev_check_leaves_no_marker_when_verification_fails(promotion_inputs, monkeypatch):
+    _, t1, _, _ = promotion_inputs
+    t1.write_text("substitute", encoding="utf-8")
+    monkeypatch.setattr(dev, "load_dataset", lambda _: pytest.fail("loaded unverified data"))
+    with pytest.raises(ValueError, match="SHA-256 of .*t1-openpii-1m"):
+        dev.run_check(Path("reports"))
+    assert not dev.MARKER_DIR.exists()

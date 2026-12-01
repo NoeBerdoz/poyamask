@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from fractions import Fraction
 from hashlib import file_digest
 from pathlib import Path
@@ -34,6 +35,7 @@ from pii_anonymizer.teacher_labels import POLICY31
 
 SCREEN = Path("/Users/noe/GitHub/tsm-machledata-anonymizer-128region/.pipeline/screens/v1-fixed")
 SCREEN_SHA256 = "6a6a0a9d20570ae04520c89959c5241b157859ae7ce0235b4d08672e8db476f7"
+MARKER_DIR = Path.home() / ".cache" / "pii-anonymizer" / "t2-dev-check"
 THRESHOLD = 0.40
 PARAMS = Path("params.yaml")
 T2_DEV = Path("data/test/t2-dev.jsonl")
@@ -256,6 +258,29 @@ def score_and_write_reports(
     return verdict, failed_gates
 
 
+def start_t2_dev_run(out: Path) -> None:
+    """Claim the one and only T2-dev scoring for the locked checkpoint.
+
+    The marker is permanent: nothing here ever deletes it, so a failed or
+    interrupted run cannot make the operator score T2-dev a second time.
+    """
+    MARKER_DIR.mkdir(parents=True, exist_ok=True)
+    marker = MARKER_DIR / f"{SCREEN_SHA256}.started"
+    claim = {"out_dir": str(out.resolve()), "started_utc": datetime.now(UTC).isoformat()}
+    try:
+        with open(marker, "x", encoding="utf-8") as handle:
+            json.dump(claim, handle)
+    except FileExistsError as error:
+        try:
+            first = json.loads(marker.read_text(encoding="utf-8"))["out_dir"]
+        except (OSError, KeyError, ValueError):
+            first = "an unknown output directory"
+        raise ValueError(
+            f"T2-dev was already scored for this checkpoint. The earlier run wrote to "
+            f"{first}; see {marker}."
+        ) from error
+
+
 def run_check(out: Path) -> tuple[str, list[str]]:
     if any(
         part.casefold().replace("_", "-").startswith(("t2-final", "t2final"))
@@ -285,6 +310,7 @@ def run_check(out: Path) -> tuple[str, list[str]]:
         candidate = Candidate(V1_FIXED, checkpoint, "policy31", THRESHOLD)
         if verify_screen_checkpoint(candidate, record, screen_prompt="policy31") != SCREEN_SHA256:
             raise ValueError("Screen archive SHA-256 differs from the locked v1-fixed checkpoint")
+        start_t2_dev_run(out)
         result = score_and_write_reports(staging, datasets, md5, checkpoint)
         for name in reports:
             (staging / name).replace(out / name)
