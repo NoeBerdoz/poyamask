@@ -243,15 +243,18 @@ class Gliner2Detector:
             result = self.model.extract_entities_long(
                 text, labels, threshold=threshold, include_spans=True
             )
-        spans = []
-        for label, found in result["entities"].items():
-            for entity in found:
-                # On a long text, the last word can come back with an end one past the
-                # text (seen on a Gretel document ending in "P"). We clip it to the text.
-                end = min(entity["end"], len(text))
-                if entity["start"] < end:
-                    spans.append(Span(entity["start"], end, label))
-        return sorted(spans, key=lambda s: (s.start, s.end))
+        return gliner2_spans(result, text)
+
+
+def gliner2_spans(result: dict, text: str) -> list[Span]:
+    spans = []
+    for label, found in result["entities"].items():
+        for entity in found:
+            # The last word of a long text can have an end one past the text.
+            end = min(entity["end"], len(text))
+            if entity["start"] < end:
+                spans.append(Span(entity["start"], end, label))
+    return sorted(spans, key=lambda span: (span.start, span.end))
 
 
 def load_gliner2():
