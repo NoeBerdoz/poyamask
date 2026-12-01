@@ -84,7 +84,7 @@ distillation:
   vocabularies:
     - data/train/teacher-v1-kept-tokens.json
     - data/train/teacher-v1-kept-tokens-min10.json
-  # Loss = alpha * BCE(student, teacher probabilities) + (1 - alpha) * BCE(student, gold).
+  # Mix character BCE against union targets with typed gold span BCE (docs/distillation.md).
   alphas: [0.5, 0.7]
   # The control student of O1 learns from the gold labels only.
   control_alpha: 0

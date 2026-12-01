@@ -85,7 +85,7 @@ The first two commands rebuild the T1 and Swiss test sets. `uv run dvc pull data
 - **Pinned data.** Both datasets are read from the pinned commits of `PARQUET_REVISIONS` in `public_data.py`.
 - **Checks.** The script stops if an entity has a label without a teacher label, or if a training row has the id or the text of a test row.
 
-The file written on 2026-11-22 (DVC md5 `467749555317968ee6a14428ff71129c`, 49,480,619 bytes):
+The frozen file tracked by `data/train/teacher-v1.jsonl.dvc` (MD5 `6bd031a7829dc8913c41b4a21d889c11`, 49,480,898 bytes):
 
 - 50,000 rows: 10,000 OpenPII-1M rows and 2,500 Gretel documents per language. 26.3 million characters, 13.9 million from OpenPII-1M and 12.4 million from Gretel.
 - No OpenPII-1M entity dropped. 76 Gretel entities dropped, because their span is empty, does not fit the text or has outer spaces (`convert_gretel_row` in `public_data.py`).
@@ -151,7 +151,7 @@ The teacher v1 was trained on 2026-11-28 by `cloud_training --full` at commit `8
 
 | Archive | DVC md5 | SHA-256 |
 |---|---|---|
-| `model.tar.gz`, the teacher v1 | `91c273c657759469077982e11433d87c` | `5911bc56afd9…` |
+| `model.tar.gz`, the teacher v1 | `91c273c657759469077982e11433d87c` | `5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b` |
 | `epoch-1.tar.gz`, the end of the first epoch (update 6,184) | `61104a0867700cf69267beac108a5c65` | `bb3ba5d0a110…` |
 
 To score them, unpack each archive and give its folder to the detector:
@@ -196,7 +196,7 @@ Ways for a teacher v2, not decided yet:
 
 - Add training rows in the forms of T2, generated and not copied from it: tables, Swiss dates, Swiss IBANs with and without spaces.
 - Train for less, or with a lower learning rate, to keep what GLiNER2-PII knows.
-- Distil from GLiNER2-PII and the teacher together (`regex+gliner2` already has 93.15 % on T2-dev, see `results/`).
+- Distil from GLiNER2-PII and the teacher together. The selected target is the [union of their decoded masks](distillation.md#union-targets).
 
 Any of these choices, made after this analysis, is informed by T2-dev. From then on, only T2-final measures the result without bias.
 
