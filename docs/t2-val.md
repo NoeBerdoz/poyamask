@@ -150,12 +150,29 @@ label in Round 1. The Round 1 verdict stands. Round 2 uses T2-val for
 tuning and reserves T2-final for unbiased evaluation.
 
 Use the same four final checkpoints and training records with
-`--official-round2` in place of `--official`. Round 2 uses `policy31`
+`--official-round2` in place of `--official`. Replace each `,targets`
+suffix on a `--candidate` or `--report-only` entry with `,policy31`.
+Round 2 refuses `targets`. Round 2 uses `policy31`
 for the four screens. It keeps the 35 training prompts in order and
 removes `company`, `time`, `coordinates` and `swift_bic_code`. This is
 the prompt configuration under test. The published 42 prompts contain none
 of these four, so the published model receives the same `policy31` list as
 the screens and Teacher v1. All gold entities stay in the denominators.
+
+```sh
+HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
+  uv run --offline python -m pii_anonymizer.candidate_report --official-round2 \
+  --candidate v1-legacy=/path/to/v1-legacy/final,policy31 \
+  --training-record v1-legacy=/path/to/v1-legacy/training.json \
+  --candidate v1-fixed=/path/to/v1-fixed/final,policy31 \
+  --training-record v1-fixed=/path/to/v1-fixed/training.json \
+  --candidate lora=/path/to/lora/final,policy31 \
+  --training-record lora=/path/to/lora/training.json \
+  --candidate low-lr=/path/to/low-lr/final,policy31 \
+  --training-record low-lr=/path/to/low-lr/training.json \
+  --report-only lora-10k=/path/to/lora/rows-10000,policy31 \
+  --out-dir /tmp/teacher-screen
+```
 
 The report includes each model's original prompt configuration and paired
 changes at 0.50. It also includes the published model with 35 prompts for a

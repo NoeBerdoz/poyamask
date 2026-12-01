@@ -33,7 +33,6 @@ from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import load_dataset
 from pii_anonymizer.teacher_labels import POLICY31
 
-SCREEN = Path("/Users/noe/GitHub/tsm-machledata-anonymizer-128region/.pipeline/screens/v1-fixed")
 SCREEN_SHA256 = "6a6a0a9d20570ae04520c89959c5241b157859ae7ce0235b4d08672e8db476f7"
 MARKER_DIR = Path.home() / ".cache" / "pii-anonymizer" / "t2-dev-check"
 THRESHOLD = 0.40
@@ -166,7 +165,7 @@ def promotion_checks(model: dict[str, Counts]) -> tuple[list[dict], bool]:
 
 
 def score_and_write_reports(
-    staging: Path, datasets: dict[Path, str], md5: str, checkpoint: Path
+    staging: Path, datasets: dict[Path, str], md5: str, checkpoint: Path, screen: Path
 ) -> tuple[str, list[str]]:
     runtime, totals, slices = score_locked_candidate(datasets, checkpoint)
     model = totals["model"]
@@ -178,7 +177,7 @@ def score_and_write_reports(
         "candidate": {
             "name": V1_FIXED,
             "checkpoint": str(checkpoint),
-            "training_record": str(SCREEN / "training.json"),
+            "training_record": str(screen / "training.json"),
             "archive_sha256": SCREEN_SHA256,
             "prompts": POLICY31,
             "threshold": THRESHOLD,
@@ -281,7 +280,7 @@ def start_t2_dev_run(out: Path) -> None:
         ) from error
 
 
-def run_check(out: Path) -> tuple[str, list[str]]:
+def run_check(out: Path, screen: Path) -> tuple[str, list[str]]:
     if any(
         part.casefold().replace("_", "-").startswith(("t2-final", "t2final"))
         for path in (out.absolute(), out.resolve())
@@ -304,14 +303,14 @@ def run_check(out: Path) -> tuple[str, list[str]]:
                 raise ValueError(f"A T2-dev report already exists. Open {destination}.")
         print("Verifying the frozen datasets and v1-fixed checkpoint", flush=True)
         datasets, md5 = verify_datasets()
-        checkpoint, record = SCREEN / "final", SCREEN / "training.json"
-        refuse_holdout_inputs([checkpoint, record, SCREEN / "model.tar.gz"])
+        checkpoint, record = screen / "final", screen / "training.json"
+        refuse_holdout_inputs([checkpoint, record, screen / "model.tar.gz"])
         refuse_holdout_inputs(list(checkpoint.rglob("*")))
         candidate = Candidate(V1_FIXED, checkpoint, "policy31", THRESHOLD)
         if verify_screen_checkpoint(candidate, record, screen_prompt="policy31") != SCREEN_SHA256:
             raise ValueError("Screen archive SHA-256 differs from the locked v1-fixed checkpoint")
         start_t2_dev_run(out)
-        result = score_and_write_reports(staging, datasets, md5, checkpoint)
+        result = score_and_write_reports(staging, datasets, md5, checkpoint, screen)
         for name in reports:
             (staging / name).replace(out / name)
         return result
@@ -330,10 +329,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         epilog=(
             "The frozen worktree requires these files in data/test\n"
             "  t2-dev.jsonl, t1-openpii-1m.jsonl, t1-swiss.jsonl\n"
-            "The command automatically reads the v1-fixed artifacts from\n"
-            f"  {SCREEN}\n\n"
+            "The v1-fixed artifacts are read from --screen-dir.\n\n"
             "Run once from the frozen worktree root\n"
-            "  python -m pii_anonymizer.t2_dev_check --out-dir .review/t2-dev-promotion\n"
+            "  python -m pii_anonymizer.t2_dev_check \\\n"
+            "      --out-dir reports/t2-dev-promotion --screen-dir path/to/screen/v1-fixed\n"
             "A completed check exits with status 0 and prints PROMOTE or NO PROMOTION."
         ),
         allow_abbrev=False,
@@ -344,9 +343,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         required=True,
         help="create this directory if needed. A saved report blocks reruns here",
     )
+    parser.add_argument(
+        "--screen-dir",
+        type=Path,
+        required=True,
+        help="folder holding the locked screen's final/, training.json and model.tar.gz",
+    )
     args = parser.parse_args(argv)
     try:
-        verdict, failed_gates = run_check(args.out_dir)
+        verdict, failed_gates = run_check(args.out_dir, args.screen_dir)
     except (OSError, ValueError) as error:
         parser.exit(2, f"Error · {error}\n")
     print(verdict)

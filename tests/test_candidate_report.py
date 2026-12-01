@@ -1,4 +1,5 @@
 import json
+import shutil
 import tarfile
 from dataclasses import asdict, replace
 from fractions import Fraction
@@ -891,7 +892,6 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
 def promotion_inputs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     screen = _screen_fixture(tmp_path / "screens", report.V1_FIXED)
-    monkeypatch.setattr(dev, "SCREEN", screen)
     monkeypatch.setattr(dev, "SCREEN_SHA256", report.sha256_file(screen / "model.tar.gz"))
 
     def record(uid, text, end, **metadata):
@@ -964,7 +964,7 @@ def test_t2_dev_check_scores_once_with_locked_inputs(
     monkeypatch.setattr(dev, "load_regex", Regex)
     monkeypatch.setattr(dev, "set_thread_variables", lambda: None)
     out = Path("reports")
-    argv = ["--out-dir", str(out)]
+    argv = ["--out-dir", str(out), "--screen-dir", str(screen)]
     dev.main(argv)
     assert calls == ["A B", "TEST", "T1", "CH"]
     payload = json.loads((out / dev.JSON_REPORT).read_text())
@@ -1018,9 +1018,9 @@ def test_t2_dev_exact_floors_and_secondary_comparison():
     "option", ["--candidate", "--training-record", "--t2-val", "--threshold", "--prompts"]
 )
 def test_t2_dev_check_refuses_configuration_overrides(monkeypatch, capsys, option):
-    monkeypatch.setattr(dev, "run_check", lambda _: pytest.fail("accepted an override"))
+    monkeypatch.setattr(dev, "run_check", lambda *_: pytest.fail("accepted an override"))
     with pytest.raises(SystemExit) as result:
-        dev.main(["--out-dir", "reports", option, "substitute"])
+        dev.main(["--out-dir", "reports", "--screen-dir", "screen", option, "substitute"])
     assert result.value.code == 2
     assert "unrecognized arguments" in capsys.readouterr().err
 
@@ -1057,7 +1057,7 @@ def test_t2_dev_check_refuses_substitutions_before_loading(
     monkeypatch.setattr(dev, "load_dataset", lambda _: pytest.fail("loaded unverified data"))
     monkeypatch.setattr(dev, "load_gliner2_checkpoint", lambda _: pytest.fail("loaded model"))
     with pytest.raises(ValueError, match=message):
-        dev.run_check(Path("reports"))
+        dev.run_check(Path("reports"), screen)
     assert list(Path("reports").iterdir()) == []
 
 
@@ -1071,15 +1071,16 @@ def test_t2_dev_check_refuses_holdout_aliases_before_hashing(promotion_inputs, m
     else:
         dev.T2_DEV.hardlink_to(final)
     monkeypatch.setattr(dev, "sha256_file", lambda _: pytest.fail("opened a holdout file"))
+    screen = promotion_inputs[0]
     with pytest.raises(ValueError, match="[Hh]oldout"):
-        dev.run_check(Path("reports"))
+        dev.run_check(Path("reports"), screen)
 
 
 def test_t2_dev_check_refuses_an_in_progress_run(monkeypatch, tmp_path):
     (tmp_path / ".t2-dev-check-in-progress").mkdir()
     monkeypatch.setattr(dev, "verify_datasets", lambda: pytest.fail("ran concurrently"))
     with pytest.raises(ValueError, match="already in progress"):
-        dev.run_check(tmp_path)
+        dev.run_check(tmp_path, tmp_path / "screen")
 
 
 @pytest.fixture(autouse=True)
@@ -1125,14 +1126,14 @@ def test_t2_dev_check_refuses_a_second_out_dir(promotion_inputs, monkeypatch):
     calls: list[str] = []
     fake_scoring(monkeypatch, screen, calls)
     first, second = Path("reports-first"), Path("reports-second")
-    verdict, failed = dev.run_check(first)
+    verdict, failed = dev.run_check(first, screen)
     assert verdict == "PROMOTE"
     assert failed == []
     assert calls == ["A B", "TEST", "T1", "CH"]
 
     calls.clear()
     with pytest.raises(ValueError, match="already scored"):
-        dev.run_check(second)
+        dev.run_check(second, screen)
     assert calls == []
     assert not (second / dev.MARKDOWN_REPORT).exists()
     assert not (second / dev.JSON_REPORT).exists()
@@ -1147,14 +1148,14 @@ def test_t2_dev_check_refuses_a_retry_after_a_failed_run(promotion_inputs, monke
     fake_scoring(monkeypatch, screen, calls, fail_on="T1")
     out = Path("reports")
     with pytest.raises(RuntimeError, match="detector failed"):
-        dev.run_check(out)
+        dev.run_check(out, screen)
     assert calls == ["A B", "TEST"]
     marker = t2_dev_marker()
     assert json.loads(marker.read_text(encoding="utf-8"))["out_dir"] == str(out.resolve())
 
     monkeypatch.setattr(dev, "load_gliner2_checkpoint", lambda _: pytest.fail("scored twice"))
     with pytest.raises(ValueError, match="already scored"):
-        dev.run_check(out)
+        dev.run_check(out, screen)
     assert marker.exists()
 
 
@@ -1163,5 +1164,24 @@ def test_t2_dev_check_leaves_no_marker_when_verification_fails(promotion_inputs,
     t1.write_text("substitute", encoding="utf-8")
     monkeypatch.setattr(dev, "load_dataset", lambda _: pytest.fail("loaded unverified data"))
     with pytest.raises(ValueError, match="SHA-256 of .*t1-openpii-1m"):
-        dev.run_check(Path("reports"))
+        dev.run_check(Path("reports"), promotion_inputs[0])
     assert not dev.MARKER_DIR.exists()
+
+
+def test_t2_dev_check_main_refuses_an_unrelated_screen_dir(promotion_inputs, capsys):
+    screen, _, _, _ = promotion_inputs
+    rival = screen.parent / "rival"
+    shutil.copytree(screen, rival)
+    (rival / "final" / "model.safetensors").write_text("substitute weights", encoding="utf-8")
+    with tarfile.open(rival / "model.tar.gz", "w:gz") as packed:
+        for path in sorted((rival / "final").iterdir()):
+            packed.add(path, arcname=path.name)
+    record = json.loads((rival / "training.json").read_text(encoding="utf-8"))
+    digest = report.sha256_file(rival / "model.tar.gz")
+    record["model_sha256"] = digest
+    record["checkpoints"]["model.tar.gz"]["sha256"] = digest
+    (rival / "training.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(SystemExit) as result:
+        dev.main(["--out-dir", "reports", "--screen-dir", str(rival)])
+    assert result.value.code == 2
+    assert "differs from the locked v1-fixed checkpoint" in capsys.readouterr().err
