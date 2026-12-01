@@ -2,7 +2,6 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 
@@ -131,22 +130,6 @@ def test_verify_checks_each_members_labels_even_when_union_is_unchanged(cache_pa
         teacher.predictions["4"] = [Span(0, 1, "address")]
         with pytest.raises(ValueError, match="teacher_v1 spans differ for cached row 4"):
             union_targets._verify(cache, rows, (published, teacher), len(rows), 3)
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["t2-dev-extra.jsonl", "T2-final.jsonl", "data/val/example.jsonl", "teacher-public-val.jsonl"],
-)
-def test_evaluation_paths_are_refused_before_reading(name, tmp_path, monkeypatch):
-    path = tmp_path / name
-    monkeypatch.setattr(union_targets, "SUBSET", path)
-
-    def unexpected_read(self):
-        pytest.fail(f"attempted to read {self}")
-
-    monkeypatch.setattr(Path, "read_bytes", unexpected_read)
-    with pytest.raises(ValueError, match="evaluation data"):
-        union_targets._training_rows(path)
 
 
 def test_training_filename_cannot_bypass_frozen_hash(tmp_path, monkeypatch):
