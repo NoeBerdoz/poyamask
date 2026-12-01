@@ -7,6 +7,7 @@ from pii_anonymizer.teacher_labels import (
     LABELS,
     NEW_LABELS,
     OPENPII,
+    POLICY31,
     SOURCE_TARGETS,
     SWISS,
     TARGETS,
@@ -45,6 +46,14 @@ def test_a_label_is_new_exactly_when_the_card_lacks_it():
 
 def test_targets_are_sorted_and_distinct():
     assert TARGETS == sorted(set(LABELS.values()))
+
+
+def test_policy31_keeps_target_order_and_omits_only_the_four_round2_prompts():
+    removed = {"company", "time", "coordinates", "swift_bic_code"}
+    assert len(POLICY31) == 31
+    assert set(TARGETS) - set(POLICY31) == removed
+    assert POLICY31 == [label for label in TARGETS if label not in removed]
+    assert removed.isdisjoint(GLINER2_LABELS)
 
 
 def test_a_swiss_value_gets_the_label_of_its_kind():
