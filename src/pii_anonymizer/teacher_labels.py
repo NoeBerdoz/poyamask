@@ -76,6 +76,10 @@ SWISS = {
 LABELS: dict[str, str] = {**OPENPII, **GRETEL, **SWISS}
 # What the teacher is asked to find, in a fixed order.
 TARGETS: list[str] = sorted(set(LABELS.values()))
+# The ordered prompt configuration tested in Round 2.
+POLICY31: list[str] = [
+    label for label in TARGETS if label not in {"company", "time", "coordinates", "swift_bic_code"}
+]
 # Types in OPENPII that only open-pii-masking-500k annotates, not OpenPII-1M.
 _OPENPII_500K_ONLY = frozenset({"TIME"})
 # Labels each training source annotates, in a fixed order.
