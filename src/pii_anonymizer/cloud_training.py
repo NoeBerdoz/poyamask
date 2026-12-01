@@ -40,11 +40,9 @@ JOB_DIR = Path("scripts/training")
 PARAMS = Path("params.yaml")
 OUTPUT = Path(".pipeline")
 PROJECT = "tsmmachledata-projet"
-REGION = "europe-west4"
+DEFAULT_REGION = "europe-west4"
 BUCKET = "tsm-machledata-anonymizer-training"
 SERVICE_ACCOUNT = f"mlflow-training@{PROJECT}.iam.gserviceaccount.com"
-JOB_ENDPOINT = f"https://{REGION}-aiplatform.googleapis.com/v1"
-JOBS = f"{JOB_ENDPOINT}/projects/{PROJECT}/locations/{REGION}/customJobs"
 SUBMISSION_LABEL = "submission_id"
 RUNNER_TIMEOUT_MINUTES = 90
 SETUP_RESERVE_SECONDS = 10 * 60
@@ -155,21 +153,23 @@ def request(session, method: str, url: str, **kwargs) -> dict:
     return response.json() if response.content else {}
 
 
-def find_job(session, submission: str) -> str | None:
+def find_job(session, submission: str, *, jobs_url: str) -> str | None:
     params = {"filter": f"labels.{SUBMISSION_LABEL}={submission}", "pageSize": 2}
-    result = request(session, "GET", JOBS, params=params)
+    result = request(session, "GET", jobs_url, params=params)
     jobs = result.get("customJobs", [])
     if len(jobs) > 1 or result.get("nextPageToken"):
         raise TrainingError(f"Multiple job records for submission {submission}")
     return jobs[0]["name"] if jobs else None
 
 
-def submit_once(session, bucket, submission: str, fingerprint: str, job: dict, stage_inputs) -> str:
+def submit_once(
+    session, bucket, submission: str, fingerprint: str, job: dict, stage_inputs, *, jobs_url: str
+) -> str:
     marker = bucket.blob(f"pipeline/{submission}/claim")
     if claim(marker, fingerprint):
         stage_inputs(bucket, f"pipeline/inputs/{submission}")
         try:
-            return request(session, "POST", JOBS, json=job)["name"]
+            return request(session, "POST", jobs_url, json=job)["name"]
         except (RequestException, ValueError, KeyError) as exc:
             if isinstance(exc, HTTPError) and exc.response is not None:
                 status = exc.response.status_code
@@ -186,7 +186,7 @@ def submit_once(session, bucket, submission: str, fingerprint: str, job: dict, s
         if attempt:
             time.sleep(5)
         try:
-            if name := find_job(session, submission):
+            if name := find_job(session, submission, jobs_url=jobs_url):
                 return name
         except RequestException:
             continue
@@ -198,10 +198,11 @@ def wait_for_job(
     name: str,
     seconds: int,
     *,
+    job_endpoint: str,
     runner_deadline: float | None = None,
     queue_wait_seconds: int | None = QUEUE_WAIT_SECONDS,
 ) -> None:
-    url = f"{JOB_ENDPOINT}/{name}"
+    url = f"{job_endpoint}/{name}"
     deadline = math.inf
     if queue_wait_seconds is not None:
         deadline = time.monotonic() + queue_wait_seconds + seconds
@@ -377,6 +378,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
     parser.add_argument("--run", help="a recipe from training.runs in params.yaml")
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
+    parser.add_argument(
+        "--region",
+        choices=(DEFAULT_REGION, "europe-west1", "us-central1"),
+        default=DEFAULT_REGION,
+        help=f"training region (default: {DEFAULT_REGION})",
+    )
     parser.add_argument("--flex-start", action="store_true", help="queue for capacity on L4")
     parser.add_argument(
         "--max-wait-seconds",
@@ -405,6 +412,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    job_endpoint = f"https://{args.region}-aiplatform.googleapis.com/v1"
+    jobs_url = f"{job_endpoint}/projects/{PROJECT}/locations/{args.region}/customJobs"
     ci = args.mode == "ci"
     # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
     max_wait = args.max_wait_seconds
@@ -461,7 +470,13 @@ def main(argv: list[str] | None = None) -> None:
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
             fingerprint = submission_fingerprint(job, paths)
             name = submit_once(
-                session, bucket, identifier, fingerprint, job, stage_and_check_budget
+                session,
+                bucket,
+                identifier,
+                fingerprint,
+                job,
+                stage_and_check_budget,
+                jobs_url=jobs_url,
             )
             status.write_text(f"Agent Platform job {name}\n")
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
@@ -470,6 +485,7 @@ def main(argv: list[str] | None = None) -> None:
                 session,
                 name,
                 seconds,
+                job_endpoint=job_endpoint,
                 runner_deadline=runner_deadline,
                 queue_wait_seconds=queue_wait_seconds,
             )
