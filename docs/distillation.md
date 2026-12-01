@@ -1,6 +1,6 @@
 # Distillation: the student
 
-How we build the student that learns from the teacher v1 ([teacher.md](teacher.md)): its layers, its starting weights, its vocabulary and its loss (NoeBerdoz/tsm-machledata-anonymizer#69). The settings are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one.
+The student starts from teacher v1 ([teacher.md](teacher.md)) and learns from its mask and the published GLiNER2-PII mask. The architecture and candidate settings of NoeBerdoz/tsm-machledata-anonymizer#69 are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one.
 
 ## Layers
 
@@ -29,16 +29,26 @@ We do not know in advance which starting weights and which vocabulary work best,
 
 With the full #71 vocabulary, the int8 student is only 1.4 MB under the limit, so growth of more than 1.4 MB in its files, such as new quantization metadata, would break O3. The min10 vocabulary leaves 34 MB.
 
+## Union targets
+
+For NoeBerdoz/tsm-machledata-anonymizer#68, form M was [chosen on T2-val and public validation by a rule fixed before scoring](#target-selection). Published GLiNER2-PII uses its 42 card prompts and teacher v1 uses the 35 ordered `TARGETS`. Each runs its own `detect()` at 0.50. Each non-whitespace character gets 0 if neither member covers it, 0.75 if one covers it, and 1 if both cover it.
+
+`python -m pii_anonymizer.union_targets --teacher-dir teacher-v1 --teacher-archive models/teacher-v1/model.tar.gz` builds `data/train/teacher-v1-union-targets.sqlite` from the frozen 50,000 training rows. Set `HF_HUB_OFFLINE=1` to use a local copy of the pinned published snapshot. The cache stores each member's decoded `(start, end, label)` triples, including empty results, by row ID and text SHA-256. Offsets index the original Python string and ends are exclusive. Metadata records the subset MD5, checkpoint identities, prompt order, cutoff and GLiNER2 runtime version. Run the same command to resume, or add `--verify N` to recheck N evenly spaced cached rows. After the full build and verification, use `dvc add data/train/teacher-v1-union-targets.sqlite` and `dvc push data/train/teacher-v1-union-targets.sqlite.dvc` to version and publish the cache to the project's DVC remote.
+
+### Target selection
+
+The pre-scoring rule required floors for weighted T2-val strict recall and character precision, public strict recall, and weighted T2-val strict recall on CSV and plain text. It tested the decoded union (M) and a per-label probability blend (P), first at 0.50 and then over 0.40–0.65. Neither form met every floor, so the rule selected its fallback, M at 0.50. M reached weighted T2-val recall of 2,713/2,799 and public recall of 6,601/6,870. Its weighted T2-val character precision of 40,285/49,274 fell below the 18,173/21,949 floor.
+
 ## Loss
 
-GLiNER2 scores every candidate span against every label with a sigmoid. The student's loss mixes two binary cross-entropies over these scores:
+NoeBerdoz/tsm-machledata-anonymizer#70 will mix a character BCE against the union targets with the typed gold span BCE:
 
 ```text
-L = alpha * BCE(student scores, teacher probabilities) + (1 - alpha) * BCE(student scores, gold labels)
+L = alpha * BCE(student character scores, union targets) + (1 - alpha) * BCE(student span scores, gold labels)
 ```
 
-- The teacher probabilities are the soft labels of NoeBerdoz/tsm-machledata-anonymizer#68: the teacher's sigmoid output for the same spans and labels, computed once on the training subset.
-- The gold labels are the 0 or 1 targets the teacher trained on ([teacher.md](teacher.md)).
+- Score valid student spans for all 35 prompts. The score for each character is the maximum sigmoid score among those spans that cover it, or 0 if none covers it. Use `load_character_targets(cache, row_id, text)` from `pii_anonymizer.union_targets` to get the aligned targets. Omit whitespace (returned as `None`) and zero union targets on gold-positive characters from the mean character BCE.
+- For the mean typed span BCE, use 0 or 1 gold targets and supervise the row's source-annotated types plus injected positives. See [teacher.md](teacher.md#schema-scoped-labels).
 - With **alpha = 0**, the model learns from the gold labels only. This is the control student of O1, with the same architecture, data and budget, which answers "does distillation help?".
 - The candidates are **alpha = 0.5**, an even mix, and **alpha = 0.7**, which leans on the teacher as DistilBERT did. They are fixed in `params.yaml` before any training.
 
