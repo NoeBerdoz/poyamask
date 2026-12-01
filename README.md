@@ -18,7 +18,7 @@ The repository and the Python package keep their names (`tsm-machledata-anonymiz
 
 To make the model small and fast, we will use two techniques:
 
-- **Distillation**: a small "student" model learns to copy a large "teacher" model.
+- **Distillation**: a small student learns from the union of the published and fine-tuned models' masks. [Distillation design](docs/distillation.md)
 - **Quantization**: we store the numbers inside the model with fewer bits, so the model takes less space and can run faster.
 
 ## Repository structure
