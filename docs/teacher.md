@@ -203,3 +203,9 @@ Any of these choices, made after this analysis, is informed by T2-dev. From then
 ### Schema-scoped labels
 
 For teacher v1, `to_example` gave every training row all 35 labels of `TARGETS`, with an empty list for each absent type. In GLiNER2 an empty list trains a negative, so Gretel rows taught the model that cities and titles were absent while OpenPII-1M rows taught the same for IBANs, companies, user names and account ids. `to_example` now takes the row's `source` and includes only the labels that source annotates (plus any injected Swiss label present in the row), leaving unannotated types out of the example.
+
+## The teacher of the distillation
+
+No teacher v2 was promoted: the one candidate checked on T2-dev found 942/1,080 entities, below the 980 bar, and 91.50 % on the Swiss set, below the 94 % bar (NoeBerdoz/tsm-machledata-anonymizer#128). As fixed before that check, the student learns from GLiNER2-PII (42 card prompts) and the teacher v1 (35 prompts) together, through the [union of their decoded masks](distillation.md#union-targets) at 0.50. The teacher v1 alone is never the target.
+
+On T2-dev, this union finds 1,030/1,080 entities (95.37 %) at a character precision of 12,775/14,128 (90.42 %), against 959 for GLiNER2-PII and 865 for the teacher v1. These numbers were measured before the choice, so they are optimistic. Only T2-final measures the student without bias.
