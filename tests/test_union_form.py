@@ -4,8 +4,18 @@ from fractions import Fraction
 
 import pytest
 
+from pii_anonymizer import union_form
 from pii_anonymizer.baselines import GLINER2_LABELS
-from pii_anonymizer.candidate_report import FORMATS, Counts, ModeScores, Recall, Result, T2Scores
+from pii_anonymizer.candidate_report import (
+    FORMATS,
+    PUBLISHED,
+    TEACHER,
+    Counts,
+    ModeScores,
+    Recall,
+    Result,
+    T2Scores,
+)
 from pii_anonymizer.spans import Span
 from pii_anonymizer.teacher_labels import TARGETS
 from pii_anonymizer.union_form import (
@@ -239,7 +249,6 @@ def test_evaluate_forms_withholds_then_scores_both_forms_on_synthetic_rows(tmp_p
     torch = pytest.importorskip("torch")
     from gliner2.inference.chunking import TextChunk
 
-    from pii_anonymizer import union_form
     from pii_anonymizer.candidate_report import ValidationSets
 
     text = "Ab Cd"
@@ -301,6 +310,18 @@ def test_evaluate_forms_withholds_then_scores_both_forms_on_synthetic_rows(tmp_p
         for name, mode in (("model", ref.model), ("regex+model", ref.combined))
     }
     monkeypatch.setattr(union_form, "ROUND2_COUNTS", synthetic_counts)
+    synthetic_positives = {
+        (ref.name, name): {
+            dataset: {label: str(count) for label, count in positives.items()}
+            for dataset, positives in (
+                ("t2_val", mode.t2.false_positive_chars_by_label),
+                ("public_val", mode.public_false_positive_chars_by_label),
+            )
+        }
+        for ref in references
+        for name, mode in (("model", ref.model), ("regex+model", ref.combined))
+    }
+    monkeypatch.setattr(union_form, "ROUND2_FALSE_POSITIVES", synthetic_positives)
     references, examined, verdict, differences = union_form.evaluate_forms(
         datasets, published, teacher, references_only=False
     )
@@ -312,3 +333,61 @@ def test_evaluate_forms_withholds_then_scores_both_forms_on_synthetic_rows(tmp_p
         assert union_form.gained_vs_published(target.model, references[0]) == Fraction(4, 3)
         assert target.model.t2.lost == 0
         assert target.combined.public.recall == 1
+
+
+def test_reference_mismatches_catches_a_character_moved_between_labels(monkeypatch):
+    def mode(t2_positives, public_positives):
+        base = point("fixture", 0.5).model
+        return replace(
+            base,
+            t2=replace(base.t2, false_positive_chars_by_label=dict(t2_positives)),
+            public_false_positive_chars_by_label=dict(public_positives),
+        )
+
+    rows = [
+        Result(
+            PUBLISHED,
+            (),
+            0.5,
+            "fixture",
+            mode({"person": Fraction(34), "city": Fraction(392)}, {"email": Fraction(150)}),
+            mode({"person": Fraction(34)}, {"email": Fraction(150), "city": Fraction(392)}),
+        ),
+        Result(
+            TEACHER,
+            (),
+            0.5,
+            "fixture",
+            mode({"date": Fraction("1204/3")}, {}),
+            mode({}, {"company": Fraction(1091)}),
+        ),
+    ]
+    frozen_counts, frozen_positives = {}, {}
+    for row in rows:
+        for name, scores in (("model", row.model), ("regex+model", row.combined)):
+            frozen_counts[(row.name, name)] = (
+                *(
+                    union_form.count_string(counts)
+                    for counts in union_form.metric_groups(scores).values()
+                ),
+                str(scores.t2.lost),
+            )
+            frozen_positives[(row.name, name)] = {
+                dataset: {label: str(value) for label, value in positives.items()}
+                for dataset, positives in (
+                    ("t2_val", scores.t2.false_positive_chars_by_label),
+                    ("public_val", scores.public_false_positive_chars_by_label),
+                )
+            }
+    monkeypatch.setattr(union_form, "ROUND2_COUNTS", frozen_counts)
+    monkeypatch.setattr(union_form, "ROUND2_FALSE_POSITIVES", frozen_positives)
+    assert union_form.reference_mismatches(rows) == []
+
+    # Moving one character between labels leaves every frozen count untouched.
+    positives = rows[0].model.t2.false_positive_chars_by_label
+    positives["person"] -= 1
+    positives["full_name"] = Fraction(1)
+    assert union_form.reference_mismatches(rows) == [
+        f"{PUBLISHED} model, false positives t2_val person (Round 2 [34], measured [33])",
+        f"{PUBLISHED} model, false positives t2_val full_name (Round 2 [0], measured [1])",
+    ]
