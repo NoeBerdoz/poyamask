@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -138,6 +139,7 @@ def test_verify_checks_each_members_labels_even_when_union_is_unchanged(cache_pa
 )
 def test_evaluation_paths_are_refused_before_reading(name, tmp_path, monkeypatch):
     path = tmp_path / name
+    monkeypatch.setattr(union_targets, "SUBSET", path)
 
     def unexpected_read(self):
         pytest.fail(f"attempted to read {self}")
@@ -147,8 +149,29 @@ def test_evaluation_paths_are_refused_before_reading(name, tmp_path, monkeypatch
         union_targets._training_rows(path)
 
 
-def test_training_filename_cannot_bypass_frozen_hash(tmp_path):
+def test_training_filename_cannot_bypass_frozen_hash(tmp_path, monkeypatch):
     path = tmp_path / "teacher-v1.jsonl"
     path.write_text(json.dumps({"id": "x", "text": "synthetic training row"}) + "\n")
+    monkeypatch.setattr(union_targets, "SUBSET", path)
     with pytest.raises(ValueError, match="frozen training subset MD5"):
         union_targets._training_rows(path)
+
+
+def test_other_paths_are_refused_before_any_open(tmp_path):
+    val = tmp_path / "val.jsonl"
+    val.write_text(json.dumps({"id": "x", "text": "synthetic evaluation row"}) + "\n")
+
+    opened: list[str] = []
+    watching = [True]
+
+    def audit_hook(event, args):
+        if event == "open" and watching[0] and str(args[0]) == str(val):
+            opened.append(str(args[0]))
+
+    sys.addaudithook(audit_hook)
+    try:
+        with pytest.raises(ValueError, match="only the frozen training subset"):
+            union_targets._training_rows(val)
+    finally:
+        watching[0] = False
+    assert opened == []

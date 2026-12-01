@@ -37,6 +37,11 @@ def _text_hash(text: str) -> str:
 
 def _training_rows(path: Path) -> list[tuple[str, str]]:
     """Allow only the frozen training bytes. Reject evaluation paths before opening them."""
+    if path.resolve() != SUBSET.resolve():
+        raise ValueError(
+            "only the frozen training subset data/train/teacher-v1.jsonl "
+            "can be used to build union targets"
+        )
     for candidate in (path, path.resolve()):
         if any(
             part.lower().startswith(("t2-dev", "t2-final"))
