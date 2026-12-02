@@ -248,9 +248,22 @@ the same ID and arguments from the same commit to reattach.
 
 The worker publishes `teacher-v2-targets.sqlite` and its JSON summary under
 `gs://tsm-machledata-anonymizer-training/pipeline/outputs/<submission_id>/`.
-The run in `tsm-training` logs the submission ID, output URI, verified
-provenance, row and sample counts, run time, size and SHA-256. The launcher
-verifies the download and places it at `data/train/teacher-v2-targets.sqlite`.
+It publishes both before opening the MLflow run. The run in `tsm-training`
+logs the submission ID, output URI, verified provenance, row and sample counts,
+run time, size and SHA-256. A separate tracking receipt records the finished
+run ID. Without that receipt the recovered summary shows tracking as pending.
+The launcher verifies the download and places it at `data/train/teacher-v2-targets.sqlite`.
+
+If the job fails during tracking, use the same `--id` value to
+recover the verified cache. With an MLflow login that can write to
+`tsm-training`, retry tracking from the published output. Both commands use
+the existing Cloud Storage output and skip job submission.
+
+```sh
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --recover
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --retry-tracking
+```
+
 Use the submission ID to look up actual charges in the billing export after
 the run and record them here. Version the verified cache with DVC.
 
@@ -270,8 +283,9 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.teacher_targets \
 ```
 
 To measure a prefix, use `--limit 200 --cache .pipeline/teacher-v2-trial.sqlite`.
-Re-running the command resumes a cache with matching provenance. The training
-loader requires the complete 50,000-row cache.
+The local builder requires clean tracked build sources. Re-running the command
+resumes a cache with matching provenance and validates the stored row digests.
+The training loader requires the complete 50,000-row cache.
 
 ## Run the DVC pipeline
 

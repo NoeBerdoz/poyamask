@@ -10,6 +10,7 @@ import zlib
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
@@ -35,7 +36,7 @@ SUBSET_ROWS = 50_000
 CACHE = Path("data/train/teacher-v2-targets.sqlite")
 TEACHER_ARCHIVE = Path("models/teacher-v2/model.tar.gz")
 TEACHER_NAME = "v2-aug-run2-e1"
-FORMAT = {"format_version": 2, "target_form": "teacher-v2-probabilities"}
+FORMAT = {"format_version": 3, "target_form": "teacher-v2-probabilities"}
 
 
 def training_rows(path: Path) -> list[tuple[str, str]]:
@@ -67,11 +68,28 @@ def read_metadata(cache: sqlite3.Connection) -> dict:
     return json.loads(row[0])
 
 
+def _payload_digest(position: int, row_id: str, text_hash: str, spans: str, packed: bytes) -> bytes:
+    header = json.dumps([position, row_id, text_hash, spans], separators=(",", ":")).encode()
+    digest = sha256(header)
+    digest.update(b"\0")
+    digest.update(packed)
+    return digest.digest()
+
+
+def _check_payloads(cache: sqlite3.Connection) -> None:
+    rows = cache.execute(
+        "SELECT position, row_id, text_sha256, spans, probabilities, payload_sha256 FROM targets"
+    )
+    for position, row_id, text_hash, spans, packed, expected in rows:
+        if _payload_digest(position, row_id, text_hash, spans, packed) != expected:
+            raise ValueError(f"cache payload digest differs at position {position}")
+
+
 @contextmanager
 def open_training_cache(
     path: Path = CACHE, input_path: Path = SUBSET
 ) -> Iterator[sqlite3.Connection]:
-    """Check the whole row set before exposing the read-only cache to a student."""
+    """Check every key and payload before exposing the read-only cache to a student."""
     rows = training_rows(input_path)
     with closing(open_cache(path)) as cache, cache:
         cache.execute("BEGIN")
@@ -93,6 +111,7 @@ def open_training_cache(
             or not metadata.get("ended_at")
         ):
             raise ValueError("expected a completed cache with every training row")
+        _check_payloads(cache)
         yield cache
 
 
@@ -184,7 +203,8 @@ def _prepare(cache: sqlite3.Connection, binding: dict) -> dict:
                 row_id TEXT NOT NULL UNIQUE,
                 text_sha256 TEXT NOT NULL,
                 spans TEXT NOT NULL,
-                probabilities BLOB NOT NULL
+                probabilities BLOB NOT NULL,
+                payload_sha256 BLOB NOT NULL
             )"""
         )
         metadata = {**binding, "started_at": _now()}
@@ -208,6 +228,7 @@ def build_cache(
     with closing(sqlite3.connect(path)) as cache:
         metadata = _prepare(cache, binding)
         start = check_row_keys(cache, rows)
+        _check_payloads(cache)
         if start > limit:
             raise ValueError(f"cache already has {start:,} rows, more than the requested limit")
         inference_start = perf_counter()
@@ -217,10 +238,11 @@ def build_cache(
             scores = character_probabilities(text, windows)
             packed = zlib.compress(scores.T.tobytes(), level=1)
             encoded_spans = json.dumps([(span.start, span.end, span.label) for span in spans])
+            row = (position, row_id, _text_hash(text), encoded_spans, packed)
             with cache:
                 cache.execute(
-                    "INSERT INTO targets VALUES (?, ?, ?, ?, ?)",
-                    (position, row_id, _text_hash(text), encoded_spans, packed),
+                    "INSERT INTO targets VALUES (?, ?, ?, ?, ?, ?)",
+                    (*row, _payload_digest(*row)),
                 )
             if (position + 1) % 100 == 0:
                 print(f"Cached {position + 1:,} / {limit:,} rows", flush=True)
@@ -283,6 +305,28 @@ def run(
     return {**summary, "total_seconds": perf_counter() - started}
 
 
+def local_revision() -> str:
+    root = Path(__file__).resolve().parents[2]
+    dirty = subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--",
+            "src/pii_anonymizer",
+            ".python-version",
+            "pyproject.toml",
+            "uv.lock",
+        ],
+        cwd=root,
+        text=True,
+    )
+    if dirty:
+        raise ValueError("commit tracked build source changes before building or resuming a cache")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=CACHE)
@@ -292,7 +336,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--limit", type=int, default=SUBSET_ROWS)
     parser.add_argument("--verify-samples", type=int, default=12)
     args = parser.parse_args(argv)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    try:
+        revision = local_revision()
+    except ValueError as error:
+        parser.error(str(error))
     print(
         json.dumps(
             run(

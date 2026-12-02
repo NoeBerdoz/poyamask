@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import subprocess
 import zlib
 from contextlib import closing
 from hashlib import md5
@@ -14,7 +15,6 @@ from pii_anonymizer import operating_points, teacher_targets
 from pii_anonymizer.spans import Span
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.union_scores import ScoredWindow
-from pii_anonymizer.union_targets import open_cache
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_cache_resume_and_character_targets(tiny_cache):
         "DELETE FROM targets WHERE position = 1",
         "UPDATE targets SET row_id = 'other' WHERE position = 1",
         "UPDATE targets SET text_sha256 = 'other' WHERE position = 1",
-        "INSERT INTO targets SELECT 2, 'extra', text_sha256, spans, probabilities "
+        "INSERT INTO targets SELECT 2, 'extra', text_sha256, spans, probabilities, payload_sha256 "
         "FROM targets WHERE position = 1",
     ],
 )
@@ -101,15 +101,71 @@ def test_loader_rejects_row_set_and_text_hash_mismatches(tiny_cache, sql):
         pass
 
 
-def test_verification_rejects_changed_probabilities(tiny_cache):
-    cache_path, _, rows, detector, binding = tiny_cache
+@pytest.mark.parametrize(
+    ("column", "payload"),
+    [
+        ("probabilities", zlib.compress(bytes(3 * len(POLICY31) * 4))),
+        ("spans", "[]"),
+    ],
+)
+def test_public_loader_and_resume_reject_replaced_payload(tiny_cache, column, payload):
+    cache_path, data, rows, detector, binding = tiny_cache
     teacher_targets.build_cache(cache_path, rows, detector, binding, limit=2, samples=2)
-    blob = zlib.compress(bytes(3 * len(POLICY31) * 4))
     with closing(sqlite3.connect(cache_path)) as cache, cache:
-        cache.execute("UPDATE targets SET probabilities = ? WHERE position = 0", (blob,))
-    with closing(open_cache(cache_path)) as cache:
-        with pytest.raises(ValueError, match="stored character probabilities differ"):
-            teacher_targets.verify_targets(cache, rows, detector, 2, 2)
+        cache.execute(f"UPDATE targets SET {column} = ? WHERE position = 0", (payload,))
+    with (
+        pytest.raises(ValueError, match="payload digest differs at position 0"),
+        teacher_targets.open_training_cache(cache_path, data),
+    ):
+        pytest.fail("corrupted cache was exposed to the student")
+    with pytest.raises(ValueError, match="payload digest differs at position 0"):
+        teacher_targets.build_cache(cache_path, rows, detector, binding, limit=2, samples=2)
+
+
+def test_resume_refuses_a_different_code_revision(tiny_cache):
+    path, _, rows, detector, binding = tiny_cache
+    teacher_targets.build_cache(
+        path, rows, detector, {**binding, "code_revision": "0" * 40}, limit=1, samples=1
+    )
+    with pytest.raises(ValueError, match="cache metadata does not match"):
+        teacher_targets.build_cache(
+            path, rows, detector, {**binding, "code_revision": "1" * 40}, limit=2, samples=2
+        )
+
+
+@pytest.mark.parametrize("existing_cache", [False, True])
+def test_cli_rejects_dirty_tracked_build_sources(tmp_path, monkeypatch, capsys, existing_cache):
+    source = tmp_path / "src/pii_anonymizer/teacher_targets.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("# Dirty fixture\n")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "add", "--", str(source)], cwd=tmp_path, check=True)
+    monkeypatch.setattr(teacher_targets, "__file__", str(source))
+    output = tmp_path / "targets.sqlite"
+    if existing_cache:
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "-qm",
+                "Add source",
+            ],
+            cwd=tmp_path,
+            check=True,
+        )
+        source.write_text("# Unstaged fixture\n")
+        output.write_bytes(b"prefix")
+    with pytest.raises(SystemExit, match="2"):
+        teacher_targets.main(["--teacher-dir", "checkpoint", "--cache", str(output)])
+    assert "commit tracked build source changes" in capsys.readouterr().err
+    if existing_cache:
+        assert output.read_bytes() == b"prefix"
+    else:
+        assert not output.exists()
 
 
 def test_teacher_v1_and_threshold_overrides_are_refused():

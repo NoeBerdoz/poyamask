@@ -50,7 +50,9 @@ Each training ID and text SHA-256 has two targets from one teacher inference pas
   These are the fallback targets. Rows without decoded spans also have entries.
 
 Open the cache with `open_training_cache()` from `pii_anonymizer.teacher_targets`
-to validate the complete row set and text hashes against the frozen JSONL. Use
+to validate the complete row set and text hashes against the frozen JSONL. The
+loader also validates every row's SHA-256 binding its key, spans and probability
+payload before opening the cache for training. Use
 `load_character_targets(cache, row_id, text)` for the character-by-label array
 and `load_spans(cache, row_id, text)` for the decoded fallback.
 
