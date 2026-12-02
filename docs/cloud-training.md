@@ -272,6 +272,27 @@ uv run dvc add data/train/teacher-v2-targets.sqlite
 uv run dvc push data/train/teacher-v2-targets.sqlite.dvc
 ```
 
+### Full cache run on 2 December 2026
+
+| Region | Job ID | Outcome | Compute cost before credits |
+|---|---|---|---:|
+| `europe-west4` | `3133762689264779264` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-west1` | `3063581411819651072` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-east4` | `6538781769049571328` | Published and verified all 50,000 rows | USD 0.71 estimated |
+
+The `us-east4` job used one NVIDIA L4 on `g2-standard-8` with standard
+scheduling. It ran from 22:43:06 to 23:26:21 UTC (43 min 15 s). Using the
+published `g2-standard-8` reference rate of USD 0.98181 per hour gives USD 0.71
+for the worker before credits and separate disk or storage charges. The billing
+export had no rows for these submissions when checked on 3 December. The paid
+submission ID for the next billing lookup is `819bf37e86ffeb6f4f74c1aa71159326`.
+[Google Cloud custom training pricing](https://cloud.google.com/products/gemini-enterprise-agent-platform/pricing?hl=en#custom_training)
+
+The worker exited with an MLflow artifact-upload error after publishing the
+cache. Retrying tracking from the durable output finished
+`tsm-training` run `051fac0f1fb34b6884ecebb9ec3fd413` and uploaded its summary
+artifact. The worker installation now pins the GCS client used by MLflow.
+
 For a local build, unpack the promoted archive into a fresh checkpoint
 directory and start the builder with the frozen training file in `data/train/`.
 
