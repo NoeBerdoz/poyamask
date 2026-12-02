@@ -132,7 +132,7 @@ The scoring commands, archive checks and lock procedure are documented in [T2-va
 | V3 donor and rendering provenance | [DVC pointer](../data/train/teacher-v3-aug.donors.json.dvc) | MD5 `e22ab58af7d259600db273559c5b5c35` |
 | T2-val compiled tuning set | [DVC pointer](../data/val/t2-val.jsonl.dvc) | MD5 `9ffcdf5f4ef574c4963536f7cf75b076`, SHA-256 `b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca` |
 | T2-val sources and attachments | [DVC pointer](../data/val/t2-val.dvc) | DVC directory MD5 `c260299ca6826f2aea6e272d90a257af.dir` |
-| Public tuning sample | [DVC pointer](../data/test/teacher-public-val.jsonl.dvc) | MD5 `681a0e2a985444a2b7133b6a412291b1`, SHA-256 `6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a94a22bd` |
+| Public tuning sample | [DVC pointer](../data/test/teacher-public-val.jsonl.dvc) | MD5 `681a0e2a985444a2b7133b6a412291b1`, SHA-256 `6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd` |
 | T2-dev | [DVC pointer](../data/test/t2-dev.jsonl.dvc) | MD5 `baa07967eb52eb423a38297fa5552fc6`, SHA-256 `17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a` |
 | T1 OpenPII-1M | [Public data builder](teacher.md#the-training-subset) | SHA-256 `435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca` |
 | T1 open-pii-masking-500k | [Public data builder](teacher.md#the-training-subset) | SHA-256 `c6b58c6a5e979c1f3ec7032d40fb0572d8763d16216f1cf2394a981eca313e3b` |
