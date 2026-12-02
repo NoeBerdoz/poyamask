@@ -163,7 +163,7 @@ def test_default_t4_job_json_matches_the_original():
     assert job["labels"]["submission_id"] == "abc"
     # Snapshot of the complete serialized request after the student inputs of #70.
     assert hashlib.sha256(json.dumps(job).encode()).hexdigest() == (
-        "bc7cc3e4d76b8fc78f6ceb21cadde26101c10bdc3c2b77afb8cd55039c6703ac"
+        "4b697634595d3692ecec4bc7037566d30903018c54a3c852cbbb19ec659a5625"
     )
 
 

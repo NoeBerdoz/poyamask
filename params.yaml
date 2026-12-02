@@ -76,7 +76,7 @@ training:
       task_lr: 3.0e-5
       supervision: source
     # The 8 student screens of #70: init x vocabulary x alpha (distillation in this file).
-    # student_sha256 pins the packed checkpoint in pipeline/students/ of the training bucket.
+    # student_sha256 pins the packed checkpoint in pipeline/inputs/students/ of the training bucket.
     # They keep the teacher v1 learning rates. A screen is about 1 h on a T4.
     student-every-other-a05:
       recipe: student

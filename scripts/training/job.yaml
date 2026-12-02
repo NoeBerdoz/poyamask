@@ -30,8 +30,9 @@ workerPoolSpecs:
             "$work/pii_anonymizer/"
           # Only a student with alpha > 0 stages its union targets.
           find "$inputs" -maxdepth 1 -name '*.sqlite' -exec cp {} "$work/" \;
-          # The packed students of #70 (pii_anonymizer.student.pack), next to inputs/ in the bucket.
-          export STUDENTS_DIR="${inputs%/inputs/*}/students"
+          # The packed students of #70 (pii_anonymizer.student.pack), under inputs/ that the
+          # worker may read (docs/gcp-setup.md).
+          export STUDENTS_DIR="${inputs%/*}/students"
           curl -fsSL https://astral.sh/uv/0.13.9/install.sh | UV_UNMANAGED_INSTALL="$work/bin" sh
           export UV_PYTHON_INSTALL_DIR="$work/python"
           export UV_CACHE_DIR="$work/cache"
