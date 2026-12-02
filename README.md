@@ -18,7 +18,7 @@ The repository and the Python package keep their names (`tsm-machledata-anonymiz
 
 To make the model small and fast, we will use two techniques:
 
-- **Distillation**: a small student learns from the union of the published and fine-tuned models' masks. [Distillation design](docs/distillation.md)
+- **Distillation** uses teacher v2 run 2 to train a smaller student. [Distillation design](docs/distillation.md)
 - **Quantization**: we store the numbers inside the model with fewer bits, so the model takes less space and can run faster.
 
 ## Repository structure
@@ -43,6 +43,7 @@ To make the model small and fast, we will use two techniques:
 │   ├── benchmark-protocol.md    how we will measure model size and speed
 │   ├── evaluation.md            the test set format, the metrics and the results files
 │   ├── baselines.md             what off-the-shelf detectors reach on the T1 candidates
+│   ├── teacher-search.md        teacher experiments, selection rules and archived results
 │   ├── swiss-identifiers.md     the Swiss test set: valid fake AVS, IBAN and phone values
 │   ├── development.md           how the code is organised, and why
 │   └── project-management.md    how we plan and share the work
@@ -56,6 +57,8 @@ To make the model small and fast, we will use two techniques:
     ├── seminar/slides.md        the seminar talk
     └── final/slides.md          the final talk
 ```
+
+[Teacher search and result archive](docs/teacher-search.md)
 
 ## Set up the project and run the tests
 

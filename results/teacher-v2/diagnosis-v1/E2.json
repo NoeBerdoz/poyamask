@@ -1,0 +1,1699 @@
+{
+  "rows": [
+    {
+      "model": "gliner2",
+      "prompt": "card",
+      "threshold": 0.3,
+      "seconds": 11.67692812497262,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 976,
+      "predicted_chars": 13338,
+      "correct_chars": 12234,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          26
+        ],
+        "title": [
+          43,
+          10
+        ],
+        "last_name": [
+          45,
+          43
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          79
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          35
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          52
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "gliner2",
+      "prompt": "card",
+      "threshold": 0.35,
+      "seconds": 11.646819832967594,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 972,
+      "predicted_chars": 13283,
+      "correct_chars": 12202,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          26
+        ],
+        "title": [
+          43,
+          9
+        ],
+        "last_name": [
+          45,
+          43
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          76
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          35
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          52
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "gliner2",
+      "prompt": "card",
+      "threshold": 0.4,
+      "seconds": 11.609592749970034,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 969,
+      "predicted_chars": 13251,
+      "correct_chars": 12181,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          26
+        ],
+        "title": [
+          43,
+          7
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          76
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          35
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          52
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "gliner2",
+      "prompt": "card",
+      "threshold": 0.45,
+      "seconds": 11.719817291013896,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 964,
+      "predicted_chars": 13167,
+      "correct_chars": 12134,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          25
+        ],
+        "title": [
+          43,
+          6
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          76
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          34
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          50
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "gliner2",
+      "prompt": "card",
+      "threshold": 0.5,
+      "seconds": 11.953986416046973,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 959,
+      "predicted_chars": 13072,
+      "correct_chars": 12064,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          23
+        ],
+        "title": [
+          43,
+          6
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          76
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          34
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          47
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "targets",
+      "threshold": 0.3,
+      "seconds": 10.9993325000396,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 916,
+      "predicted_chars": 12669,
+      "correct_chars": 11852,
+      "per_type": {
+        "full_name": [
+          210,
+          205
+        ],
+        "street_address": [
+          57,
+          55
+        ],
+        "postal_code": [
+          58,
+          54
+        ],
+        "city": [
+          76,
+          63
+        ],
+        "account_id": [
+          28,
+          15
+        ],
+        "title": [
+          43,
+          18
+        ],
+        "last_name": [
+          45,
+          34
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          14
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          26
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          60
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "targets",
+      "threshold": 0.35,
+      "seconds": 10.982732500007842,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 905,
+      "predicted_chars": 12505,
+      "correct_chars": 11725,
+      "per_type": {
+        "full_name": [
+          210,
+          204
+        ],
+        "street_address": [
+          57,
+          55
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          60
+        ],
+        "account_id": [
+          28,
+          15
+        ],
+        "title": [
+          43,
+          18
+        ],
+        "last_name": [
+          45,
+          33
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          13
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          59
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "targets",
+      "threshold": 0.4,
+      "seconds": 10.80139295803383,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 898,
+      "predicted_chars": 12398,
+      "correct_chars": 11661,
+      "per_type": {
+        "full_name": [
+          210,
+          202
+        ],
+        "street_address": [
+          57,
+          55
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          60
+        ],
+        "account_id": [
+          28,
+          15
+        ],
+        "title": [
+          43,
+          18
+        ],
+        "last_name": [
+          45,
+          32
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          10
+        ],
+        "employee_id": [
+          39,
+          23
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          59
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "targets",
+      "threshold": 0.45,
+      "seconds": 10.840163540968206,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 885,
+      "predicted_chars": 12195,
+      "correct_chars": 11505,
+      "per_type": {
+        "full_name": [
+          210,
+          201
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          59
+        ],
+        "account_id": [
+          28,
+          15
+        ],
+        "title": [
+          43,
+          18
+        ],
+        "last_name": [
+          45,
+          29
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          9
+        ],
+        "employee_id": [
+          39,
+          22
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          83
+        ],
+        "IBAN": [
+          72,
+          57
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          8
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "seconds": 10.756294541992247,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 865,
+      "predicted_chars": 11964,
+      "correct_chars": 11304,
+      "per_type": {
+        "full_name": [
+          210,
+          197
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          57
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          26
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          8
+        ],
+        "employee_id": [
+          39,
+          20
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          83
+        ],
+        "IBAN": [
+          72,
+          53
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          8
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "union",
+      "threshold": 0.3,
+      "seconds": 12.540377791970968,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 933,
+      "predicted_chars": 12870,
+      "correct_chars": 11833,
+      "per_type": {
+        "full_name": [
+          210,
+          208
+        ],
+        "street_address": [
+          57,
+          55
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          61
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          14
+        ],
+        "employee_id": [
+          39,
+          27
+        ],
+        "first_name": [
+          44,
+          41
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          53
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "union",
+      "threshold": 0.35,
+      "seconds": 12.45379454101203,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 923,
+      "predicted_chars": 12680,
+      "correct_chars": 11712,
+      "per_type": {
+        "full_name": [
+          210,
+          208
+        ],
+        "street_address": [
+          57,
+          55
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          61
+        ],
+        "account_id": [
+          28,
+          9
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          13
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          41
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          51
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "union",
+      "threshold": 0.4,
+      "seconds": 12.538069875037763,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 912,
+      "predicted_chars": 12483,
+      "correct_chars": 11576,
+      "per_type": {
+        "full_name": [
+          210,
+          208
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          59
+        ],
+        "account_id": [
+          28,
+          9
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          40
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          11
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          41
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          84
+        ],
+        "IBAN": [
+          72,
+          50
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "union",
+      "threshold": 0.45,
+      "seconds": 12.525557874992955,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 900,
+      "predicted_chars": 12315,
+      "correct_chars": 11468,
+      "per_type": {
+        "full_name": [
+          210,
+          207
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          57
+        ],
+        "account_id": [
+          28,
+          9
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          39
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          61
+        ],
+        "username": [
+          21,
+          9
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          38
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          83
+        ],
+        "IBAN": [
+          72,
+          49
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "teacher-v1",
+      "prompt": "union",
+      "threshold": 0.5,
+      "seconds": 12.50311279197922,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 884,
+      "predicted_chars": 12094,
+      "correct_chars": 11293,
+      "per_type": {
+        "full_name": [
+          210,
+          206
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          50
+        ],
+        "city": [
+          76,
+          55
+        ],
+        "account_id": [
+          28,
+          9
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          37
+        ],
+        "PHONE": [
+          104,
+          92
+        ],
+        "date": [
+          86,
+          60
+        ],
+        "username": [
+          21,
+          7
+        ],
+        "employee_id": [
+          39,
+          22
+        ],
+        "first_name": [
+          44,
+          37
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          82
+        ],
+        "IBAN": [
+          72,
+          48
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          2
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    }
+  ]
+}

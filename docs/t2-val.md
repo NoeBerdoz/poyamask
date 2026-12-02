@@ -4,6 +4,12 @@ Use [T2-val](../data/val/t2-val.jsonl) to select Teacher v2. Reserve T2-dev
 for the one-time check and T2-final for the final measurement. Keep T2-val
 scores out of reported test results.
 
+For the augmented runs, the [Amendments 6–8 workflow](#augmented-teacher-v2)
+uses T2-dev, T1 and the Swiss set as development sets.
+
+The [teacher search record](teacher-search.md) traces the amendments and links
+to the archived reports for every round.
+
 T2-val has 80 realistic snippets and 120 variants of 40 planted templates.
 French, German, Italian and English each have 50 rows. The text and document
 layouts were written from scratch with fictitious details, following the
@@ -83,8 +89,8 @@ then the order in which the screens were declared.
 If no screen qualifies at 0.50, apply the same rule to thresholds 0.40, 0.45,
 0.50, 0.55, 0.60 and 0.65. Use the same `v1-fixed` reference throughout the
 sweep. If no operating point qualifies, stop before the full run. The
-measured WiSE-FT settings also miss the precision floor. The next fallback
-is the two-model union for distillation, followed by Teacher v1.
+measured WiSE-FT settings also miss the precision floor. The fallback
+under this earlier rule was the two-model union, followed by teacher v1.
 
 Run from the repository root with the published model cached and the unpacked
 Teacher v1 directory in `TEACHER_V1_DIR`. The official run verifies the
@@ -229,4 +235,124 @@ Lock the selected checkpoint, 31 prompts and threshold before the single
 T2-dev check. If no full-run checkpoint qualifies, send the Round 2
 `v1-fixed` screen at 0.40 with 31 prompts to that check. Apply the same
 promotion gates above. If the selected candidate misses a gate, the next
-fallback is the existing union for distillation, followed by Teacher v1.
+fallback under that round's rule was the union, followed by teacher v1. The
+augmented selection below is the subsequent decision.
+
+### Augmented teacher v2
+
+Run these commands from the repository root after the `v2-aug` training
+profile and its DVC pointer are available. Each run directory holds
+`training.json`, `epoch-1.tar.gz`, `model.tar.gz` and their unpacked
+checkpoints in `epoch-1/` and `final/`. Use the unaugmented Round 3
+`v1-fixed` run for paired comparisons at the same epoch and threshold.
+The scorer verifies its scores against the frozen `round3-report.json`.
+The JSON contains aggregate counts, so counting paired gains and losses
+also requires the original checkpoints.
+
+```sh
+HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
+  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v2 \
+  --run-dir /path/to/v2-aug --data-md5 AUGMENTED_DVC_MD5 \
+  --round3-report /path/to/round3-report.json --round3-run-dir /path/to/round3/v1-fixed \
+  --out-dir /tmp/v2-aug-selection
+```
+
+Use a fresh selection output directory. The scorer reproduces the
+Round 3 references, then checks both augmented epochs at 0.50 with
+ordered `POLICY31`. The four floors are weighted T2-val precision
+18,931 / 21,100, public recall 10,393 / 11,450, CSV recall
+30,023 / 45,900 and plain-text recall 4,297 / 5,100. It sweeps
+0.40–0.65 in 0.05 steps only if both epochs miss at 0.50. Within
+2 / 933 of the best qualifying weighted recall, ties favor higher
+precision, fewer weighted losses against published-42, proximity to 0.50,
+earlier epoch and lower threshold, in that order.
+
+Run promotion only if the JSON reports `locked`. Set `--checkpoint` to
+the unpacked directory in the lock.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+  --stage1 /tmp/v2-aug-selection/candidate-report.json \
+  --checkpoint /path/to/v2-aug/epoch-1 --out-dir /tmp/v2-aug-promotion
+```
+
+Promotion verifies the selected checkpoint before reading development
+data. All five model-only gates must pass. T2-dev requires recall of
+959 / 1,080 and character precision of 12,064 / 13,072. T1 OpenPII-1M
+requires 6,851 / 7,275. The Swiss set requires 4,625 / 5,614 overall
+and 697 / 781 across AVS, IBAN and PHONE. The report includes the old
+bar, `t1-open-pii-500k` and `regex+model` scores for comparison.
+The promotion command can reopen an existing byte-identical report for
+the same lock. T2-val
+scores measure tuning performance. T2-dev, T1 and Swiss scores are
+optimistic development results. T2-final is the only unbiased test.
+
+Amendment 7 applies the same floors, sweep, ranking and promotion gates to
+the final checkpoint of the one-epoch L4 screen. Stage 1 verifies
+`training.json`, `model.tar.gz` and `final/` and scores a private copy of
+`final/`. The `rows-10000` milestone is ineligible. The report includes
+paired comparisons against the frozen Round 2 `v1-fixed` screen at each
+examined threshold and the first augmented run's aggregate points. The
+ordinary Amendment 7 promotion command requires a `locked` Stage 1
+report. The frozen v2 run 2 report stopped, so its promotion used the
+Amendment 8 exception below. Set `RUN_DIR` to the one-epoch run and
+`ROUND2_RUN_DIR` to the frozen Round 2 `v1-fixed` screen directory.
+
+```sh
+HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
+  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v2-run2 \
+  --run-dir "$RUN_DIR" --data-md5 4a131158bdd933649e08f663bb65650b \
+  --round2-run-dir "$ROUND2_RUN_DIR" \
+  --run1-report .review/v2-aug-selection/candidate-report.json \
+  --out-dir .review/v2-aug-run2-selection
+```
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+  --stage1 .review/v2-aug-run2-selection/candidate-report.json \
+  --checkpoint "$RUN_DIR/final" --out-dir .review/v2-aug-run2-promotion
+```
+
+### Amendment 8
+
+Set `V3_DATA_MD5` to the frozen value
+`ad1a604ce1e6f36b53419c5182f6f4e4` in `augmented_v2.py`. Set
+`V3_RUN_DIR` and `RUN2_DIR` to the v3 and v2 run 2 training directories.
+The four validation floors and selection rules are the same as in
+Amendment 7. The selected v3 point must also reach weighted recalls of
+2,560 / 2,799 overall and 390 / 459 on CSV. The paired comparison uses
+v2 run 2 at 0.40.
+
+```sh
+HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
+  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v3 \
+  --run-dir "$V3_RUN_DIR" --data-md5 "$V3_DATA_MD5" \
+  --v2-run2-checkpoint "$RUN2_DIR/final" --out-dir .review/v3-aug-selection
+```
+
+Use the v3 lock if it exists. After a v3 stop or the deadline, use the
+disclosed v2 run 2 exception. Set `RUN2_STAGE1` to the frozen Amendment 7
+report. Pass `--v3-stage1` whenever the v3 report exists. Omit the option
+and its value only if no v3 report exists at the deadline.
+
+```sh
+uv run --offline python -m pii_anonymizer.v2_promotion \
+  --create-exception-lock "$RUN2_STAGE1" --checkpoint "$RUN2_DIR/final" \
+  --v3-stage1 .review/v3-aug-selection/candidate-report.json \
+  --out-dir .review/amendment-8-exception
+```
+
+For v3, set `STAGE2_LOCK` to `.review/v3-aug-selection/candidate-report.json`
+and `STAGE2_CHECKPOINT` to `$V3_RUN_DIR/final`. For the exception, set them
+to `.review/amendment-8-exception/amendment-8-exception.json` and
+`$RUN2_DIR/final`. Stage 2 uses the same five gates and old-bar comparison.
+Both choices share a permanent claim under
+`~/.cache/pii-anonymizer/augmented-promotion/`. Use the same machine and
+user account for either choice. An interrupted scoring attempt consumes
+the claim. A completed attempt can be reopened from byte-identical reports.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+  --stage1 "$STAGE2_LOCK" --checkpoint "$STAGE2_CHECKPOINT" \
+  --out-dir .review/amendment-8-promotion
+```

@@ -9,8 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from pii_anonymizer import augmented_v2 as aug
 from pii_anonymizer import candidate_report as report
 from pii_anonymizer import t2_dev_check as dev
+from pii_anonymizer import v2_promotion as promotion
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.training_settings import settings_for
 
@@ -222,6 +224,27 @@ def _screen_fixture(tmp_path, name):
     }
     (run / "training.json").write_text(json.dumps(record), encoding="utf-8")
     return run
+
+
+@pytest.mark.parametrize("region", ["europe-west3", "us-east4", "us-west1"])
+@pytest.mark.parametrize("v3", [False, True])
+def test_augmented_screens_accept_l4_capacity_regions(tmp_path, region, v3):
+    name = aug.V3_NAME if v3 else aug.RUN2_NAME
+    run = _screen_fixture(tmp_path, name)
+    record_path = run / "training.json"
+    record = json.loads(record_path.read_text())
+    settings = record["settings"].copy()
+    record["settings"].update(region=region, scheduling_strategy="FLEX_START")
+    record["job"] = f"projects/123/locations/{region}/customJobs/456"
+    record_path.write_text(json.dumps(record))
+
+    candidate = report.Candidate(name, run / "final", "policy31")
+    assert (
+        report.verify_augmented_screen(candidate, record_path, settings, v3=v3)
+        == record["model_sha256"]
+    )
+    with pytest.raises(ValueError, match="Round 3 allows"):
+        report.round3_recorded_training_settings(record)
 
 
 @pytest.mark.parametrize(
@@ -891,6 +914,7 @@ def test_official_round3_checks_full_run_epochs_and_references(tmp_path, monkeyp
 @pytest.fixture
 def promotion_inputs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(promotion, "MARKER_DIR", tmp_path / "promotion-markers")
     screen = _screen_fixture(tmp_path / "screens", report.V1_FIXED)
     monkeypatch.setattr(dev, "SCREEN_SHA256", report.sha256_file(screen / "model.tar.gz"))
 
@@ -1185,3 +1209,1043 @@ def test_t2_dev_check_main_refuses_an_unrelated_screen_dir(promotion_inputs, cap
         dev.main(["--out-dir", "reports", "--screen-dir", str(rival)])
     assert result.value.code == 2
     assert "differs from the locked v1-fixed checkpoint" in capsys.readouterr().err
+
+
+def _augmented_point(epoch=1, threshold=0.50, protected=870, precision=95, lost=5):
+    row = _result(
+        aug.NAMES[epoch - 1], protected, threshold=threshold, precision=precision, lost=lost
+    )
+    row.model.t2.weighted.gold = Fraction(933)
+    return row
+
+
+def test_augmented_validation_floors_pass_at_equality():
+    row = _augmented_point()
+    t2, public = row.model.t2, row.model.public
+    t2.weighted.correct_chars = aug.FLOORS["T2-val precision"] * t2.weighted.predicted_chars
+    public.protected = aug.FLOORS["Public recall"] * public.gold
+    for source, name in (("csv", "CSV recall"), ("txt", "Plain-text recall")):
+        counts = t2.by_format[source]
+        counts.protected = aug.FLOORS[name] * counts.gold
+    assert all(gate["passed"] for gate in aug.point_checks(row).values())
+    t2.by_format["csv"].gold = Fraction(0)
+    t2.weighted.predicted_chars = Fraction(0)
+    assert [name for name, gate in aug.point_checks(row).items() if not gate["passed"]] == [
+        "T2-val precision",
+        "CSV recall",
+    ]
+
+
+@pytest.mark.parametrize("qualifies", [True, False])
+def test_augmented_sweeps_only_when_neither_epoch_qualifies_at_half(qualifies):
+    calls = []
+
+    def measure(thresholds):
+        calls.append(thresholds)
+        return [
+            _augmented_point(
+                epoch,
+                t,
+                precision=(95 if (epoch == 2 and t == 0.50 and qualifies) or t == 0.40 else 80),
+            )
+            for epoch in (1, 2)
+            for t in thresholds
+        ]
+
+    winner, points, swept = aug.select(measure)
+    assert calls == [(0.50,)] + ([] if qualifies else [(0.40, 0.45, 0.55, 0.60, 0.65)])
+    assert swept is not qualifies
+    assert len(points) == (2 if qualifies else 12)
+    assert (winner.name, winner.threshold) == (
+        (aug.NAMES[1], 0.50) if qualifies else (aug.NAMES[0], 0.40)
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "winner"),
+    [
+        (dict(protected=870), dict(protected=867, precision=100), 0),
+        (dict(protected=870), dict(protected=868, precision=100), 1),
+        (dict(lost=5), dict(lost=4), 1),
+        (dict(threshold=0.60), dict(epoch=2, threshold=0.55), 1),
+        (dict(epoch=2, threshold=0.45), dict(epoch=1, threshold=0.55), 1),
+        (dict(threshold=0.55), dict(threshold=0.45), 1),
+    ],
+)
+def test_augmented_tie_breaks(first, second, winner):
+    initial = [_augmented_point(epoch, precision=80) for epoch in (1, 2)]
+    sweep = [_augmented_point(**kwargs) for kwargs in (first, second)]
+    selected, _, _ = aug.select(lambda thresholds: initial if thresholds == (0.50,) else sweep)
+    assert selected is sweep[winner]
+
+
+def test_augmented_promotion_floors_at_equality_and_old_bar(tmp_path):
+    fraction = Fraction
+    totals = {
+        "t2-dev": report.Counts(fraction(959), fraction(1080), fraction(12064), fraction(13072)),
+        "t1-openpii-1m": report.Counts(fraction(6851), fraction(7275)),
+        "t1-swiss": report.Counts(fraction(4625), fraction(5614)),
+        "t1-open-pii-500k": report.Counts(fraction(1901), fraction(2324)),
+    }
+    swiss = {"AVS": report.Recall(fraction(697), fraction(781))}
+    model = promotion.DevelopmentScores(totals, {}, {"t1-swiss": swiss})
+    gates = promotion.promotion_checks(model.gate_counts(), promotion.GATES)
+    assert all(gate["passed"] for gate in gates)
+    out = tmp_path / "promotion"
+    lock = {
+        "name": aug.NAMES[0],
+        "threshold": 0.50,
+        "archive_sha256": "synthetic",
+        "t2_val_precision": "18931/21100",
+        "t2_val_precision_counts": "18931 / 21100",
+    }
+    assert (
+        promotion.write_promotion(
+            out,
+            lock,
+            "fixture",
+            {},
+            "dataset-md5",
+            "stage1-sha",
+            {"model": model, "regex+model": model},
+        )
+        == "PROMOTE"
+    )
+    payload = json.loads((out / promotion.JSON_REPORT).read_text())
+    assert payload["old_verdict"] == "NO PROMOTION"
+    assert [gate["floor"] for gate in payload["old_gates"]] == [
+        "980/1080",
+        "12064/13072",
+        "95/100",
+        "94/100",
+    ]
+    assert [row["protected_gain"] for row in payload["justifications"][:3]] == ["984", "232", "35"]
+    markdown = (out / promotion.MARKDOWN_REPORT).read_text()
+    assert "| PROMOTE | NO PROMOTION |" in markdown
+    assert all(text in markdown for text in ("40285/49274", "12775/14128", "t1-open-pii-500k"))
+    totals["t2-dev"].predicted_chars = fraction(0)
+    swiss["AVS"].protected -= 1
+    assert [
+        gate["dataset"]
+        for gate in promotion.promotion_checks(model.gate_counts(), promotion.GATES)
+        if not gate["passed"]
+    ] == ["t2-dev", promotion.SWISS_TYPES]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "success",
+        "reference-mismatch",
+        "data-mismatch",
+        "archive-change",
+        "replace-selection",
+        "replace-promotion",
+    ],
+)
+def test_augmented_cli_selection_and_promotion(tmp_path, monkeypatch, promotion_inputs, case):
+    _, t1, swiss, _ = promotion_inputs
+    base = _full_run_fixture(tmp_path / "original", "v1-fixed")
+    run = _full_run_fixture(tmp_path / "augmented", "v1-fixed")
+    data_md5 = "a" * 32
+    params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
+    training = params["training"]
+    training["runs"]["v2-aug"] = {**training["runs"]["v1-fixed"], "data": str(aug.DATA_POINTER)}
+    params.update(yaml.safe_load(dev.PARAMS.read_text()))
+    dev.PARAMS.write_text(yaml.safe_dump(params), encoding="utf-8")
+    aug.DATA_POINTER.parent.mkdir(parents=True)
+    aug.DATA_POINTER.write_text(
+        yaml.safe_dump({"outs": [{"md5": data_md5, "path": aug.DATA_POINTER.stem, "hash": "md5"}]}),
+        encoding="utf-8",
+    )
+    record_path = run / "training.json"
+    record = json.loads(record_path.read_text())
+    record["settings"].update(
+        {
+            "run_profile": "v2-aug",
+            "data": str(aug.DATA_POINTER),
+            "data_md5": "b" * 32 if case == "data-mismatch" else data_md5,
+        }
+    )
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(
+        aug,
+        "ROUND3_ARCHIVES",
+        tuple(report.sha256_file(base / name) for name in ("epoch-1.tar.gz", "model.tar.gz")),
+    )
+    val, public = _validation_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(promotion, "VALIDATION_SHA256", report.VALIDATION_SHA256)
+    monkeypatch.setattr(aug, "FROZEN_FLOORS", report.Floors(Fraction(1), Fraction(95, 100)))
+    monkeypatch.setattr(aug, "FROZEN_PUBLISHED_42_PRECISION", Fraction(1))
+    monkeypatch.setattr(report, "FROZEN_TEACHER_31_PRECISION", Fraction(1))
+    monkeypatch.setattr(report, "FROZEN_TEACHER_31_RECALL", Fraction(1))
+    monkeypatch.delenv("TEACHER_V1_DIR", raising=False)
+
+    class Detector:
+        runtime = "synthetic"
+
+        def __init__(self, end):
+            self.end = end
+
+        def detect_at(self, text, labels, threshold):
+            assert tuple(labels) in tuple(
+                map(tuple, (report.GLINER2_LABELS, report.TARGETS, report.POLICY31))
+            )
+            assert threshold == 0.50
+            return [Span(0, min(len(text), self.end), "NAME")] if self.end else []
+
+    monkeypatch.setitem(
+        aug.DETECTORS, "gliner2", lambda: Detector(4 if case == "reference-mismatch" else 2)
+    )
+    monkeypatch.setitem(aug.DETECTORS, "teacher-v1", lambda: Detector(2))
+    validation_loads = []
+
+    def validation_detector(path):
+        weights = (path / "model.safetensors").read_text()
+        if weights == "replacement":
+            return Detector(0)
+        return Detector(1 if weights.startswith(f"{base} ") else 2)
+
+    def load_validation(path):
+        validation_loads.append(path)
+        return validation_detector(path)
+
+    monkeypatch.setattr(aug, "load_gliner2_checkpoint", load_validation)
+    monkeypatch.setattr(aug, "set_thread_variables", lambda: None)
+    sets = report.ValidationSets(val, public, official=True)
+    sets.set_published([[Span(0, 2, "NAME")]] * 2)
+    original = [
+        aug.measure_checkpoint(
+            sets,
+            validation_detector(base / aug.EPOCH_DIRS[epoch - 1]),
+            f"v1-fixed-e{epoch}",
+            (0.50,),
+        )[0][0]
+        for epoch in (1, 2)
+    ]
+    round3 = tmp_path / "round3.json"
+    round3.write_text(
+        json.dumps({"results": [report.result_payload(row) for row in original]}, default=str)
+    )
+    monkeypatch.setattr(aug, "ROUND3_REPORT_SHA256", report.sha256_file(round3))
+
+    def replace_after_verification(targets):
+        verify = report._verified_model_sha256
+        replaced = []
+
+        def verify_then_replace(archive, checkpoints):
+            digest = verify(archive, checkpoints)
+            original = archive.parent / ("epoch-1" if archive.name == "epoch-1.tar.gz" else "final")
+            if original in targets:
+                previous = original.with_name(original.name + "-previous")
+                original.rename(previous)
+                original.mkdir()
+                shutil.copyfile(previous / "labels.json", original / "labels.json")
+                (original / "model.safetensors").write_text("replacement")
+                replaced.append(original)
+            return digest
+
+        monkeypatch.setattr(report, "_verified_model_sha256", verify_then_replace)
+        return replaced
+
+    if case == "replace-selection":
+        originals = [base / "epoch-1", run / "epoch-1"]
+        replaced = replace_after_verification(originals)
+
+    out = tmp_path / "selection"
+    args = [
+        "--augmented-v2",
+        "--run-dir",
+        str(run),
+        "--data-md5",
+        data_md5,
+        "--round3-report",
+        str(round3),
+        "--round3-run-dir",
+        str(base),
+        "--t2-val",
+        str(val),
+        "--public-val",
+        str(public),
+        "--out-dir",
+        str(out),
+    ]
+    if case in ("reference-mismatch", "data-mismatch"):
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        if case == "reference-mismatch":
+            assert error.value.code == 1
+            payload = json.loads((out / report.JSON_REPORT).read_text())
+            assert payload["status"] == "withheld"
+            assert payload["lock"] is None and payload["points"] == []
+        else:
+            assert error.value.code == 2
+            assert not out.exists()
+        return
+
+    report.main(args)
+    stage1 = out / report.JSON_REPORT
+    selected = json.loads(stage1.read_text())
+    assert selected["status"] == "locked"
+    assert selected["lock"]["epoch"] == 1
+    assert len(selected["points"]) == 2
+    assert selected["paired_changes"]["v2-aug-e1 @ 0.5"]["weighted_gold_gained"] == "4/3"
+    assert selected["paired_changes"]["v2-aug-e1 @ 0.5"]["public_gold_gained"] == 1
+    assert len(validation_loads) == 4
+    assert all(not path.exists() for path in validation_loads)
+    if case == "replace-selection":
+        assert replaced == originals
+        assert selected["lock"]["archive_sha256"] == report.sha256_file(run / "epoch-1.tar.gz")
+        assert selected["points"][0]["model"]["t2_val"]["weighted"]["recall"] == "1"
+        return
+
+    dev_out = tmp_path / "promotion"
+    with pytest.raises(ValueError, match="not the checkpoint locked"):
+        promotion.run_promotion(dev_out, stage1, run / "final")
+    assert not dev_out.exists()
+    if case == "archive-change":
+        (run / "epoch-1" / "model.safetensors").write_text("tampered")
+        with pytest.raises(ValueError, match="model archive differs"):
+            promotion.run_promotion(dev_out, stage1, run / "epoch-1")
+        return
+
+    swiss.write_text(
+        json.dumps({"id": "swiss", "text": "CH", "entities": [asdict(Span(0, 2, "AVS"))]})
+    )
+    monkeypatch.setattr(dev, "AUX_DATASETS", {p: report.sha256_file(p) for p in (t1, swiss)})
+    promotion.T1_500K.write_bytes(t1.read_bytes())
+    monkeypatch.setattr(promotion, "T1_500K_SHA256", report.sha256_file(promotion.T1_500K))
+    calls = []
+
+    def load(checkpoint):
+        calls.append(checkpoint)
+        weights = (checkpoint / "model.safetensors").read_text()
+        return Detector(0 if weights == "replacement" else 4)
+
+    monkeypatch.setattr(promotion, "load_gliner2_checkpoint", load)
+    monkeypatch.setattr(promotion, "set_thread_variables", lambda: None)
+    promotion_args = [
+        "--out-dir",
+        str(dev_out),
+        "--stage1",
+        str(stage1),
+        "--checkpoint",
+        str(run / "epoch-1"),
+    ]
+    repeats = 2
+    if case == "replace-promotion":
+        replaced = replace_after_verification([run / "epoch-1"])
+        repeats = 1
+    for _ in range(repeats):
+        promotion.main(promotion_args)
+    payload = json.loads((dev_out / promotion.JSON_REPORT).read_text())
+    assert payload["verdict"] == "PROMOTE"
+    assert payload["scores"]["model"]["by_swiss_type"]["t1-swiss"]["AVS"]["recall"] == "1"
+    assert len(calls) == 1
+    assert all(path != run / "epoch-1" and not path.exists() for path in calls)
+    if case == "replace-promotion":
+        assert replaced == [run / "epoch-1"]
+        assert payload["candidate"]["archive_sha256"] == selected["lock"]["archive_sha256"]
+
+
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_augmented_commands_refuse_final_paths_before_reading(tmp_path, monkeypatch, alias):
+    monkeypatch.chdir(tmp_path)
+    final = Path("data/test/t2-final.jsonl")
+    final.parent.mkdir(parents=True)
+    final.touch()
+    source = Path("report.json")
+    if alias == "symlink":
+        source.symlink_to(final)
+    elif alias == "hardlink":
+        source.hardlink_to(final)
+    else:
+        source = final
+    with pytest.raises(ValueError, match="Holdout paths|protected holdout"):
+        promotion.run_promotion(Path("promotion"), source, Path("checkpoint"))
+    with pytest.raises(ValueError, match="Holdout paths|protected holdout"):
+        aug.run_selection(Path("selection"), Path("run"), "a" * 32, source, Path("round3"))
+    with pytest.raises(ValueError, match="Holdout paths|protected holdout"):
+        aug.run_selection(
+            Path("selection"),
+            source,
+            "a" * 32,
+            Path("run1.json"),
+            Path("screen"),
+            protocol=aug.RUN2_PROTOCOL,
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "pass",
+        "sweep",
+        "stop",
+        "epochs",
+        "data_md5",
+        "unpinned-md5",
+        "step",
+        "mode",
+        "archive",
+        "milestone",
+        "baseline",
+        "run1",
+        "comparison-score",
+        "reference",
+    ],
+)
+def test_amendment7_selection_and_promotion(tmp_path, monkeypatch, promotion_inputs, case, capsys):
+    baseline, t1, swiss, _ = promotion_inputs
+    run = _screen_fixture(tmp_path, "v2-aug")
+    (run / "mid").rename(run / "rows-10000")
+    params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
+    params.update(yaml.safe_load(dev.PARAMS.read_text()))
+    dev.PARAMS.write_text(yaml.safe_dump(params))
+    pinned_md5 = "4a131158bdd933649e08f663bb65650b"
+    data_md5 = "0" * 32 if case == "unpinned-md5" else pinned_md5
+    if case != "unpinned-md5":
+        aug.DATA_POINTER.parent.mkdir(parents=True)
+        aug.DATA_POINTER.write_text(
+            yaml.safe_dump(
+                {"outs": [{"md5": data_md5, "path": aug.DATA_POINTER.stem, "hash": "md5"}]}
+            )
+        )
+    record_path = run / "training.json"
+    record = json.loads(record_path.read_text())
+    record["settings"] = settings_for(params, "screen", "v2-aug") | {
+        "data_md5": data_md5,
+        "machine": "l4",
+        "scheduling_strategy": "FLEX_START",
+        "region": "europe-west4",
+        "max_wait_seconds": 1800,
+    }
+    milestone = run / "rows-10000.tar.gz"
+    if case == "milestone":
+        shutil.copyfile(milestone, run / "model.tar.gz")
+        shutil.copytree(run / "rows-10000", run / "final", dirs_exist_ok=True)
+        digest = record["checkpoints"]["rows-10000.tar.gz"]["sha256"]
+        record["checkpoints"]["model.tar.gz"]["sha256"] = record["model_sha256"] = digest
+    else:
+        # Verification requires the milestone metadata and only opens the final archive.
+        milestone.write_text("not an archive")
+    if case == "sweep":
+        record.pop("mode")
+    if case == "epochs":
+        record["settings"]["epochs"] = 2
+    if case == "data_md5":
+        record["settings"]["data_md5"] = "b" * 32
+    if case == "step":
+        record["checkpoints"]["model.tar.gz"]["step"] -= 1
+    if case == "mode":
+        record["mode"] = "full"
+    if case == "archive":
+        record["checkpoints"]["model.tar.gz"]["sha256"] = record["model_sha256"] = "0" * 64
+    record_path.write_text(json.dumps(record))
+    monkeypatch.setattr(aug, "SCREEN_SHA256", "0" * 64 if case == "baseline" else dev.SCREEN_SHA256)
+    monkeypatch.setattr(aug, "set_thread_variables", lambda: None)
+    monkeypatch.delenv("TEACHER_V1_DIR", raising=False)
+
+    val, public = _validation_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(promotion, "VALIDATION_SHA256", report.VALIDATION_SHA256)
+    monkeypatch.setattr(aug, "FROZEN_FLOORS", report.Floors(Fraction(1), Fraction(19, 20)))
+    monkeypatch.setattr(aug, "FROZEN_PUBLISHED_42_PRECISION", Fraction(1))
+    monkeypatch.setattr(report, "FROZEN_TEACHER_31_PRECISION", Fraction(1))
+    monkeypatch.setattr(report, "FROZEN_TEACHER_31_RECALL", Fraction(1))
+    events = []
+
+    class Model:
+        architecture = "span"
+
+        def __init__(self, name):
+            self.name = name
+
+        def batch_extract(self, texts, *, threshold):
+            spans = []
+            if self.name != "v1-fixed" and case != "stop":
+                predictions = [(0, 2, 0.48), (3, 5, 0.42)] if case == "sweep" else [(0, 2, 1.0)]
+                spans = [
+                    {"start": start, "end": end, "confidence": confidence}
+                    for start, end, confidence in predictions
+                    if confidence >= threshold
+                ]
+            return [{"entities": {"NAME": spans}} for _ in texts]
+
+    class Detector:
+        runtime = "synthetic"
+
+        def __init__(self, name):
+            self.name = name
+            self.model = Model(name)
+
+        def detect_at(self, text, labels, threshold):
+            if self.name in ("published", "teacher"):
+                assert threshold == 0.50
+                if self.name == "published" and case == "reference":
+                    return []
+                return [Span(0, 2, "NAME")]
+            assert labels == report.POLICY31
+            events.append((self.name, threshold))
+            entities = self.model.batch_extract([text], threshold=threshold)[0]["entities"]
+            return [Span(span["start"], span["end"], "NAME") for span in entities["NAME"]]
+
+    monkeypatch.setitem(aug.DETECTORS, "gliner2", lambda: Detector("published"))
+    monkeypatch.setitem(aug.DETECTORS, "teacher-v1", lambda: Detector("teacher"))
+    snapshot_paths = []
+
+    def load(path):
+        snapshot_paths.append(path)
+        assert path.parent != run and path.parent != baseline
+        name, step = (path / "model.safetensors").read_text().split()
+        if case == "comparison-score" and name == "v1-fixed":
+            raise ValueError("synthetic comparison failure")
+        assert step == "6237"
+        return Detector(name)
+
+    monkeypatch.setattr(aug, "load_gliner2_checkpoint", load)
+    sets = report.ValidationSets(val, public, official=True)
+    sets.set_published([[Span(0, 2, "NAME")]] * 2)
+    aggregate = aug.validation_payload(
+        aug.measure_checkpoint(sets, Detector("teacher"), aug.NAMES[0], (0.50,))[0][0]
+    )
+    run1 = tmp_path / "run1.json"
+    run1.write_text(json.dumps({"points": [aggregate]}, default=str))
+    monkeypatch.setattr(
+        aug, "RUN1_REPORT_SHA256", "0" * 64 if case == "run1" else report.sha256_file(run1)
+    )
+
+    out = tmp_path / "selection"
+    args = [
+        "--augmented-v2-run2",
+        "--run-dir",
+        str(run),
+        "--data-md5",
+        data_md5,
+        "--round2-run-dir",
+        str(baseline),
+        "--run1-report",
+        str(run1),
+        "--t2-val",
+        str(val),
+        "--public-val",
+        str(public),
+        "--out-dir",
+        str(out),
+    ]
+    errors = {
+        "epochs": "epochs",
+        "data_md5": "data_md5",
+        "unpinned-md5": "Amendment 7 training data MD5",
+        "step": "completed one-epoch screen",
+        "mode": "completed one-epoch screen",
+        "archive": "archive SHA-256 differs",
+        "milestone": "matches the recorded rows-10000",
+    }
+    capsys.readouterr()
+    if case in errors:
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        assert error.value.code == 2
+        assert errors[case] in capsys.readouterr().err
+        assert not out.exists()
+        assert not snapshot_paths
+        return
+
+    stage1 = out / report.JSON_REPORT
+    if case == "reference":
+        with pytest.raises(SystemExit) as error:
+            report.main(args)
+        assert error.value.code == 1
+        selected = json.loads(stage1.read_text())
+        assert selected["status"] == "withheld" and selected["lock"] is None
+        assert selected["reasons"]
+        assert not snapshot_paths
+        return
+
+    report.main(args)
+    selected = json.loads(stage1.read_text())
+    assert selected["protocol"] == aug.RUN2_PROTOCOL
+    swept = case in ("sweep", "stop")
+    studied = [0.50, *(t for t in report.SWEEP if t != 0.50 and swept)]
+    assert selected["swept"] is swept
+    assert [row["threshold"] for row in selected["points"]] == studied
+    assert {row["name"] for row in selected["points"]} == {aug.RUN2_NAME}
+    output = capsys.readouterr().out
+    assert all(f"{aug.RUN2_NAME} @ {threshold} ·" in output for threshold in studied)
+    comparison_errors = {
+        "baseline": "frozen screen",
+        "run1": "frozen report",
+        "comparison-score": "synthetic comparison failure",
+    }
+    if case in comparison_errors:
+        assert selected["reasons"] == []
+        (message,) = selected["comparison_errors"]
+        assert comparison_errors[case] in message
+        assert message in (out / report.MARKDOWN_REPORT).read_text()
+        assert message in output
+    assert selected["run1_aggregate_points"] == (
+        [] if case == "run1" else json.loads(run1.read_text())["points"]
+    )
+    paired = case not in ("baseline", "comparison-score")
+    assert {t for name, t in events if name == "v1-fixed"} == (set(studied) if paired else set())
+    assert list(dict.fromkeys(t for name, t in events if name == "v2-aug")) == studied
+    assert all(not path.exists() for path in snapshot_paths)
+    if case == "stop":
+        assert selected["status"] == "stopped"
+        assert selected["lock"] is None
+        with pytest.raises(ValueError, match="checkpoint lock"):
+            promotion.run_promotion(tmp_path / "promotion", stage1, run / "final")
+        return
+
+    threshold = 0.45 if swept else 0.50
+    assert selected["status"] == "locked"
+    lock = selected["lock"]
+    archive = report.sha256_file(run / "model.tar.gz")
+    assert lock["protocol"] == aug.RUN2_PROTOCOL
+    assert lock["archive_sha256"] == archive
+    assert lock["run_archives"] == [archive]
+    assert lock["threshold"] == threshold
+    if paired:
+        pair = selected["paired_changes"][f"{aug.RUN2_NAME} @ {threshold}"]
+        assert pair["reference"] == f"v1-fixed @ {threshold}"
+        assert pair["weighted_gold_gained"] == "4/3"
+        assert pair["public_gold_gained"] == 1
+    else:
+        assert selected["paired_changes"] == {}
+
+    dev_out = tmp_path / "promotion"
+    with pytest.raises(ValueError, match="not the checkpoint locked"):
+        promotion.run_promotion(dev_out, stage1, run / "rows-10000")
+    assert not dev_out.exists()
+    altered = tmp_path / "altered.json"
+    if case == "pass":
+        wrong_md5 = "0" * 32
+        wrong_settings = settings_for(params, "screen", "v2-aug") | {
+            "data_md5": wrong_md5,
+            "machine": "l4",
+        }
+        tampered = {
+            **lock,
+            "data_md5": wrong_md5,
+            "settings_sha256": aug.settings_digest(wrong_settings),
+        }
+        altered.write_text(json.dumps({**selected, "lock": tampered}))
+        aug.DATA_POINTER.unlink()
+        record_path.write_text(json.dumps({**record, "settings": wrong_settings}))
+        with pytest.raises(ValueError, match="Amendment 7 training data MD5"):
+            promotion.run_promotion(dev_out, altered, run / "final")
+        record_path.write_text(json.dumps(record))
+        assert not dev_out.exists()
+    for change in ({"protocol": aug.PROTOCOL}, {"run_archives": [archive, archive]}):
+        altered.write_text(json.dumps({**selected, "lock": {**lock, **change}}))
+        with pytest.raises(ValueError, match="checkpoint lock|archives differ"):
+            promotion.run_promotion(dev_out, altered, run / "final")
+    assert not dev_out.exists()
+
+    swiss.write_text(
+        json.dumps({"id": "swiss", "text": "CH", "entities": [asdict(Span(0, 2, "AVS"))]})
+    )
+    monkeypatch.setattr(dev, "AUX_DATASETS", {p: report.sha256_file(p) for p in (t1, swiss)})
+    promotion.T1_500K.write_bytes(t1.read_bytes())
+    monkeypatch.setattr(promotion, "T1_500K_SHA256", report.sha256_file(promotion.T1_500K))
+    monkeypatch.setattr(promotion, "set_thread_variables", lambda: None)
+
+    class PromotionDetector:
+        runtime = "synthetic"
+
+        def detect_at(self, text, labels, selected_threshold):
+            assert labels == report.POLICY31 and selected_threshold == threshold
+            return [Span(0, len(text), "NAME")]
+
+    def load_promotion(path):
+        load(path)
+        return PromotionDetector()
+
+    monkeypatch.setattr(promotion, "load_gliner2_checkpoint", load_promotion)
+    promotion.main(
+        [
+            "--out-dir",
+            str(dev_out),
+            "--stage1",
+            str(stage1),
+            "--checkpoint",
+            str(run / "final"),
+        ]
+    )
+    payload = json.loads((dev_out / promotion.JSON_REPORT).read_text())
+    assert payload["protocol"] == aug.RUN2_PROTOCOL
+    assert payload["verdict"] == payload["old_verdict"] == "PROMOTE"
+    assert all(not path.exists() for path in snapshot_paths)
+
+
+@pytest.fixture
+def amendment8(tmp_path, monkeypatch, promotion_inputs):
+    _, t1, _, _ = promotion_inputs
+    params = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_bytes())
+    params["training"]["runs"]["v3-aug"] = params["training"]["runs"]["v2-aug"] | {
+        "data": str(aug.V3_DATA_POINTER)
+    }
+    params.update(yaml.safe_load(dev.PARAMS.read_text()))
+    dev.PARAMS.write_text(yaml.safe_dump(params))
+    data_md5 = "3" * 32
+    monkeypatch.setattr(aug, "V3_DATA_MD5", data_md5)
+
+    def checkpoint(profile, digest, region):
+        run = _screen_fixture(tmp_path, profile)
+        record_path = run / "training.json"
+        record = json.loads(record_path.read_text())
+        record["settings"] = settings_for(params, "screen", profile) | {
+            "data_md5": digest,
+            "machine": "l4",
+            "region": region,
+        }
+        record_path.write_text(json.dumps(record))
+        return run
+
+    v3 = checkpoint("v3-aug", data_md5, "europe-west3")
+    incumbent = checkpoint("v2-aug", aug.RUN2_DATA_MD5, "europe-west4") / "final"
+    archive_sha = report.sha256_file(incumbent.parent / "model.tar.gz")
+    monkeypatch.setattr(aug, "RUN2_ARCHIVE_SHA256", archive_sha)
+    monkeypatch.setattr(promotion, "RUN2_ARCHIVE_SHA256", archive_sha)
+    val, public = _validation_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(promotion, "VALIDATION_SHA256", report.VALIDATION_SHA256)
+    monkeypatch.delenv("TEACHER_V1_DIR", raising=False)
+    monkeypatch.setattr(aug, "set_thread_variables", lambda: None)
+    monkeypatch.setattr(aug, "measure_references", lambda _: ([], []))
+    monkeypatch.setattr(aug, "load_gliner2_checkpoint", lambda path: path)
+    promotion.T1_500K.write_bytes(t1.read_bytes())
+    monkeypatch.setattr(promotion, "T1_500K_SHA256", report.sha256_file(promotion.T1_500K))
+    monkeypatch.setattr(promotion, "set_thread_variables", lambda: None)
+
+    source = tmp_path / "run2-stage1.json"
+    point = replace(_augmented_point(threshold=0.40), name=aug.RUN2_NAME, labels=report.POLICY31)
+    point.model.public.protected, point.model.public.gold = Fraction(6214), Fraction(6870)
+    datasets = report.ValidationSets(val, public, official=True).datasets
+    source.write_text(
+        json.dumps(
+            {
+                "protocol": aug.RUN2_PROTOCOL,
+                "status": "stopped",
+                "lock": None,
+                "datasets": datasets,
+                "points": [{**aug.validation_payload(point), "gates": aug.point_checks(point)}],
+            },
+            default=str,
+        )
+    )
+    monkeypatch.setattr(promotion, "RUN2_STAGE1_SHA256", report.sha256_file(source))
+    out = tmp_path / "v3-stage1"
+    args = [
+        "--augmented-v3",
+        "--run-dir",
+        str(v3),
+        "--data-md5",
+        data_md5,
+        "--v2-run2-checkpoint",
+        str(incumbent),
+        "--out-dir",
+        str(out),
+        "--t2-val",
+        str(val),
+        "--public-val",
+        str(public),
+    ]
+    return v3, incumbent, source, out / report.JSON_REPORT, args
+
+
+def stub_v3_measurement(monkeypatch, case):
+    calls = []
+
+    def measure(sets, path, name, thresholds):
+        calls.append((name, tuple(thresholds)))
+        # The private checkpoint copy, rather than a mutable run directory, reaches scoring.
+        assert path.name == name
+        assert (path / "model.safetensors").read_text().endswith("6237")
+        rows = []
+        for threshold in thresholds:
+            precision = 95
+            if case == "floor" or (case == "sweep" and threshold != 0.45 and name == aug.V3_NAME):
+                precision = 80
+            row = _augmented_point(threshold=threshold, precision=precision)
+            row.model.t2.weighted.protected = Fraction(2559 if case == "weighted" else 2560, 3)
+            csv = row.model.t2.by_format["csv"]
+            csv.protected, csv.gold = Fraction(389 if case == "csv" else 390), Fraction(459)
+            row.model.t2.protected_by_row = [set()] * len(sets.t2)
+            rows.append(replace(row, name=name, labels=report.POLICY31))
+        return rows, {threshold: [set()] * len(sets.public) for threshold in thresholds}
+
+    monkeypatch.setattr(aug, "measure_checkpoint", measure)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "case", ["half", "sweep", "floor", "weighted", "csv", "baseline", "reference"]
+)
+def test_amendment8_v3_stage1(amendment8, monkeypatch, case):
+    _, _, _, stage1, args = amendment8
+    calls = stub_v3_measurement(monkeypatch, case)
+    if case == "baseline":
+        monkeypatch.setattr(aug, "RUN2_ARCHIVE_SHA256", "0" * 64)
+    if case == "reference":
+        monkeypatch.setattr(aug, "measure_references", lambda _: ([], ["reference mismatch"]))
+    report.main(args)
+    payload = json.loads(stage1.read_text())
+    if case == "reference":
+        assert payload["status"] == "stopped" and payload["lock"] is None
+        assert payload["reasons"] == ["reference mismatch"]
+        assert not calls
+        return
+    assert calls[0] == (aug.V3_NAME, (0.50,))
+    if case in ("sweep", "floor"):
+        assert calls[1] == (aug.V3_NAME, (0.40, 0.45, 0.55, 0.60, 0.65))
+    if case == "baseline":
+        assert len(calls) == 1
+        assert "frozen Amendment 8 incumbent" in payload["comparison_errors"][0]
+    else:
+        assert calls[-1] == (aug.RUN2_NAME, (0.40,))
+        assert all(
+            pair["reference"] == f"{aug.RUN2_NAME} @ {aug.RUN2_THRESHOLD}"
+            for pair in payload["paired_changes"].values()
+        )
+    if case in ("half", "sweep", "baseline"):
+        assert payload["status"] == "locked"
+        assert payload["lock"]["threshold"] == (0.45 if case == "sweep" else 0.50)
+        assert all(check["passed"] for check in payload["replacement_bar"].values())
+    else:
+        assert payload["status"] == "stopped" and payload["lock"] is None
+        assert payload["reasons"]
+        assert payload["swept"] is (case == "floor")
+        if case != "floor":
+            assert not payload["replacement_bar"][
+                "T2-val recall" if case == "weighted" else "CSV recall"
+            ]["passed"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unpinned",
+        "wrong-md5",
+        "pointer",
+        "milestone",
+        "missing-milestone",
+        "late-step",
+        "bad-digest",
+    ],
+)
+def test_amendment8_v3_refuses_unverified_inputs(amendment8, monkeypatch, capsys, case):
+    run, _, _, stage1, args = amendment8
+    calls = stub_v3_measurement(monkeypatch, "half")
+    if case == "unpinned":
+        monkeypatch.setattr(aug, "V3_DATA_MD5", None)
+    elif case == "wrong-md5":
+        monkeypatch.setattr(aug, "V3_DATA_MD5", "0" * 32)
+    elif case == "pointer":
+        aug.V3_DATA_POINTER.parent.mkdir(parents=True, exist_ok=True)
+        aug.V3_DATA_POINTER.write_text("outs: []")
+    else:
+        shutil.copyfile(run / "rows-10000.tar.gz", run / "model.tar.gz")
+        shutil.copytree(run / "mid", run / "final", dirs_exist_ok=True)
+        record_path = run / "training.json"
+        record = json.loads(record_path.read_text())
+        milestone = record["checkpoints"]["rows-10000.tar.gz"]
+        digest = milestone["sha256"]
+        record["checkpoints"]["model.tar.gz"]["sha256"] = record["model_sha256"] = digest
+        if case == "missing-milestone":
+            del record["checkpoints"]["rows-10000.tar.gz"]
+        elif case == "late-step":
+            milestone["step"] = record["metrics"]["total_steps"]
+        elif case == "bad-digest":
+            milestone["sha256"] = "invalid"
+        record_path.write_text(json.dumps(record))
+    with pytest.raises(SystemExit) as error:
+        report.main(args)
+    assert error.value.code == 2
+    assert {
+        "unpinned": "has not been pinned",
+        "wrong-md5": "training data MD5 must be",
+        "pointer": "Training data MD5 does not match",
+        "milestone": "matches the recorded rows-10000",
+        "missing-milestone": "must contain the rows-10000 checkpoint metadata",
+        "late-step": "needs a valid SHA-256 and an earlier step",
+        "bad-digest": "needs a valid SHA-256 and an earlier step",
+    }[case] in capsys.readouterr().err
+    assert not stage1.exists() and not calls
+
+
+@pytest.mark.parametrize(
+    "case", ["digest", "status", "threshold", "prompts", "extra-miss", "v3-lock", "archive"]
+)
+def test_amendment8_refuses_invalid_exception(amendment8, monkeypatch, tmp_path, case):
+    _, incumbent, source, v3_stage1, _ = amendment8
+    payload = json.loads(source.read_text())
+    point = payload["points"][0]
+    v3 = None
+    if case == "v3-lock":
+        v3 = v3_stage1
+        v3.parent.mkdir()
+        v3.write_text(json.dumps({"protocol": aug.V3_PROTOCOL, "status": "locked"}))
+    elif case == "archive":
+        monkeypatch.setattr(aug, "RUN2_ARCHIVE_SHA256", "0" * 64)
+    else:
+        if case in ("digest", "status"):
+            payload["status"] = "locked"
+        elif case == "threshold":
+            point["threshold"] = 0.45
+        elif case == "prompts":
+            point["labels"].reverse()
+        else:
+            point["model"]["t2_val"]["by_format"]["csv"]["protected"] = "0"
+        source.write_text(json.dumps(payload))
+        if case != "digest":
+            monkeypatch.setattr(promotion, "RUN2_STAGE1_SHA256", report.sha256_file(source))
+    message = {
+        "digest": "Stage 1 SHA-256 differs",
+        "v3-lock": "v3 has a Stage 1 lock",
+        "archive": "archive differs from the frozen",
+    }.get(case, "only its public recall miss")
+    with pytest.raises(ValueError, match=message):
+        promotion.create_exception_lock(tmp_path / "exception", source, incumbent, v3)
+    assert not (tmp_path / "exception").exists()
+
+
+@pytest.mark.parametrize("first", ["v3", "exception", "exception-miss", "interrupted"])
+def test_amendment8_stage2_claim_and_reports(amendment8, monkeypatch, tmp_path, first):
+    run, incumbent, source, stage1, args = amendment8
+    exception_out = tmp_path / "exception"
+    promotion.main(
+        [
+            "--create-exception-lock",
+            str(source),
+            "--checkpoint",
+            str(incumbent),
+            "--out-dir",
+            str(exception_out),
+        ]
+    )
+    exception = exception_out / promotion.EXCEPTION_REPORT
+    locked = json.loads(exception.read_text())
+    assert (locked["exception"], locked["stage1"], locked["threshold"]) == (
+        "amendment-8",
+        "stopped",
+        0.40,
+    )
+    assert locked["prompts"] == report.POLICY31
+    stub_v3_measurement(monkeypatch, "half")
+    report.main(args)
+
+    promotions = []
+    totals = {
+        dev.T2_DEV.stem: report.Counts(
+            Fraction(959), Fraction(1080), Fraction(12064), Fraction(13072)
+        ),
+        promotion.T1: report.Counts(Fraction(6851), Fraction(7275)),
+        promotion.SWISS: report.Counts(Fraction(4625), Fraction(5614)),
+    }
+    swiss = {"AVS": report.Recall(Fraction(697), Fraction(781))}
+    measured = promotion.DevelopmentScores(totals, {}, {promotion.SWISS: swiss})
+    if first == "exception-miss":
+        totals[promotion.T1].protected -= 1
+
+    def load(path):
+        assert path.parent != run and path.parent != incumbent.parent
+        return (path / "model.safetensors").read_text().split()[0]
+
+    def score_sets(datasets, detector, threshold):
+        promotions.append((detector, threshold))
+        if first == "interrupted":
+            raise ValueError("interrupted scoring")
+        return "synthetic", {"model": measured, "regex+model": measured}
+
+    monkeypatch.setattr(promotion, "load_gliner2_checkpoint", load)
+    monkeypatch.setattr(promotion, "score_development", score_sets)
+    out = tmp_path / "stage2"
+    use_exception = first.startswith("exception")
+    if use_exception:
+        chosen, checkpoint, other, other_checkpoint = exception, incumbent, stage1, run / "final"
+    else:
+        chosen, checkpoint, other, other_checkpoint = stage1, run / "final", exception, incumbent
+    if first == "interrupted":
+        with pytest.raises(ValueError, match="interrupted scoring"):
+            promotion.run_promotion(out, chosen, checkpoint)
+    else:
+        verdict = "NO PROMOTION" if first == "exception-miss" else "PROMOTE"
+        assert promotion.run_promotion(out, chosen, checkpoint) == verdict
+        payload = json.loads((out / promotion.JSON_REPORT).read_text())
+        assert payload["verdict"] == verdict and payload["old_verdict"] == "NO PROMOTION"
+        assert len(payload["gates"]) == 5
+        if use_exception:
+            assert payload["exception"] == "amendment-8"
+            assert payload["stage1"] == "stopped"
+            markdown = (out / promotion.MARKDOWN_REPORT).read_text()
+            assert payload["union_m_stage1_miss"]["minimum"] == "18173/21949"
+            expected = ("6214/6870", "6236/6870", "40285/49274", "18173/21949", "266")
+            assert all(x in markdown for x in expected)
+        assert promotion.run_promotion(out, chosen, checkpoint) == verdict
+        identical = tmp_path / "identical"
+        shutil.copytree(out, identical)
+        assert promotion.run_promotion(identical, chosen, checkpoint) == verdict
+        (identical / promotion.MARKDOWN_REPORT).write_text("edited")
+        with pytest.raises(ValueError, match="already started"):
+            promotion.run_promotion(identical, chosen, checkpoint)
+
+    for lock, path in ((chosen, checkpoint), (other, other_checkpoint)):
+        with pytest.raises(ValueError, match="already started"):
+            promotion.run_promotion(tmp_path / "other-stage2", lock, path)
+    assert promotions == ([("v2-aug", 0.40)] if use_exception else [("v3-aug", 0.50)])
+
+
+def test_amendment8_stage2_refuses_unlocked_or_edited_point(amendment8, monkeypatch, tmp_path):
+    run, incumbent, source, stage1, args = amendment8
+    stub_v3_measurement(monkeypatch, "weighted")
+    report.main(args)
+    monkeypatch.setattr(
+        promotion, "verify_datasets", lambda: pytest.fail("opened development data")
+    )
+    with pytest.raises(ValueError, match="checkpoint lock"):
+        promotion.run_promotion(tmp_path / "stage2", stage1, run / "final")
+    exception_path = promotion.create_exception_lock(
+        tmp_path / "exception", source, incumbent, stage1
+    )
+    edited = json.loads(exception_path.read_text())
+    edited["threshold"] = 0.45
+    exception_path.write_text(json.dumps(edited))
+    with pytest.raises(ValueError, match="checkpoint lock"):
+        promotion.run_promotion(tmp_path / "stage2", exception_path, incumbent)
+    assert not promotion.MARKER_DIR.exists()
+
+
+@pytest.mark.parametrize(
+    ("slice_name", "field", "below_floor"),
+    [
+        ("weighted", "correct_chars", "80"),
+        ("public", "protected", "0"),
+        ("csv", "protected", "300"),
+        ("txt", "protected", "0"),
+        ("weighted", "protected", "853"),
+        ("csv", "protected", "389"),
+    ],
+)
+def test_amendment8_stage2_recomputes_floors(
+    amendment8, monkeypatch, tmp_path, slice_name, field, below_floor
+):
+    run, _, _, stage1, args = amendment8
+    stub_v3_measurement(monkeypatch, "half")
+    report.main(args)
+    payload = json.loads(stage1.read_text())
+    point = payload["points"][0]
+    assert all(check["passed"] for check in point["gates"].values())
+    assert all(check["passed"] for check in payload["replacement_bar"].values())
+    model = point["model"]
+    t2 = model["t2_val"]
+    counts = {**t2["by_format"], "weighted": t2["weighted"], "public": model["public_val"]}
+    counts[slice_name][field] = below_floor
+    if field == "correct_chars":
+        payload["lock"]["t2_val_precision"] = "4/5"
+    stage1.write_text(json.dumps(payload))
+    monkeypatch.setattr(
+        promotion, "verify_datasets", lambda: pytest.fail("opened development data")
+    )
+    with pytest.raises(ValueError, match="checkpoint lock"):
+        promotion.run_promotion(tmp_path / "stage2", stage1, run / "final")
+    assert not promotion.MARKER_DIR.exists()
