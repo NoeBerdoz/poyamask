@@ -1,5 +1,7 @@
 import hashlib
+import io
 import json
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -12,10 +14,22 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from pii_anonymizer import gate, registry, tracking
+from pii_anonymizer import gate, operating_points, registry, tracking
+from pii_anonymizer.model_identity import verify_archive
 from pii_anonymizer.results import RESULT_COLUMNS, replace_rows
 
-ARCHIVE = b"small test archive"
+
+def _fixture_archive():
+    target = io.BytesIO()
+    data = b"small test archive"
+    member = tarfile.TarInfo("weights.bin")
+    member.size = len(data)
+    with tarfile.open(fileobj=target, mode="w:gz") as archive:
+        archive.addfile(member, io.BytesIO(data))
+    return target.getvalue()
+
+
+ARCHIVE = _fixture_archive()
 DIGEST = hashlib.sha256(ARCHIVE).hexdigest()
 DATASET_SHA = "e" * 64
 GATE_TAGS = {
@@ -144,6 +158,8 @@ def publication(tmp_path, monkeypatch):
 
     archive = tmp_path / "candidate.tar.gz"
     archive.write_bytes(ARCHIVE)
+    identity = verify_archive(archive)
+    point = operating_points.resolve(DIGEST, ["person"], files_sha256=identity.files_sha256)
     bucket = FixtureBucket(tmp_path / "gcs")
     monkeypatch.setattr(
         registry.storage, "Client", lambda: SimpleNamespace(bucket=lambda _: bucket)
@@ -165,6 +181,7 @@ def publication(tmp_path, monkeypatch):
             | {
                 "params_sha256": params_sha,
                 "training_run_id": training.info.run_id,
+                "operating_point": json.dumps(point.provenance()),
             }
             | (extra_tags or {})
         )
@@ -226,6 +243,7 @@ def test_release_round_trip_and_retry(publication, tmp_path):
         "gate.data.0.dvc_hash": GATE_TAGS["data.0.dvc_hash"],
         "gate.data.0.dvc_hash_algorithm": "md5",
         "gate.dataset_sha256": DATASET_SHA,
+        "gate.operating_point": gate_tags["operating_point"],
         "model_sha256": DIGEST,
         "training_run_id": p.training.info.run_id,
         "training.git_sha": TRAINING_TAGS["mlflow.source.git.commit"],
@@ -255,6 +273,7 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
     monkeypatch.setattr(registry, "_client", lambda: p.client)
     monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "7")
     monkeypatch.setenv("MLFLOW_ALLOW_HTTP_REDIRECTS", "true")
+    identity = verify_archive(p.archive)
 
     replace_rows(
         tmp_path / "results.csv",
@@ -266,6 +285,11 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
                 "model": "checkpoint",
                 "dataset_sha256": DATASET_SHA,
                 "model_sha256": DIGEST,
+                "operating_point": json.dumps(
+                    operating_points.resolve(
+                        DIGEST, ["person"], files_sha256=identity.files_sha256
+                    ).provenance()
+                ),
                 "n_protected": "2",
                 "n_entities": "3",
             }
@@ -503,3 +527,77 @@ def test_publish_with_historical_approved_params(publication, tmp_path):
     assert not p.client.search_model_versions()
     assert not p.bucket.uploads
     assert p.publish(run_id, approved_params=historical).tags["gate.params_sha256"] == p.params_sha
+
+
+@pytest.mark.parametrize(
+    ("provenance", "message"),
+    [
+        ("missing", "operating point provenance"),
+        ("wrong-files", "operating point provenance"),
+        ("wrong-cutoff", "operating point provenance"),
+        ("override", "mapped serving settings"),
+        ("mapped", None),
+    ],
+)
+def test_mapped_publication_requires_matching_gate_operating_point(
+    publication, monkeypatch, provenance, message
+):
+    p = publication
+    identity = verify_archive(p.archive)
+    mapped = operating_points.Settings("fixture", ("person",), 0.4, identity.files_sha256)
+    monkeypatch.setattr(operating_points, "MAPPING", {DIGEST: mapped})
+    point = operating_points.resolve(DIGEST, [], files_sha256=identity.files_sha256).provenance()
+    if provenance == "wrong-files":
+        point["files_sha256"] = "a" * 64
+    if provenance in ("wrong-cutoff", "override"):
+        point["threshold"] = 0.5
+    if provenance == "override":
+        point["threshold_source"] = "override"
+    tags = {} if provenance == "missing" else {"operating_point": json.dumps(point)}
+    run_id = p.record_gate(extra_tags=tags)
+    if provenance == "missing":
+        p.client.delete_tag(run_id, "operating_point")
+
+    if message:
+        with pytest.raises(registry.PublicationError, match=message):
+            p.publish(run_id)
+    else:
+        result = p.publish(run_id)
+        assert json.loads(result.tags["gate.operating_point"]) == point
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        {"prompts_source": "mapping"},
+        {"threshold_source": "mapping"},
+        {"files_sha256": "a" * 64},
+    ],
+)
+def test_unmapped_publication_requires_valid_archive_provenance(publication, change):
+    p = publication
+    run_id = p.record_gate()
+    if change is None:
+        p.client.delete_tag(run_id, "operating_point")
+    else:
+        point = json.loads(p.client.get_run(run_id).data.tags["operating_point"])
+        p.client.set_tag(run_id, "operating_point", json.dumps(point | change))
+
+    with pytest.raises(registry.PublicationError, match="operating point provenance"):
+        p.publish(run_id)
+    assert not p.bucket.uploads
+    assert not p.client.search_model_versions()
+
+
+def test_unmapped_publication_retains_explicit_overrides(publication):
+    p = publication
+    point = operating_points.resolve(
+        DIGEST,
+        [],
+        files_sha256=verify_archive(p.archive).files_sha256,
+        prompts=["person", "iban"],
+        threshold=0.3,
+    ).provenance()
+    run_id = p.record_gate(extra_tags={"operating_point": json.dumps(point)})
+    assert json.loads(p.publish(run_id).tags["gate.operating_point"]) == point

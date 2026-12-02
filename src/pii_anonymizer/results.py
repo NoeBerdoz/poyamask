@@ -34,6 +34,7 @@ RESULT_COLUMNS = [
     "latency_ids_sha256",
     "benchmark_job",
     "model_sha256",
+    "operating_point",
 ]
 
 PER_TYPE_COLUMNS = [
@@ -48,6 +49,7 @@ PER_TYPE_COLUMNS = [
     "dataset_sha256",
     "benchmark_job",
     "model_sha256",
+    "operating_point",
 ]
 
 # The CPU of the reference laptop (docs/benchmark-protocol.md), matched as a substring.

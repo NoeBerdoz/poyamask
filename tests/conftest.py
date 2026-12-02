@@ -119,3 +119,20 @@ def sentry_sent(monkeypatch):
     yield sent
     sentry_sdk.get_client().close()
     sentry_sdk.init(dsn=None)
+
+
+@pytest.fixture
+def map_model_folder(monkeypatch):
+    from pii_anonymizer import operating_points
+    from pii_anonymizer.model_identity import folder_digest
+
+    def register(folder, archive_sha256, *, name="fixture-v2", threshold=0.40):
+        entry = operating_points.Settings(
+            name, tuple(operating_points.POLICY31), threshold, folder_digest(folder)
+        )
+        monkeypatch.setattr(
+            operating_points, "MAPPING", dict(operating_points.MAPPING) | {archive_sha256: entry}
+        )
+        return entry
+
+    return register

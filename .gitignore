@@ -32,5 +32,6 @@ feedback.jsonl
 
 ## Local detection model (PII_MODEL_DIR)
 /models/*
-# Track the promoted teacher's DVC pointers and training record.
+# Track teacher DVC pointers and training records.
+!/models/teacher-v1/
 !/models/teacher-v2/

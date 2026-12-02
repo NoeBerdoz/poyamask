@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from hashlib import file_digest, sha256
+from hashlib import file_digest
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -17,6 +17,7 @@ from gliner2.models.base import load_extractor_tokenizer
 from torch import nn
 from transformers import AutoConfig
 
+from pii_anonymizer.model_identity import files_digest as _artifact_sha256
 from pii_anonymizer.quantization import load_quantized_weights, quantize_weights
 
 WEIGHTS_FILE = "model-int8.pt"
@@ -77,14 +78,6 @@ def _inference_file_digests(folder: Path, files: Sequence[Path]) -> dict[str, by
             with path.open("rb") as file:
                 digests[name] = file_digest(file, "sha256").digest()
     return digests
-
-
-def _artifact_sha256(digests: dict[str, bytes]) -> str:
-    digest = sha256()
-    # Include relative names in a stable order so swapping two files changes the digest.
-    for name, file_sha256 in sorted(digests.items()):
-        digest.update(name.encode("utf-8") + b"\0" + file_sha256)
-    return digest.hexdigest()
 
 
 def read_int8_artifact(folder: Path) -> Int8Artifact:
