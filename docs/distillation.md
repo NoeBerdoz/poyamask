@@ -72,3 +72,7 @@ Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 
 ## What #70 decides
 
 NoeBerdoz/tsm-machledata-anonymizer#70 trains the 2 starting weights x 2 vocabularies x 2 alphas as 1-epoch screens, compares them on T2-val ([t2-val.md](t2-val.md)), then trains the chosen student and its alpha = 0 control in full. The choice and its numbers go in this file.
+
+### Student selection
+
+Fixed on 2 December 2026, before any screen was scored. Score the final `model.tar.gz` of each of the 8 screens at threshold 0.50 with the 35 training labels, model only, on T2-val with the row weights of [t2-val.md](t2-val.md#teacher-v2-selection). Keep the screen with the highest pooled weighted strict recall. Treat screens within 2 / 933 of that recall as tied, and prefer the higher weighted character precision, then the order of the profiles in `params.yaml`. The chosen init and vocabulary are then trained for 2 epochs with their alpha and with alpha = 0.
