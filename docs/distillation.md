@@ -254,10 +254,31 @@ commit and configuration, and each profile has a common attempt budget across
 all `--id` values. Repeat the same command to resume staging or reattach to its
 job. After reviewing a terminal infrastructure failure, repeat it with
 `--attempt 2`, and use `--attempt 3` only after a second infrastructure failure.
-A definitive create rejection or a confirmed job failure counts as terminal.
+A definitive create rejection, a capacity refusal, or a cancellation before
+training counts as a terminal infrastructure failure. A worker failure stops
+the cell. A new attempt may change region or scheduling mode while retaining the
+same training inputs.
 Reattach to the same attempt after an ambiguous create response so the launcher
 can look up the original submission. Retries check the prior record and input
 fingerprint.
+
+To run the whole grid, use `--screens` with the parent directory of the four
+initial checkpoints. The driver rotates infrastructure failures to a different
+allowed region and permits up to three attempts per cell. It defaults to Flex
+Start in `europe-west4` and `us-central1`, with one active job per region. Set
+`--per-region` to change the concurrency or repeat `--placement REGION:MODE`
+to choose placements. Modes are `flex` and `on-demand`. `--plan` verifies the
+inputs and prints the next placements without submitting jobs.
+
+```sh
+uv run python -m pii_anonymizer.cloud_training --screens --plan \
+  --student-init .pipeline/student-init --cache-sha256 "$CACHE_SHA256"
+```
+
+For the initial placements that failed at `6d0724a`, use the verified receipt
+in the round 3 report with `--carry-attempts`. The driver checks the staged
+training files against the receipt before it carries attempt 1 to the new
+revision, with the original submission ID and fingerprint in the history.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \

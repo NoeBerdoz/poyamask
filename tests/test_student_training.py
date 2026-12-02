@@ -262,8 +262,8 @@ def test_student_launcher_uses_same_cell_and_submission_across_ids(tmp_path, mon
     launches = []
     create_attempt = cloud.student_attempt
 
-    def stop_before_cloud(folder, number, identifier, fingerprint):
-        create_attempt(folder, number, identifier, fingerprint)
+    def stop_before_cloud(folder, number, identifier, fingerprint, *, placement):
+        create_attempt(folder, number, identifier, fingerprint, placement=placement)
         launches.append((folder, identifier, fingerprint))
         raise SystemExit("stop before cloud")
 

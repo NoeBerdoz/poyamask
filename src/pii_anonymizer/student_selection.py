@@ -332,12 +332,20 @@ def run_attempts(folder, profile):
         guard(directory, path)
         if path.is_file():
             attempt = json.loads(path.read_bytes())
+            origin = attempt.get("origin_experiment", folder.parent.name)
             if (
                 attempt["number"] != number
                 or len(attempts) != number - 1
                 or attempt["status"] not in OUTSTANDING | TERMINAL
-                or attempt["submission_id"]
-                != student_submission_id(folder.parent.name, profile, number)
+                or attempt["submission_id"] != student_submission_id(origin, profile, number)
+                or (
+                    "origin_experiment" in attempt
+                    and (
+                        number != 1
+                        or attempt["status"] != "job_failed"
+                        or not attempt.get("origin_input_fingerprint")
+                    )
+                )
                 or (attempts and attempts[-1]["status"] != "job_failed")
                 or (attempts and attempts[-1]["input_fingerprint"] != attempt["input_fingerprint"])
             ):

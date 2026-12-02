@@ -156,7 +156,8 @@ def test_student_launcher_advances_only_after_definitive_failure(
     )
 
     first_job = f"{DEFAULT_JOBS_URL.removeprefix(DEFAULT_ENDPOINT + '/')}/first"
-    next_job = f"{DEFAULT_JOBS_URL.removeprefix(DEFAULT_ENDPOINT + '/')}/next"
+    next_endpoint = "https://us-central1-aiplatform.googleapis.com/v1"
+    next_job = first_job.replace("europe-west4", "us-central1").removesuffix("/first") + "/next"
     submitted_ids = []
     calls = []
 
@@ -181,7 +182,7 @@ def test_student_launcher_advances_only_after_definitive_failure(
                 "error": {"code": 8, "message": "Resources are insufficient in region"},
             }
         else:
-            assert url == f"{DEFAULT_ENDPOINT}/{next_job}"
+            assert url == f"{next_endpoint}/{next_job}"
             result = {"state": "JOB_STATE_SUCCEEDED"}
         response._content = json.dumps(result).encode()
         return response
@@ -203,7 +204,7 @@ def test_student_launcher_advances_only_after_definitive_failure(
     first = json.loads(first_path.read_bytes())
     assert first["submission_id"] == submitted_ids[0]
     download_outputs.assert_not_called()
-    next_options = [*options, "--attempt", "2"]
+    next_options = [*options, "--attempt", "2", "--region", "us-central1", "--flex-start"]
 
     if failure == "ambiguous_create":
         assert first["status"] == "pending"
@@ -218,6 +219,7 @@ def test_student_launcher_advances_only_after_definitive_failure(
     assert first["status"] == "job_failed"
     assert first.get("job") == (first_job if failure == "capacity_failed" else None)
     if failure == "create_rejected":
+        assert "Quota exhausted" in first["failure"]
         with pytest.raises(SystemExit, match=expected):
             cloud_training.main(options)
         assert calls == [("POST", DEFAULT_JOBS_URL)]
@@ -232,6 +234,12 @@ def test_student_launcher_advances_only_after_definitive_failure(
     second = json.loads(next_path.read_bytes())
     assert second["status"] == "succeeded"
     assert second["job"] == next_job
+    assert first["placement"]["mode"] == "on-demand"
+    assert second["placement"] == {
+        "region": "us-central1",
+        "mode": "flex",
+        "max_wait_seconds": 86_400,
+    }
     assert second["input_fingerprint"] == first["input_fingerprint"]
     assert submitted_ids == [first["submission_id"], second["submission_id"]]
     assert submitted_ids[0] != submitted_ids[1]
@@ -420,8 +428,8 @@ def test_screen_uses_the_chosen_region_for_all_requests(
 
 def test_unknown_training_region_is_refused(capsys):
     with pytest.raises(SystemExit, match="2"):
-        cloud_training.parse_args(["--region", "europe-west2"])
-    assert "argument --region: invalid choice: 'europe-west2'" in capsys.readouterr().err
+        cloud_training.parse_args(["--region", "europe-west9"])
+    assert "argument --region: invalid choice: 'europe-west9'" in capsys.readouterr().err
 
 
 def test_agent_platform_deadline_reports_the_configured_cap(monkeypatch):
