@@ -2,11 +2,12 @@ import hashlib
 import json
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from pii_anonymizer import evaluate, gate, operating_points, tracking
+from pii_anonymizer import baselines, evaluate, gate, operating_points, tracking
 from pii_anonymizer.benchmark import Latency
 from pii_anonymizer.model_identity import folder_digest, verify_archive
 from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
@@ -180,6 +181,84 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
     assert [match.info.run_id for match in matches] == [run.info.run_id]
 
 
+def test_release_accepts_mapped_reference_from_folder(
+    gate_inputs, tmp_path, monkeypatch, map_model_folder
+):
+    student, _, swiss, params, run_gate = gate_inputs
+    folder = tmp_path / "reference"
+    folder.mkdir()
+    weights = folder / "weights.bin"
+    weights.write_bytes(b"reference weights")
+    sha = "1" * 64
+    mapped = map_model_folder(folder, sha)
+    monkeypatch.setenv("TEACHER_V1_DIR", str(folder))
+    monkeypatch.delenv("TEACHER_V1_ARCHIVE_SHA256", raising=False)
+    monkeypatch.setitem(evaluate.DETECTORS, "teacher", baselines.load_teacher_v1)
+    monkeypatch.setattr(
+        baselines,
+        "Gliner2Detector",
+        lambda *, checkpoint_dir, _operating_point: SimpleNamespace(
+            files=[checkpoint_dir / weights.name],
+            runtime="test",
+            operating_point=_operating_point,
+            detect=lambda text: [Span(0, len(text), "person")],
+        ),
+    )
+    dataset = tmp_path / "t2-dev.jsonl"
+    ids = [str(i) for i in range(gate.LATENCY_INPUTS)]
+    dataset.write_text(
+        "".join(
+            json.dumps(
+                {"id": name, "text": "A", "entities": [{"start": 0, "end": 1, "label": "A"}]}
+            )
+            + "\n"
+            for name in ids
+        )
+    )
+    latency_ids = tmp_path / "ids.txt"
+    latency_ids.write_text("\n".join(ids))
+    monkeypatch.setattr(evaluate, "measure_latency", lambda *_: Latency(300, 30, 30, 0, 0))
+    evaluate.main(
+        [
+            "teacher",
+            str(dataset),
+            str(tmp_path),
+            "--benchmark-job",
+            JOB,
+            "--latency-ids",
+            str(latency_ids),
+        ]
+    )
+    [teacher] = gate._job_rows(tmp_path / "results.csv", JOB)
+    assert teacher["model_sha256"] == ""
+    point = json.loads(teacher["operating_point"])
+    assert point["archive_sha256"] == sha
+    assert point["files_sha256"] == mapped.files_sha256
+    config = yaml.safe_load(params.read_bytes())
+    config["quality_gate"]["t2_dev_sha256"] = teacher["dataset_sha256"]
+    params.write_text(yaml.safe_dump(config))
+    student.update(
+        {
+            key: teacher[key]
+            for key in (
+                "dataset_sha256",
+                "cpu",
+                "threads",
+                "latency_ids_sha256",
+                "latency_inputs",
+                "latency_calls",
+                "n_entities",
+                "n_protected",
+            )
+        }
+    )
+    for row in swiss:
+        row["dataset_sha256"] = teacher["dataset_sha256"]
+    replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, [student])
+    replace_rows(tmp_path / "recall_per_type.csv", PER_TYPE_COLUMNS, swiss)
+    assert run_gate(use_fixture_results=False).data.params["gate_status"] == "PASS"
+
+
 @pytest.mark.parametrize(
     ("check", "row", "key", "value"),
     [
@@ -279,6 +358,35 @@ def test_gate_accepts_unmapped_explicit_overrides(gate_inputs):
         }
     )
     assert run_gate("demonstration").data.params["gate_status"] == "PASS"
+
+
+@pytest.mark.parametrize("mismatch", ["threshold", "prompt-order"])
+def test_release_rejects_swiss_rows_at_different_operating_points(
+    gate_inputs, monkeypatch, capsys, mismatch
+):
+    student, _, swiss, _, run_gate = gate_inputs
+    digest = student["model_sha256"]
+    files_sha256 = json.loads(student["operating_point"])["files_sha256"]
+    mapped = operating_points.Settings("fixture-v2", ("person", "iban"), 0.4, files_sha256)
+    monkeypatch.setattr(operating_points, "MAPPING", {digest: mapped})
+    student["operating_point"] = json.dumps(
+        operating_points.resolve(digest, [], files_sha256=files_sha256).provenance()
+    )
+    for row in swiss:
+        row["operating_point"] = student["operating_point"]
+    swiss[0]["operating_point"] = json.dumps(
+        operating_points.resolve(
+            digest,
+            [],
+            files_sha256=files_sha256,
+            threshold=0.01 if mismatch == "threshold" else None,
+            prompts=["iban", "person"] if mismatch == "prompt-order" else None,
+        ).provenance()
+    )
+    assert run_gate().data.params["gate_status"] == "FAIL"
+    assert "Swiss recall: FAIL - AVS evaluation settings differ from the candidate" in (
+        capsys.readouterr().out
+    )
 
 
 @pytest.mark.parametrize("role", ["teacher", "swiss"])

@@ -158,6 +158,8 @@ def publication(tmp_path, monkeypatch):
 
     archive = tmp_path / "candidate.tar.gz"
     archive.write_bytes(ARCHIVE)
+    identity = verify_archive(archive)
+    point = operating_points.resolve(DIGEST, ["person"], files_sha256=identity.files_sha256)
     bucket = FixtureBucket(tmp_path / "gcs")
     monkeypatch.setattr(
         registry.storage, "Client", lambda: SimpleNamespace(bucket=lambda _: bucket)
@@ -179,6 +181,7 @@ def publication(tmp_path, monkeypatch):
             | {
                 "params_sha256": params_sha,
                 "training_run_id": training.info.run_id,
+                "operating_point": json.dumps(point.provenance()),
             }
             | (extra_tags or {})
         )
@@ -240,6 +243,7 @@ def test_release_round_trip_and_retry(publication, tmp_path):
         "gate.data.0.dvc_hash": GATE_TAGS["data.0.dvc_hash"],
         "gate.data.0.dvc_hash_algorithm": "md5",
         "gate.dataset_sha256": DATASET_SHA,
+        "gate.operating_point": gate_tags["operating_point"],
         "model_sha256": DIGEST,
         "training_run_id": p.training.info.run_id,
         "training.git_sha": TRAINING_TAGS["mlflow.source.git.commit"],
@@ -551,6 +555,8 @@ def test_mapped_publication_requires_matching_gate_operating_point(
         point["threshold_source"] = "override"
     tags = {} if provenance == "missing" else {"operating_point": json.dumps(point)}
     run_id = p.record_gate(extra_tags=tags)
+    if provenance == "missing":
+        p.client.delete_tag(run_id, "operating_point")
 
     if message:
         with pytest.raises(registry.PublicationError, match=message):
@@ -558,3 +564,40 @@ def test_mapped_publication_requires_matching_gate_operating_point(
     else:
         result = p.publish(run_id)
         assert json.loads(result.tags["gate.operating_point"]) == point
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        {"prompts_source": "mapping"},
+        {"threshold_source": "mapping"},
+        {"files_sha256": "a" * 64},
+    ],
+)
+def test_unmapped_publication_requires_valid_archive_provenance(publication, change):
+    p = publication
+    run_id = p.record_gate()
+    if change is None:
+        p.client.delete_tag(run_id, "operating_point")
+    else:
+        point = json.loads(p.client.get_run(run_id).data.tags["operating_point"])
+        p.client.set_tag(run_id, "operating_point", json.dumps(point | change))
+
+    with pytest.raises(registry.PublicationError, match="operating point provenance"):
+        p.publish(run_id)
+    assert not p.bucket.uploads
+    assert not p.client.search_model_versions()
+
+
+def test_unmapped_publication_retains_explicit_overrides(publication):
+    p = publication
+    point = operating_points.resolve(
+        DIGEST,
+        [],
+        files_sha256=verify_archive(p.archive).files_sha256,
+        prompts=["person", "iban"],
+        threshold=0.3,
+    ).provenance()
+    run_id = p.record_gate(extra_tags={"operating_point": json.dumps(point)})
+    assert json.loads(p.publish(run_id).tags["gate.operating_point"]) == point

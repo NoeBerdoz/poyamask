@@ -130,12 +130,19 @@ def resolve(
 
 
 def validate_provenance(
-    raw: str, archive_sha256: str | None, *, identity: ModelIdentity | None = None
+    raw: str,
+    archive_sha256: str | None,
+    *,
+    identity: ModelIdentity | None = None,
+    allow_mapped_folder: bool = False,
 ) -> dict:
     """Validate evidence against the archive and the rules for each settings source."""
     try:
         point = json.loads(raw)
-        if not isinstance(point, dict) or point["archive_sha256"] != archive_sha256:
+        recorded_sha256 = point["archive_sha256"]
+        if allow_mapped_folder and archive_sha256 is None and recorded_sha256 in MAPPING:
+            archive_sha256 = recorded_sha256
+        if recorded_sha256 != archive_sha256:
             raise ValueError
         prompts, threshold = point["prompts"], point["threshold"]
         files_sha256 = point["files_sha256"]

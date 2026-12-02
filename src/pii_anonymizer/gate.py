@@ -121,11 +121,18 @@ def _matching_hash(row: dict[str, str], column: str, expected: str) -> None:
 
 
 def _operating_point(
-    row: dict[str, str], model_hash: str | None, *, identity: ModelIdentity | None = None
+    row: dict[str, str],
+    model_hash: str | None,
+    *,
+    identity: ModelIdentity | None = None,
+    allow_mapped_folder: bool = False,
 ) -> dict:
     try:
         return operating_points.validate_provenance(
-            row.get("operating_point") or "", model_hash, identity=identity
+            row.get("operating_point") or "",
+            model_hash,
+            identity=identity,
+            allow_mapped_folder=allow_mapped_folder,
         )
     except ModelArchiveError as exc:
         raise GateInputError(f"{row['model']} evaluation has {str(exc).lower()}") from None
@@ -159,6 +166,7 @@ def _evaluate_gate(
     dataset_hash: str,
     config: dict,
     identity: ModelIdentity,
+    candidate_point: dict,
 ) -> list[Check]:
     def threshold(key: str) -> Fraction:
         value = _ratio(config.get(key), key)
@@ -178,7 +186,7 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluation names must differ")
         teacher = _one_row(rows, "model", args.teacher)
         _matching_hash(teacher, "dataset_sha256", dataset_hash)
-        _operating_point(teacher, teacher.get("model_sha256") or None)
+        _operating_point(teacher, teacher.get("model_sha256") or None, allow_mapped_folder=True)
         return teacher
 
     def teacher_recall() -> Check:
@@ -199,7 +207,9 @@ def _evaluate_gate(
             row = _one_row(combined, "label", label)
             _matching_hash(row, "dataset_sha256", dataset_hash)
             _matching_hash(row, "model_sha256", identity.archive_sha256)
-            _operating_point(row, identity.archive_sha256, identity=identity)
+            point = _operating_point(row, identity.archive_sha256, identity=identity)
+            if any(point[key] != candidate_point[key] for key in ("prompts", "threshold")):
+                raise GateInputError(f"{label} evaluation settings differ from the candidate")
             found, count = _counts(row, "n_protected", "n_entities")
             protected += found
             total += count
@@ -316,7 +326,7 @@ def main(argv: list[str] | None = None) -> None:
                     args, model_hash, run.data.tags
                 )
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
-                checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity)
+                checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity, point)
             except GateInputError as exc:
                 checks = [Check("T2-dev evaluation", False, str(exc))]
             verdict = "PASS" if all(c.passed for c in checks) else "FAIL"

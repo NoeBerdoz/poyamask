@@ -22,7 +22,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from pii_anonymizer import operating_points
-from pii_anonymizer.model_identity import ModelArchiveError
+from pii_anonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.tracking import (
     TrackingInputError,
@@ -170,8 +170,9 @@ def _provenance(run: Run, kind: str) -> dict[str, str]:
 
 
 def _evidence(
-    client: MlflowClient, policy: _Policy, gate_run_id: str, digest: str
+    client: MlflowClient, policy: _Policy, gate_run_id: str, identity: ModelIdentity
 ) -> tuple[str, str, dict[str, str]]:
+    digest = identity.archive_sha256
     gate = _finished_run(client, gate_run_id, policy.experiments["gate"], "gate")
     params = gate.data.params
     if params.get("gate_status") != "PASS":
@@ -183,13 +184,13 @@ def _evidence(
     if not params.get("benchmark_job", "").strip():
         raise PublicationError("The gate run needs a benchmark job ID")
     gate_tags = _provenance(gate, "gate")
+    try:
+        point = operating_points.validate_provenance(
+            gate_tags.get("gate.operating_point", ""), digest, identity=identity
+        )
+    except ModelArchiveError as exc:
+        raise PublicationError(str(exc)) from None
     if mapped := operating_points.MAPPING.get(digest):
-        try:
-            point = operating_points.validate_provenance(
-                gate_tags.get("gate.operating_point", ""), digest
-            )
-        except ModelArchiveError as exc:
-            raise PublicationError(str(exc)) from None
         if point["prompts"] != list(mapped.prompts) or point["threshold"] != mapped.threshold:
             raise PublicationError("Gate settings differ from the mapped serving settings")
     if gate_tags["gate.dataset_sha256"] != policy.dataset_sha256:
@@ -342,8 +343,12 @@ def _publish(
             raise PublicationError("Supply an existing archive file")
         snapshot = Path(directory) / "model.tar.gz"
         shutil.copyfile(archive, snapshot)
-        digest = sha256_file(snapshot)
-        evidence = _evidence(client, policy, gate_run_id, digest)
+        try:
+            identity = verify_archive(snapshot)
+        except ModelArchiveError as exc:
+            raise PublicationError(str(exc)) from None
+        digest = identity.archive_sha256
+        evidence = _evidence(client, policy, gate_run_id, identity)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -367,7 +372,7 @@ def _publish(
             else _stage_archive(bucket, object_name, snapshot)
         )
         _verify_archive(bucket, object_name, generation, verified, digest)
-        if _evidence(client, policy, gate_run_id, digest) != evidence:
+        if _evidence(client, policy, gate_run_id, identity) != evidence:
             raise PublicationError("Run provenance changed during publication")
         version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
 
