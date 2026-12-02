@@ -8,12 +8,36 @@ Usage:
 """
 
 import argparse
+import gzip
+import hashlib
+import tarfile
 from pathlib import Path
 from shutil import copyfile
 
 import yaml
 
 PARAMS = Path("params.yaml")
+
+
+def pack(folder: Path, archive: Path) -> str:
+    """Write the checkpoint folder as a .tar.gz and return its SHA-256.
+
+    Times, owners and modes are fixed, so the same files always give the same archive.
+    """
+    with (
+        archive.open("xb") as raw,
+        gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=1, mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar,
+    ):
+        for path in sorted(path for path in folder.rglob("*") if path.is_file()):
+            info = tar.gettarinfo(path, arcname=path.relative_to(folder).as_posix())
+            info.mtime = info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mode = 0o644
+            with path.open("rb") as handle:
+                tar.addfile(info, handle)
+    with archive.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def kept_layers(init: str, layers: int, teacher_layers: int) -> list[int]:

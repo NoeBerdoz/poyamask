@@ -246,17 +246,21 @@ def reached_cap(job: dict, seconds: int) -> bool:
     return False
 
 
-def staged_paths(pointer: Path) -> tuple[Path, ...]:
+def staged_paths(pointer: Path, cache: Path | None = None) -> tuple[Path, ...]:
     """The files the job copies next to train.py (see scripts/training/job.yaml)."""
     package = Path(__file__).parent
+    # A student reads its union targets with these modules, copied into pii_anonymizer/ by the job.
+    modules = ("__init__", "union_targets", "baselines", "metrics", "spans")
     return (
         JOB_DIR / "train.py",
         PARAMS,
         package / "tracking.py",
         package / "teacher_labels.py",
         package / "training_settings.py",
+        *(package / f"{module}.py" for module in modules),
         pointer.with_suffix(""),
         pointer,
+        *(() if cache is None else (cache.with_suffix(""),)),
     )
 
 
@@ -303,9 +307,11 @@ def build_job(
         args.append(run)
     container["args"] = args
     display = f"{mode}-{run}" if run is not None else mode
+    student = run is not None and config["training"]["runs"][run]["recipe"] == "student"
+    model = "student" if student else "teacher-v1"
     return {
-        "displayName": f"teacher-v1-{display}-{submission[:8]}",
-        "labels": {SUBMISSION_LABEL: submission, "model": "teacher-v1", "mode": mode},
+        "displayName": f"{model}-{display}-{submission[:8]}",
+        "labels": {SUBMISSION_LABEL: submission, "model": model, "mode": mode},
         "jobSpec": settings,
     }
 
@@ -440,6 +446,10 @@ def main(argv: list[str] | None = None) -> None:
         seconds = cap_seconds(hours, **budget)
         pointer = Path(settings["data"])
         check_data(pointer)
+        cache = None
+        if settings["recipe"] == "student" and settings["alpha"] > 0:
+            cache = pointer.with_name("teacher-v1-union-targets.sqlite.dvc")
+            check_data(cache)
         revision = git_sha() if ci else check_git()
         identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
         folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
@@ -456,7 +466,7 @@ def main(argv: list[str] | None = None) -> None:
             max_wait_seconds=max_wait,
             config=config,
         )
-        paths = staged_paths(pointer)
+        paths = staged_paths(pointer, cache)
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )

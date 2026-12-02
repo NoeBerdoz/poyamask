@@ -1,6 +1,7 @@
 """Resolve the same training settings on the launcher and the job worker."""
 
 import math
+import re
 
 MODES = ("ci", "trial", "full", "screen")
 DEFAULT_MACHINE = "t4"
@@ -38,13 +39,28 @@ def run_profile(runs: dict, name: str) -> dict:
     if not isinstance(profile, dict):
         raise ValueError(f"{path} must be a mapping")
     recipe = required(profile, "recipe", path)
-    if recipe not in ("full", "lora"):
-        raise ValueError(f"{path}.recipe must be full or lora")
+    if recipe not in ("full", "lora", "student"):
+        raise ValueError(f"{path}.recipe must be full, lora or student")
     for key in ("encoder_lr", "task_lr"):
         positive_rate(profile, key, path)
     if required(profile, "supervision", path) not in ("source", "all_targets"):
         raise ValueError(f"{path}.supervision must be source or all_targets")
     effective = {key: profile[key] for key in DEFAULT_RECIPE}
+    if recipe == "student":
+        # The student's loss masks the gold span term to the source's labels (docs/distillation.md).
+        if profile["supervision"] != "source":
+            raise ValueError(f"{path}.supervision must be source for a student")
+        alpha = required(profile, "alpha", path)
+        if type(alpha) not in (int, float) or not 0 <= alpha <= 1:
+            raise ValueError(f"{path}.alpha must be between 0 and 1")
+        student = required(profile, "student_sha256", path)
+        if not isinstance(student, str) or not re.fullmatch(r"[0-9a-f]{64}", student):
+            raise ValueError(f"{path}.student_sha256 must be a SHA-256 hex digest")
+        effective.update(alpha=alpha, student_sha256=student)
+        # A student is faster than the teacher, so a tighter cap bounds the cost of a stuck job.
+        if "max_hours" in profile:
+            positive_rate(profile, "max_hours", path)
+            effective["max_hours"] = profile["max_hours"]
     if recipe == "lora":
         config = required(profile, "lora", path)
         path += ".lora"

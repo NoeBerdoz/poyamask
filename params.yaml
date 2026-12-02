@@ -75,6 +75,73 @@ training:
       encoder_lr: 3.0e-6
       task_lr: 3.0e-5
       supervision: source
+    # The 8 student screens of #70: init x vocabulary x alpha (distillation in this file).
+    # student_sha256 pins the packed checkpoint in pipeline/students/ of the training bucket.
+    # They keep the teacher v1 learning rates. A screen is about 1 h on a T4.
+    student-every-other-a05:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.5
+      student_sha256: ec35d92cb2f8dfb9e1493e0c93a8ac0a4f387515e720e867434ae1395dd823a3
+      max_hours: 1.5
+    student-every-other-a07:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.7
+      student_sha256: ec35d92cb2f8dfb9e1493e0c93a8ac0a4f387515e720e867434ae1395dd823a3
+      max_hours: 1.5
+    student-every-other-min10-a05:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.5
+      student_sha256: 02167a26df0b6adcc6a48e0836fcf0d3b2d7355bf9bc5e339f0194396afff253
+      max_hours: 1.5
+    student-every-other-min10-a07:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.7
+      student_sha256: 02167a26df0b6adcc6a48e0836fcf0d3b2d7355bf9bc5e339f0194396afff253
+      max_hours: 1.5
+    student-first-a05:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.5
+      student_sha256: 3fc667e77d6673aee87c223e4c5a6535ff011de0e2606c2c40e5a8b5cdb0c312
+      max_hours: 1.5
+    student-first-a07:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.7
+      student_sha256: 3fc667e77d6673aee87c223e4c5a6535ff011de0e2606c2c40e5a8b5cdb0c312
+      max_hours: 1.5
+    student-first-min10-a05:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.5
+      student_sha256: 17fa597ce68232b01c489cd76bc5e3780d97f7af7d1aaa2d4c275a1f98fc92e5
+      max_hours: 1.5
+    student-first-min10-a07:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.7
+      student_sha256: 17fa597ce68232b01c489cd76bc5e3780d97f7af7d1aaa2d4c275a1f98fc92e5
+      max_hours: 1.5
 
 # The student (#69, docs/distillation.md). #70 screens every candidate on T2-val and keeps one.
 distillation:

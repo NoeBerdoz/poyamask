@@ -15,11 +15,15 @@ import sys
 import tarfile
 import time
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MethodType
 
 import mlflow
 import torch
+import torch.nn.functional as F
 import yaml
 from gliner2 import AutoExtractor, InputExample
 from gliner2.training.lora_targets import _resolve_targets
@@ -107,6 +111,151 @@ def package(model_dir: Path, archive: Path) -> str:
     archive.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(local, archive)
     return digest
+
+
+def unpack_student(digest: str, destination: Path) -> Path:
+    """The student checkpoint of #69, from STUDENTS_DIR in the bucket, checked by its SHA-256."""
+    archive = Path(os.environ["STUDENTS_DIR"]) / f"{digest}.tar.gz"
+    with archive.open("rb") as handle:
+        if hashlib.file_digest(handle, "sha256").hexdigest() != digest:
+            raise RuntimeError(f"{archive} does not match its SHA-256")
+    with tarfile.open(archive) as handle:
+        handle.extractall(destination, filter="data")
+    return destination
+
+
+@dataclass(frozen=True)
+class StudentRow:
+    row_id: str
+    text: str
+    gold: tuple[tuple[int, int], ...]
+    # Indexes into TARGETS of the labels the row's source annotates.
+    supervised: tuple[int, ...]
+
+
+def student_examples(
+    rows: list[dict], normalize
+) -> tuple[list[InputExample], dict[str, StudentRow]]:
+    """Every row gets all 35 labels, in TARGETS order, so the student scores each of them.
+
+    The gold span loss only sees the labels the row's source annotates (docs/teacher.md).
+    `normalize` is GLiNER2's text normalization, which the batch's texts have gone through.
+    """
+    examples, by_text = [], {}
+    for row in rows:
+        entities = to_example(
+            row["text"], row["entities"], row["source"], supervision="all_targets"
+        )
+        if list(entities) != TARGETS:
+            raise ValueError(f"row {row['id']} has a label outside TARGETS")
+        source = to_example(row["text"], row["entities"], row["source"], supervision="source")
+        student = StudentRow(
+            row["id"],
+            row["text"],
+            tuple((entity["start"], entity["end"]) for entity in row["entities"]),
+            tuple(index for index, label in enumerate(TARGETS) if label in source),
+        )
+        key = normalize(row["text"])
+        previous = by_text.setdefault(key, student)
+        if (previous.gold, previous.supervised) != (student.gold, student.supervised):
+            raise ValueError(
+                f"rows {previous.row_id} and {row['id']} share a text, not their labels"
+            )
+        examples.append(InputExample(text=row["text"], entities=entities))
+    return examples, by_text
+
+
+def word_logits(scores: torch.Tensor) -> torch.Tensor:
+    """The best logit, over every label, of the valid spans covering each word.
+
+    `scores` has GLiNER2's training shape [count, labels, words, widths]. The span at word s
+    with width index w covers words s to s + w and is valid when s + w is a word.
+    """
+    best = scores.amax(dim=(0, 1))
+    length, width = best.shape
+    return torch.stack(
+        [
+            F.pad(best[: length - w, w], (d, w - d), value=float("-inf"))
+            for w in range(min(width, length))
+            for d in range(w + 1)
+        ]
+    ).amax(dim=0)
+
+
+def character_targets(row: StudentRow, cache, starts, ends) -> tuple[list[int], list[float]]:
+    """For each character the student sees: its word and its union target.
+
+    Whitespace has no target. A zero target on a gold character is left out, so the union's
+    misses do not teach the student to drop gold entities (docs/distillation.md).
+    """
+    from pii_anonymizer.metrics import coverage
+    from pii_anonymizer.spans import Span
+    from pii_anonymizer.union_targets import load_character_targets
+
+    targets = load_character_targets(cache, row.row_id, row.text)
+    gold = coverage(row.text, [Span(start, end, "gold") for start, end in row.gold])
+    words, values = [], []
+    for word, (start, end) in enumerate(zip(starts, ends, strict=True)):
+        # GLiNER2 may append a final period, which is not in the original text.
+        for char in range(start, min(end, len(row.text))):
+            target = targets[char]
+            if target is not None and not (target == 0 and gold[char]):
+                words.append(word)
+                values.append(target)
+    return words, values
+
+
+def distillation_forward(model, batch, *, alpha: float, rows: dict, cache=None, **_):
+    """alpha * mean character BCE against the union targets + (1 - alpha) * mean gold span BCE.
+
+    The span term is GLiNER2's own span loss, with its random masking of negatives, on the
+    labels the row's source annotates, divided by the number of valid span-label pairs.
+    With alpha = 0, the character term is skipped: the gold-label control.
+    """
+    if len(batch) == 0:
+        return model._empty_loss_dict()
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    batch = batch.to(device, dtype if dtype != torch.float32 else None)
+    token_embs, schema_embs = model._encode_batch(batch)
+    all_scores = model._compute_training_span_scores_batched(
+        token_embs, schema_embs, batch.task_types, batch.structure_labels
+    )
+    span_sum = char_sum = torch.zeros((), device=device)
+    span_count = char_count = 0
+    for i, text in enumerate(batch.original_texts):
+        row = rows[text]
+        scores = all_scores[i][0] if batch.task_types[i] == ["entities"] else None
+        if scores is None:
+            raise ValueError(f"row {row.row_id} has no entity scores")
+        length, width = scores.shape[-2:]
+        keep = list(row.supervised)
+        gold = batch.structure_labels[i][0][1][0]
+        span_sum = span_sum + model.compute_struct_loss_from_scores(
+            scores[:, keep], [1, [[gold[k] for k in keep]]]
+        )
+        span_count += len(keep) * sum(length - w for w in range(min(width, length)))
+        if alpha:
+            if len(batch.start_mappings[i]) != length:
+                raise ValueError(f"row {row.row_id}: word offsets do not match the scores")
+            words, values = character_targets(
+                row, cache, batch.start_mappings[i], batch.end_mappings[i]
+            )
+            if words:
+                logits = word_logits(scores)[torch.tensor(words, device=device)].float()
+                target = torch.tensor(values, device=device)
+                char_sum = char_sum + F.binary_cross_entropy_with_logits(
+                    logits, target, reduction="sum"
+                )
+                char_count += len(words)
+    span_loss = span_sum / max(span_count, 1)
+    char_loss = char_sum / max(char_count, 1)
+    return {
+        "total_loss": alpha * char_loss + (1 - alpha) * span_loss,
+        "structure_loss": span_loss.detach(),
+        "character_loss": char_loss.detach(),
+        "batch_size": len(batch),
+    }
 
 
 def out_of_memory(error: BaseException) -> bool:
@@ -303,8 +452,11 @@ def main(
     os.environ["MLFLOW_TRACKING_PASSWORD"] = password.payload.data.decode("utf-8")
     outputs.mkdir(parents=True, exist_ok=True)
 
+    student = settings["recipe"] == "student"
     with tracked_run("training", [pointer], params_path, revision) as run:
-        mlflow.set_tags({"model": "teacher-v1", "mode": mode}, synchronous=True)
+        mlflow.set_tags(
+            {"model": "student" if student else "teacher-v1", "mode": mode}, synchronous=True
+        )
         effective = {
             **settings,
             "rows": len(train),
@@ -319,18 +471,39 @@ def main(
             },
             synchronous=True,
         )
-        examples = [
-            InputExample(
-                text=row["text"],
-                entities=to_example(
-                    row["text"], row["entities"], row["source"], supervision=settings["supervision"]
-                ),
-            )
-            for row in train
-        ]
+        if student:
+            # Unpack into the job's local working folder, not the bucket mount of the outputs.
+            model_path = unpack_student(settings["student_sha256"], Path("student"))
+            model = AutoExtractor.from_pretrained(str(model_path)).to("cuda")
+            examples, rows_by_text = student_examples(train, model.processor._normalize_text)
+            cache = None
+            if settings["alpha"]:
+                from pii_anonymizer.union_targets import open_cache
 
-        model_path = snapshot_download(settings["base_model"], revision=settings["model_revision"])
-        model = AutoExtractor.from_pretrained(model_path).to("cuda")
+                cache = open_cache(params_path.with_name("teacher-v1-union-targets.sqlite"))
+            model.forward = MethodType(
+                partial(
+                    distillation_forward, alpha=settings["alpha"], rows=rows_by_text, cache=cache
+                ),
+                model,
+            )
+        else:
+            examples = [
+                InputExample(
+                    text=row["text"],
+                    entities=to_example(
+                        row["text"],
+                        row["entities"],
+                        row["source"],
+                        supervision=settings["supervision"],
+                    ),
+                )
+                for row in train
+            ]
+            model_path = snapshot_download(
+                settings["base_model"], revision=settings["model_revision"]
+            )
+            model = AutoExtractor.from_pretrained(model_path).to("cuda")
         before = recall(model, holdout)
         trainer = Trainer(
             model,

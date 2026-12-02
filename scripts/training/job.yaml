@@ -25,6 +25,13 @@ workerPoolSpecs:
           work=$(mktemp -d)
           cp "$inputs"/{train.py,tracking.py,teacher_labels.py,training_settings.py,params.yaml} \
             "$inputs"/*.jsonl "$inputs"/*.jsonl.dvc "$work/"
+          mkdir "$work/pii_anonymizer"
+          cp "$inputs"/{__init__,union_targets,baselines,metrics,spans,teacher_labels}.py \
+            "$work/pii_anonymizer/"
+          # Only a student with alpha > 0 stages its union targets.
+          find "$inputs" -maxdepth 1 -name '*.sqlite' -exec cp {} "$work/" \;
+          # The packed students of #70 (pii_anonymizer.student.pack), next to inputs/ in the bucket.
+          export STUDENTS_DIR="${inputs%/inputs/*}/students"
           curl -fsSL https://astral.sh/uv/0.13.9/install.sh | UV_UNMANAGED_INSTALL="$work/bin" sh
           export UV_PYTHON_INSTALL_DIR="$work/python"
           export UV_CACHE_DIR="$work/cache"

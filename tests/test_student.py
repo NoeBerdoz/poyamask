@@ -40,3 +40,19 @@ def test_tiny_student_keeps_teacher_layers_and_runs(tmp_path, init, keep):
             torch.testing.assert_close(a, b)
     assert (tmp_path / "student" / "labels.json").read_text(encoding="utf-8") == '["person"]'
     assert "entities" in student.eval().extract_entities("Alice writes", ["person"])
+
+
+def test_pack_is_reproducible_and_reloads(tmp_path):
+    import tarfile
+
+    from pii_anonymizer.student import pack
+
+    folder = tmp_path / "model"
+    (folder / "encoder_config").mkdir(parents=True)
+    (folder / "config.json").write_text("{}", encoding="utf-8")
+    (folder / "encoder_config" / "config.json").write_text('{"a": 1}', encoding="utf-8")
+    first = pack(folder, tmp_path / "a.tar.gz")
+    (folder / "config.json").touch()  # a new modification time must not change the archive
+    assert pack(folder, tmp_path / "b.tar.gz") == first
+    with tarfile.open(tmp_path / "a.tar.gz") as archive:
+        assert archive.getnames() == ["config.json", "encoder_config/config.json"]

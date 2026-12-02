@@ -37,7 +37,13 @@ def test_every_mode_shares_the_training_values():
 
 def test_run_profiles_and_screen_settings():
     settings = {name: settings_for(PARAMS, "screen", name) for name in PARAMS["training"]["runs"]}
-    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"}
+    students = {
+        f"student-{init}{vocabulary}-a{alpha}"
+        for init in ("every-other", "first")
+        for vocabulary in ("", "-min10")
+        for alpha in ("05", "07")
+    }
+    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"} | students
     for profile, run in settings.items():
         assert (run["rows"], run["epochs"], run["checkpoint_rows"]) == (50_000, 1, 10_000)
         assert run["run_profile"] == profile
@@ -155,9 +161,9 @@ def test_default_t4_job_json_matches_the_original():
     assert args[0].endswith("/pipeline/inputs/abc") and args[1].endswith("/pipeline/outputs/abc")
     assert spec["scheduling"] == {"timeout": "1224s", "disableRetries": True}
     assert job["labels"]["submission_id"] == "abc"
-    # Snapshot of the complete serialized request at 31cad6c.
+    # Snapshot of the complete serialized request after the student inputs of #70.
     assert hashlib.sha256(json.dumps(job).encode()).hexdigest() == (
-        "c713ef2158f435ba5be317429ce765b01ac14595932a191b5338d38469c956f3"
+        "bc7cc3e4d76b8fc78f6ceb21cadde26101c10bdc3c2b77afb8cd55039c6703ac"
     )
 
 
@@ -202,14 +208,20 @@ def test_the_job_copies_every_staged_file(tmp_path):
     work.mkdir()
     command = yaml.safe_load(Path("scripts/training/job.yaml").read_bytes())
     script = command["workerPoolSpecs"][0]["containerSpec"]["command"][2]
-    paths = staged_paths(Path("another/directory/alternate.jsonl.dvc"))
+    paths = staged_paths(
+        Path("another/directory/alternate.jsonl.dvc"), Path("another/directory/cache.sqlite.dvc")
+    )
     for path in paths:
         (inputs / path.name).touch()
     copy = script[script.index('cp "$inputs"') : script.index("curl -fsSL")]
     subprocess.run(
         ["bash", "-eu", "-c", f"inputs=$1; work=$2\n{copy}", "copy", inputs, work], check=True
     )
-    assert {file.name for file in work.iterdir()} == {path.name for path in paths}
+    package = {"__init__.py", "union_targets.py", "baselines.py", "metrics.py", "spans.py"}
+    copied = {file.relative_to(work).as_posix() for file in work.rglob("*") if file.is_file()}
+    assert copied == ({path.name for path in paths} - package) | {
+        f"pii_anonymizer/{name}" for name in package | {"teacher_labels.py"}
+    }
 
 
 def test_job_forwards_profile_to_the_worker():
@@ -217,6 +229,9 @@ def test_job_forwards_profile_to_the_worker():
     args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
     assert args[2:] == [SHA, URI, "screen", "lora"]
     assert "screen-lora" in job["displayName"]
+    student = build_job("abc", "screen", SHA, URI, 3600, "student-first-a05")
+    assert student["displayName"].startswith("student-screen-student-first-a05")
+    assert student["labels"]["model"] == "student"
 
 
 @pytest.mark.parametrize("all_checkpoints", [True, False])

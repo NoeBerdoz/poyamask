@@ -2,7 +2,7 @@ import hashlib
 import json
 import random
 import runpy
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -304,3 +304,145 @@ def test_worker_records_effective_settings_from_the_staged_files(
     assert logged["effective.machine"] == machine
     assert logged["effective.scheduling_strategy"] == strategy
     assert json.loads(logged["effective.lora"]) == effective["lora"]
+
+
+def test_word_logits_take_the_best_span_covering_each_word(worker):
+    torch.manual_seed(0)
+    scores = torch.randn(1, 3, 5, 3)
+    expected = [
+        max(
+            scores[0, :, start, width].max().item()
+            for start in range(5)
+            for width in range(3)
+            if start + width < 5 and start <= word <= start + width
+        )
+        for word in range(5)
+    ]
+    assert worker["word_logits"](scores).tolist() == pytest.approx(expected)
+
+
+def _openpii_row(row_id, text, entities):
+    return {"id": row_id, "text": text, "source": "openpii-1m-train", "entities": entities}
+
+
+def test_student_rows_score_every_label_but_supervise_the_source(worker):
+    from pii_anonymizer.teacher_labels import SOURCE_TARGETS
+
+    given = [{"start": 0, "end": 5, "label": "GIVENNAME"}]
+    rows = [_openpii_row("a", "Alice calls", given), _openpii_row("b", "Alice calls", given)]
+    examples, by_text = worker["student_examples"](rows, lambda text: text + ".")
+
+    assert [list(example.entities) for example in examples] == [TARGETS, TARGETS]
+    assert examples[0].entities["first_name"] == ["Alice"]
+    supervised = by_text["Alice calls."].supervised
+    assert [TARGETS[i] for i in supervised] == SOURCE_TARGETS["openpii-1m-train"]
+    with pytest.raises(ValueError, match="share a text"):
+        worker["student_examples"]([rows[0], _openpii_row("c", "Alice calls", [])], str)
+
+
+def test_distillation_loss_mixes_union_and_masked_gold_terms(tmp_path, monkeypatch, worker):
+    import sqlite3
+
+    import torch.nn.functional as F
+
+    from pii_anonymizer import union_targets
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    torch.manual_seed(7)
+    text = "Alice calls Bob"
+    rows = [_openpii_row("r", text, [{"start": 0, "end": 5, "label": "GIVENNAME"}])]
+    model = tiny_model()
+    examples, by_text = worker["student_examples"](rows, model.processor._normalize_text)
+
+    class Spans:
+        def __init__(self, spans):
+            self.spans = spans
+
+        def detect(self, _):
+            return self.spans
+
+    # Only GLiNER2-PII finds Bob: Bob 0.75, the rest 0. Alice is gold, so its 0 is left out.
+    cache_path = tmp_path / "targets.sqlite"
+    with closing(sqlite3.connect(cache_path)) as cache:
+        union_targets._prepare(cache, {}, [("r", text)], verify=False)
+        union_targets._build(
+            cache, [("r", text)], (Spans([Span(12, 15, "first_name")]), Spans([])), 0, 1
+        )
+    config = worker["training_config"](
+        settings_for(yaml.safe_load(Path("params.yaml").read_bytes()), "screen", "v1-fixed"),
+        output_dir=str(tmp_path / "checkpoints"),
+        batch_size=1,
+        num_workers=0,
+        fp16=False,
+    )
+    trainer = worker["Trainer"](model, config, tmp_path)
+    loader = trainer._create_dataloader(trainer._prepare_data(examples), 1)
+    batch = next(iter(loader))
+    model.eval()  # No dropout and no random negative masking, so the reference is exact.
+
+    with torch.no_grad():
+        tokens, schemas = model._encode_batch(batch)
+        (scores,) = model._compute_training_span_scores_batched(
+            tokens, schemas, batch.task_types, batch.structure_labels
+        )[0][:1]
+        keep = list(by_text[batch.original_texts[0]].supervised)
+        length, width = scores.shape[-2:]
+        labels = torch.zeros_like(scores)
+        labels[0, TARGETS.index("first_name"), 0, 0] = 1  # Alice is word 0, width 0
+        valid = torch.tensor(
+            [[start + w < length for w in range(width)] for start in range(length)]
+        )
+        span_bce = F.binary_cross_entropy_with_logits(scores, labels, reduction="none")
+        expected_span = (span_bce[:, keep] * valid).sum() / (len(keep) * valid.sum())
+        best = [
+            max(
+                scores[0, :, s, w].max()
+                for s in range(length)
+                for w in range(width)
+                if s + w < length and s <= word <= s + w
+            )
+            for word in range(length)
+        ]
+        # Characters of "calls" (word 1, target 0) and "Bob" (word 2, target 0.75).
+        logits = torch.stack([best[1]] * 5 + [best[2]] * 3)
+        targets = torch.tensor([0.0] * 5 + [0.75] * 3)
+        expected_char = F.binary_cross_entropy_with_logits(logits, targets)
+
+        with closing(union_targets.open_cache(cache_path)) as cache:
+            control = worker["distillation_forward"](model, batch, alpha=0, rows=by_text)
+            mixed = worker["distillation_forward"](
+                model, batch, alpha=0.7, rows=by_text, cache=cache
+            )
+
+    assert control["total_loss"].item() == pytest.approx(expected_span.item(), rel=1e-5)
+    assert control["character_loss"].item() == 0
+    assert mixed["character_loss"].item() == pytest.approx(expected_char.item(), rel=1e-5)
+    assert mixed["total_loss"].item() == pytest.approx(
+        0.7 * expected_char.item() + 0.3 * expected_span.item(), rel=1e-5
+    )
+
+
+def test_student_profiles_need_an_alpha_and_a_pinned_checkpoint():
+    params = yaml.safe_load(Path("params.yaml").read_bytes())
+    profile = {
+        "recipe": "student",
+        "encoder_lr": 1.0e-5,
+        "task_lr": 5.0e-4,
+        "supervision": "source",
+        "alpha": 0.5,
+        "student_sha256": "a" * 64,
+    }
+    params["training"]["runs"]["student"] = profile
+    settings = settings_for(params, "screen", "student")
+    assert (settings["alpha"], settings["student_sha256"]) == (0.5, "a" * 64)
+    assert settings["max_hours"] == params["training"]["modes"]["screen"]["max_hours"]
+    params["training"]["runs"]["student"] = {**profile, "max_hours": 1.5}
+    assert settings_for(params, "screen", "student")["max_hours"] == 1.5
+    for key, value, message in [
+        ("alpha", 1.5, "alpha must be between 0 and 1"),
+        ("student_sha256", "not-a-digest", "student_sha256 must be"),
+        ("supervision", "all_targets", "supervision must be source"),
+    ]:
+        params["training"]["runs"]["student"] = {**profile, key: value}
+        with pytest.raises(ValueError, match=message):
+            settings_for(params, "screen", "student")
