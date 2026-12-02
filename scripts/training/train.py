@@ -387,6 +387,7 @@ def main(
                 file_sha256,
                 student_configuration,
                 verify_initial_checkpoint,
+                verify_screen_identity,
             )
             from pii_anonymizer.student_loss import student_forward, training_examples
             from pii_anonymizer.teacher_targets import CACHE, SUBSET_MD5, open_training_cache
@@ -400,6 +401,9 @@ def main(
                     raise ValueError("Staged student selection SHA-256 mismatch")
                 selection = json.loads(selection_path.read_bytes())
             student = student_configuration(student, selection)
+            params_sha256 = file_sha256(params_path)
+            if selection:
+                verify_screen_identity(selection, revision, params_sha256)
             model_path = params_path.with_name("student-init")
             if file_sha256(model_path / INITIAL_MANIFEST) != inputs["initial_sha256"]:
                 raise ValueError("Staged initial checkpoint manifest SHA-256 mismatch")
@@ -426,7 +430,7 @@ def main(
                 initial_files_sha256=initial["files_sha256"],
                 selection_sha256=inputs["selection_sha256"],
                 vocabulary_tokens_sha256=initial["tokens_sha256"],
-                params_sha256=file_sha256(params_path),
+                params_sha256=params_sha256,
             )
             examples = training_examples(train)
         else:

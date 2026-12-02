@@ -28,11 +28,30 @@ TOKEN_SHA256 = {
     "min10": "ca537fa29bf04e881ccff5d09b5041c6d0d58159c57d4cd9343568ebd2b63324",
 }
 INITIAL_MANIFEST = "student_export.json"
+SCREEN_VERDICTS = frozenset(
+    {"eligible", "fallback, public recall guard missed", "fallback, precision guard missed"}
+)
 
 
 def file_sha256(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def experiment_id(revision: str, params_sha256: str) -> str:
+    identity = json.dumps(["w4-student-selection-v2", revision, params_sha256])
+    return hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+def student_submission_id(experiment: str, profile: str, number: int) -> str:
+    key = json.dumps([experiment, profile, number])
+    return hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def verify_screen_identity(selection: dict, revision: str, params_sha256: str) -> None:
+    expected = {"git_sha": revision, "params_sha256": params_sha256}
+    if selection["choice"].get("training_identity") != expected:
+        raise ValueError("Winning screen trainer or configuration changed. Rerun the screens.")
 
 
 def extract_checkpoint(archive: Path, destination: Path, digest: str) -> None:
@@ -119,7 +138,11 @@ def student_configuration(profile: dict, selection: dict | None) -> dict:
         ):
             raise ValueError("The full runs require the revision 2 screen selection report")
         choice = selection.get("choice")
-        if not choice or selection.get("reference_errors") != []:
+        if (
+            not choice
+            or selection.get("reference_errors") != []
+            or selection.get("verdict") not in SCREEN_VERDICTS
+        ):
             raise ValueError("The screen report has no verified selection")
     if (
         choice["init"] not in ("every-other", "first")

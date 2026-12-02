@@ -14,7 +14,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import NotFound, PreconditionFailed
 from requests import Response, Timeout
 
 from pii_anonymizer import baselines, cloud_training, training_pipeline
@@ -29,11 +29,36 @@ DEFAULT_JOBS_URL = (
 )
 
 
-def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch):
-    session, bucket, stage_inputs = Mock(), Mock(), Mock()
-    marker = bucket.blob.return_value
-    marker.upload_from_string.side_effect = [None, PreconditionFailed("already claimed")]
-    marker.download_as_text.return_value = SHA
+@pytest.fixture
+def bucket():
+    objects = {}
+    blobs = {}
+
+    def blob(path):
+        if path not in blobs:
+
+            def download(**kwargs):
+                if path not in objects:
+                    raise NotFound(path)
+                return objects[path]
+
+            def upload(value, *, if_generation_match, **kwargs):
+                assert if_generation_match == 0
+                if path in objects:
+                    raise PreconditionFailed(path)
+                objects[path] = value
+
+            blobs[path] = Mock(
+                download_as_text=Mock(side_effect=download),
+                upload_from_string=Mock(side_effect=upload),
+            )
+        return blobs[path]
+
+    return Mock(blob=Mock(side_effect=blob))
+
+
+def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, bucket):
+    session, stage_inputs = Mock(), Mock()
     calls = []
 
     def request(_session, method, _url, **_kwargs):
@@ -56,13 +81,13 @@ def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch):
     assert calls[0] == "POST"
     assert calls.count("POST") == 1
     assert calls.count("GET") == 12
-    assert marker.upload_from_string.call_args.kwargs["if_generation_match"] == 0
     bucket.blob.assert_called_with("pipeline/abc/claim")
+    assert bucket.blob("pipeline/abc/claim").upload_from_string.call_count == 1
     stage_inputs.assert_called_once_with(bucket, "pipeline/inputs/abc")
 
 
 @pytest.mark.parametrize("status", [400, 403, 429])
-def test_create_rejection_reports_http_status_without_lookup(capsys, status):
+def test_create_rejection_reports_http_status_without_lookup(bucket, capsys, status):
     response = Response()
     response.status_code = status
     session = Mock()
@@ -72,7 +97,7 @@ def test_create_rejection_reports_http_status_without_lookup(capsys, status):
         cloud_training.TrainingError, match=f"rejected job creation \\(HTTP {status}\\)"
     ):
         cloud_training.submit_once(
-            session, Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+            session, bucket, "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
         )
 
     assert session.request.call_count == 1
@@ -81,7 +106,7 @@ def test_create_rejection_reports_http_status_without_lookup(capsys, status):
 
 
 @pytest.mark.parametrize("status", [408, 503])
-def test_ambiguous_http_response_looks_up_the_job(status):
+def test_ambiguous_http_response_looks_up_the_job(bucket, status):
     error, found = Response(), Response()
     error.status_code = status
     found.status_code = 200
@@ -90,19 +115,19 @@ def test_ambiguous_http_response_looks_up_the_job(status):
     session.request.side_effect = [error, found]
 
     name = cloud_training.submit_once(
-        session, Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+        session, bucket, "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
     )
     assert name == "job-1"
     assert [call.args[0] for call in session.request.call_args_list] == ["POST", "GET"]
 
 
-def test_ambiguous_create_can_resume_a_confirmed_job(monkeypatch):
+def test_ambiguous_create_can_resume_a_confirmed_job(monkeypatch, bucket):
     request = Mock(side_effect=[Timeout(), {}, {"customJobs": [{"name": "job-1"}]}])
     monkeypatch.setattr(cloud_training, "request", request)
     monkeypatch.setattr(cloud_training.time, "sleep", lambda _: None)
 
     name = cloud_training.submit_once(
-        Mock(), Mock(), "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
+        Mock(), bucket, "abc", SHA, {}, Mock(), jobs_url=DEFAULT_JOBS_URL
     )
     assert name == "job-1"
     assert [call.args[1] for call in request.call_args_list] == ["POST", "GET", "GET"]
@@ -168,7 +193,7 @@ def test_runner_deadline_reserves_time_to_cancel(monkeypatch):
 @pytest.mark.parametrize("staging_minutes", [0, 30])
 @pytest.mark.parametrize("flex_start", [False, True])
 def test_submission_respects_budget_after_staging(
-    tmp_path, monkeypatch, staging_minutes, flex_start
+    tmp_path, monkeypatch, staging_minutes, flex_start, bucket
 ):
     now = 1000
     monkeypatch.chdir(REPO)
@@ -189,7 +214,9 @@ def test_submission_respects_budget_after_staging(
     monkeypatch.setattr(cloud_training.time, "time", lambda: 1000)
     monkeypatch.setattr(cloud_training.time, "monotonic", lambda: now)
     monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
-    monkeypatch.setattr(cloud_training.storage, "Client", Mock())
+    monkeypatch.setattr(
+        cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
+    )
     session = Mock()
     session_manager = Mock()
     response = Response()
@@ -240,7 +267,9 @@ def test_submission_respects_budget_after_staging(
         (["--region", "us-east4"], "us-east4"),
     ],
 )
-def test_screen_uses_the_chosen_region_for_all_requests(tmp_path, monkeypatch, options, region):
+def test_screen_uses_the_chosen_region_for_all_requests(
+    tmp_path, monkeypatch, options, region, bucket
+):
     monkeypatch.chdir(REPO)
     monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
     monkeypatch.setattr(cloud_training, "check_git", Mock(return_value=SHA))
@@ -254,7 +283,9 @@ def test_screen_uses_the_chosen_region_for_all_requests(tmp_path, monkeypatch, o
     monkeypatch.setattr(cloud_training, "download_outputs", Mock())
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
     monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
-    monkeypatch.setattr(cloud_training.storage, "Client", Mock())
+    monkeypatch.setattr(
+        cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
+    )
 
     job_path = f"projects/tsmmachledata-projet/locations/{region}/customJobs"
     name = f"{job_path}/123"

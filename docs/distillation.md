@@ -248,13 +248,13 @@ for init in every-other first; do
 done
 ```
 
-The launcher prints the attempt directory under `.pipeline/student/`. To
-reattach, repeat the same command. After reviewing a terminal infrastructure
-failure, repeat it with `--attempt 2`, and use `--attempt 3` only after a second
-infrastructure failure. Keep the same `--id` and inputs. The launcher checks the
-prior record and input fingerprint. When scoring, pass the parent of the attempt
-directories to retain every recorded attempt. An omitted grid cell is reported as
-missing.
+The launcher prints the attempt directory under
+`.pipeline/student/<experiment>/<profile>/`. Each experiment binds the training
+commit and configuration, and each profile has a common attempt budget across
+all `--id` values. Repeat the same command to resume staging or reattach to its
+job. After reviewing a terminal infrastructure failure, repeat it with
+`--attempt 2`, and use `--attempt 3` only after a second infrastructure failure.
+The launcher checks the prior record and input fingerprint.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
@@ -262,10 +262,12 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
   --run "student-every-other-full-a5=$SCREEN_RUN_DIRECTORY"
 ```
 
-Repeat `--run profile=directory` for every available screen. The JSON report
-contains every threshold and its exact counts, the selected configuration and
-the status of each cell. Set the initial directory and cache digest directly
-from the selection report and launch both full profiles.
+Pass an experiment's cell directory to score its recorded grid. The scorer finds
+the other cells in that experiment and includes their complete attempt histories.
+The JSON includes every measured threshold and its exact counts, plus the status
+of each cell. The verdict stays incomplete while a recorded attempt is outstanding.
+A locked winner records its trainer revision and configuration digest. Both full
+launches require that identity along with the selected initial weights.
 
 ```sh
 SELECTION=.pipeline/student-screen.json

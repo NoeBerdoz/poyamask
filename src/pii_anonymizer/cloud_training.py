@@ -26,7 +26,7 @@ from pathlib import Path
 
 import google.auth
 import yaml
-from google.api_core.exceptions import GoogleAPICallError, PreconditionFailed
+from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 from requests import RequestException
@@ -36,9 +36,12 @@ from pii_anonymizer.candidate_report import is_holdout_path
 from pii_anonymizer.model_identity import model_files
 from pii_anonymizer.student import (
     INITIAL_MANIFEST,
+    experiment_id,
     file_sha256,
     student_configuration,
+    student_submission_id,
     verify_initial_checkpoint,
+    verify_screen_identity,
 )
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
@@ -202,8 +205,22 @@ def submit_once(
     session, bucket, submission: str, fingerprint: str, job: dict, stage_inputs, *, jobs_url: str
 ) -> str:
     marker = bucket.blob(f"pipeline/{submission}/claim")
-    if claim(marker, fingerprint):
+    try:
+        existing = marker.download_as_text(timeout=25)
+    except NotFound:
+        # Binding inputs does not consume the one permitted create request.
+        # Staging can be replayed until the separate create claim is acquired.
+        staging = bucket.blob(f"pipeline/{submission}/staging")
+        if not claim(staging, fingerprint) and staging.download_as_text(timeout=25) != fingerprint:
+            raise TrainingError(f"Submission {submission} belongs to different inputs") from None
         stage_inputs(bucket, f"pipeline/inputs/{submission}")
+        acquired = claim(marker, fingerprint)
+        existing = fingerprint if acquired else marker.download_as_text(timeout=25)
+    else:
+        acquired = False
+    if existing != fingerprint:
+        raise TrainingError(f"Submission {submission} belongs to different inputs")
+    if acquired:
         try:
             return request(session, "POST", jobs_url, json=job)["name"]
         except (RequestException, ValueError, KeyError) as exc:
@@ -215,8 +232,6 @@ def submit_once(
                     ) from None
             # The service may still accept the request. Never send it again.
             print(f"Create response unavailable. Looking up submission {submission}.", flush=True)
-    elif marker.download_as_text(timeout=25) != fingerprint:
-        raise TrainingError(f"Submission {submission} belongs to different inputs")
 
     for attempt in range(6):
         if attempt:
@@ -354,9 +369,15 @@ def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
 
 def stage_inputs(bucket, prefix: str, paths: dict[str, Path]) -> None:
     for name, path in paths.items():
-        bucket.blob(f"{prefix}/{name}").upload_from_filename(
-            path, if_generation_match=0, timeout=300
-        )
+        blob = bucket.blob(f"{prefix}/{name}")
+        digest = file_sha256(path)
+        blob.metadata = {"sha256": digest}
+        try:
+            blob.upload_from_filename(path, if_generation_match=0, timeout=300)
+        except PreconditionFailed:
+            blob.reload(timeout=25)
+            if (blob.metadata or {}).get("sha256") != digest or blob.size != path.stat().st_size:
+                raise TrainingError(f"Staged input {name} differs from the verified file") from None
 
 
 def download_outputs(
@@ -456,7 +477,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def stage_student(args: argparse.Namespace, profile: dict) -> tuple[dict[str, Path], dict]:
+def stage_student(
+    args: argparse.Namespace, profile: dict, revision: str, params_sha256: str
+) -> tuple[dict[str, Path], dict]:
     """Resolve student inputs and bind the exact staged bytes into the job request."""
     from pii_anonymizer.teacher_targets import CACHE, open_training_cache
 
@@ -474,6 +497,8 @@ def stage_student(args: argparse.Namespace, profile: dict) -> tuple[dict[str, Pa
         binding["selection_sha256"] = hashlib.sha256(raw).hexdigest()
         paths["student-selection.json"] = path
     student = student_configuration(profile, selection)
+    if selection:
+        verify_screen_identity(selection, revision, params_sha256)
     model = args.student_init
     inputs = model_files(model)
     if any(is_holdout_path(path) or is_holdout_path(path.resolve()) for path in inputs):
@@ -520,6 +545,12 @@ def stage_student(args: argparse.Namespace, profile: dict) -> tuple[dict[str, Pa
     return paths, binding
 
 
+def student_attempt_location(output, revision, params_sha256, profile, number):
+    experiment = experiment_id(revision, params_sha256)
+    identifier = student_submission_id(experiment, profile, number)
+    return output / "student" / experiment / profile / f"attempt-{number}", identifier
+
+
 def student_attempt(folder, number, identifier, fingerprint):
     path = folder / "attempt.json"
     if number > 1:
@@ -529,28 +560,47 @@ def student_attempt(folder, number, identifier, fingerprint):
         record = json.loads(previous.read_bytes())
         if record["status"] != "job_failed" or record["input_fingerprint"] != fingerprint:
             raise TrainingError("A new attempt requires a failed job and unchanged inputs")
-    if path.is_file():
+    with attempt_lock(path):
+        if not path.is_file():
+            record = {
+                "number": number,
+                "submission_id": identifier,
+                "input_fingerprint": fingerprint,
+                "status": "staging",
+            }
+            write_attempt(path, record)
+            return record
         record = json.loads(path.read_bytes())
-        if record["input_fingerprint"] != fingerprint:
+        if (
+            record["input_fingerprint"] != fingerprint
+            or record["number"] != number
+            or record["submission_id"] != identifier
+        ):
             raise TrainingError("The student attempt is already bound to different inputs")
-    else:
-        record = {
-            "number": number,
-            "submission_id": identifier,
-            "input_fingerprint": fingerprint,
-            "status": "pending",
-        }
-        with path.open("x") as output:
-            json.dump(record, output, indent=2)
     return record
 
 
-def save_attempt(folder, record, **updates):
-    record.update(updates)
-    path = folder / "attempt.json"
+def write_attempt(path, record):
     temporary = path.with_suffix(f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps(record, indent=2) + "\n")
     temporary.replace(path)
+
+
+def attempt_lock(path):
+    from filelock import FileLock
+
+    return FileLock(path.with_suffix(".lock"))
+
+
+def save_attempt(folder, record, **updates):
+    path = folder / "attempt.json"
+    stages = {"staging": 0, "pending": 1, "submitted": 2}
+    with attempt_lock(path):
+        latest = json.loads(path.read_bytes())
+        if stages.get(updates["status"], 3) > stages.get(latest["status"], 3):
+            latest.update(updates)
+            write_attempt(path, latest)
+        record.update(latest)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -587,17 +637,17 @@ def main(argv: list[str] | None = None) -> None:
         pointer = Path(settings["data"])
         data, resolved_pointer = check_data(pointer)
         revision = git_sha() if ci else check_git()
-        identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
-        folder = OUTPUT if ci else OUTPUT / ("student" if student else "teacher") / identifier
         if student:
             number = args.attempt or 1
-            folder = folder / f"attempt-{number}"
-            if number > 1:
-                identifier = submission_id(
-                    args.mode, f"{args.id}:attempt:{number}", args.run, machine=args.machine
-                )
+            params_sha256 = file_sha256(PARAMS)
+            folder, identifier = student_attempt_location(
+                OUTPUT, revision, params_sha256, args.run, number
+            )
             folder.mkdir(parents=True, exist_ok=True)
             status = folder / "status.txt"
+        else:
+            identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
+            folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
         uri = os.environ["MLFLOW_TRACKING_URI"]
         validate_tracking_uri(uri)
         job = build_job(
@@ -614,7 +664,7 @@ def main(argv: list[str] | None = None) -> None:
         paths = {path.name: path for path in staged_paths(pointer)}
         paths.update({pointer.stem: data, pointer.name: resolved_pointer})
         if student:
-            student_paths, binding = stage_student(args, student)
+            student_paths, binding = stage_student(args, student, revision, params_sha256)
             paths.update(student_paths)
             job["displayName"] = f"{args.run}-{identifier[:8]}"
             job["labels"]["model"] = "student"
@@ -631,18 +681,21 @@ def main(argv: list[str] | None = None) -> None:
             )
         ):
             raise TrainingError("Student inputs require a student run profile")
-        fingerprint = submission_fingerprint(job, tuple(paths.values()))
+        fingerprint_job = {**job, "region": args.region} if student else job
+        fingerprint = submission_fingerprint(fingerprint_job, tuple(paths.values()))
         if student:
             # The fingerprint must remain the same when only the submission changes.
-            logical_job = json.loads(json.dumps(job).replace(identifier, "STUDENT_SUBMISSION"))
+            logical_job = json.loads(
+                json.dumps(fingerprint_job).replace(identifier, "STUDENT_SUBMISSION")
+            )
             logical_job["displayName"] = args.run
-            logical_job["region"] = args.region
             attempt = student_attempt(
                 folder,
                 number,
                 identifier,
                 submission_fingerprint(logical_job, tuple(paths.values())),
             )
+            print(f"Attempt record in {folder}", flush=True)
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
@@ -651,6 +704,8 @@ def main(argv: list[str] | None = None) -> None:
         def stage_and_check_budget(bucket, prefix):
             stage_inputs(bucket, prefix, paths)
             cap_seconds(hours, **budget)
+            if attempt and attempt["status"] == "staging":
+                save_attempt(folder, attempt, status="pending")
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
@@ -665,8 +720,8 @@ def main(argv: list[str] | None = None) -> None:
             )
             status.write_text(f"Agent Platform job {name}\n")
             if attempt:
-                save_attempt(folder, attempt, job=name)
-                print(f"Attempt record in {folder}", flush=True)
+                if attempt["status"] in {"staging", "pending", "submitted"}:
+                    save_attempt(folder, attempt, job=name, status="submitted")
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
             wait_for_job(

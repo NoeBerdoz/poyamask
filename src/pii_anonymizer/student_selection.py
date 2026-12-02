@@ -28,9 +28,12 @@ from pii_anonymizer.student import (
     INT8_BYTES,
     TEACHER_SHA256,
     TOKEN_SHA256,
+    experiment_id,
     extract_checkpoint,
     file_sha256,
     student_configuration,
+    student_submission_id,
+    verify_screen_identity,
 )
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.teacher_labels import POLICY31
@@ -42,6 +45,8 @@ PUBLIC_RECALL = Fraction(5_904, 6_870)
 TIE_BAND = Fraction(2, 933)
 SIZE_LIMIT = 155_555_553
 PARAMS = Path("params.yaml")
+OUTSTANDING = {"staging", "pending", "submitted"}
+TERMINAL = {"job_failed", "training_failed", "succeeded"}
 
 
 @dataclass(frozen=True)
@@ -222,6 +227,8 @@ def read_record(folder, name, profile, selection, selection_digest):
     record = json.loads(path.read_bytes())
     settings = record["settings"]
     student = student_configuration(profile, selection)
+    if selection:
+        verify_screen_identity(selection, record["git_sha"], settings["params_sha256"])
     expected = {
         "run_profile": name,
         "student": student,
@@ -316,7 +323,7 @@ def lock(points, phase):
     return {"verdict": tier, "choice": point_payload(choice) if choice else None}
 
 
-def run_attempts(folder):
+def run_attempts(folder, profile):
     guard(folder)
     attempts = []
     for number in (1, 2, 3):
@@ -324,9 +331,19 @@ def run_attempts(folder):
         path = directory / "attempt.json"
         guard(directory, path)
         if path.is_file():
-            attempts.append(json.loads(path.read_bytes()))
-            latest = directory
-    return (latest if attempts else folder), attempts
+            attempt = json.loads(path.read_bytes())
+            if (
+                attempt["number"] != number
+                or len(attempts) != number - 1
+                or attempt["status"] not in OUTSTANDING | TERMINAL
+                or attempt["submission_id"]
+                != student_submission_id(folder.parent.name, profile, number)
+                or (attempts and attempts[-1]["status"] != "job_failed")
+                or (attempts and attempts[-1]["input_fingerprint"] != attempt["input_fingerprint"])
+            ):
+                raise ValueError(f"{profile}: inconsistent attempt history")
+            attempts.append(attempt)
+    return attempts
 
 
 def score_runs(args, validation, report):
@@ -336,7 +353,7 @@ def score_runs(args, validation, report):
         if "student" in entry and entry["student"]["mode"] == args.phase
     }
     runs = parse_runs(args.run, profiles)
-    if args.phase == "full" and (set(runs) != set(profiles) or not args.screen_selection):
+    if args.phase == "full" and (not runs or not args.screen_selection):
         raise ValueError("Full selection needs both fresh runs and the screen selection report")
     selection = None
     selection_digest = None
@@ -344,21 +361,51 @@ def score_runs(args, validation, report):
         guard(args.screen_selection)
         selection = json.loads(args.screen_selection.read_bytes())
         selection_digest = file_sha256(args.screen_selection)
+        for profile in profiles.values():
+            student_configuration(profile, selection)
+    roots = set()
+    for name, folder in runs.items():
+        guard(folder)
+        if folder.name in {"attempt-1", "attempt-2", "attempt-3"}:
+            folder = folder.parent
+        if folder.name != name:
+            raise ValueError(f"Pass the frozen experiment's cell directory for {name}")
+        roots.add(folder.parent.resolve())
+    if len(roots) > 1:
+        raise ValueError("A comparison requires a common student experiment directory")
+    root = next(iter(roots), None)
     report["runs"] = {}
     points = []
     records = []
+    outstanding = False
     for name, profile in profiles.items():
-        folder = runs.get(name)
-        if folder is None:
+        cell = root / name if root else None
+        attempts = run_attempts(cell, name) if cell else []
+        if not attempts:
             report["runs"][name] = {"status": "missing"}
             continue
-        folder, attempts = run_attempts(folder)
+        latest = attempts[-1]
+        folder = cell / f"attempt-{latest['number']}"
         path = folder / "training.json"
         guard(path)
-        if attempts and not path.is_file():
-            report["runs"][name] = {"status": attempts[-1]["status"], "attempts": attempts}
+        if not path.is_file():
+            status = latest["status"]
+            if status in OUTSTANDING:
+                outstanding = True
+            elif status == "succeeded":
+                raise ValueError(f"{name}: successful attempt is missing its training record")
+            report["runs"][name] = {"status": status, "attempts": attempts}
             continue
         record = read_record(folder, name, profile, selection, selection_digest)
+        if (
+            root.name != experiment_id(record["git_sha"], record["settings"]["params_sha256"])
+            or record["submission_id"] != latest["submission_id"]
+            or record["job"] != latest.get("job")
+            or latest["status"] == "job_failed"
+            or (latest["status"] == "training_failed" and record["status"] != "failed")
+            or (latest["status"] == "succeeded" and record["status"] != "succeeded")
+        ):
+            raise ValueError(f"{name}: training record differs from the recorded attempt")
         records.append(record)
         status = record["status"]
         summary = {
@@ -370,12 +417,13 @@ def score_runs(args, validation, report):
             measured = score_run(validation, folder, name, record)
             points.extend(measured)
             summary["points"] = [point_payload(point) for point in measured]
-            if args.phase == "full":
-                summary.update(lock(measured, "full"))
-            else:
+            if args.phase == "screen":
                 operating_point = lock(measured, "screen")
                 summary["operating_point"] = operating_point["choice"]
                 summary["operating_point_verdict"] = operating_point["verdict"]
+    if outstanding:
+        report.update(verdict="incomplete, attempts outstanding", choice=None)
+        return
     if len({record["git_sha"] for record in records}) > 1:
         raise ValueError("A comparison requires a common training code revision")
     initial_digests = defaultdict(set)
@@ -403,8 +451,19 @@ def score_runs(args, validation, report):
             raise ValueError(f"A comparison requires a common {field}")
     if args.phase == "screen":
         report.update(lock(points, "screen"))
+        if choice := report["choice"]:
+            winner = next(
+                record for record in records if record["settings"]["run_profile"] == choice["name"]
+            )
+            choice["training_identity"] = {
+                "git_sha": winner["git_sha"],
+                "params_sha256": winner["settings"]["params_sha256"],
+            }
     else:
         report["screen_selection_sha256"] = selection_digest
+        for name, summary in report["runs"].items():
+            if summary["status"] == "succeeded":
+                summary.update(lock([point for point in points if point.name == name], "full"))
         control = report["runs"]["student-control"].get("choice")
         student = report["runs"]["student-distilled"].get("choice")
         if control and student:
@@ -496,7 +555,7 @@ def main():
     with args.output.open("x", encoding="utf-8") as output:
         output.write(json.dumps(report, default=str, indent=2) + "\n")
     print(report["verdict"], flush=True)
-    if report["verdict"].startswith(("selection failed", "O3 failed")):
+    if report["verdict"].startswith(("incomplete", "selection failed", "O3 failed")):
         raise SystemExit(1)
 
 
