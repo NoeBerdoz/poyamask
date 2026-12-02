@@ -254,7 +254,10 @@ commit and configuration, and each profile has a common attempt budget across
 all `--id` values. Repeat the same command to resume staging or reattach to its
 job. After reviewing a terminal infrastructure failure, repeat it with
 `--attempt 2`, and use `--attempt 3` only after a second infrastructure failure.
-The launcher checks the prior record and input fingerprint.
+A definitive create rejection or a confirmed job failure counts as terminal.
+Reattach to the same attempt after an ambiguous create response so the launcher
+can look up the original submission. Retries check the prior record and input
+fingerprint.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \

@@ -133,6 +133,111 @@ def test_ambiguous_create_can_resume_a_confirmed_job(monkeypatch, bucket):
     assert [call.args[1] for call in request.call_args_list] == ["POST", "GET", "GET"]
 
 
+@pytest.mark.parametrize("failure", ["create_rejected", "capacity_failed", "ambiguous_create"])
+def test_student_launcher_advances_only_after_definitive_failure(
+    tmp_path, monkeypatch, bucket, failure
+):
+    monkeypatch.chdir(REPO)
+    monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cloud_training, "check_git", lambda: SHA)
+    inputs = tmp_path / "input"
+    inputs.write_text("frozen inputs")
+    monkeypatch.setattr(cloud_training, "check_data", lambda pointer: (inputs, inputs))
+    monkeypatch.setattr(cloud_training, "staged_paths", lambda pointer: ())
+    monkeypatch.setattr(cloud_training, "stage_student", lambda *args: ({}, {}))
+    monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
+    download_outputs = Mock()
+    monkeypatch.setattr(cloud_training, "download_outputs", download_outputs)
+    monkeypatch.setattr(cloud_training.time, "sleep", lambda _: None)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
+    monkeypatch.setattr(
+        cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
+    )
+
+    first_job = f"{DEFAULT_JOBS_URL.removeprefix(DEFAULT_ENDPOINT + '/')}/first"
+    next_job = f"{DEFAULT_JOBS_URL.removeprefix(DEFAULT_ENDPOINT + '/')}/next"
+    submitted_ids = []
+    calls = []
+
+    def respond(method, url, **kwargs):
+        calls.append((method, url))
+        response = Response()
+        response.status_code = 200
+        if method == "POST":
+            submitted_ids.append(kwargs["json"]["labels"]["submission_id"])
+            if len(submitted_ids) == 1 and failure == "ambiguous_create":
+                raise Timeout()
+            if len(submitted_ids) == 1 and failure == "create_rejected":
+                response.status_code = 429
+                result = {"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exhausted"}}
+            else:
+                result = {"name": first_job if len(submitted_ids) == 1 else next_job}
+        elif url == DEFAULT_JOBS_URL:
+            result = {"customJobs": []}
+        elif url == f"{DEFAULT_ENDPOINT}/{first_job}":
+            result = {
+                "state": "JOB_STATE_FAILED",
+                "error": {"code": 8, "message": "Resources are insufficient in region"},
+            }
+        else:
+            assert url == f"{DEFAULT_ENDPOINT}/{next_job}"
+            result = {"state": "JOB_STATE_SUCCEEDED"}
+        response._content = json.dumps(result).encode()
+        return response
+
+    session = Mock(request=Mock(side_effect=respond))
+    monkeypatch.setattr(
+        cloud_training, "AuthorizedSession", Mock(return_value=nullcontext(session))
+    )
+    profile = "student-every-other-full-a5"
+    options = ["--screen", "--run", profile, "--id", "fixture", "--machine", "l4"]
+    expected = {
+        "create_rejected": r"rejected job creation \(HTTP 429\)",
+        "capacity_failed": "JOB_STATE_FAILED",
+        "ambiguous_create": "No confirmed job",
+    }[failure]
+    with pytest.raises(SystemExit, match=expected):
+        cloud_training.main(options)
+    (first_path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
+    first = json.loads(first_path.read_bytes())
+    assert first["submission_id"] == submitted_ids[0]
+    download_outputs.assert_not_called()
+    next_options = [*options, "--attempt", "2"]
+
+    if failure == "ambiguous_create":
+        assert first["status"] == "pending"
+        with pytest.raises(SystemExit, match=expected):
+            cloud_training.main(options)
+        assert calls == [("POST", DEFAULT_JOBS_URL)] + [("GET", DEFAULT_JOBS_URL)] * 12
+        with pytest.raises(SystemExit, match="failed job and unchanged inputs"):
+            cloud_training.main(next_options)
+        assert len(submitted_ids) == 1
+        return
+
+    assert first["status"] == "job_failed"
+    assert first.get("job") == (first_job if failure == "capacity_failed" else None)
+    if failure == "create_rejected":
+        with pytest.raises(SystemExit, match=expected):
+            cloud_training.main(options)
+        assert calls == [("POST", DEFAULT_JOBS_URL)]
+
+    inputs.write_text("different inputs")
+    with pytest.raises(SystemExit, match="failed job and unchanged inputs"):
+        cloud_training.main(next_options)
+    assert len(submitted_ids) == 1
+    inputs.write_text("frozen inputs")
+    cloud_training.main(next_options)
+    next_path = first_path.parent.parent / "attempt-2" / "attempt.json"
+    second = json.loads(next_path.read_bytes())
+    assert second["status"] == "succeeded"
+    assert second["job"] == next_job
+    assert second["input_fingerprint"] == first["input_fingerprint"]
+    assert submitted_ids == [first["submission_id"], second["submission_id"]]
+    assert submitted_ids[0] != submitted_ids[1]
+    download_outputs.assert_called_once()
+
+
 def test_actions_submission_id_ignores_run_attempt(monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     monkeypatch.setenv("GITHUB_RUN_ID", "123")

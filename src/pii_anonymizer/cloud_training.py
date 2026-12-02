@@ -74,7 +74,7 @@ class TrainingError(RuntimeError):
 
 
 class TerminalJobError(TrainingError):
-    """Agent Platform confirmed that the job ended without a successful worker output."""
+    """Agent Platform definitively refused creation or confirmed a failed job."""
 
 
 def cap_seconds(
@@ -227,7 +227,7 @@ def submit_once(
             if isinstance(exc, HTTPError) and exc.response is not None:
                 status = exc.response.status_code
                 if 400 <= status < 500 and status != 408:
-                    raise TrainingError(
+                    raise TerminalJobError(
                         f"Agent Platform rejected job creation (HTTP {status})"
                     ) from None
             # The service may still accept the request. Never send it again.
@@ -696,6 +696,8 @@ def main(argv: list[str] | None = None) -> None:
                 submission_fingerprint(logical_job, tuple(paths.values())),
             )
             print(f"Attempt record in {folder}", flush=True)
+            if attempt["status"] == "job_failed" and not attempt.get("job"):
+                raise TrainingError(attempt["failure"])
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
