@@ -1,6 +1,69 @@
-# The teacher v1
+# The teacher
 
-Issue #46 fine-tunes GLiNER2-PII (`fastino/gliner2-privacy-filter-PII-multi`) on our training data to get the teacher v1. As published, it misses 1,408 of the 7,275 entities of T1 (80.65 % recall), mostly of types its model card has no label for (see [baselines.md](baselines.md)).
+`v2-aug-run2-e1` with ordered `POLICY31` at 0.40 is the teacher for distillation and the 7 December demo. It was promoted under Amendment 8 (NoeBerdoz/tsm-machledata-anonymizer#128). [Full teacher search](teacher-search.md) · [Amendments 6–8 scoring commands](t2-val.md#augmented-teacher-v2)
+
+## What changed in v2 run 2
+
+The 50,000-row subset kept 45,000 original rows and replaced 5,000 (4,000 OpenPII-1M and 1,000 Gretel) with 3,000 tables, 1,500 extracts and 500 short prose examples. The augmented subset is tracked by `data/train/teacher-v2-aug.jsonl.dvc` (MD5 `4a131158bdd933649e08f663bb65650b`).
+
+V2 used [source-aware supervision](#schema-scoped-labels) over the 35 training labels. It trained for one epoch with linear learning-rate decay, compared with v1's two epochs. Only the end-of-epoch checkpoint was eligible. [Training record](../models/teacher-v2/training.json)
+
+| Archive | Optimizer step | SHA-256 |
+|---|---:|---|
+| [`model.tar.gz`](../models/teacher-v2/model.tar.gz.dvc) | 6,233 | `425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712` |
+| [`rows-10000.tar.gz`](../models/teacher-v2/rows-10000.tar.gz.dvc) | 1,247 | `3bccd464f805fdd515d0b622de0c0d1aa578fe6b942ad9c3f1d93181d32c5d09` |
+
+## Operating point
+
+`POLICY31` keeps the order of `TARGETS` and omits `company`, `time`, `swift_bic_code` and `coordinates`. None of the four has a matching prompt in the published 42 or a label in T2's annotation table after mapping the Swiss aliases. False positives from `company` and `time` motivated testing the shorter prompt list. At 0.50 on T2-val, for example, the 35-prompt `v1-fixed` screen produced 1,583 weighted false-positive characters under `company` and 586 under `time`. T2 excludes large-company names and T2-val includes non-personal clock times as traps. The omissions are a prompt choice, and values of these types can still be personal.
+
+All 6,870 public-validation gold spans stayed in the denominator. Other prompts incidentally covered 12 of the 278 spans with omitted labels. Those labels account for 266 of the 656 misses.
+
+| Omitted label | Public spans covered |
+|---|---:|
+| `company` | 2/208 |
+| `time` | 3/57 |
+| `swift_bic_code` | 5/9 |
+| `coordinates` | 2/4 |
+
+## Stage 1
+
+V2 run 2 stopped under Amendment 7. Of the tested cutoffs, 0.40 had the highest public recall and missed the floor by 22 spans. It met the other three floors with weighted T2-val character precision of 38,527/42,465, CSV recall of 404/459 and plain-text recall of 92/102.
+
+| Operating point | Missed floor | Measured | Minimum |
+|---|---|---:|---:|
+| V2 run 2, POLICY31 at 0.40 | Public strict recall | 6,214/6,870 | 6,236/6,870 |
+| Union M at 0.50 | Weighted T2-val character precision | 40,285/49,274 | 18,173/21,949 |
+
+V2 masked 3,938/3 weighted false-positive characters on T2-val, compared with M's 8,989/3. The published 42-prompt model's precision was 18,931/21,100. Amendment 8 was written before any development scores for the augmented candidates. It allowed v2 run 2 at 0.40 to proceed under an explicit exception if v3 failed to qualify, with all five promotion gates binding.
+
+## V3 result
+
+V3 preserved more original name, address and written-date contexts and generated wider tables. At 0.40 it gained 78 public spans and lost 79 against v2 run 2, effectively a tie (6,213/6,870 versus 6,214/6,870). It reached weighted T2-val recall of 2,572/2,799 and CSV recall of 399/459, clearing the extra Amendment 8 bars of 2,560/2,799 and 390/459 at that point. No point cleared all four stage 1 floors. V3 was never scored on T2-dev, T1 or Swiss.
+
+## Stage 2
+
+| Amendment 6 gates under the Amendment 8 exception | Old bar |
+|---|---|
+| **PROMOTE** | **NO PROMOTION** |
+
+| Model-only gate | V2 run 2 | Amendment 6 floor | Old floor |
+|---|---:|---:|---:|
+| T2-dev strict recall | 991/1,080 | 959/1,080 pass | 980/1,080 pass |
+| T2-dev character precision | 12,417/12,990 | 12,064/13,072 pass | 12,064/13,072 pass |
+| T1 OpenPII-1M strict recall | 7,172/7,275 | 6,851/7,275 pass | 95% pass |
+| Swiss-set strict recall | 5,122/5,614 | 4,625/5,614 pass | 94% fail |
+| Swiss AVS, IBAN and phone strict recall | 715/781 | 697/781 pass | — |
+
+V2 covered 32 more T2-dev spans than published GLiNER2-PII and 126 more than teacher v1. Union M covered 1,030/1,080 at a character precision of 12,775/14,128, compared with v2's 12,417/12,990. V1 remains the historical O1 reference, with 7,211/7,275 on T1 and 5,403/5,614 on Swiss.
+
+T2-val and public validation are tuning sets. T2-dev, T1 and Swiss are development sets and their scores are optimistic. T2-final remains untouched and reserved for the final evaluation.
+
+The [union M cache](distillation.md#union-targets) remains a historical comparison. The next pull request for NoeBerdoz/tsm-machledata-anonymizer#68 adds the v2 targets and updated loss contract.
+
+## Teacher v1 history
+
+NoeBerdoz/tsm-machledata-anonymizer#46 fine-tuned GLiNER2-PII (`fastino/gliner2-privacy-filter-PII-multi`) on our training data to get teacher v1. As published, GLiNER2-PII misses 1,408 of the 7,275 entities of T1 (80.65 % recall), mostly of types its model card has no label for (see [baselines.md](baselines.md)).
 
 ## The labels
 
@@ -55,8 +118,8 @@ The values of `swiss_training.py` ([swiss-identifiers.md](swiss-identifiers.md))
 - **One label for all dates.** OpenPII-1M labels every date `DATE`, birth dates included, while Gretel splits `date`, `date_of_birth` and `date_time`. With two labels, the same kind of birth date would be `date` in one dataset and `date_of_birth` in the other, so the model would learn two answers for one text. Our recall does not depend on the label (an entity counts when all its characters are masked), so one label loses nothing.
 - **`building_number` apart from `street_address`.** OpenPII-1M labels the street and the house number as two entities. Giving them the same label would teach the model two touching spans of one type.
 - **`IDCARDNUM` is `government_id` and `SOCIALNUM` is `national_id_number`**, as in the first cloud run ([cloud-training.md](cloud-training.md)).
-- **`company` is kept.** It is the third type of Gretel by count, and GLiNER2-PII finds only 28 % of the company names of the Swiss set. A company name can identify a person, for example a one-person business.
-- **The card labels without training data are dropped**, such as `address`, `person`, `country`, `card_expiry` or `access_token`. The teacher is asked for the 35 labels of `TARGETS` only, so we measure what we trained.
+- **`company` is kept in training.** It is the third type of Gretel by count, and GLiNER2-PII finds only 28 % of the company names of the Swiss set. A company name can identify a person, for example a one-person business.
+- **The card labels without training data are dropped**, such as `address`, `person`, `country`, `card_expiry` or `access_token`. Teacher v1 uses all 35 labels of `TARGETS` at inference.
 
 Of these 35 labels, 12 are new: `title`, `age`, `sex`, `gender`, `date`, `time`, `building_number`, `company`, `coordinates`, `swift_bic_code`, `pin` and `employee_id`.
 
@@ -122,12 +185,14 @@ Choose a recipe from `training.runs`. Use `--run` for every screen and to select
 | `v1-fixed` | Full fine-tuning | 1e-5 | 5e-4 | Labels annotated by the row's source and any injected positives |
 | `lora` | Encoder attention LoRA | 1e-4 for adapters | 5e-4 | Source-aware |
 | `low-lr` | Full fine-tuning | 3e-6 | 3e-5 | Source-aware |
+| `v2-aug` | Full fine-tuning on the v2 augmentation | 1e-5 | 5e-4 | Source-aware |
+| `v3-aug` | Full fine-tuning on the v3 augmentation | 1e-5 | 5e-4 | Source-aware |
 
 The two v1 profiles form a matched comparison. LoRA adapts the encoder attention's query, key and value projections at rank 16, alpha 32 and dropout 0.05. Its task heads train in full at the baseline rate, so the screen tests the effect of adapting the encoder with LoRA.
 
 - The launcher checks that the subset matches its DVC pointer. The `ci` mode also checks the frozen T2-dev and that the cap fits in the Actions runner; the laptop modes check that the tree is clean and the commit pushed. It uploads the job's files to `pipeline/inputs/<id>/` of the training bucket, creates one Agent Platform job, waits for it, and downloads the model and `training.json`, checked against their SHA-256. Running it again with the same `--id` (or the same Actions run) finds the first job instead of creating a second one.
 - `training.machines` in `params.yaml` defines the GPU configurations in europe-west4. The default is one T4 on `n1-standard-4`. See the [cloud training guide](cloud-training.md#run-a-teacher-screen) for L4 and Flex Start.
-- `training.data` points to the DVC pointer for the subset. The screens and full run use the frozen `data/train/teacher-v1.jsonl`. The worker verifies its md5 and logs the effective recipe, learning rates, subset hash, row count, epochs, machine and scheduling strategy to MLflow and `training.json`.
+- `training.data` defaults to the frozen `data/train/teacher-v1.jsonl` pointer. The augmented profiles override it with their own pointers. The worker verifies the subset MD5 and logs the effective recipe, learning rates, subset hash, row count, epochs, machine and scheduling strategy to MLflow and `training.json`.
 - The worker trains in fp16 with batches of four rows and two batches per update. It exports a standalone model at the end of every epoch. It names intermediate archives `epoch-N.tar.gz` and the final archive `model.tar.gz`. A default screen also writes `rows-10000.tar.gz` at the first optimizer update at or after 10,000 rows. Set `training.modes.screen.checkpoint_rows` to null to disable that checkpoint.
 - Every archive contains the full model and `labels.json`. For LoRA, the worker merges a copy for each intermediate archive and merges the trained model for the final archive. `training.json` records the SHA-256 and optimizer step of each archive. Laptop runs download them all. CI downloads the final archive for evaluation.
 - The DVC `train` stage tracks the shared training parameters, `training.modes.ci` and `training.machines.t4`. `training_pipeline prepare` pulls the subset with DVC.
@@ -179,11 +244,11 @@ Strict recall, with the protected entities in brackets. The character precision 
 
 - **On T1 and the Swiss set**, the teacher finds almost every entity. These sets come from the same datasets as the training subset (other splits), so this measures what it learned from them.
 - **On T2-dev, the teacher is 8.7 points below GLiNER2-PII as published.** It gains the types it was trained on and that the card lacks: AVS numbers (47 → 83 of 84), titles (6 → 17 of 43), sex (0 → 5 of 5) and gender (1 → 3 of 3). It loses on types GLiNER2-PII already found: first names (44 → 25 of 44), last names (42 → 26 of 45), IBANs (72 → 53 of 72), cities (73 → 57 of 76), dates (76 → 62 of 86), employee ids (34 → 20 of 39), account ids (23 → 13 of 28) and user names (20 → 8 of 21). The model of the `--trial` run, trained on 2,000 rows only, had 88.5 % on T2-dev (not in `results/`). The longer the training on the public datasets, the further the teacher moves from the documents of T2.
-- **First epoch and teacher on T2-dev (#67):** 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
+- **First epoch and teacher v1 on T2-dev** (NoeBerdoz/tsm-machledata-anonymizer#67). They cover 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
 
 ## Why the teacher is below GLiNER2-PII on T2-dev
 
-We compared, entity by entity, what GLiNER2-PII and the teacher find on T2-dev (2026-11-29, after #56 and #60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
+We compared, entity by entity, what GLiNER2-PII and teacher v1 find on T2-dev (2026-11-29, after NoeBerdoz/tsm-machledata-anonymizer#56 and NoeBerdoz/tsm-machledata-anonymizer#60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
 
 - **No tables in training.** 74 of the 165 lost entities are in the CSV files of T2 (216 of its 1,080 entities). Our rows are sentences (OpenPII-1M) and financial documents (Gretel). In a row like `CUI-4036;Joséphine Noël;19.03.2026;…`, GLiNER2-PII marks the file number `CUI-4036`, the teacher no longer does. The same goes for employee ids, user names and cities in columns.
 - **No Swiss dates in training.** None of the 35,424 OpenPII-1M dates of the subset has the `dd.mm.yyyy` form. They are mostly birth dates in other forms (`28/10/1989`, `2. Februar 1940`, `1962-11-12T00:00:00`). The teacher misses dates like `01.01.2025` in the PDF files.
@@ -192,20 +257,8 @@ We compared, entity by entity, what GLiNER2-PII and the teacher find on T2-dev (
 
 The model of the `--trial` run, trained on 2,000 rows, kept 88.5 % on T2-dev; the teacher, trained on 50,000 rows for 2 epochs, has 80.1 %.
 
-Ways for a teacher v2, not decided yet:
-
-- Add training rows in the forms of T2, generated and not copied from it: tables, Swiss dates, Swiss IBANs with and without spaces.
-- Train for less, or with a lower learning rate, to keep what GLiNER2-PII knows.
-- Distil from GLiNER2-PII and the teacher together. The selected target is the [union of their decoded masks](distillation.md#union-targets).
-
-Any of these choices, made after this analysis, is informed by T2-dev. From then on, only T2-final measures the result without bias.
+This analysis informed the later teacher search. An earlier candidate on the original subset covered 942/1,080 on T2-dev and reached 91.50% on the Swiss set, below that round's 980/1,080 and 94% floors.
 
 ### Schema-scoped labels
 
 For teacher v1, `to_example` gave every training row all 35 labels of `TARGETS`, with an empty list for each absent type. In GLiNER2 an empty list trains a negative, so Gretel rows taught the model that cities and titles were absent while OpenPII-1M rows taught the same for IBANs, companies, user names and account ids. `to_example` now takes the row's `source` and includes only the labels that source annotates (plus any injected Swiss label present in the row), leaving unannotated types out of the example.
-
-## The teacher of the distillation
-
-No teacher v2 was promoted: the one candidate checked on T2-dev found 942/1,080 entities, below the 980 bar, and 91.50 % on the Swiss set, below the 94 % bar (NoeBerdoz/tsm-machledata-anonymizer#128). As fixed before that check, the student learns from GLiNER2-PII (42 card prompts) and the teacher v1 (35 prompts) together, through the [union of their decoded masks](distillation.md#union-targets) at 0.50. The teacher v1 alone is never the target.
-
-On T2-dev, this union finds 1,030/1,080 entities (95.37 %) at a character precision of 12,775/14,128 (90.42 %), against 959 for GLiNER2-PII and 865 for the teacher v1. These numbers were measured before the choice, so they are optimistic. Only T2-final measures the student without bias.

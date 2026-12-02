@@ -1,0 +1,5 @@
+outs:
+- md5: 444cd8c30e8c1d12192fc1c3d9e99034
+  size: 11057278
+  hash: md5
+  path: teacher-v2-aug.donors.json

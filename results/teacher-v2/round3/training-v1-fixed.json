@@ -1,0 +1,65 @@
+{
+  "git_sha": "ebd5bd0a3a1b5f1b881003b5d2829df239c6ff15",
+  "run_id": "e5237595da2c4e27866a1dc65bac16aa",
+  "mode": "full",
+  "model_sha256": "8e94cf14195d0c31299e65bc7aecdb7fd00f7ad2fbd6cbe387697660f8cab2f8",
+  "epoch_1": {
+    "sha256": "5fd9eae76698921b69dd2d1094fbacd7fa4e32f46a4a5a74f94d239ea498586a",
+    "step": 6233,
+    "epoch": 1
+  },
+  "checkpoints": {
+    "epoch-1.tar.gz": {
+      "sha256": "5fd9eae76698921b69dd2d1094fbacd7fa4e32f46a4a5a74f94d239ea498586a",
+      "step": 6233,
+      "epoch": 1
+    },
+    "model.tar.gz": {
+      "sha256": "8e94cf14195d0c31299e65bc7aecdb7fd00f7ad2fbd6cbe387697660f8cab2f8",
+      "step": 12466,
+      "epoch": 2
+    }
+  },
+  "settings": {
+    "seed": 1,
+    "data": "data/train/teacher-v1.jsonl.dvc",
+    "base_model": "fastino/gliner2-privacy-filter-PII-multi",
+    "model_revision": "1cb4166094dc58fa8d836429f060d6c95f62b495",
+    "epochs": 2,
+    "batch_size": 4,
+    "gradient_accumulation_steps": 2,
+    "max_hours": 5,
+    "rows": 50000,
+    "holdout_rows": 0,
+    "checkpoint_rows": null,
+    "recipe": "full",
+    "encoder_lr": 1e-05,
+    "task_lr": 0.0005,
+    "supervision": "source",
+    "run_profile": "v1-fixed",
+    "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
+    "machine": "l4",
+    "scheduling_strategy": "STANDARD"
+  },
+  "lora_resolved_targets": [],
+  "parameter_counts": {
+    "total": 307098645,
+    "trainable": 307098645,
+    "lora": 0,
+    "heads": 29561877
+  },
+  "metrics": {
+    "train_rows": 50000,
+    "holdout_rows": 0,
+    "train_chars": 26256877,
+    "train_seconds": 6266.989727893001,
+    "rows_per_second": 15.956624207459901,
+    "chars_per_second": 8379.422383009942,
+    "full_run_hours_estimate": 1.740830479970278,
+    "total_steps": 12466,
+    "gpu_max_memory_gb": 23.269931008,
+    "skipped_batches": 46
+  },
+  "job": "projects/517094606847/locations/us-central1/customJobs/427632859822424064",
+  "submission_id": "8d4943d992be9af9487939dcb929f582"
+}

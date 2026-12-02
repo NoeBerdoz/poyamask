@@ -1,0 +1,280 @@
+{
+  "seed": 42,
+  "sample_per_source": 300,
+  "card_to_target": {
+    "full_name": "full_name",
+    "first_name": "first_name",
+    "last_name": "last_name",
+    "date_of_birth": "date",
+    "email": "email",
+    "phone_number": "phone_number",
+    "street_address": "street_address",
+    "city": "city",
+    "postal_code": "postal_code",
+    "government_id": "government_id",
+    "national_id_number": "national_id_number",
+    "passport_number": "passport_number",
+    "drivers_license_number": "drivers_license_number",
+    "tax_number": "tax_number",
+    "bank_account": "bank_account",
+    "routing_number": "routing_number",
+    "iban": "iban",
+    "card_number": "card_number",
+    "card_cvv": "card_cvv",
+    "username": "username",
+    "ip_address": "ip_address",
+    "account_id": "account_id",
+    "password": "password",
+    "api_key": "api_key"
+  },
+  "unmapped_card_prompts": [
+    "access_token",
+    "account_number",
+    "address",
+    "card_expiry",
+    "country",
+    "document_date",
+    "expiration_date",
+    "license_number",
+    "middle_name",
+    "payment_card",
+    "person",
+    "recovery_code",
+    "secret",
+    "sensitive_account_id",
+    "sensitive_date",
+    "state_or_region",
+    "tax_id",
+    "transaction_date"
+  ],
+  "sources": {
+    "gretel-train": {
+      "population": 10000,
+      "annotated_labels": [
+        "account_id",
+        "api_key",
+        "bank_account",
+        "card_cvv",
+        "card_number",
+        "company",
+        "coordinates",
+        "date",
+        "drivers_license_number",
+        "email",
+        "employee_id",
+        "first_name",
+        "full_name",
+        "iban",
+        "ip_address",
+        "last_name",
+        "national_id_number",
+        "passport_number",
+        "password",
+        "phone_number",
+        "pin",
+        "routing_number",
+        "street_address",
+        "swift_bic_code",
+        "time",
+        "username"
+      ],
+      "affected_rows": 147,
+      "candidate_spans": 472,
+      "seconds": 57.84231258300133,
+      "unmapped_predictions": {
+        "country": 113,
+        "middle_name": 97,
+        "transaction_date": 299,
+        "person": 260,
+        "card_expiry": 18,
+        "expiration_date": 44,
+        "document_date": 56,
+        "address": 60,
+        "license_number": 8,
+        "state_or_region": 50,
+        "sensitive_account_id": 43,
+        "sensitive_date": 51,
+        "account_number": 86,
+        "payment_card": 10,
+        "tax_id": 32,
+        "secret": 4,
+        "recovery_code": 1
+      },
+      "per_label": {
+        "age": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "building_number": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "city": {
+          "rows": 128,
+          "spans": 234,
+          "reachable": true
+        },
+        "gender": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "government_id": {
+          "rows": 11,
+          "spans": 16,
+          "reachable": true
+        },
+        "postal_code": {
+          "rows": 108,
+          "spans": 207,
+          "reachable": true
+        },
+        "sex": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "tax_number": {
+          "rows": 13,
+          "spans": 15,
+          "reachable": true
+        },
+        "title": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        }
+      }
+    },
+    "openpii-1m-train": {
+      "population": 40000,
+      "annotated_labels": [
+        "age",
+        "building_number",
+        "card_number",
+        "city",
+        "date",
+        "drivers_license_number",
+        "email",
+        "first_name",
+        "gender",
+        "government_id",
+        "last_name",
+        "national_id_number",
+        "passport_number",
+        "phone_number",
+        "postal_code",
+        "sex",
+        "street_address",
+        "tax_number",
+        "title"
+      ],
+      "affected_rows": 214,
+      "candidate_spans": 259,
+      "seconds": 30.704362584045157,
+      "unmapped_predictions": {
+        "person": 164,
+        "document_date": 21,
+        "transaction_date": 44,
+        "payment_card": 23,
+        "sensitive_account_id": 10,
+        "middle_name": 92,
+        "address": 13,
+        "tax_id": 54,
+        "state_or_region": 8,
+        "license_number": 59,
+        "sensitive_date": 28,
+        "expiration_date": 10,
+        "account_number": 17,
+        "secret": 3,
+        "country": 4,
+        "access_token": 2,
+        "card_expiry": 1
+      },
+      "per_label": {
+        "account_id": {
+          "rows": 3,
+          "spans": 3,
+          "reachable": true
+        },
+        "api_key": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": true
+        },
+        "bank_account": {
+          "rows": 4,
+          "spans": 4,
+          "reachable": true
+        },
+        "card_cvv": {
+          "rows": 2,
+          "spans": 3,
+          "reachable": true
+        },
+        "company": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "coordinates": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "employee_id": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "full_name": {
+          "rows": 204,
+          "spans": 238,
+          "reachable": true
+        },
+        "iban": {
+          "rows": 1,
+          "spans": 1,
+          "reachable": true
+        },
+        "ip_address": {
+          "rows": 5,
+          "spans": 6,
+          "reachable": true
+        },
+        "password": {
+          "rows": 1,
+          "spans": 1,
+          "reachable": true
+        },
+        "pin": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "routing_number": {
+          "rows": 1,
+          "spans": 1,
+          "reachable": true
+        },
+        "swift_bic_code": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "time": {
+          "rows": 0,
+          "spans": 0,
+          "reachable": false
+        },
+        "username": {
+          "rows": 2,
+          "spans": 2,
+          "reachable": true
+        }
+      }
+    }
+  }
+}

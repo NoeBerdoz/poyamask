@@ -1,0 +1,1289 @@
+{
+  "breakdown": {
+    "label": {
+      "title": {
+        "v2 only": 5,
+        "screen": 5,
+        "neither": 1
+      },
+      "first_name": {
+        "both": 20,
+        "screen": 11,
+        "v2 only": 5
+      },
+      "last_name": {
+        "both": 24,
+        "screen": 17,
+        "first only": 1
+      },
+      "date": {
+        "both": 20,
+        "screen": 20
+      },
+      "email": {
+        "both": 6,
+        "screen": 6
+      },
+      "account_id": {
+        "both": 6,
+        "screen": 10,
+        "first only": 4
+      },
+      "full_name": {
+        "v2 only": 2,
+        "screen": 25,
+        "both": 23
+      },
+      "street_address": {
+        "both": 6,
+        "screen": 6,
+        "first only": 3
+      },
+      "postal_code": {
+        "first only": 2,
+        "screen": 3,
+        "both": 7
+      },
+      "city": {
+        "both": 8,
+        "screen": 5,
+        "first only": 1
+      },
+      "government_id": {
+        "both": 1,
+        "screen": 1,
+        "first only": 2
+      },
+      "employee_id": {
+        "first only": 2,
+        "screen": 2,
+        "both": 2
+      },
+      "AVS": {
+        "both": 24,
+        "screen": 21
+      },
+      "IBAN": {
+        "both": 24,
+        "screen": 22
+      },
+      "PHONE": {
+        "both": 35,
+        "screen": 34,
+        "neither": 9,
+        "first only": 4
+      }
+    },
+    "kind": {
+      "realistic": {
+        "v2 only": 7,
+        "screen": 78,
+        "both": 86,
+        "neither": 1,
+        "first only": 12
+      },
+      "planted": {
+        "both": 120,
+        "screen": 110,
+        "v2 only": 5,
+        "neither": 9,
+        "first only": 7
+      }
+    },
+    "line": {
+      "data row 1": {
+        "v2 only": 8,
+        "screen": 132,
+        "both": 148,
+        "first only": 10,
+        "neither": 9
+      },
+      "data row 2": {
+        "v2 only": 3,
+        "screen": 24,
+        "both": 24,
+        "first only": 6
+      },
+      "data row 3": {
+        "neither": 1,
+        "screen": 22,
+        "both": 25,
+        "first only": 2,
+        "v2 only": 1
+      },
+      "data row 4": {
+        "both": 9,
+        "screen": 10,
+        "first only": 1
+      }
+    },
+    "column": {
+      "first": {
+        "v2 only": 5,
+        "screen": 34,
+        "neither": 1,
+        "both": 28,
+        "first only": 6
+      },
+      "interior": {
+        "both": 178,
+        "screen": 154,
+        "v2 only": 7,
+        "first only": 13,
+        "neither": 9
+      }
+    },
+    "document words": {
+      "90–107": {
+        "v2 only": 4,
+        "screen": 27,
+        "both": 31,
+        "neither": 1,
+        "first only": 4
+      },
+      "75–89": {
+        "both": 77,
+        "screen": 70,
+        "first only": 8,
+        "v2 only": 3,
+        "neither": 3
+      },
+      "60–74": {
+        "both": 98,
+        "screen": 91,
+        "v2 only": 5,
+        "neither": 6,
+        "first only": 7
+      }
+    },
+    "span words": {
+      "1": {
+        "v2 only": 10,
+        "screen": 79,
+        "both": 98,
+        "first only": 12
+      },
+      "5+": {
+        "both": 54,
+        "screen": 50,
+        "neither": 9
+      },
+      "2": {
+        "neither": 1,
+        "screen": 33,
+        "v2 only": 2,
+        "both": 31
+      },
+      "4": {
+        "both": 19,
+        "screen": 22,
+        "first only": 7
+      },
+      "3": {
+        "both": 4,
+        "screen": 4
+      }
+    },
+    "span chars": {
+      "1–5": {
+        "v2 only": 5,
+        "screen": 14,
+        "neither": 1,
+        "both": 15,
+        "first only": 2
+      },
+      "6–12": {
+        "both": 71,
+        "screen": 58,
+        "first only": 10,
+        "v2 only": 5
+      },
+      "13+": {
+        "both": 120,
+        "screen": 116,
+        "v2 only": 2,
+        "first only": 7,
+        "neither": 9
+      }
+    },
+    "position tests": {
+      "all": {
+        "v2 only": 12,
+        "screen": 188,
+        "both": 206,
+        "neither": 10,
+        "first only": 19
+      },
+      "first col body": {
+        "v2 only": 5,
+        "neither": 1,
+        "both": 28,
+        "first only": 6
+      },
+      "last two data rows of 5-line file": {
+        "neither": 1,
+        "both": 34,
+        "first only": 3,
+        "v2 only": 1
+      },
+      "inside long row (30+ words)": {
+        "both": 105,
+        "v2 only": 5,
+        "neither": 9,
+        "first only": 4
+      }
+    },
+    "delimiter": {
+      "';'": {
+        "v2 only": 5,
+        "screen": 83,
+        "both": 94,
+        "neither": 4,
+        "first only": 3
+      },
+      "','": {
+        "both": 88,
+        "screen": 83,
+        "v2 only": 7,
+        "first only": 11,
+        "neither": 6
+      },
+      "'|'": {
+        "first only": 5,
+        "screen": 22,
+        "both": 24
+      }
+    },
+    "weighted": {
+      "thirds": {
+        "v2 only": 26,
+        "both": 378,
+        "neither": 12,
+        "first only": 43
+      }
+    },
+    "different exact v2 label": {
+      "last_name": {
+        "both": 17
+      },
+      "first_name": {
+        "both": 14
+      },
+      "AVS": {
+        "both": 2
+      },
+      "PHONE": {
+        "both": 1
+      }
+    },
+    "v2 miss kind": {
+      "no mask": {
+        "neither": 10,
+        "first only": 16
+      },
+      "partial mask": {
+        "first only": 3
+      }
+    },
+    "partial v2 miss": {
+      "other labels only": {
+        "first only": 3
+      }
+    }
+  },
+  "cases": [
+    [
+      14,
+      0,
+      "fr",
+      "title",
+      "v2 only",
+      1,
+      0,
+      24,
+      107,
+      "AAA",
+      [
+        [
+          "title",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      14,
+      5,
+      "fr",
+      "title",
+      "v2 only",
+      2,
+      0,
+      21,
+      107,
+      "AA",
+      [
+        [
+          "title",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      14,
+      9,
+      "fr",
+      "title",
+      "neither",
+      3,
+      0,
+      22,
+      107,
+      "A.",
+      [],
+      []
+    ],
+    [
+      15,
+      1,
+      "fr",
+      "full_name",
+      "v2 only",
+      1,
+      1,
+      22,
+      95,
+      "AAAAAA AAAAAAAAA",
+      [
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      15,
+      3,
+      "fr",
+      "postal_code",
+      "first only",
+      1,
+      3,
+      22,
+      95,
+      "####",
+      [],
+      [
+        [
+          "postal_code",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      15,
+      5,
+      "fr",
+      "account_id",
+      "first only",
+      2,
+      0,
+      17,
+      95,
+      "AAA-A#####",
+      [],
+      [
+        [
+          "account_id",
+          0,
+          0
+        ],
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      15,
+      6,
+      "fr",
+      "full_name",
+      "v2 only",
+      2,
+      1,
+      17,
+      95,
+      "AAAAAAA AAAAAAAAA",
+      [
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      15,
+      8,
+      "fr",
+      "postal_code",
+      "first only",
+      2,
+      3,
+      17,
+      95,
+      "####",
+      [],
+      [
+        [
+          "postal_code",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      15,
+      9,
+      "fr",
+      "city",
+      "first only",
+      2,
+      4,
+      17,
+      95,
+      "AAAAAAAAA",
+      [],
+      [
+        [
+          "city",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      34,
+      7,
+      "de",
+      "government_id",
+      "first only",
+      2,
+      3,
+      16,
+      77,
+      "AA-AA-######",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      34,
+      11,
+      "de",
+      "government_id",
+      "first only",
+      3,
+      3,
+      17,
+      77,
+      "AA-AA-######",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      34,
+      13,
+      "de",
+      "last_name",
+      "first only",
+      4,
+      1,
+      16,
+      77,
+      "AAAAAAAAAA",
+      [],
+      [
+        [
+          "city",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      55,
+      0,
+      "it",
+      "employee_id",
+      "first only",
+      1,
+      0,
+      19,
+      80,
+      "AA-AA-#####",
+      [],
+      [
+        [
+          "account_id",
+          0,
+          0
+        ],
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      55,
+      2,
+      "it",
+      "street_address",
+      "first only",
+      1,
+      2,
+      19,
+      80,
+      "AAA AAAAA AAAAAA ##",
+      [
+        [
+          "building_number",
+          17,
+          0
+        ]
+      ],
+      [
+        [
+          "street_address",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      55,
+      5,
+      "it",
+      "employee_id",
+      "first only",
+      2,
+      0,
+      19,
+      80,
+      "AA-AA-#####",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      55,
+      7,
+      "it",
+      "street_address",
+      "first only",
+      2,
+      2,
+      19,
+      80,
+      "AAAAA AAAAA AAAAAAA ##",
+      [
+        [
+          "building_number",
+          20,
+          0
+        ]
+      ],
+      [
+        [
+          "street_address",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      55,
+      11,
+      "it",
+      "street_address",
+      "first only",
+      3,
+      2,
+      16,
+      80,
+      "AAA AA AAAAAAA ##",
+      [
+        [
+          "building_number",
+          15,
+          0
+        ]
+      ],
+      [
+        [
+          "street_address",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      74,
+      0,
+      "en",
+      "title",
+      "v2 only",
+      1,
+      0,
+      20,
+      79,
+      "AAAA",
+      [
+        [
+          "title",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      74,
+      4,
+      "en",
+      "title",
+      "v2 only",
+      2,
+      0,
+      11,
+      79,
+      "AAA",
+      [
+        [
+          "title",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      74,
+      8,
+      "en",
+      "title",
+      "v2 only",
+      3,
+      0,
+      20,
+      79,
+      "AA",
+      [
+        [
+          "title",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      134,
+      0,
+      "de",
+      "first_name",
+      "v2 only",
+      1,
+      1,
+      43,
+      74,
+      "AAAAAAAA",
+      [
+        [
+          "first_name",
+          0,
+          0
+        ],
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      134,
+      5,
+      "de",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      43,
+      74,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      135,
+      0,
+      "de",
+      "first_name",
+      "v2 only",
+      1,
+      1,
+      43,
+      74,
+      "AAAAAAAA",
+      [
+        [
+          "first_name",
+          0,
+          0
+        ],
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      135,
+      5,
+      "de",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      43,
+      74,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      136,
+      0,
+      "de",
+      "first_name",
+      "v2 only",
+      1,
+      1,
+      43,
+      74,
+      "AAAAAAAA",
+      [
+        [
+          "first_name",
+          0,
+          0
+        ],
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      136,
+      5,
+      "de",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      43,
+      74,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      137,
+      0,
+      "de",
+      "account_id",
+      "first only",
+      1,
+      0,
+      32,
+      60,
+      "AA-AAA-####A",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      138,
+      0,
+      "de",
+      "account_id",
+      "first only",
+      1,
+      0,
+      32,
+      60,
+      "AA-AAA-####A",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      138,
+      4,
+      "de",
+      "PHONE",
+      "first only",
+      1,
+      4,
+      32,
+      60,
+      "### ### ## ##",
+      [],
+      [
+        [
+          "phone_number",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      139,
+      0,
+      "de",
+      "account_id",
+      "first only",
+      1,
+      0,
+      32,
+      60,
+      "AA-AAA-####A",
+      [],
+      [
+        [
+          "sensitive_account_id",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      164,
+      5,
+      "it",
+      "PHONE",
+      "neither",
+      1,
+      5,
+      46,
+      83,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      165,
+      5,
+      "it",
+      "PHONE",
+      "neither",
+      1,
+      5,
+      46,
+      83,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      166,
+      5,
+      "it",
+      "PHONE",
+      "neither",
+      1,
+      5,
+      46,
+      83,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      197,
+      5,
+      "en",
+      "PHONE",
+      "first only",
+      1,
+      5,
+      32,
+      63,
+      "### ### ## ##",
+      [],
+      [
+        [
+          "phone_number",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      197,
+      6,
+      "en",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      32,
+      63,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      198,
+      1,
+      "en",
+      "first_name",
+      "v2 only",
+      1,
+      1,
+      32,
+      63,
+      "AAAAAAA",
+      [
+        [
+          "first_name",
+          0,
+          0
+        ],
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      198,
+      5,
+      "en",
+      "PHONE",
+      "first only",
+      1,
+      5,
+      32,
+      63,
+      "### ### ## ##",
+      [],
+      [
+        [
+          "phone_number",
+          0,
+          0
+        ],
+        [
+          "card_number",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      198,
+      6,
+      "en",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      32,
+      63,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ],
+    [
+      199,
+      1,
+      "en",
+      "first_name",
+      "v2 only",
+      1,
+      1,
+      32,
+      63,
+      "AAAAAAA",
+      [
+        [
+          "first_name",
+          0,
+          0
+        ],
+        [
+          "full_name",
+          0,
+          0
+        ]
+      ],
+      []
+    ],
+    [
+      199,
+      5,
+      "en",
+      "PHONE",
+      "first only",
+      1,
+      5,
+      32,
+      63,
+      "### ### ## ##",
+      [],
+      [
+        [
+          "phone_number",
+          0,
+          0
+        ]
+      ]
+    ],
+    [
+      199,
+      6,
+      "en",
+      "PHONE",
+      "neither",
+      1,
+      6,
+      32,
+      63,
+      "+## (#)## ### ## ##",
+      [],
+      []
+    ]
+  ],
+  "token_ranges": {
+    "v2": [
+      339,
+      307,
+      288,
+      309,
+      287,
+      258,
+      268,
+      320,
+      265,
+      262,
+      264,
+      245,
+      246,
+      246,
+      262,
+      263,
+      262,
+      258,
+      257,
+      256,
+      278,
+      279,
+      279,
+      235,
+      237,
+      236,
+      272,
+      273,
+      272,
+      260,
+      260,
+      259
+    ],
+    "card": [
+      397,
+      365,
+      346,
+      367,
+      345,
+      316,
+      326,
+      378,
+      323,
+      320,
+      322,
+      303,
+      304,
+      304,
+      320,
+      321,
+      320,
+      316,
+      315,
+      314,
+      336,
+      337,
+      337,
+      293,
+      295,
+      294,
+      330,
+      331,
+      330,
+      318,
+      318,
+      317
+    ],
+    "screen": [
+      339,
+      307,
+      288,
+      309,
+      287,
+      258,
+      268,
+      320,
+      265,
+      262,
+      264,
+      245,
+      246,
+      246,
+      262,
+      263,
+      262,
+      258,
+      257,
+      256,
+      278,
+      279,
+      279,
+      235,
+      237,
+      236,
+      272,
+      273,
+      272,
+      260,
+      260,
+      259
+    ],
+    "words": [
+      107,
+      95,
+      77,
+      83,
+      60,
+      80,
+      79,
+      96,
+      72,
+      72,
+      72,
+      63,
+      63,
+      63,
+      74,
+      74,
+      74,
+      60,
+      60,
+      60,
+      83,
+      83,
+      83,
+      61,
+      61,
+      61,
+      77,
+      77,
+      77,
+      63,
+      63,
+      63
+    ]
+  },
+  "t2_counts": {
+    "v2": {
+      "precision": [
+        "38527/3",
+        "14155"
+      ],
+      "plain": [
+        "92",
+        "102"
+      ]
+    },
+    "card": {
+      "precision": [
+        "37862/3",
+        "42200/3"
+      ],
+      "plain": [
+        "88",
+        "102"
+      ]
+    },
+    "screen": {
+      "precision": [
+        "38330/3",
+        "42712/3"
+      ],
+      "plain": [
+        "94",
+        "102"
+      ]
+    }
+  },
+  "encoder_limits": {
+    "v2": 512,
+    "card": 512,
+    "screen": 512
+  }
+}
