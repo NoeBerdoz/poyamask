@@ -37,11 +37,16 @@ def test_every_mode_shares_the_training_values():
 
 def test_run_profiles_and_screen_settings():
     settings = {name: settings_for(PARAMS, "screen", name) for name in PARAMS["training"]["runs"]}
-    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"}
+    assert set(settings) == {"v1-legacy", "v1-fixed", "v2-aug", "v3-aug", "lora", "low-lr"}
     for profile, run in settings.items():
         assert (run["rows"], run["epochs"], run["checkpoint_rows"]) == (50_000, 1, 10_000)
         assert run["run_profile"] == profile
-        assert run["data"] == "data/train/teacher-v1.jsonl.dvc"
+        expected = (
+            f"data/train/teacher-{profile}.jsonl.dvc"
+            if profile in ("v2-aug", "v3-aug")
+            else PARAMS["training"]["data"]
+        )
+        assert run["data"] == expected
         assert run["supervision"] == ("all_targets" if profile == "v1-legacy" else "source")
     assert [settings["low-lr"][key] for key in ("encoder_lr", "task_lr")] == [3e-6, 3e-5]
     assert settings["lora"]["lora"]["lr"] == 1e-4
@@ -77,6 +82,37 @@ def test_required_run_settings_fail_clearly():
     config["training"]["modes"]["screen"].update(rows=200, epochs=3, checkpoint_rows=None)
     screen = settings_for(config, "screen", "low-lr")
     assert (screen["rows"], screen["epochs"], screen["checkpoint_rows"]) == (200, 3, None)
+
+
+def strip(run: dict) -> dict:
+    return {key: value for key, value in run.items() if key not in ("data", "run_profile")}
+
+
+def test_a_run_profile_can_choose_its_data_file():
+    config = yaml.safe_load(Path("params.yaml").read_bytes())
+    recipe = dict(config["training"]["runs"]["low-lr"])
+
+    with_data = settings_for(config, "screen", "v2-aug")
+    assert with_data["data"] == "data/train/teacher-v2-aug.jsonl.dvc"
+
+    without = settings_for(config, "screen", "v1-fixed")
+    assert without["data"] == config["training"]["data"] == "data/train/teacher-v1.jsonl.dvc"
+
+    config["training"]["runs"]["custom"] = {**recipe, "data": "data/train/other.jsonl.dvc"}
+    assert settings_for(config, "screen", "custom")["data"] == "data/train/other.jsonl.dvc"
+
+    for wrong in ("data/train/other.json", "data/test/other.jsonl.dvc", "train/other.jsonl.dvc", 5):
+        config["training"]["runs"]["bad"] = {**recipe, "data": wrong}
+        with pytest.raises(ValueError, match=r"training\.runs\.bad\.data"):
+            settings_for(config, "screen", "bad")
+
+
+@pytest.mark.parametrize("profile", ["v2-aug", "v3-aug"])
+def test_augmented_profiles_use_the_v1_fixed_recipe(profile):
+    fixed = settings_for(PARAMS, "screen", "v1-fixed")
+    augmented = settings_for(PARAMS, "screen", profile)
+    assert augmented["data"] == f"data/train/teacher-{profile}.jsonl.dvc"
+    assert strip(augmented) == strip(fixed)
 
 
 def test_the_ci_cap_fits_the_runner():

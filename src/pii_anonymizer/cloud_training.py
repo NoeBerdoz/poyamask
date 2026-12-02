@@ -380,7 +380,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
     parser.add_argument(
         "--region",
-        choices=(DEFAULT_REGION, "europe-west1", "us-central1"),
+        choices=(
+            DEFAULT_REGION,
+            "europe-west1",
+            "europe-west3",
+            "us-central1",
+            "us-east4",
+            "us-west1",
+        ),
         default=DEFAULT_REGION,
         help=f"training region (default: {DEFAULT_REGION})",
     )

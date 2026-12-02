@@ -44,7 +44,17 @@ def run_profile(runs: dict, name: str) -> dict:
         positive_rate(profile, key, path)
     if required(profile, "supervision", path) not in ("source", "all_targets"):
         raise ValueError(f"{path}.supervision must be source or all_targets")
+    if "data" in profile and (
+        not isinstance(profile["data"], str)
+        or not profile["data"].startswith("data/train/")
+        or not profile["data"].endswith(".jsonl.dvc")
+    ):
+        raise ValueError(
+            f"{path}.data must be a DVC pointer under data/train/ ending in .jsonl.dvc"
+        )
     effective = {key: profile[key] for key in DEFAULT_RECIPE}
+    if "data" in profile:
+        effective["data"] = profile["data"]
     if recipe == "lora":
         config = required(profile, "lora", path)
         path += ".lora"

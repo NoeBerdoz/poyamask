@@ -226,7 +226,12 @@ def test_submission_respects_budget_after_staging(
 
 
 @pytest.mark.parametrize(
-    ("options", "region"), [([], "europe-west4"), (["--region", "europe-west1"], "europe-west1")]
+    ("options", "region"),
+    [
+        ([], "europe-west4"),
+        (["--region", "europe-west1"], "europe-west1"),
+        (["--region", "us-east4"], "us-east4"),
+    ],
 )
 def test_screen_uses_the_chosen_region_for_all_requests(tmp_path, monkeypatch, options, region):
     monkeypatch.chdir(REPO)

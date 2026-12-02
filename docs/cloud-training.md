@@ -225,7 +225,7 @@ From a clean, pushed checkout with the training subset and its DVC pointer, set 
 
 On 2026-11-30, a screen waited 36 minutes and failed because T4 capacity was exhausted in `europe-west4`. Use `--machine l4` to select one L4 on `g2-standard-8`, or keep the default T4. Add `--flex-start` on L4 to queue for capacity through Dynamic Workload Scheduler. The queue limit is 24 hours by default and can be set with `--max-wait-seconds` (0 waits indefinitely). The five-hour screen cap begins when the job runs. In `europe-west4`, Flex Start uses the Vertex training quota `custom_model_training_preemptible_nvidia_l4_gpus`. On-demand L4 uses `custom_model_training_nvidia_l4_gpus`.
 
-Use `--region europe-west1` or `--region us-central1` to submit in another region. The default is `europe-west4`, and switching regions requires a fresh `--id`.
+Use `--region` with `europe-west1`, `europe-west3`, `us-central1`, `us-east4` or `us-west1` to submit in another region. Each region needs its own L4 training quota. The default is `europe-west4`, and switching regions requires a fresh `--id`.
 
 Re-run the same command to re-attach to the job. The submission includes the mode, profile, run name and machine. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
 
