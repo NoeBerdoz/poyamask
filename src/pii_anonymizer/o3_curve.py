@@ -32,7 +32,9 @@ from types import MethodType
 
 import yaml
 
+from pii_anonymizer import operating_points
 from pii_anonymizer.benchmark import set_thread_variables, size_on_disk
+from pii_anonymizer.model_identity import model_files
 from pii_anonymizer.results import sha256_file
 
 POINTS = ("fp32", "pruned", "pruned-int8")
@@ -56,11 +58,7 @@ def model_name(name: str, point: str, *, shared_scorer: bool = False) -> str:
 
 def point_files(folder: Path) -> list[Path]:
     """Every file of a model folder, except the records of `hf download --local-dir`."""
-    return sorted(
-        path
-        for path in folder.rglob("*")
-        if path.is_file() and ".cache" not in path.relative_to(folder).parts
-    )
+    return model_files(folder)
 
 
 def point_record(folder: Path) -> dict:
@@ -104,7 +102,9 @@ def source_labels(source: Path) -> list[str]:
     return resolve_gliner2_labels(source, fallback_labels=TARGETS)
 
 
-def build(source: Path, points: Path, tokens: Path = TOKENS) -> dict:
+def build(
+    source: Path, points: Path, tokens: Path = TOKENS, *, archive_sha256: str | None = None
+) -> dict:
     """Write the pruned and int8 points of `source` into `points`, and their manifest."""
     if not source.is_dir():
         raise NotADirectoryError(source)
@@ -119,7 +119,9 @@ def build(source: Path, points: Path, tokens: Path = TOKENS) -> dict:
     from pii_anonymizer.prune_gliner2 import write_pruned_model
     from pii_anonymizer.quantize_gliner2 import write_int8_model
 
-    labels = source_labels(source)
+    identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
+    mapped = operating_points.MAPPING.get(identity.archive_sha256)
+    labels = list(mapped.prompts) if mapped else source_labels(source)
     pruned = points / "pruned"
     int8 = points / "pruned-int8"
     write_pruned_model(source, tokens, pruned)
@@ -130,6 +132,7 @@ def build(source: Path, points: Path, tokens: Path = TOKENS) -> dict:
         "tokens": tokens.as_posix(),
         "tokens_sha256": sha256_file(tokens),
         "labels": labels,
+        "archive_sha256": identity.archive_sha256,
         "points": {
             "fp32": point_record(source),
             "pruned": point_record(pruned),
@@ -150,7 +153,14 @@ def check_dataset(path: Path) -> None:
         raise O3Error(f"{path} is T2-final, which this development curve must not read")
 
 
-def load_point(manifest: dict, point: str, *, shared_scorer: bool = False):
+def load_point(
+    manifest: dict,
+    point: str,
+    *,
+    shared_scorer: bool = False,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+):
     """The detector of one point, checked against the size and digest recorded by `build`."""
     from pii_anonymizer.baselines import Gliner2Detector
     from pii_anonymizer.quantize_gliner2 import Int8SpanExtractor
@@ -160,13 +170,25 @@ def load_point(manifest: dict, point: str, *, shared_scorer: bool = False):
     actual = point_record(folder)
     if actual != expected:
         raise O3Error(f"{folder} changed since build: {actual} != {expected}")
-    labels = manifest["labels"]
+    source = Path(manifest["points"]["fp32"]["path"])
+    identity = operating_points.identify_folder(
+        source, archive_sha256=manifest.get("archive_sha256")
+    )
+    if identity.files_sha256 != manifest["points"]["fp32"]["sha256"]:
+        raise O3Error(f"{source} changed since build")
+    operating_point = operating_points.resolve(
+        identity.archive_sha256,
+        manifest["labels"],
+        files_sha256=identity.files_sha256,
+        prompts=labels,
+        threshold=threshold,
+    )
     is_int8 = point == "pruned-int8"
     if is_int8:
         # The int8 runtime already names its engine and its artifact digest.
-        detector = Gliner2Detector(folder, labels=labels)
+        detector = Gliner2Detector(folder, _operating_point=operating_point)
     else:
-        detector = Gliner2Detector(checkpoint_dir=folder, labels=labels)
+        detector = Gliner2Detector(checkpoint_dir=folder, _operating_point=operating_point)
         detector.runtime += f" sha256:{expected['sha256']}"
 
     model = detector.model
@@ -207,6 +229,8 @@ def score(
     only: Sequence[str] = POINTS,
     latency_ids: Path | None = None,
     shared_scorer: bool = False,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
 ) -> list[dict[str, str]]:
     """Score each point alone on each test set, with the evaluation script's rows."""
     from pii_anonymizer.evaluate import LATENCY_IDS, evaluate
@@ -216,7 +240,9 @@ def score(
     manifest = read_manifest(points)
     rows = []
     for point in only:
-        detector = load_point(manifest, point, shared_scorer=shared_scorer)
+        detector = load_point(
+            manifest, point, shared_scorer=shared_scorer, labels=labels, threshold=threshold
+        )
         for dataset in datasets:
             row = evaluate(
                 model_name(manifest["name"], point, shared_scorer=shared_scorer),
@@ -362,11 +388,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     build_.add_argument("source", help="GLiNER2 checkpoint folder, or 'published'")
     build_.add_argument("points", type=Path, help="new folder for the points, named after them")
     build_.add_argument("--tokens", type=Path, default=TOKENS)
+    build_.add_argument("--archive-sha256", help="verified SHA-256 of the source archive")
     score_ = commands.add_parser("score", help="score each point alone on test sets")
     score_.add_argument("points", type=Path)
     score_.add_argument("datasets", type=Path, nargs="+")
     score_.add_argument("--out", type=Path, default=RESULTS.parent)
     score_.add_argument("--point", choices=POINTS, action="append", dest="only")
+    score_.add_argument("--label", action="append", dest="labels")
+    score_.add_argument("--threshold", type=float)
     score_.add_argument(
         "--shared-scorer",
         action="store_true",
@@ -382,7 +411,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
-            manifest = build(resolve_source(args.source), args.points, args.tokens)
+            manifest = build(
+                resolve_source(args.source),
+                args.points,
+                args.tokens,
+                archive_sha256=args.archive_sha256,
+            )
             for point, record in manifest["points"].items():
                 print(f"{point}: {record['size_bytes']} bytes, sha256 {record['sha256']}")
         elif args.command == "score":
@@ -393,6 +427,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                 args.out,
                 only=args.only or POINTS,
                 shared_scorer=args.shared_scorer,
+                labels=args.labels,
+                threshold=args.threshold,
             )
         else:
             rows = read_rows(args.results, args.names, args.cpu, shared_scorer=args.shared_scorer)

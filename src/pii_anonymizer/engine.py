@@ -106,7 +106,13 @@ def _token_id(token: str) -> str:
     return re.sub(r"[\s<>_-]+", "_", token).strip("_").upper()
 
 
-def load_model(model_dir: Path):
+def load_model(
+    model_dir: Path,
+    *,
+    archive_sha256: str | None = None,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+):
     """Load the detection model of a local folder. Nothing else loads it, so the runtime of
     issue #72 only has to change this function.
 
@@ -116,16 +122,22 @@ def load_model(model_dir: Path):
     """
     if not model_dir.is_dir():
         raise FileNotFoundError(f"No model folder at {model_dir}")
-    from pii_anonymizer.baselines import Gliner2Detector, resolve_gliner2_labels
+    from pii_anonymizer.baselines import Gliner2Detector, checkpoint_operating_point
     from pii_anonymizer.teacher_labels import TARGETS
 
-    labels = resolve_gliner2_labels(model_dir, fallback_labels=TARGETS)
-    if unknown := [label for label in labels if label not in PLACEHOLDER_TYPES]:
+    point = checkpoint_operating_point(
+        model_dir,
+        fallback_labels=TARGETS,
+        archive_sha256=archive_sha256,
+        labels=labels,
+        threshold=threshold,
+    )
+    if unknown := [label for label in point.prompts if label not in PLACEHOLDER_TYPES]:
         raise ValueError(f"The model's labels {unknown} have no type in PLACEHOLDER_TYPES")
 
     # The model runs on this device: never ask the Hugging Face Hub for its files.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    return Gliner2Detector(checkpoint_dir=model_dir, labels=labels)
+    return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
 
 
 @functools.cache
@@ -133,7 +145,12 @@ def _model():
     """The model of MODEL_DIR, loaded on the first call. A failed load is tried again."""
     if not MODEL_DIR:
         raise FileNotFoundError("Set PII_MODEL_DIR to the folder of the detection model")
-    return load_model(Path(MODEL_DIR))
+    threshold = os.getenv("PII_MODEL_THRESHOLD")
+    return load_model(
+        Path(MODEL_DIR),
+        archive_sha256=os.getenv("PII_MODEL_ARCHIVE_SHA256"),
+        threshold=float(threshold) if threshold is not None else None,
+    )
 
 
 def ask_model(text: str) -> list[Span]:

@@ -124,18 +124,26 @@ def unpack_checkpoint(archive_path: Path, destination: Path) -> None:
         archive.extractall(destination, members=members, filter="data")
 
 
-def benchmark_id() -> str:
-    return f"{sha256_file(ARCHIVE)}-{sha256_file(DATASET)}"
+def benchmark_id(archive_sha256: str | None = None) -> str:
+    return f"{archive_sha256 or sha256_file(ARCHIVE)}-{sha256_file(DATASET)}"
 
 
-def run_evaluation() -> None:
+def run_evaluation(*, labels: list[str] | None = None, threshold: float | None = None) -> None:
     set_thread_variables()
     RESULTS.mkdir(parents=True, exist_ok=True)
-    job = benchmark_id()
+    archive_sha256 = sha256_file(ARCHIVE)
+    job = benchmark_id(archive_sha256)
     with TemporaryDirectory() as temp:
         checkpoint = Path(temp)
         unpack_checkpoint(ARCHIVE, checkpoint)
-        detector = load_gliner2_checkpoint(checkpoint, fallback_labels=TARGETS)
+        detector = load_gliner2_checkpoint(
+            checkpoint,
+            fallback_labels=TARGETS,
+            archive_sha256=archive_sha256,
+            model_file=ARCHIVE,
+            labels=labels,
+            threshold=threshold,
+        )
         evaluate.evaluate(
             MODEL,
             detector,
@@ -248,7 +256,11 @@ def main() -> None:
         "command", choices=["prepare", "evaluate", "gate", "push-cache", "summary", "verdict"]
     )
     parser.add_argument("--proof", action="store_true")
+    parser.add_argument("--label", action="append", dest="labels")
+    parser.add_argument("--threshold", type=float)
     args = parser.parse_args()
+    if args.command != "evaluate" and (args.labels is not None or args.threshold is not None):
+        parser.error("--label and --threshold are only available for evaluate")
     if args.command == "prepare":
         OUTPUT.mkdir(exist_ok=True)
         PREFLIGHT_STATUS.unlink(missing_ok=True)
@@ -259,7 +271,7 @@ def main() -> None:
             PREFLIGHT_STATUS.write_text(f"Blocked: {message}\n", encoding="utf-8")
             parser.exit(1, f"Blocked: {message}\n")
     elif args.command == "evaluate":
-        run_evaluation()
+        run_evaluation(labels=args.labels, threshold=args.threshold)
     elif args.command == "gate":
         run_gate()
     elif args.command == "push-cache":
