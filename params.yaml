@@ -90,6 +90,29 @@ training:
       task_lr: 3.0e-5
       supervision: source
 
+  # Student profiles use the pinned v2 run 2 L4 recipe.
+  student_runs:
+    student-every-other-full-a5:
+      student: {mode: screen, init: every-other, vocabulary: full, alpha: 0.5}
+    student-every-other-full-a7:
+      student: {mode: screen, init: every-other, vocabulary: full, alpha: 0.7}
+    student-every-other-min10-a5:
+      student: {mode: screen, init: every-other, vocabulary: min10, alpha: 0.5}
+    student-every-other-min10-a7:
+      student: {mode: screen, init: every-other, vocabulary: min10, alpha: 0.7}
+    student-first-full-a5:
+      student: {mode: screen, init: first, vocabulary: full, alpha: 0.5}
+    student-first-full-a7:
+      student: {mode: screen, init: first, vocabulary: full, alpha: 0.7}
+    student-first-min10-a5:
+      student: {mode: screen, init: first, vocabulary: min10, alpha: 0.5}
+    student-first-min10-a7:
+      student: {mode: screen, init: first, vocabulary: min10, alpha: 0.7}
+    student-distilled:
+      student: {mode: full, role: distilled}
+    student-control:
+      student: {mode: full, role: control}
+
 # The student (#69, docs/distillation.md). #70 screens every candidate on T2-val and keeps one.
 distillation:
   layers: 6
@@ -98,7 +121,7 @@ distillation:
   vocabularies:
     - data/train/teacher-v1-kept-tokens.json
     - data/train/teacher-v1-kept-tokens-min10.json
-  # Mix character BCE against union targets with typed gold span BCE (docs/distillation.md).
+  # Mix v2 teacher character BCE with source-aware gold span BCE (docs/distillation.md).
   alphas: [0.5, 0.7]
   # The control student of O1 learns from the gold labels only.
   control_alpha: 0

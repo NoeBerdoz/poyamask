@@ -33,6 +33,13 @@ from requests import RequestException
 from requests.exceptions import HTTPError
 
 from pii_anonymizer.candidate_report import is_holdout_path
+from pii_anonymizer.model_identity import model_files
+from pii_anonymizer.student import (
+    INITIAL_MANIFEST,
+    file_sha256,
+    student_configuration,
+    verify_initial_checkpoint,
+)
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
@@ -61,6 +68,10 @@ FLEX_DEFAULT_WAIT_SECONDS = 24 * 60 * 60
 
 class TrainingError(RuntimeError):
     pass
+
+
+class TerminalJobError(TrainingError):
+    """Agent Platform confirmed that the job ended without a successful worker output."""
 
 
 def cap_seconds(
@@ -249,8 +260,8 @@ def wait_for_job(
             "JOB_STATE_PARTIALLY_SUCCEEDED",
         }:
             if reached_cap(job, seconds):
-                raise TrainingError(f"Training cap of {seconds} seconds reached. Job {name}")
-            raise TrainingError(f"Agent Platform job ended in {state}. Job {name}")
+                raise TerminalJobError(f"Training cap of {seconds} seconds reached. Job {name}")
+            raise TerminalJobError(f"Agent Platform job ended in {state}. Job {name}")
         time.sleep(10)
     try:
         request(session, "POST", f"{url}:cancel")
@@ -336,7 +347,7 @@ def build_job(
 
 
 def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
-    sources = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
+    sources = [file_sha256(path) for path in paths]
     payload = json.dumps({"job": job, "sources": sources}, sort_keys=True).encode()
     return hashlib.sha256(payload).hexdigest()
 
@@ -362,6 +373,11 @@ def download_outputs(
     metadata = json.loads(bucket.blob(f"{prefix}/training.json").download_as_text(timeout=30))
     if metadata.get("git_sha") != revision or not metadata.get("run_id"):
         raise TrainingError(f"Missing matching training metadata for job {name}")
+    if metadata.get("status") == "failed":
+        metadata.update(job=name, submission_id=submission)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "training.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        raise TrainingError(f"Student run failed: {metadata['failure']} (job {name})")
     expected = {"model.tar.gz": metadata.get("model_sha256")}
     if all_checkpoints:
         checkpoints = metadata.get("checkpoints")
@@ -401,7 +417,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--full", action="store_const", const="full", dest="mode")
     mode.add_argument("--screen", action="store_const", const="screen", dest="mode")
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
-    parser.add_argument("--run", help="a recipe from training.runs in params.yaml")
+    parser.add_argument("--run", help="a teacher or student run profile from params.yaml")
+    parser.add_argument("--attempt", type=int, choices=(1, 2, 3), help="student attempt number")
+    parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
+    parser.add_argument("--student-selection", type=Path, help="frozen screen selection JSON")
+    parser.add_argument("--target-cache", type=Path, help="verified full teacher cache")
+    parser.add_argument("--cache-sha256", help="expected SHA-256 of the frozen teacher cache")
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
     parser.add_argument(
         "--region",
@@ -435,6 +456,103 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+def stage_student(args: argparse.Namespace, profile: dict) -> tuple[dict[str, Path], dict]:
+    """Resolve student inputs and bind the exact staged bytes into the job request."""
+    from pii_anonymizer.teacher_targets import CACHE, open_training_cache
+
+    if args.machine != "l4" or not args.student_init:
+        raise TrainingError("Student jobs require --machine l4 and --student-init")
+    paths = {}
+    binding = {"selection_sha256": None, "cache_sha256": None}
+    selection = None
+    if args.student_selection:
+        path = args.student_selection
+        if is_holdout_path(path) or is_holdout_path(path.resolve()):
+            raise TrainingError("Selection report cannot use a holdout path")
+        raw = path.read_bytes()
+        selection = json.loads(raw)
+        binding["selection_sha256"] = hashlib.sha256(raw).hexdigest()
+        paths["student-selection.json"] = path
+    student = student_configuration(profile, selection)
+    model = args.student_init
+    inputs = model_files(model)
+    if any(is_holdout_path(path) or is_holdout_path(path.resolve()) for path in inputs):
+        raise TrainingError("Student model cannot use a holdout path")
+    initial = verify_initial_checkpoint(model, student)
+    if selection and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]:
+        raise TrainingError("Full runs must start from the selected screen's initial weights")
+    binding["initial_sha256"] = file_sha256(model / INITIAL_MANIFEST)
+    paths.update({f"student-init/{path.relative_to(model).as_posix()}": path for path in inputs})
+    if student["alpha"]:
+        path = args.target_cache or CACHE
+        digest = args.cache_sha256
+        if not digest or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise TrainingError("Distillation requires --cache-sha256 with the frozen digest")
+        if is_holdout_path(path) or is_holdout_path(path.resolve()):
+            raise TrainingError("Target cache cannot use a holdout path")
+        if file_sha256(path) != digest:
+            raise TrainingError("Target cache SHA-256 mismatch")
+        if selection and digest != selection["choice"]["cache_sha256"]:
+            raise TrainingError("Full run must use the selected screen's target cache")
+        with open_training_cache(path):
+            pass
+        binding["cache_sha256"] = digest
+        paths[CACHE.name] = path
+    elif args.target_cache is not None or args.cache_sha256 is not None:
+        raise TrainingError("The gold-only control takes no target cache")
+    package = Path(__file__).parent
+    modules = (
+        "__init__",
+        "baselines",
+        "metrics",
+        "model_identity",
+        "operating_points",
+        "results",
+        "spans",
+        "student",
+        "student_loss",
+        "teacher_labels",
+        "teacher_targets",
+        "union_scores",
+        "union_targets",
+    )
+    paths.update({f"pii_anonymizer/{module}.py": package / f"{module}.py" for module in modules})
+    return paths, binding
+
+
+def student_attempt(folder, number, identifier, fingerprint):
+    path = folder / "attempt.json"
+    if number > 1:
+        previous = folder.parent / f"attempt-{number - 1}" / path.name
+        if not previous.is_file():
+            raise TrainingError("The previous student attempt must be recorded")
+        record = json.loads(previous.read_bytes())
+        if record["status"] != "job_failed" or record["input_fingerprint"] != fingerprint:
+            raise TrainingError("A new attempt requires a failed job and unchanged inputs")
+    if path.is_file():
+        record = json.loads(path.read_bytes())
+        if record["input_fingerprint"] != fingerprint:
+            raise TrainingError("The student attempt is already bound to different inputs")
+    else:
+        record = {
+            "number": number,
+            "submission_id": identifier,
+            "input_fingerprint": fingerprint,
+            "status": "pending",
+        }
+        with path.open("x") as output:
+            json.dump(record, output, indent=2)
+    return record
+
+
+def save_attempt(folder, record, **updates):
+    record.update(updates)
+    path = folder / "attempt.json"
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(record, indent=2) + "\n")
+    temporary.replace(path)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     job_endpoint = f"https://{args.region}-aiplatform.googleapis.com/v1"
@@ -445,11 +563,14 @@ def main(argv: list[str] | None = None) -> None:
     queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
     OUTPUT.mkdir(exist_ok=True)
     status = OUTPUT / "training-status.txt"
-    status.unlink(missing_ok=True)
     identifier = "unassigned"
+    attempt = None
     try:
         config = yaml.safe_load(PARAMS.read_bytes())
         settings = settings_for(config, args.mode, args.run)
+        student = settings.get("student")
+        if not student:
+            status.unlink(missing_ok=True)
         runner_deadline = None
         if ci:
             validate_dataset(validate_gate_inputs(config))
@@ -467,7 +588,16 @@ def main(argv: list[str] | None = None) -> None:
         data, resolved_pointer = check_data(pointer)
         revision = git_sha() if ci else check_git()
         identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
-        folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
+        folder = OUTPUT if ci else OUTPUT / ("student" if student else "teacher") / identifier
+        if student:
+            number = args.attempt or 1
+            folder = folder / f"attempt-{number}"
+            if number > 1:
+                identifier = submission_id(
+                    args.mode, f"{args.id}:attempt:{number}", args.run, machine=args.machine
+                )
+            folder.mkdir(parents=True, exist_ok=True)
+            status = folder / "status.txt"
         uri = os.environ["MLFLOW_TRACKING_URI"]
         validate_tracking_uri(uri)
         job = build_job(
@@ -483,6 +613,36 @@ def main(argv: list[str] | None = None) -> None:
         )
         paths = {path.name: path for path in staged_paths(pointer)}
         paths.update({pointer.stem: data, pointer.name: resolved_pointer})
+        if student:
+            student_paths, binding = stage_student(args, student)
+            paths.update(student_paths)
+            job["displayName"] = f"{args.run}-{identifier[:8]}"
+            job["labels"]["model"] = "student"
+            container_args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
+            binding["staged_directory"] = container_args[0]
+            container_args.append(json.dumps(binding, sort_keys=True))
+        elif any(
+            (
+                args.student_init,
+                args.student_selection,
+                args.target_cache,
+                args.cache_sha256,
+                args.attempt,
+            )
+        ):
+            raise TrainingError("Student inputs require a student run profile")
+        fingerprint = submission_fingerprint(job, tuple(paths.values()))
+        if student:
+            # The fingerprint must remain the same when only the submission changes.
+            logical_job = json.loads(json.dumps(job).replace(identifier, "STUDENT_SUBMISSION"))
+            logical_job["displayName"] = args.run
+            logical_job["region"] = args.region
+            attempt = student_attempt(
+                folder,
+                number,
+                identifier,
+                submission_fingerprint(logical_job, tuple(paths.values())),
+            )
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
@@ -494,7 +654,6 @@ def main(argv: list[str] | None = None) -> None:
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
-            fingerprint = submission_fingerprint(job, tuple(paths.values()))
             name = submit_once(
                 session,
                 bucket,
@@ -505,6 +664,9 @@ def main(argv: list[str] | None = None) -> None:
                 jobs_url=jobs_url,
             )
             status.write_text(f"Agent Platform job {name}\n")
+            if attempt:
+                save_attempt(folder, attempt, job=name)
+                print(f"Attempt record in {folder}", flush=True)
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
             wait_for_job(
@@ -516,6 +678,8 @@ def main(argv: list[str] | None = None) -> None:
                 queue_wait_seconds=queue_wait_seconds,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
+            if attempt:
+                save_attempt(folder, attempt, status="succeeded")
     except (
         GoogleAPICallError,
         TrainingError,
@@ -525,6 +689,13 @@ def main(argv: list[str] | None = None) -> None:
         RequestException,
     ) as exc:
         message = str(exc) if isinstance(exc, (TrainingError, ValueError)) else type(exc).__name__
+        if attempt:
+            if isinstance(exc, TerminalJobError):
+                save_attempt(folder, attempt, status="job_failed", failure=message)
+            elif (folder / "training.json").is_file():
+                training = json.loads((folder / "training.json").read_bytes())
+                if training.get("status") == "failed":
+                    save_attempt(folder, attempt, status="training_failed", failure=message)
         status.write_text(f"{message} (submission {identifier})\n")
         raise SystemExit(f"{message} (submission {identifier})") from None
 

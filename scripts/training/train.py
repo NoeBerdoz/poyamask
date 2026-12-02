@@ -14,9 +14,14 @@ import shutil
 import sys
 import tarfile
 import time
+from contextlib import ExitStack
 from copy import deepcopy
+from dataclasses import asdict
+from functools import partial
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import mlflow
 import torch
@@ -29,11 +34,11 @@ from torch.optim import AdamW
 from torch.utils.data import RandomSampler
 
 if __package__:
-    from pii_anonymizer.teacher_labels import TARGETS, to_example
+    from pii_anonymizer.teacher_labels import POLICY31, TARGETS, to_example
     from pii_anonymizer.tracking import tracked_run
     from pii_anonymizer.training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
 else:
-    from teacher_labels import TARGETS, to_example
+    from teacher_labels import POLICY31, TARGETS, to_example
     from tracking import tracked_run
     from training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
 
@@ -92,11 +97,11 @@ def recall(model, rows: list[dict]) -> float:
     return found / total if total else float("nan")
 
 
-def package(model_dir: Path, archive: Path) -> str:
+def package(model_dir: Path, archive: Path, labels: list[str] = TARGETS) -> str:
     """Write the checkpoint folder as a .tar.gz and return its SHA-256."""
     if not (model_dir / "config.json").is_file():
         raise RuntimeError(f"No model checkpoint in {model_dir}")
-    (model_dir / "labels.json").write_text(json.dumps(TARGETS) + "\n", encoding="utf-8")
+    (model_dir / "labels.json").write_text(json.dumps(labels) + "\n", encoding="utf-8")
     files = sorted(path for path in model_dir.rglob("*") if path.is_file())
     local = model_dir.parent / archive.name
     with tarfile.open(local, "w:gz", compresslevel=1) as handle:
@@ -125,6 +130,7 @@ class Trainer(ExtractorTrainer):
         *,
         checkpoint_rows: int | None = None,
         isolate_loader_rng: bool = True,
+        student: bool = False,
     ):
         self.outputs = outputs
         self.checkpoint_rows = checkpoint_rows
@@ -132,6 +138,12 @@ class Trainer(ExtractorTrainer):
         self.rows_seen = 0
         self.checkpoints: dict[str, dict] = {}
         self.skipped_batches = 0
+        self.student = student
+        self.batches_seen = 0
+        self.pending_batches = 0
+        self.loss_checks = 0
+        self.weight_checks = 0
+        self.nonfinite = None
         self.resolved_targets: list[str] = []
         super().__init__(model, config)
         trainable = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
@@ -207,10 +219,18 @@ class Trainer(ExtractorTrainer):
         # Count rows presented to training, including any skipped for lack of GPU memory.
         if self.checkpoint_rows is not None:
             self.rows_seen += len(batch)
-        return super()._backward_one(batch, *args, **kwargs)
+        self.batches_seen += 1
+        loss = super()._backward_one(batch, *args, **kwargs)
+        self.pending_batches += 1
+        return loss
 
     def _optimizer_step(self) -> bool:
+        scale = self.scaler.get_scale() if self.student and self.config.fp16 else None
         applied = super()._optimizer_step()
+        if scale is not None and self.scaler.get_scale() < scale:
+            # AMP discards this accumulation window.
+            self.skipped_batches += self.pending_batches
+        self.pending_batches = 0
         if applied and self.checkpoint_rows is not None and self.rows_seen >= self.checkpoint_rows:
             name = f"rows-{self.checkpoint_rows}.tar.gz"
             if name not in self.checkpoints and self.is_main_process:
@@ -221,7 +241,8 @@ class Trainer(ExtractorTrainer):
         super()._record_failed_batch(batch, data_loader_step=data_loader_step, error=error)
         if not out_of_memory(error):
             raise error
-        self.skipped_batches += 1
+        self.skipped_batches += 1 + (self.pending_batches if self.student else 0)
+        self.pending_batches = 0
         torch.cuda.empty_cache()
 
     def _save_checkpoint(self, name: str):
@@ -235,6 +256,17 @@ class Trainer(ExtractorTrainer):
 
     def _export(self, archive: str, *, step: int, final: bool = False, **extra) -> None:
         model = self.model
+        if self.student:
+            self.weight_checks += 1
+            with torch.no_grad():
+                maxima = [
+                    torch.linalg.vector_norm(p.detach().reshape(-1), ord=float("inf"))
+                    for p in model.parameters()
+                    if p.numel()
+                ]
+                if not torch.isfinite(torch.stack(maxima)).all().item():
+                    self.nonfinite = "weights"
+                    raise FloatingPointError("Non-finite student weights")
         if self.config.use_lora:
             if final:
                 model = self.model = model.merge_and_unload()
@@ -251,7 +283,9 @@ class Trainer(ExtractorTrainer):
         with TemporaryDirectory(dir=self.output_dir) as temporary:
             directory = Path(temporary) / "model"
             model.save_pretrained(str(directory))
-            digest = package(directory, self.outputs / archive)
+            digest = package(
+                directory, self.outputs / archive, POLICY31 if self.student else TARGETS
+            )
         checkpoint = {"sha256": digest, "step": step, "epoch": self.epoch + 1, **extra}
         self.checkpoints[archive] = checkpoint
         if archive == "epoch-1.tar.gz":
@@ -275,6 +309,10 @@ def training_config(settings: dict, **overrides) -> TrainingConfig:
         "num_workers": 2,
         "skip_step_errors": True,
     }
+    if settings.get("student"):
+        # The validated frozen rows carry cache IDs and source supervision in
+        # their schemas. The generic sanitizer drops these fields.
+        config["validate_data"] = False
     if lora:
         config.update(
             use_lora=True,
@@ -287,12 +325,43 @@ def training_config(settings: dict, **overrides) -> TrainingConfig:
     return TrainingConfig(**(config | overrides))
 
 
+def prepare_student_files(work: Path, pointer: Path, binding: dict) -> None:
+    """Copy the additional inputs from the staged cloud directory onto worker disk."""
+    staged = Path(binding["staged_directory"])
+    for name in ("pii_anonymizer", "student-init"):
+        shutil.copytree(staged / name, work / name)
+    if binding["selection_sha256"]:
+        name = "student-selection.json"
+        shutil.copyfile(staged / name, work / name)
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    for path in (pointer, pointer.with_suffix("")):
+        (work / path.name).rename(path)
+    if binding["cache_sha256"]:
+        name = "teacher-v2-targets.sqlite"
+        shutil.copyfile(staged / name, pointer.parent / name)
+
+
 def main(
-    params_path: Path, revision: str, outputs: Path, mode: str, profile: str | None = None
+    params_path: Path,
+    revision: str,
+    outputs: Path,
+    mode: str,
+    profile: str | None = None,
+    student_inputs: str | None = None,
 ) -> None:
     params = yaml.safe_load(params_path.read_bytes())
     settings = settings_for(params, mode, profile)
-    pointer = params_path.with_name(Path(settings["data"]).name)
+    student = settings.get("student")
+    pointer = (
+        params_path.parent / settings["data"]
+        if student
+        else params_path.with_name(Path(settings["data"]).name)
+    )
+    if bool(student) != bool(student_inputs):
+        raise ValueError("Student jobs require verified staged student inputs")
+    inputs = json.loads(student_inputs) if student else None
+    if student:
+        prepare_student_files(params_path.parent, pointer, inputs)
     all_rows, data_md5 = read_rows(pointer)
     holdout, train = split(all_rows, settings)
 
@@ -303,8 +372,7 @@ def main(
     os.environ["MLFLOW_TRACKING_PASSWORD"] = password.payload.data.decode("utf-8")
     outputs.mkdir(parents=True, exist_ok=True)
 
-    with tracked_run("training", [pointer], params_path, revision) as run:
-        mlflow.set_tags({"model": "teacher-v1", "mode": mode}, synchronous=True)
+    with tracked_run("training", [pointer], params_path, revision) as run, ExitStack() as stack:
         effective = {
             **settings,
             "rows": len(train),
@@ -312,6 +380,75 @@ def main(
             "machine": os.getenv("TRAINING_MACHINE", DEFAULT_MACHINE),
             "scheduling_strategy": os.getenv("TRAINING_SCHEDULING_STRATEGY", STANDARD_SCHEDULING),
         }
+        cache = None
+        if student:
+            from pii_anonymizer.student import (
+                INITIAL_MANIFEST,
+                file_sha256,
+                student_configuration,
+                verify_initial_checkpoint,
+            )
+            from pii_anonymizer.student_loss import student_forward, training_examples
+            from pii_anonymizer.teacher_targets import CACHE, SUBSET_MD5, open_training_cache
+
+            if data_md5 != SUBSET_MD5 or effective["machine"] != "l4" or len(train) != 50_000:
+                raise ValueError("Student jobs require the frozen v2 subset and L4")
+            selection = None
+            if student["mode"] == "full":
+                selection_path = params_path.with_name("student-selection.json")
+                if file_sha256(selection_path) != inputs["selection_sha256"]:
+                    raise ValueError("Staged student selection SHA-256 mismatch")
+                selection = json.loads(selection_path.read_bytes())
+            student = student_configuration(student, selection)
+            model_path = params_path.with_name("student-init")
+            if file_sha256(model_path / INITIAL_MANIFEST) != inputs["initial_sha256"]:
+                raise ValueError("Staged initial checkpoint manifest SHA-256 mismatch")
+            initial = verify_initial_checkpoint(model_path, student)
+            if selection and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]:
+                raise ValueError("Full runs must start from the selected screen's initial weights")
+            digest = inputs["cache_sha256"]
+            if student["alpha"]:
+                if file_sha256(params_path.parent / CACHE) != digest:
+                    raise ValueError("Staged target cache SHA-256 mismatch")
+                if selection and digest != selection["choice"]["cache_sha256"]:
+                    raise ValueError("Full run must use the selected screen's target cache")
+                cache = stack.enter_context(
+                    open_training_cache(params_path.parent / CACHE, pointer.with_suffix(""))
+                )
+            elif digest is not None:
+                raise ValueError("The gold-only control takes no target cache")
+            effective.update(
+                student=student,
+                base_model=initial["teacher_operating_point"],
+                model_revision=initial["files_sha256"],
+                teacher_archive_sha256=initial["teacher_archive_sha256"],
+                target_cache_sha256=digest,
+                initial_files_sha256=initial["files_sha256"],
+                selection_sha256=inputs["selection_sha256"],
+                vocabulary_tokens_sha256=initial["tokens_sha256"],
+                params_sha256=file_sha256(params_path),
+            )
+            examples = training_examples(train)
+        else:
+            examples = [
+                InputExample(
+                    text=row["text"],
+                    entities=to_example(
+                        row["text"],
+                        row["entities"],
+                        row["source"],
+                        supervision=settings["supervision"],
+                    ),
+                )
+                for row in train
+            ]
+            model_path = snapshot_download(
+                settings["base_model"], revision=settings["model_revision"]
+            )
+
+        mlflow.set_tags(
+            {"model": "student" if student else "teacher-v1", "mode": mode}, synchronous=True
+        )
         mlflow.log_params(
             {
                 f"effective.{key}": json.dumps(value) if isinstance(value, dict | list) else value
@@ -319,18 +456,9 @@ def main(
             },
             synchronous=True,
         )
-        examples = [
-            InputExample(
-                text=row["text"],
-                entities=to_example(
-                    row["text"], row["entities"], row["source"], supervision=settings["supervision"]
-                ),
-            )
-            for row in train
-        ]
-
-        model_path = snapshot_download(settings["base_model"], revision=settings["model_revision"])
-        model = AutoExtractor.from_pretrained(model_path).to("cuda")
+        model = AutoExtractor.from_pretrained(str(model_path)).to("cuda")
+        if student:
+            model.processor.sampling_config = None
         before = recall(model, holdout)
         trainer = Trainer(
             model,
@@ -338,7 +466,20 @@ def main(
             outputs,
             checkpoint_rows=settings["checkpoint_rows"],
             isolate_loader_rng=profile is not None,
+            student=bool(student),
         )
+        if student:
+            objective = partial(student_forward, model, alpha=student["alpha"], cache=cache)
+
+            def checked_forward(batch):
+                trainer.loss_checks += 1
+                try:
+                    return objective(batch)
+                except FloatingPointError:
+                    trainer.nonfinite = "loss"
+                    raise
+
+            stack.enter_context(patch.object(model, "forward", checked_forward))
         mlflow.log_params(
             {
                 **{f"parameters.{key}": value for key, value in trainer.parameter_counts.items()},
@@ -347,7 +488,16 @@ def main(
             synchronous=True,
         )
         start = time.monotonic()
-        summary = trainer.train(train_data=examples)
+        failure = None
+        try:
+            summary = trainer.train(train_data=examples)
+        except FloatingPointError:
+            if not student or trainer.nonfinite is None:
+                raise
+            failure = f"non-finite {trainer.nonfinite}"
+            summary = {"total_steps": trainer.global_step}
+        if student and not failure and 100 * trainer.skipped_batches > trainer.batches_seen:
+            failure = "more than 1% skipped batches"
         seconds = time.monotonic() - start
 
         train_chars = sum(len(r["text"]) for r in train)
@@ -369,10 +519,17 @@ def main(
         if holdout:
             metrics["recall_before"] = before
             metrics["recall_after"] = recall(trainer.model, holdout)
-        model_hash = trainer.checkpoints["model.tar.gz"]["sha256"]
+        if student:
+            metrics.update(
+                batches_seen=trainer.batches_seen,
+                loss_checks=trainer.loss_checks,
+                weight_checks=trainer.weight_checks,
+            )
+        model_hash = trainer.checkpoints.get("model.tar.gz", {}).get("sha256")
         epoch_1 = trainer.checkpoints.get("epoch-1.tar.gz")
         mlflow.log_metrics(metrics, synchronous=True)
-        mlflow.log_param("model_sha256", model_hash, synchronous=True)
+        if model_hash:
+            mlflow.log_param("model_sha256", model_hash, synchronous=True)
         if epoch_1:
             mlflow.log_param("epoch_1_sha256", epoch_1["sha256"], synchronous=True)
         metadata = {
@@ -387,6 +544,15 @@ def main(
             "parameter_counts": trainer.parameter_counts,
             "metrics": metrics,
         }
+        if student:
+            metadata.update(
+                status="failed" if failure else "succeeded",
+                failure=failure,
+                training_config=asdict(trainer.config),
+                runtime={name: version(name) for name in ("torch", "gliner2", "transformers")},
+            )
+            metrics["nonfinite"] = trainer.nonfinite
+            mlflow.set_tag("student_status", metadata["status"], synchronous=True)
 
     (outputs / "training.json").write_text(json.dumps(metadata, indent=2) + "\n")
     print("SUMMARY", json.dumps(metrics), flush=True)
