@@ -14,6 +14,8 @@ from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 
+from pii_anonymizer import operating_points
+from pii_anonymizer.operating_points import DEFAULT_THRESHOLD
 from pii_anonymizer.spans import Span
 
 # Presidio: one spaCy large model per language of our test sets.
@@ -84,10 +86,10 @@ GLINER2_LABELS = [
     "expiration_date",
     "transaction_date",
 ]
-# The model card's default threshold.
-GLINER2_THRESHOLD = 0.5
 # The files the model needs to run: weights, configs and tokenizer (not the card or images).
 GLINER2_FILES = ["*.json", "*.safetensors"]
+# The published model's default threshold.
+GLINER2_THRESHOLD = DEFAULT_THRESHOLD
 
 PRIVACY_FILTER_MODEL = "openai/privacy-filter"
 # The commit of the model repo we score, pinned for the same reason as GLINER2_REVISION.
@@ -192,8 +194,14 @@ class Gliner2Detector:
         *,
         checkpoint_dir: Path | None = None,
         labels: list[str] | None = None,
+        threshold: float | None = None,
+        archive_sha256: str | None = None,
+        operating_point: operating_points.OperatingPoint | None = None,
     ) -> None:
-        self.labels = GLINER2_LABELS if labels is None else labels
+        self.operating_point = operating_point or operating_points.resolve(
+            archive_sha256, GLINER2_LABELS, prompts=labels, threshold=threshold
+        )
+        self.labels = list(self.operating_point.prompts)
         disable_hf_telemetry()
         import torch
 
@@ -236,7 +244,7 @@ class Gliner2Detector:
         self._no_grad = torch.inference_mode
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
-        return self.detect_at(text, self.labels, GLINER2_THRESHOLD)
+        return self.detect_at(text, self.labels, self.operating_point.threshold)
 
     def detect_at(self, text: str, labels: list[str], threshold: float) -> list[Span]:
         with self._no_grad():
@@ -295,27 +303,61 @@ def resolve_gliner2_labels(
     return labels
 
 
-def load_gliner2_checkpoint(model_dir: Path, *, fallback_labels: list[str] | None = None):
-    labels = resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
-    return Gliner2Detector(checkpoint_dir=model_dir, labels=labels)
+def checkpoint_operating_point(
+    model_dir: Path,
+    *,
+    fallback_labels: list[str] | None = None,
+    archive_sha256: str | None = None,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+) -> operating_points.OperatingPoint:
+    fallback = (
+        []
+        if archive_sha256 in operating_points.MAPPING or labels is not None
+        else resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
+    )
+    return operating_points.resolve(archive_sha256, fallback, prompts=labels, threshold=threshold)
 
 
-def load_teacher(variable: str):
+def load_gliner2_checkpoint(
+    model_dir: Path,
+    *,
+    fallback_labels: list[str] | None = None,
+    archive_sha256: str | None = None,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+):
+    point = checkpoint_operating_point(
+        model_dir,
+        fallback_labels=fallback_labels,
+        archive_sha256=archive_sha256,
+        labels=labels,
+        threshold=threshold,
+    )
+    return Gliner2Detector(checkpoint_dir=model_dir, operating_point=point)
+
+
+def load_teacher(variable: str, *, archive_sha256: str | None = None):
     """The fine-tuned teacher v1 (#46), from the unpacked checkpoint folder in `variable`."""
     model_dir = os.environ.get(variable)
     if not model_dir:
         raise ValueError(f"Set {variable} to the unpacked teacher checkpoint folder")
     from pii_anonymizer.teacher_labels import TARGETS
 
-    return load_gliner2_checkpoint(Path(model_dir), fallback_labels=TARGETS)
+    digest_variable = f"{variable.removesuffix('_DIR')}_ARCHIVE_SHA256"
+    return load_gliner2_checkpoint(
+        Path(model_dir),
+        fallback_labels=TARGETS,
+        archive_sha256=archive_sha256 or os.getenv(digest_variable),
+    )
 
 
-def load_teacher_v1():
-    return load_teacher("TEACHER_V1_DIR")
+def load_teacher_v1(*, archive_sha256: str | None = None):
+    return load_teacher("TEACHER_V1_DIR", archive_sha256=archive_sha256)
 
 
-def load_teacher_v1_epoch_1():
-    return load_teacher("TEACHER_V1_EPOCH_1_DIR")
+def load_teacher_v1_epoch_1(*, archive_sha256: str | None = None):
+    return load_teacher("TEACHER_V1_EPOCH_1_DIR", archive_sha256=archive_sha256)
 
 
 def load_gliner2_int8():
@@ -411,6 +453,7 @@ class UnionDetector:
         self.detectors = list(detectors)
         self.runtime = " + ".join(d.runtime for d in self.detectors)
         self.files = list(files_from.files)
+        self.operating_point = getattr(files_from, "operating_point", None)
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
         spans = set()
@@ -443,6 +486,7 @@ class EngineDetector:
         self._detect = engine.detect
         self.runtime = f"engine {model.runtime}"
         self.files = model.files
+        self.operating_point = getattr(model, "operating_point", None)
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
         return self._detect(text)

@@ -10,6 +10,7 @@ See docs/evaluation.md.
 import argparse
 import datetime
 import hashlib
+import json
 import os
 import platform
 import tarfile
@@ -152,6 +153,10 @@ def evaluate(
 ) -> dict[str, str]:
     """Score the detector, measure its size and latency, and write the results files."""
     model_sha256 = _verified_model_sha256(model_file, detector.files) if model_file else ""
+    point = getattr(detector, "operating_point", None)
+    if model_file and point and point.archive_sha256 and point.archive_sha256 != model_sha256:
+        raise ModelArchiveError("The detector operating point names a different model archive")
+    provenance = json.dumps(point.provenance(), separators=(",", ":")) if point else ""
     examples = load_dataset(dataset_path)
     predictions = [detect_example(detector, e.text, e.lang) for e in examples]
     scores = score(examples, predictions)
@@ -199,6 +204,7 @@ def evaluate(
         "date": datetime.date.today().isoformat(),
         "benchmark_job": benchmark_job,
         "model_sha256": model_sha256,
+        "operating_point": provenance,
     }
     per_type = [
         {
@@ -213,6 +219,7 @@ def evaluate(
             "dataset_sha256": row["dataset_sha256"],
             "benchmark_job": benchmark_job,
             "model_sha256": model_sha256,
+            "operating_point": provenance,
         }
         for label, (total, protected) in sorted(scores.per_type.items())
     ]
@@ -246,8 +253,12 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"unknown detector {args.detector!r}")
 
     set_thread_variables()
-    detector = DETECTORS[args.detector]()
     try:
+        loader = DETECTORS[args.detector]
+        if args.model_file and loader in (load_teacher_v1, load_teacher_v1_epoch_1):
+            detector = loader(archive_sha256=sha256_file(args.model_file))
+        else:
+            detector = loader()
         row = evaluate(
             args.detector,
             detector,

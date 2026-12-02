@@ -4,11 +4,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from pii_anonymizer import baselines, engine
+from pii_anonymizer import baselines, engine, operating_points
 from pii_anonymizer.baselines import GLINER2_LABELS
 from pii_anonymizer.engine import CHUNK_WORDS, detect, pseudonymize, restore
 from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import TARGETS
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 
 @pytest.fixture
@@ -407,7 +407,7 @@ def test_published_model_uses_published_labels(tmp_path, monkeypatch, detector_l
 
     engine.load_model(tmp_path)
 
-    detector_loader.assert_called_once_with(checkpoint_dir=tmp_path, labels=GLINER2_LABELS)
+    assert detector_loader.call_args.kwargs["operating_point"].prompts == tuple(GLINER2_LABELS)
 
 
 def test_checkpoint_uses_packaged_labels(tmp_path, detector_loader):
@@ -416,7 +416,7 @@ def test_checkpoint_uses_packaged_labels(tmp_path, detector_loader):
 
     engine.load_model(tmp_path)
 
-    detector_loader.assert_called_once_with(checkpoint_dir=tmp_path, labels=labels)
+    assert detector_loader.call_args.kwargs["operating_point"].prompts == tuple(labels)
 
 
 def test_checkpoint_without_packaged_labels_uses_training_labels(
@@ -430,4 +430,20 @@ def test_checkpoint_without_packaged_labels_uses_training_labels(
 
     engine.load_model(model_dir)
 
-    detector_loader.assert_called_once_with(checkpoint_dir=model_dir, labels=TARGETS)
+    assert detector_loader.call_args.kwargs["operating_point"].prompts == tuple(TARGETS)
+
+
+def test_app_model_uses_verified_archive_identity(tmp_path, monkeypatch, detector_loader):
+    sha = next(sha for sha, point in operating_points.MAPPING.items() if point.threshold == 0.40)
+    monkeypatch.setattr(engine, "MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("PII_MODEL_ARCHIVE_SHA256", sha)
+    monkeypatch.delenv("PII_MODEL_THRESHOLD", raising=False)
+    engine._model.cache_clear()
+    try:
+        engine._model()
+        point = detector_loader.call_args.kwargs["operating_point"]
+        assert point.prompts == tuple(POLICY31)
+        assert point.threshold == 0.40
+        assert point.archive_sha256 == sha
+    finally:
+        engine._model.cache_clear()

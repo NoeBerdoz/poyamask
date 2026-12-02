@@ -13,8 +13,9 @@ from tokenizers.models import WordLevel  # noqa: E402
 from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer import o3_curve, prune_gliner2  # noqa: E402
+from pii_anonymizer import o3_curve, operating_points, prune_gliner2  # noqa: E402
 from pii_anonymizer.quantize_gliner2 import MANIFEST_FILE, Int8SpanExtractor  # noqa: E402
+from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("isolate_quantized_engine")
 
@@ -70,7 +71,7 @@ def _bytes_on_disk(folder):
 
 
 @pytest.fixture
-def points(tmp_path, monkeypatch):
+def points(tmp_path, monkeypatch, request):
     source = tmp_path / "checkpoint"
     _tiny_checkpoint(source)
     subset = tmp_path / "train.jsonl"
@@ -79,8 +80,28 @@ def points(tmp_path, monkeypatch):
     tokens = tmp_path / "tokens.json"
     prune_gliner2.freeze_tokens(source, tokens, "test")
     folder = tmp_path / "points" / "tiny"
-    o3_curve.main(["build", str(source), str(folder), "--tokens", str(tokens)])
+    args = ["build", str(source), str(folder), "--tokens", str(tokens)]
+    if getattr(request, "param", None):
+        sha = next(
+            sha for sha, point in operating_points.MAPPING.items() if point.threshold == 0.40
+        )
+        args.extend(["--archive-sha256", sha])
+    o3_curve.main(args)
     return folder
+
+
+@pytest.mark.parametrize("points", [True], indirect=True)
+def test_all_points_use_the_source_archive_operating_point(points):
+    manifest = o3_curve.read_manifest(points)
+    for point in o3_curve.POINTS:
+        detector = o3_curve.load_point(manifest, point)
+        assert detector.labels == POLICY31
+        assert detector.operating_point.threshold == 0.40
+        assert detector.operating_point.threshold_source == "mapping"
+    overridden = o3_curve.load_point(manifest, "fp32", labels=["person"], threshold=0.6)
+    assert overridden.labels == ["person"]
+    assert overridden.operating_point.threshold == 0.6
+    assert overridden.operating_point.threshold_source == "override"
 
 
 def test_build_writes_three_points_with_exact_sizes(points):

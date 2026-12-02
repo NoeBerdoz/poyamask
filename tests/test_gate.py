@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pii_anonymizer import evaluate, gate, tracking
+from pii_anonymizer import evaluate, gate, operating_points, tracking
 from pii_anonymizer.benchmark import Latency
 from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
 from pii_anonymizer.spans import Span
@@ -130,6 +130,8 @@ def test_pipeline_report_preserves_metrics_for_pass_and_fail(
 ):
     student, _, _, _, run_gate = gate_inputs
     student["n_protected"] = protected
+    point = operating_points.resolve(student["model_sha256"], ["person"]).provenance()
+    student["operating_point"] = json.dumps(point)
     report = tmp_path / "report.json"
     run = run_gate("demonstration", report=report)
 
@@ -139,6 +141,7 @@ def test_pipeline_report_preserves_metrics_for_pass_and_fail(
     assert evidence["dataset_sha256"] == DATASET_HASH
     assert evidence["metrics"]["n_protected"] == protected
     assert evidence["run_id"] == run.info.run_id
+    assert evidence["operating_point"] == json.loads(run.data.tags["operating_point"]) == point
     assert run.data.metrics["n_protected"] == float(protected)
 
 

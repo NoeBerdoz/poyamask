@@ -138,6 +138,8 @@ def _provenance(run: Run, kind: str) -> dict[str, str]:
         if data.get("data.0.dvc_path") != "t2-dev.jsonl" or not re.fullmatch(_SHA256, dataset_sha):
             raise PublicationError("The gate run needs frozen T2-dev data provenance")
         data["dataset_sha256"] = dataset_sha
+        if point := tags.get("operating_point"):
+            data["operating_point"] = point
     else:
         source = {
             "source.name": r"[\w.-]+/[\w.-]+",

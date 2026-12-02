@@ -17,8 +17,9 @@ import yaml
 from google.api_core.exceptions import PreconditionFailed
 from requests import Response, Timeout
 
-from pii_anonymizer import baselines, cloud_training, training_pipeline
-from pii_anonymizer.teacher_labels import TARGETS
+from pii_anonymizer import baselines, cloud_training, operating_points, training_pipeline
+from pii_anonymizer.results import sha256_file
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
@@ -362,8 +363,12 @@ def test_archive_validation_precedes_extraction(tmp_path, invalid):
     assert not (tmp_path / "config.json").exists()
 
 
-@pytest.mark.parametrize("packaged_labels", [["age"], None], ids=["packaged", "legacy"])
-def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_labels):
+@pytest.mark.parametrize(
+    ("packaged_labels", "known"),
+    [(["age"], False), (None, False), (["age"], True)],
+    ids=["packaged", "legacy", "mapped"],
+)
+def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_labels, known):
     text = "Mira is 42."
 
     def extract(text, labels, *, threshold, include_spans):
@@ -403,20 +408,29 @@ def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_label
     with tarfile.open(training_pipeline.ARCHIVE, "w:gz") as archive:
         for path in source.iterdir():
             archive.add(path, arcname=path.name)
+    sha = sha256_file(training_pipeline.ARCHIVE)
+    if known:
+        settings = operating_points.Settings("test", tuple(POLICY31), 0.4)
+        monkeypatch.setattr(operating_points, "MAPPING", {sha: settings})
     training_pipeline.DATASET.parent.mkdir(parents=True)
     row = {"id": "age", "text": text, "entities": [{"start": 8, "end": 10, "label": "age"}]}
     training_pipeline.DATASET.write_text(json.dumps(row) + "\n")
 
     training_pipeline.run_evaluation()
 
+    prompts = POLICY31 if known else (packaged_labels or TARGETS)
+    threshold = 0.4 if known else baselines.GLINER2_THRESHOLD
     checkpoint.extract_entities_long.assert_called_once_with(
-        text,
-        TARGETS if packaged_labels is None else packaged_labels,
-        threshold=baselines.GLINER2_THRESHOLD,
-        include_spans=True,
+        text, prompts, threshold=threshold, include_spans=True
     )
     with (training_pipeline.RESULTS / "results.csv").open(newline="") as results:
-        assert next(csv.DictReader(results))["n_protected"] == "1"
+        row = next(csv.DictReader(results))
+        assert row["n_protected"] == "1"
+        point = json.loads(row["operating_point"])
+        assert point["archive_sha256"] == sha
+        assert point["prompts"] == prompts
+        assert point["threshold"] == threshold
+        assert point["prompts_source"] == ("mapping" if known else "fallback")
     assert baselines.load_gliner2().detect(text) == []
     published.extract_entities_long.assert_called_once_with(
         text, baselines.GLINER2_LABELS, threshold=baselines.GLINER2_THRESHOLD, include_spans=True
