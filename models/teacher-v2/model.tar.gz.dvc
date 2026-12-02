@@ -1,0 +1,5 @@
+outs:
+- md5: df1cfc5cf033a2a494532f5fd96206de
+  size: 1075684673
+  hash: md5
+  path: model.tar.gz

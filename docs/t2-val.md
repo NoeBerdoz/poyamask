@@ -4,7 +4,7 @@ Use [T2-val](../data/val/t2-val.jsonl) to select Teacher v2. Reserve T2-dev
 for the one-time check and T2-final for the final measurement. Keep T2-val
 scores out of reported test results.
 
-For the augmented run, the [Amendment 6 workflow](#augmented-teacher-v2)
+For the augmented runs, the [Amendments 6–8 workflow](#augmented-teacher-v2)
 uses T2-dev, T1 and the Swiss set as development sets.
 
 T2-val has 80 realistic snippets and 120 variants of 40 planted templates.
@@ -86,8 +86,8 @@ then the order in which the screens were declared.
 If no screen qualifies at 0.50, apply the same rule to thresholds 0.40, 0.45,
 0.50, 0.55, 0.60 and 0.65. Use the same `v1-fixed` reference throughout the
 sweep. If no operating point qualifies, stop before the full run. The
-measured WiSE-FT settings also miss the precision floor. The next fallback
-is the two-model union for distillation, followed by Teacher v1.
+measured WiSE-FT settings also miss the precision floor. The fallback
+under this earlier rule was the two-model union, followed by teacher v1.
 
 Run from the repository root with the published model cached and the unpacked
 Teacher v1 directory in `TEACHER_V1_DIR`. The official run verifies the
@@ -232,7 +232,8 @@ Lock the selected checkpoint, 31 prompts and threshold before the single
 T2-dev check. If no full-run checkpoint qualifies, send the Round 2
 `v1-fixed` screen at 0.40 with 31 prompts to that check. Apply the same
 promotion gates above. If the selected candidate misses a gate, the next
-fallback is the existing union for distillation, followed by Teacher v1.
+fallback under that round's rule was the union, followed by teacher v1. The
+augmented selection below is the subsequent decision.
 
 ### Augmented teacher v2
 
@@ -288,9 +289,10 @@ the final checkpoint of the one-epoch L4 screen. Stage 1 verifies
 `training.json`, `model.tar.gz` and `final/` and scores a private copy of
 `final/`. The `rows-10000` milestone is ineligible. The report includes
 paired comparisons against the frozen Round 2 `v1-fixed` screen at each
-examined threshold and the first augmented run's aggregate points. Run
-Stage 1 after the scorer review is READY. Run Stage 2 only if Stage 1
-reports `locked`. Set `RUN_DIR` to the one-epoch run and
+examined threshold and the first augmented run's aggregate points. The
+ordinary Amendment 7 promotion command requires a `locked` Stage 1
+report. The frozen v2 run 2 report stopped, so its promotion used the
+Amendment 8 exception below. Set `RUN_DIR` to the one-epoch run and
 `ROUND2_RUN_DIR` to the frozen Round 2 `v1-fixed` screen directory.
 
 ```sh
@@ -310,8 +312,8 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
 
 ### Amendment 8
 
-Run Stage 1 after Astra's scorer review and after the published v3 data
-MD5 is pinned in `augmented_v2.py`. Set `V3_DATA_MD5` to that value and
+Set `V3_DATA_MD5` to the frozen value
+`ad1a604ce1e6f36b53419c5182f6f4e4` in `augmented_v2.py`. Set
 `V3_RUN_DIR` and `RUN2_DIR` to the v3 and v2 run 2 training directories.
 The four validation floors and selection rules are the same as in
 Amendment 7. The selected v3 point must also reach weighted recalls of

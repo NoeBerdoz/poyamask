@@ -31,4 +31,6 @@ __pycache__/
 feedback.jsonl
 
 ## Local detection model (PII_MODEL_DIR)
-/models/
+/models/*
+# Track the promoted teacher's DVC pointers and training record.
+!/models/teacher-v2/
