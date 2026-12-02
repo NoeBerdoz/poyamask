@@ -21,6 +21,8 @@ from mlflow.entities.model_registry import ModelVersion
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
+from pii_anonymizer import operating_points
+from pii_anonymizer.model_identity import ModelArchiveError
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.tracking import (
     TrackingInputError,
@@ -181,6 +183,15 @@ def _evidence(
     if not params.get("benchmark_job", "").strip():
         raise PublicationError("The gate run needs a benchmark job ID")
     gate_tags = _provenance(gate, "gate")
+    if mapped := operating_points.MAPPING.get(digest):
+        try:
+            point = operating_points.validate_provenance(
+                gate_tags.get("gate.operating_point", ""), digest
+            )
+        except ModelArchiveError as exc:
+            raise PublicationError(str(exc)) from None
+        if point["prompts"] != list(mapped.prompts) or point["threshold"] != mapped.threshold:
+            raise PublicationError("Gate settings differ from the mapped serving settings")
     if gate_tags["gate.dataset_sha256"] != policy.dataset_sha256:
         raise PublicationError("The gate T2-dev SHA-256 differs from approved params.yaml")
     if any(params.get(key) != value for key, value in policy.thresholds.items()):

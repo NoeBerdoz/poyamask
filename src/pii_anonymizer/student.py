@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from pii_anonymizer.operating_points import MAPPING, MAPPING_SHA256, MAPPING_VERSION
+from pii_anonymizer import operating_points
 from pii_anonymizer.teacher_labels import POLICY31
 
 PARAMS = Path("params.yaml")
@@ -42,15 +42,18 @@ def build_student(
     threshold: float | None = None,
 ) -> int:
     """Write the student to `destination` and return its parameter count."""
+    if destination.exists():
+        raise FileExistsError(destination)
+    if threshold is not None and not 0 <= threshold <= 1:
+        raise ValueError("Threshold must be between 0 and 1")
+    identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
+    teacher = operating_points.MAPPING.get(identity.archive_sha256)
+
     import torch
     from gliner2 import AutoExtractor
 
     from pii_anonymizer.baselines import disable_hf_telemetry
 
-    if destination.exists():
-        raise FileExistsError(destination)
-    if threshold is not None and not 0 <= threshold <= 1:
-        raise ValueError("Threshold must be between 0 and 1")
     disable_hf_telemetry()
     model = AutoExtractor.from_pretrained(str(source), local_files_only=True)
     encoder = model.encoder.encoder
@@ -59,11 +62,11 @@ def build_student(
     model.encoder.config.num_hidden_layers = layers
     model.save_pretrained(destination)
     (destination / "labels.json").write_text(json.dumps(POLICY31) + "\n", encoding="utf-8")
-    teacher = MAPPING.get(archive_sha256)
     provenance = {
-        "mapping_version": MAPPING_VERSION,
-        "mapping_sha256": MAPPING_SHA256,
-        "teacher_archive_sha256": archive_sha256,
+        "mapping_version": operating_points.MAPPING_VERSION,
+        "mapping_sha256": operating_points.MAPPING_SHA256,
+        "teacher_archive_sha256": identity.archive_sha256,
+        "teacher_files_sha256": identity.files_sha256,
         "teacher_operating_point": teacher.name if teacher else None,
         "prompts": POLICY31,
         "threshold": threshold,

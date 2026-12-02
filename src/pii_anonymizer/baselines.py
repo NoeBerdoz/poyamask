@@ -15,6 +15,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from pii_anonymizer import operating_points
+from pii_anonymizer.model_identity import ModelArchiveError, model_files
 from pii_anonymizer.operating_points import DEFAULT_THRESHOLD
 from pii_anonymizer.spans import Span
 
@@ -196,11 +197,24 @@ class Gliner2Detector:
         labels: list[str] | None = None,
         threshold: float | None = None,
         archive_sha256: str | None = None,
-        operating_point: operating_points.OperatingPoint | None = None,
+        _operating_point: operating_points.OperatingPoint | None = None,
     ) -> None:
-        self.operating_point = operating_point or operating_points.resolve(
-            archive_sha256, GLINER2_LABELS, prompts=labels, threshold=threshold
-        )
+        if _operating_point is not None:
+            self.operating_point = _operating_point
+        elif (folder := checkpoint_dir or int8_dir) is not None:
+            self.operating_point = checkpoint_operating_point(
+                folder,
+                fallback_labels=GLINER2_LABELS,
+                archive_sha256=archive_sha256,
+                labels=labels,
+                threshold=threshold,
+            )
+        else:
+            if archive_sha256 is not None:
+                raise ModelArchiveError("An archive SHA-256 requires a local model folder")
+            self.operating_point = operating_points.resolve(
+                None, GLINER2_LABELS, prompts=labels, threshold=threshold
+            )
         self.labels = list(self.operating_point.prompts)
         disable_hf_telemetry()
         import torch
@@ -223,11 +237,7 @@ class Gliner2Detector:
             source = "local checkpoint" if checkpoint_dir else f"model@{GLINER2_REVISION[:7]}"
             self.runtime = f"torch {torch.__version__} {source}"
             # `hf download --local-dir` keeps its own records in .cache, next to the model.
-            self.files = sorted(
-                p
-                for p in local_dir.rglob("*")
-                if p.is_file() and ".cache" not in p.relative_to(local_dir).parts
-            )
+            self.files = model_files(local_dir)
         else:
             from pii_anonymizer.quantize_gliner2 import load_int8_model, read_int8_artifact
 
@@ -308,15 +318,25 @@ def checkpoint_operating_point(
     *,
     fallback_labels: list[str] | None = None,
     archive_sha256: str | None = None,
+    model_file: Path | None = None,
     labels: list[str] | None = None,
     threshold: float | None = None,
 ) -> operating_points.OperatingPoint:
+    identity = operating_points.identify_folder(
+        model_dir, archive_sha256=archive_sha256, model_file=model_file
+    )
     fallback = (
         []
-        if archive_sha256 in operating_points.MAPPING or labels is not None
+        if identity.archive_sha256 in operating_points.MAPPING or labels is not None
         else resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
     )
-    return operating_points.resolve(archive_sha256, fallback, prompts=labels, threshold=threshold)
+    return operating_points.resolve(
+        identity.archive_sha256,
+        fallback,
+        files_sha256=identity.files_sha256,
+        prompts=labels,
+        threshold=threshold,
+    )
 
 
 def load_gliner2_checkpoint(
@@ -324,6 +344,7 @@ def load_gliner2_checkpoint(
     *,
     fallback_labels: list[str] | None = None,
     archive_sha256: str | None = None,
+    model_file: Path | None = None,
     labels: list[str] | None = None,
     threshold: float | None = None,
 ):
@@ -331,10 +352,11 @@ def load_gliner2_checkpoint(
         model_dir,
         fallback_labels=fallback_labels,
         archive_sha256=archive_sha256,
+        model_file=model_file,
         labels=labels,
         threshold=threshold,
     )
-    return Gliner2Detector(checkpoint_dir=model_dir, operating_point=point)
+    return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
 
 
 def load_teacher(variable: str, *, archive_sha256: str | None = None):

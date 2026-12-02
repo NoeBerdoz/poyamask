@@ -14,6 +14,7 @@ from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
 from pii_anonymizer import o3_curve, operating_points, prune_gliner2  # noqa: E402
+from pii_anonymizer.model_identity import ModelArchiveError  # noqa: E402
 from pii_anonymizer.quantize_gliner2 import MANIFEST_FILE, Int8SpanExtractor  # noqa: E402
 from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
 
@@ -71,7 +72,7 @@ def _bytes_on_disk(folder):
 
 
 @pytest.fixture
-def points(tmp_path, monkeypatch, request):
+def points(tmp_path, monkeypatch, request, map_model_folder):
     source = tmp_path / "checkpoint"
     _tiny_checkpoint(source)
     subset = tmp_path / "train.jsonl"
@@ -82,10 +83,13 @@ def points(tmp_path, monkeypatch, request):
     folder = tmp_path / "points" / "tiny"
     args = ["build", str(source), str(folder), "--tokens", str(tokens)]
     if getattr(request, "param", None):
-        sha = next(
+        real_sha = next(
             sha for sha, point in operating_points.MAPPING.items() if point.threshold == 0.40
         )
-        args.extend(["--archive-sha256", sha])
+        with pytest.raises(ModelArchiveError, match="does not match"):
+            o3_curve.build(source, folder, tokens, archive_sha256=real_sha)
+        assert not folder.exists()
+        map_model_folder(source, "2" * 64)
     o3_curve.main(args)
     return folder
 
@@ -102,6 +106,9 @@ def test_all_points_use_the_source_archive_operating_point(points):
     assert overridden.labels == ["person"]
     assert overridden.operating_point.threshold == 0.6
     assert overridden.operating_point.threshold_source == "override"
+    manifest["archive_sha256"] = "1" * 64
+    with pytest.raises(ModelArchiveError, match="does not match"):
+        o3_curve.load_point(manifest, "pruned-int8")
 
 
 def test_build_writes_three_points_with_exact_sizes(points):

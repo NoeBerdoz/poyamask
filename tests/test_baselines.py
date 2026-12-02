@@ -238,7 +238,7 @@ def test_the_teacher_loads_its_folder_with_its_labels(tmp_path, monkeypatch):
     DETECTORS["teacher-v1-epoch-1"]()
     (tmp_path / "labels.json").write_text('["first_name", "iban"]')
     DETECTORS["teacher-v1-epoch-1"]()
-    assert [list(call["operating_point"].prompts) for call in loaded] == [
+    assert [list(call["_operating_point"].prompts) for call in loaded] == [
         TARGETS,
         ["first_name", "iban"],
     ]

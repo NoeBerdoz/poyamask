@@ -8,6 +8,7 @@ import yaml
 
 from pii_anonymizer import evaluate, gate, operating_points, tracking
 from pii_anonymizer.benchmark import Latency
+from pii_anonymizer.model_identity import folder_digest, verify_archive
 from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
 from pii_anonymizer.spans import Span
 
@@ -26,7 +27,14 @@ def gate_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(tracking, "_tracking_client", lambda: client)
 
     package = tmp_path / "model.tar.gz"
-    package.write_bytes(b"packaged model")
+    labels = tmp_path / "labels.json"
+    labels.write_text('["person"]')
+    with tarfile.open(package, "w:gz") as archive:
+        archive.add(labels, arcname=labels.name)
+    identity = verify_archive(package)
+    provenance = operating_points.resolve(
+        identity.archive_sha256, ["person"], files_sha256=identity.files_sha256
+    ).provenance()
     pointer = tmp_path / "t2-dev.jsonl.dvc"
     pointer.write_text("outs: [{path: t2-dev.jsonl, md5: dddddddddddddddddddddddddddddddd}]\n")
     params = tmp_path / "params.yaml"
@@ -57,6 +65,7 @@ def gate_inputs(tmp_path, monkeypatch):
         **timing,
         "model": "student",
         "model_sha256": digest,
+        "operating_point": json.dumps(provenance),
         "n_protected": "950",
         "n_entities": "1000",
         "strict_recall": "0.9500",
@@ -71,6 +80,9 @@ def gate_inputs(tmp_path, monkeypatch):
         **common,
         **timing,
         "model": "teacher",
+        "operating_point": json.dumps(
+            operating_points.resolve(None, ["person"], files_sha256="a" * 64).provenance()
+        ),
         "n_protected": "1000",
         "n_entities": "1000",
         "latency_p95_ms_raw": "30.0000",
@@ -81,6 +93,7 @@ def gate_inputs(tmp_path, monkeypatch):
             **common,
             "model": "regex+student",
             "model_sha256": digest,
+            "operating_point": json.dumps(provenance),
             "label": label,
             "n_protected": str(protected),
             "n_entities": str(total),
@@ -130,8 +143,7 @@ def test_pipeline_report_preserves_metrics_for_pass_and_fail(
 ):
     student, _, _, _, run_gate = gate_inputs
     student["n_protected"] = protected
-    point = operating_points.resolve(student["model_sha256"], ["person"]).provenance()
-    student["operating_point"] = json.dumps(point)
+    point = json.loads(student["operating_point"])
     report = tmp_path / "report.json"
     run = run_gate("demonstration", report=report)
 
@@ -228,6 +240,55 @@ def test_wrong_evaluation_evidence_cannot_pass(gate_inputs, capsys, metadata, va
     assert reason in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        {"archive_sha256": "a" * 64},
+        {"files_sha256": "a" * 64},
+        {"prompts": []},
+        {"prompts": ["date"]},
+        {"threshold": 0.4},
+        {"threshold": "0.5"},
+        {"prompts_source": "mapping"},
+        {"threshold_source": "mapping"},
+    ],
+)
+def test_gate_rejects_missing_or_inconsistent_unmapped_provenance(gate_inputs, capsys, change):
+    student, _, _, _, run_gate = gate_inputs
+    if change is None:
+        student.pop("operating_point")
+    else:
+        point = json.loads(student["operating_point"])
+        student["operating_point"] = json.dumps(point | change)
+    run = run_gate("demonstration")
+    assert run.data.params["gate_status"] == "FAIL"
+    assert "missing or mismatched operating point provenance" in capsys.readouterr().out
+
+
+def test_gate_accepts_unmapped_explicit_overrides(gate_inputs):
+    student, _, _, _, run_gate = gate_inputs
+    point = json.loads(student["operating_point"])
+    student["operating_point"] = json.dumps(
+        point
+        | {
+            "prompts": ["date"],
+            "threshold": 0.4,
+            "prompts_source": "override",
+            "threshold_source": "override",
+        }
+    )
+    assert run_gate("demonstration").data.params["gate_status"] == "PASS"
+
+
+@pytest.mark.parametrize("role", ["teacher", "swiss"])
+def test_release_requires_provenance_on_reference_and_swiss_rows(gate_inputs, capsys, role):
+    _, teacher, swiss, _, run_gate = gate_inputs
+    (teacher if role == "teacher" else swiss[0]).pop("operating_point")
+    assert run_gate().data.params["gate_status"] == "FAIL"
+    assert "missing or mismatched operating point provenance" in capsys.readouterr().out
+
+
 def test_missing_results_are_logged_with_archive_hash(gate_inputs, capsys):
     student, _, _, _, run_gate = gate_inputs
     run = run_gate("demonstration", model="unevaluated")
@@ -267,6 +328,9 @@ def archived_detector(tmp_path):
 
         def __init__(self, model_dir):
             self.files = [model_dir, model_dir / "weights.bin"]
+            self.operating_point = operating_points.resolve(
+                None, ["person"], files_sha256=folder_digest(model_dir)
+            )
 
         def detect(self, text):
             return [Span(0, 3, "AVS")]
@@ -282,6 +346,19 @@ def one_entity_dataset(tmp_path):
         + "\n"
     )
     return dataset
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["unbound", "fallback"])
+def test_evaluator_rejects_mapped_archive_without_binding(
+    tmp_path, one_entity_dataset, archived_detector, map_model_folder, missing
+):
+    detector, archive = archived_detector()
+    map_model_folder(detector.files[0], hashlib.sha256(archive.read_bytes()).hexdigest())
+    if missing:
+        del detector.operating_point
+    with pytest.raises(evaluate.ModelArchiveError, match="operating point"):
+        evaluate.evaluate("checkpoint", detector, one_entity_dataset, tmp_path, model_file=archive)
+    assert not (tmp_path / "results.csv").exists()
 
 
 def test_evaluator_writes_exact_evidence_for_one_job(

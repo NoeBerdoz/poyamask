@@ -29,6 +29,7 @@ stages:
     deps:
       - .pipeline/model.tar.gz
       - data/test/t2-dev.jsonl
+      - src/pii_anonymizer/model_identity.py
       - src/pii_anonymizer/operating_points.py
       - src/pii_anonymizer/teacher_labels.py
     outs:
@@ -83,7 +84,7 @@ uv run --locked --no-sync python -m pii_anonymizer.registry \
   --model teacher --target demo
 ```
 
-Start the app with `uv run python -m pii_anonymizer` using the [Cloud Run backend settings](gcp-setup.md#use-it-from-the-app) and the demo delivery configuration. Ask the app to install the latest approved demo version. Pass the verified SHA-256 from the installation record to the engine for the installed folder. For a local launch against an already installed folder, set `PII_MODEL_DIR` and `PII_MODEL_ARCHIVE_SHA256` together. Send a short prompt with fake data to check that the installed model runs. Keep the PASS report, the printed `models:/pii-teacher-demo/<version>` identifier, the MLflow version link, the version screenshot and the installation record. Match the SHA-256 in the installation record to that version and its passing gate run. [App delivery](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/15)
+Start the app with `uv run python -m pii_anonymizer` using the [Cloud Run backend settings](gcp-setup.md#use-it-from-the-app) and the demo delivery configuration. Ask the app to install the latest approved demo version. For a local launch, point `PII_MODEL_DIR` at the installed folder. The engine identifies the teacher from its files. You can set `PII_MODEL_ARCHIVE_SHA256` from the installation record to require that exact archive identity. Send a short prompt with fake data to check that the installed model runs. Keep the PASS report, the printed `models:/pii-teacher-demo/<version>` identifier, the MLflow version link, the version screenshot and the installation record. Match the SHA-256 in the installation record to that version and its passing gate run. [App delivery](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/15)
 
 ## 4. A failed download keeps the installed version
 

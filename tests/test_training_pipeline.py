@@ -17,7 +17,7 @@ import yaml
 from google.api_core.exceptions import PreconditionFailed
 from requests import Response, Timeout
 
-from pii_anonymizer import baselines, cloud_training, operating_points, training_pipeline
+from pii_anonymizer import baselines, cloud_training, training_pipeline
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
@@ -368,7 +368,9 @@ def test_archive_validation_precedes_extraction(tmp_path, invalid):
     [(["age"], False), (None, False), (["age"], True)],
     ids=["packaged", "legacy", "mapped"],
 )
-def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_labels, known):
+def test_evaluation_uses_checkpoint_labels(
+    tmp_path, monkeypatch, packaged_labels, known, map_model_folder
+):
     text = "Mira is 42."
 
     def extract(text, labels, *, threshold, include_spans):
@@ -410,8 +412,7 @@ def test_evaluation_uses_checkpoint_labels(tmp_path, monkeypatch, packaged_label
             archive.add(path, arcname=path.name)
     sha = sha256_file(training_pipeline.ARCHIVE)
     if known:
-        settings = operating_points.Settings("test", tuple(POLICY31), 0.4)
-        monkeypatch.setattr(operating_points, "MAPPING", {sha: settings})
+        map_model_folder(source, sha)
     training_pipeline.DATASET.parent.mkdir(parents=True)
     row = {"id": "age", "text": text, "entities": [{"start": 8, "end": 10, "label": "age"}]}
     training_pipeline.DATASET.write_text(json.dumps(row) + "\n")

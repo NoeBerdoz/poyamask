@@ -34,6 +34,7 @@ import yaml
 
 from pii_anonymizer import operating_points
 from pii_anonymizer.benchmark import set_thread_variables, size_on_disk
+from pii_anonymizer.model_identity import model_files
 from pii_anonymizer.results import sha256_file
 
 POINTS = ("fp32", "pruned", "pruned-int8")
@@ -57,11 +58,7 @@ def model_name(name: str, point: str, *, shared_scorer: bool = False) -> str:
 
 def point_files(folder: Path) -> list[Path]:
     """Every file of a model folder, except the records of `hf download --local-dir`."""
-    return sorted(
-        path
-        for path in folder.rglob("*")
-        if path.is_file() and ".cache" not in path.relative_to(folder).parts
-    )
+    return model_files(folder)
 
 
 def point_record(folder: Path) -> dict:
@@ -122,8 +119,9 @@ def build(
     from pii_anonymizer.prune_gliner2 import write_pruned_model
     from pii_anonymizer.quantize_gliner2 import write_int8_model
 
-    fallback = [] if archive_sha256 in operating_points.MAPPING else source_labels(source)
-    operating_point = operating_points.resolve(archive_sha256, fallback)
+    identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
+    mapped = operating_points.MAPPING.get(identity.archive_sha256)
+    labels = list(mapped.prompts) if mapped else source_labels(source)
     pruned = points / "pruned"
     int8 = points / "pruned-int8"
     write_pruned_model(source, tokens, pruned)
@@ -133,8 +131,8 @@ def build(
         "source": str(source.resolve()),
         "tokens": tokens.as_posix(),
         "tokens_sha256": sha256_file(tokens),
-        "labels": list(operating_point.prompts),
-        "archive_sha256": archive_sha256,
+        "labels": labels,
+        "archive_sha256": identity.archive_sha256,
         "points": {
             "fp32": point_record(source),
             "pruned": point_record(pruned),
@@ -172,15 +170,25 @@ def load_point(
     actual = point_record(folder)
     if actual != expected:
         raise O3Error(f"{folder} changed since build: {actual} != {expected}")
+    source = Path(manifest["points"]["fp32"]["path"])
+    identity = operating_points.identify_folder(
+        source, archive_sha256=manifest.get("archive_sha256")
+    )
+    if identity.files_sha256 != manifest["points"]["fp32"]["sha256"]:
+        raise O3Error(f"{source} changed since build")
     operating_point = operating_points.resolve(
-        manifest.get("archive_sha256"), manifest["labels"], prompts=labels, threshold=threshold
+        identity.archive_sha256,
+        manifest["labels"],
+        files_sha256=identity.files_sha256,
+        prompts=labels,
+        threshold=threshold,
     )
     is_int8 = point == "pruned-int8"
     if is_int8:
         # The int8 runtime already names its engine and its artifact digest.
-        detector = Gliner2Detector(folder, operating_point=operating_point)
+        detector = Gliner2Detector(folder, _operating_point=operating_point)
     else:
-        detector = Gliner2Detector(checkpoint_dir=folder, operating_point=operating_point)
+        detector = Gliner2Detector(checkpoint_dir=folder, _operating_point=operating_point)
         detector.runtime += f" sha256:{expected['sha256']}"
 
     model = detector.model

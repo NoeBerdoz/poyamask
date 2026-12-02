@@ -4,8 +4,15 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from pathlib import Path
 from types import MappingProxyType
 
+from pii_anonymizer.model_identity import (
+    ModelArchiveError,
+    ModelIdentity,
+    folder_digest,
+    verify_archive,
+)
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 
@@ -14,19 +21,29 @@ class Settings:
     name: str
     prompts: tuple[str, ...]
     threshold: float
+    files_sha256: str
 
 
-MAPPING_VERSION = "1"
+MAPPING_VERSION = "2"
 MAPPING = MappingProxyType(
     {
         "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712": Settings(
-            "v2-aug-run2-e1", tuple(POLICY31), 0.40
+            "v2-aug-run2-e1",
+            tuple(POLICY31),
+            0.40,
+            "f4427ea22bf5e942517000059f10813545c5a1f617f8b584fdeb26e5588d8176",
         ),
         "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b": Settings(
-            "teacher-v1", tuple(TARGETS), 0.50
+            "teacher-v1",
+            tuple(TARGETS),
+            0.50,
+            "c9a4fbaca33867d38d1948f0fcc6263a14238a9a322164fef60d53820e28d174",
         ),
         "bb3ba5d0a110a2f469e19ba3639aa837e04cebf8da64d80d45fb68223382929e": Settings(
-            "teacher-v1-epoch-1", tuple(TARGETS), 0.50
+            "teacher-v1-epoch-1",
+            tuple(TARGETS),
+            0.50,
+            "bfd565d54ffcde86f40b13e7b8b0b2a3811ae2abe164ca33f60ef8cf982812e5",
         ),
     }
 )
@@ -40,9 +57,32 @@ MAPPING_SHA256 = sha256(
 DEFAULT_THRESHOLD = 0.50
 
 
+def identify_folder(
+    folder: Path, *, archive_sha256: str | None = None, model_file: Path | None = None
+) -> ModelIdentity:
+    """Recognise the model files, or verify them against an available archive."""
+    if not folder.is_dir():
+        raise NotADirectoryError(folder)
+    if model_file is not None:
+        identity = verify_archive(model_file, [folder])
+        mapped = MAPPING.get(identity.archive_sha256)
+        if mapped and identity.files_sha256 != mapped.files_sha256:
+            raise ModelArchiveError("Model files do not match the mapped archive")
+    else:
+        digest = folder_digest(folder)
+        archive = next(
+            (sha for sha, point in MAPPING.items() if point.files_sha256 == digest), None
+        )
+        identity = ModelIdentity(digest, archive)
+    if archive_sha256 is not None and archive_sha256 != identity.archive_sha256:
+        raise ModelArchiveError("Supplied archive SHA-256 does not match the model files")
+    return identity
+
+
 @dataclass(frozen=True)
 class OperatingPoint:
     archive_sha256: str | None
+    files_sha256: str | None
     name: str | None
     prompts: tuple[str, ...]
     threshold: float
@@ -62,6 +102,7 @@ def resolve(
     archive_sha256: str | None,
     fallback_prompts: Sequence[str],
     *,
+    files_sha256: str | None = None,
     prompts: Sequence[str] | None = None,
     threshold: float | None = None,
 ) -> OperatingPoint:
@@ -79,9 +120,50 @@ def resolve(
     source = "mapping" if mapped else "fallback"
     return OperatingPoint(
         archive_sha256,
+        files_sha256,
         mapped.name if mapped else None,
         effective_prompts,
         effective_threshold,
         source if prompts is None else "override",
         source if threshold is None else "override",
     )
+
+
+def validate_provenance(
+    raw: str, archive_sha256: str | None, *, identity: ModelIdentity | None = None
+) -> dict:
+    """Validate evidence against the archive and the rules for each settings source."""
+    try:
+        point = json.loads(raw)
+        if not isinstance(point, dict) or point["archive_sha256"] != archive_sha256:
+            raise ValueError
+        prompts, threshold = point["prompts"], point["threshold"]
+        files_sha256 = point["files_sha256"]
+        if not isinstance(prompts, list) or type(threshold) not in (int, float):
+            raise ValueError
+        if not isinstance(files_sha256, str) or len(files_sha256) != 64:
+            raise ValueError
+        if any(digit not in "0123456789abcdef" for digit in files_sha256):
+            raise ValueError
+        mapped = MAPPING.get(archive_sha256)
+        if mapped and mapped.files_sha256 != files_sha256:
+            raise ValueError
+        if identity and (
+            identity.archive_sha256 != archive_sha256 or identity.files_sha256 != files_sha256
+        ):
+            raise ValueError
+        fallback = prompts
+        if identity is not None and identity.packaged_prompts is not None:
+            fallback = identity.packaged_prompts
+        expected = resolve(
+            archive_sha256,
+            fallback,
+            files_sha256=files_sha256,
+            prompts=prompts if point["prompts_source"] == "override" else None,
+            threshold=threshold if point["threshold_source"] == "override" else None,
+        )
+        if point != expected.provenance():
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ModelArchiveError("Missing or mismatched operating point provenance") from None
+    return point

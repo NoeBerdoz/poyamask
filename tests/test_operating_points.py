@@ -19,6 +19,7 @@ def test_mapping_matches_teacher_records():
             "mapping_version": points.MAPPING_VERSION,
             "mapping_sha256": points.MAPPING_SHA256,
             "archive_sha256": sha,
+            "files_sha256": None,
             "name": name,
             "prompts": prompts,
             "threshold": threshold,

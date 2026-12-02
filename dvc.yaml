@@ -35,6 +35,7 @@ stages:
       - src/pii_anonymizer/baselines.py
       - src/pii_anonymizer/benchmark.py
       - src/pii_anonymizer/metrics.py
+      - src/pii_anonymizer/model_identity.py
       - src/pii_anonymizer/operating_points.py
       - src/pii_anonymizer/results.py
       - src/pii_anonymizer/spans.py
@@ -52,6 +53,7 @@ stages:
       - params.yaml
       - src/pii_anonymizer/training_pipeline.py
       - src/pii_anonymizer/gate.py
+      - src/pii_anonymizer/model_identity.py
       - src/pii_anonymizer/operating_points.py
       - src/pii_anonymizer/teacher_labels.py
       - src/pii_anonymizer/tracking.py

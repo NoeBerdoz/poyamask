@@ -140,6 +140,7 @@ def run_evaluation(*, labels: list[str] | None = None, threshold: float | None =
             checkpoint,
             fallback_labels=TARGETS,
             archive_sha256=archive_sha256,
+            model_file=ARCHIVE,
             labels=labels,
             threshold=threshold,
         )

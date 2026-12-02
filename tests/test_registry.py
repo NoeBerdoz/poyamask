@@ -1,5 +1,7 @@
 import hashlib
+import io
 import json
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -12,10 +14,22 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from pii_anonymizer import gate, registry, tracking
+from pii_anonymizer import gate, operating_points, registry, tracking
+from pii_anonymizer.model_identity import verify_archive
 from pii_anonymizer.results import RESULT_COLUMNS, replace_rows
 
-ARCHIVE = b"small test archive"
+
+def _fixture_archive():
+    target = io.BytesIO()
+    data = b"small test archive"
+    member = tarfile.TarInfo("weights.bin")
+    member.size = len(data)
+    with tarfile.open(fileobj=target, mode="w:gz") as archive:
+        archive.addfile(member, io.BytesIO(data))
+    return target.getvalue()
+
+
+ARCHIVE = _fixture_archive()
 DIGEST = hashlib.sha256(ARCHIVE).hexdigest()
 DATASET_SHA = "e" * 64
 GATE_TAGS = {
@@ -255,6 +269,7 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
     monkeypatch.setattr(registry, "_client", lambda: p.client)
     monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "7")
     monkeypatch.setenv("MLFLOW_ALLOW_HTTP_REDIRECTS", "true")
+    identity = verify_archive(p.archive)
 
     replace_rows(
         tmp_path / "results.csv",
@@ -266,6 +281,11 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
                 "model": "checkpoint",
                 "dataset_sha256": DATASET_SHA,
                 "model_sha256": DIGEST,
+                "operating_point": json.dumps(
+                    operating_points.resolve(
+                        DIGEST, ["person"], files_sha256=identity.files_sha256
+                    ).provenance()
+                ),
                 "n_protected": "2",
                 "n_entities": "3",
             }
@@ -503,3 +523,38 @@ def test_publish_with_historical_approved_params(publication, tmp_path):
     assert not p.client.search_model_versions()
     assert not p.bucket.uploads
     assert p.publish(run_id, approved_params=historical).tags["gate.params_sha256"] == p.params_sha
+
+
+@pytest.mark.parametrize(
+    ("provenance", "message"),
+    [
+        ("missing", "operating point provenance"),
+        ("wrong-files", "operating point provenance"),
+        ("wrong-cutoff", "operating point provenance"),
+        ("override", "mapped serving settings"),
+        ("mapped", None),
+    ],
+)
+def test_mapped_publication_requires_matching_gate_operating_point(
+    publication, monkeypatch, provenance, message
+):
+    p = publication
+    identity = verify_archive(p.archive)
+    mapped = operating_points.Settings("fixture", ("person",), 0.4, identity.files_sha256)
+    monkeypatch.setattr(operating_points, "MAPPING", {DIGEST: mapped})
+    point = operating_points.resolve(DIGEST, [], files_sha256=identity.files_sha256).provenance()
+    if provenance == "wrong-files":
+        point["files_sha256"] = "a" * 64
+    if provenance in ("wrong-cutoff", "override"):
+        point["threshold"] = 0.5
+    if provenance == "override":
+        point["threshold_source"] = "override"
+    tags = {} if provenance == "missing" else {"operating_point": json.dumps(point)}
+    run_id = p.record_gate(extra_tags=tags)
+
+    if message:
+        with pytest.raises(registry.PublicationError, match=message):
+            p.publish(run_id)
+    else:
+        result = p.publish(run_id)
+        assert json.loads(result.tags["gate.operating_point"]) == point

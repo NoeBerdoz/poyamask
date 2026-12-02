@@ -137,7 +137,7 @@ def load_model(
 
     # The model runs on this device: never ask the Hugging Face Hub for its files.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    return Gliner2Detector(checkpoint_dir=model_dir, operating_point=point)
+    return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
 
 
 @functools.cache

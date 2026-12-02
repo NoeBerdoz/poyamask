@@ -17,6 +17,7 @@ import yaml
 
 from pii_anonymizer import operating_points
 from pii_anonymizer.benchmark import RUNS_PER_INPUT
+from pii_anonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.tracking import TrackingInputError, tracked_run
 
@@ -119,45 +120,46 @@ def _matching_hash(row: dict[str, str], column: str, expected: str) -> None:
         raise GateInputError(f"{row['model']} evaluation has a missing or mismatched {column}")
 
 
-def _operating_point(row: dict[str, str], model_hash: str) -> dict | None:
-    raw = row.get("operating_point")
-    mapped = model_hash in operating_points.MAPPING
-    if not raw and not mapped:
-        return None
+def _operating_point(
+    row: dict[str, str], model_hash: str | None, *, identity: ModelIdentity | None = None
+) -> dict:
     try:
-        point = json.loads(raw or "")
-        archive_sha256 = point["archive_sha256"]
-        if archive_sha256 != model_hash and (mapped or archive_sha256 is not None):
-            raise ValueError
-        if mapped:
-            expected = operating_points.resolve(
-                model_hash,
-                [],
-                prompts=point["prompts"] if point["prompts_source"] == "override" else None,
-                threshold=point["threshold"] if point["threshold_source"] == "override" else None,
-            )
-            if point != expected.provenance():
-                raise ValueError
-    except (KeyError, TypeError, ValueError):
-        raise GateInputError("missing or mismatched operating point provenance") from None
-    return point
+        return operating_points.validate_provenance(
+            row.get("operating_point") or "", model_hash, identity=identity
+        )
+    except ModelArchiveError as exc:
+        raise GateInputError(f"{row['model']} evaluation has {str(exc).lower()}") from None
+
+
+def _gate_evidence(args: argparse.Namespace, model_hash: str, run_tags: dict[str, str]) -> tuple:
+    rows = _job_rows(args.results_dir / "results.csv", args.benchmark_job)
+    candidate = _one_row(rows, "model", args.model)
+    _matching_hash(candidate, "model_sha256", model_hash)
+    if run_tags.get("data.0.dvc_path") != f"{DATASET}.jsonl":
+        raise GateInputError("use the DVC pointer for t2-dev.jsonl")
+    dataset_hash, config = _read_config(args.params, args.thresholds, run_tags["params_sha256"])
+    _matching_hash(candidate, "dataset_sha256", dataset_hash)
+    mapped = operating_points.MAPPING.get(model_hash)
+    try:
+        identity = (
+            ModelIdentity(mapped.files_sha256, model_hash)
+            if mapped
+            else verify_archive(args.model_file)
+        )
+    except ModelArchiveError as exc:
+        raise GateInputError(str(exc)) from None
+    point = _operating_point(candidate, model_hash, identity=identity)
+    return rows, candidate, dataset_hash, config, identity, point
 
 
 def _evaluate_gate(
-    args: argparse.Namespace, model_hash: str, run_tags: dict[str, str]
+    args: argparse.Namespace,
+    rows: list[dict[str, str]],
+    student: dict[str, str],
+    dataset_hash: str,
+    config: dict,
+    identity: ModelIdentity,
 ) -> list[Check]:
-    try:
-        rows = _job_rows(args.results_dir / "results.csv", args.benchmark_job)
-        student = _one_row(rows, "model", args.model)
-        _matching_hash(student, "model_sha256", model_hash)
-        if run_tags.get("data.0.dvc_path") != f"{DATASET}.jsonl":
-            raise GateInputError("use the DVC pointer for t2-dev.jsonl")
-        dataset_hash, config = _read_config(args.params, args.thresholds, run_tags["params_sha256"])
-        _matching_hash(student, "dataset_sha256", dataset_hash)
-        _operating_point(student, model_hash)
-    except GateInputError as exc:
-        return [Check("T2-dev evaluation", False, str(exc))]
-
     def threshold(key: str) -> Fraction:
         value = _ratio(config.get(key), key)
         if not 0 <= value <= 1:
@@ -176,6 +178,7 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluation names must differ")
         teacher = _one_row(rows, "model", args.teacher)
         _matching_hash(teacher, "dataset_sha256", dataset_hash)
+        _operating_point(teacher, teacher.get("model_sha256") or None)
         return teacher
 
     def teacher_recall() -> Check:
@@ -195,7 +198,8 @@ def _evaluate_gate(
         for label in SWISS_LABELS:
             row = _one_row(combined, "label", label)
             _matching_hash(row, "dataset_sha256", dataset_hash)
-            _matching_hash(row, "model_sha256", model_hash)
+            _matching_hash(row, "model_sha256", identity.archive_sha256)
+            _operating_point(row, identity.archive_sha256, identity=identity)
             found, count = _counts(row, "n_protected", "n_entities")
             protected += found
             total += count
@@ -304,24 +308,18 @@ def main(argv: list[str] | None = None) -> None:
         with tracked_run(
             "gate", args.data_pointer, args.params, args.git_sha, proof_gate=args.proof
         ) as run:
-            checks = _evaluate_gate(args, model_hash, run.data.tags)
-            verdict = "PASS" if all(c.passed for c in checks) else "FAIL"
             metrics = {}
             dataset_hash = None
             point = None
             try:
-                rows = _job_rows(args.results_dir / "results.csv", args.benchmark_job)
-                row = _one_row(rows, "model", args.model)
-                _matching_hash(row, "model_sha256", model_hash)
-                expected_hash, _ = _read_config(
-                    args.params, args.thresholds, run.data.tags["params_sha256"]
+                rows, row, dataset_hash, config, identity, point = _gate_evidence(
+                    args, model_hash, run.data.tags
                 )
-                _matching_hash(row, "dataset_sha256", expected_hash)
-                point = _operating_point(row, model_hash)
-                dataset_hash = expected_hash
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
-            except GateInputError:
-                pass
+                checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity)
+            except GateInputError as exc:
+                checks = [Check("T2-dev evaluation", False, str(exc))]
+            verdict = "PASS" if all(c.passed for c in checks) else "FAIL"
             if point:
                 mlflow.set_tag(
                     "operating_point", json.dumps(point, separators=(",", ":")), synchronous=True
