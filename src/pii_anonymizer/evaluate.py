@@ -9,13 +9,13 @@ See docs/evaluation.md.
 
 import argparse
 import datetime
-import hashlib
-import os
+import json
 import platform
-import tarfile
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath
+from dataclasses import replace
+from pathlib import Path
 
+from pii_anonymizer import operating_points
 from pii_anonymizer.baselines import (
     load_engine,
     load_gliner2,
@@ -38,6 +38,7 @@ from pii_anonymizer.benchmark import (
     size_on_disk,
 )
 from pii_anonymizer.metrics import score
+from pii_anonymizer.model_identity import ModelArchiveError, verify_archive
 from pii_anonymizer.results import (
     PER_TYPE_COLUMNS,
     RESULT_COLUMNS,
@@ -66,47 +67,8 @@ DETECTORS: dict[str, Callable[[], Detector]] = {
 LATENCY_IDS = Path(__file__).with_name("latency_ids.txt")
 
 
-class ModelArchiveError(ValueError):
-    """The supplied archive could not be verified against the detector's files."""
-
-
 def _verified_model_sha256(model_file: Path, detector_files: Sequence[Path]) -> str:
-    paths = [Path(os.path.abspath(path)) for path in detector_files]
-    files = set()
-    roots = []
-    for path in paths:
-        if path.is_dir():
-            roots.append(path)
-            files.update(p for p in path.rglob("*") if p.is_file())
-        elif path.is_file():
-            roots.append(path.parent)
-            files.add(path)
-        else:
-            raise ModelArchiveError(f"detector file is missing: {path}")
-    if not files:
-        raise ModelArchiveError("the detector has no model files to verify")
-
-    root = Path(os.path.commonpath(roots))
-    expected = {path.relative_to(root).as_posix(): path for path in files}
-    try:
-        with model_file.open("rb") as handle:
-            with tarfile.open(fileobj=handle, mode="r|gz") as archive:
-                for member in archive:
-                    if member.isdir():
-                        continue
-                    loaded = expected.pop(PurePosixPath(member.name).as_posix(), None)
-                    if loaded is None or not member.isfile():
-                        raise ModelArchiveError(f"unexpected model archive entry: {member.name}")
-                    with archive.extractfile(member) as archived:
-                        digest = hashlib.file_digest(archived, "sha256").hexdigest()
-                    if digest != sha256_file(loaded):
-                        raise ModelArchiveError(f"model archive differs from {member.name}")
-            if expected:
-                raise ModelArchiveError(f"model archive is missing {min(expected)}")
-            handle.seek(0)
-            return hashlib.file_digest(handle, "sha256").hexdigest()
-    except (OSError, tarfile.TarError, EOFError) as exc:
-        raise ModelArchiveError(f"cannot verify model archive {model_file}: {exc}") from exc
+    return verify_archive(model_file, detector_files).archive_sha256
 
 
 def read_ids(path: Path) -> list[str]:
@@ -151,7 +113,22 @@ def evaluate(
     model_file: Path | None = None,
 ) -> dict[str, str]:
     """Score the detector, measure its size and latency, and write the results files."""
-    model_sha256 = _verified_model_sha256(model_file, detector.files) if model_file else ""
+    point = getattr(detector, "operating_point", None)
+    model_sha256 = ""
+    if model_file:
+        identity = verify_archive(model_file, detector.files)
+        model_sha256 = identity.archive_sha256
+        if point is None:
+            raise ModelArchiveError(
+                "The detector has no operating point bound to the model archive"
+            )
+        if point.archive_sha256 is None and model_sha256 not in operating_points.MAPPING:
+            if point.files_sha256 is not None and point.files_sha256 != identity.files_sha256:
+                raise ModelArchiveError("The detector's model files changed after loading")
+            point = replace(point, archive_sha256=model_sha256, files_sha256=identity.files_sha256)
+    provenance = json.dumps(point.provenance(), separators=(",", ":")) if point else ""
+    if model_file:
+        operating_points.validate_provenance(provenance, model_sha256, identity=identity)
     examples = load_dataset(dataset_path)
     predictions = [detect_example(detector, e.text, e.lang) for e in examples]
     scores = score(examples, predictions)
@@ -199,6 +176,7 @@ def evaluate(
         "date": datetime.date.today().isoformat(),
         "benchmark_job": benchmark_job,
         "model_sha256": model_sha256,
+        "operating_point": provenance,
     }
     per_type = [
         {
@@ -213,6 +191,7 @@ def evaluate(
             "dataset_sha256": row["dataset_sha256"],
             "benchmark_job": benchmark_job,
             "model_sha256": model_sha256,
+            "operating_point": provenance,
         }
         for label, (total, protected) in sorted(scores.per_type.items())
     ]
@@ -246,8 +225,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"unknown detector {args.detector!r}")
 
     set_thread_variables()
-    detector = DETECTORS[args.detector]()
     try:
+        detector = DETECTORS[args.detector]()
         row = evaluate(
             args.detector,
             detector,

@@ -2,12 +2,14 @@ import hashlib
 import json
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from pii_anonymizer import evaluate, gate, tracking
+from pii_anonymizer import baselines, evaluate, gate, operating_points, tracking
 from pii_anonymizer.benchmark import Latency
+from pii_anonymizer.model_identity import folder_digest, verify_archive
 from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
 from pii_anonymizer.spans import Span
 
@@ -26,7 +28,14 @@ def gate_inputs(tmp_path, monkeypatch):
     monkeypatch.setattr(tracking, "_tracking_client", lambda: client)
 
     package = tmp_path / "model.tar.gz"
-    package.write_bytes(b"packaged model")
+    labels = tmp_path / "labels.json"
+    labels.write_text('["person"]')
+    with tarfile.open(package, "w:gz") as archive:
+        archive.add(labels, arcname=labels.name)
+    identity = verify_archive(package)
+    provenance = operating_points.resolve(
+        identity.archive_sha256, ["person"], files_sha256=identity.files_sha256
+    ).provenance()
     pointer = tmp_path / "t2-dev.jsonl.dvc"
     pointer.write_text("outs: [{path: t2-dev.jsonl, md5: dddddddddddddddddddddddddddddddd}]\n")
     params = tmp_path / "params.yaml"
@@ -57,6 +66,7 @@ def gate_inputs(tmp_path, monkeypatch):
         **timing,
         "model": "student",
         "model_sha256": digest,
+        "operating_point": json.dumps(provenance),
         "n_protected": "950",
         "n_entities": "1000",
         "strict_recall": "0.9500",
@@ -71,6 +81,9 @@ def gate_inputs(tmp_path, monkeypatch):
         **common,
         **timing,
         "model": "teacher",
+        "operating_point": json.dumps(
+            operating_points.resolve(None, ["person"], files_sha256="a" * 64).provenance()
+        ),
         "n_protected": "1000",
         "n_entities": "1000",
         "latency_p95_ms_raw": "30.0000",
@@ -81,6 +94,7 @@ def gate_inputs(tmp_path, monkeypatch):
             **common,
             "model": "regex+student",
             "model_sha256": digest,
+            "operating_point": json.dumps(provenance),
             "label": label,
             "n_protected": str(protected),
             "n_entities": str(total),
@@ -130,6 +144,7 @@ def test_pipeline_report_preserves_metrics_for_pass_and_fail(
 ):
     student, _, _, _, run_gate = gate_inputs
     student["n_protected"] = protected
+    point = json.loads(student["operating_point"])
     report = tmp_path / "report.json"
     run = run_gate("demonstration", report=report)
 
@@ -139,6 +154,7 @@ def test_pipeline_report_preserves_metrics_for_pass_and_fail(
     assert evidence["dataset_sha256"] == DATASET_HASH
     assert evidence["metrics"]["n_protected"] == protected
     assert evidence["run_id"] == run.info.run_id
+    assert evidence["operating_point"] == json.loads(run.data.tags["operating_point"]) == point
     assert run.data.metrics["n_protected"] == float(protected)
 
 
@@ -163,6 +179,84 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
         " AND params.gate_status = 'PASS' AND attributes.status = 'FINISHED'",
     )
     assert [match.info.run_id for match in matches] == [run.info.run_id]
+
+
+def test_release_accepts_mapped_reference_from_folder(
+    gate_inputs, tmp_path, monkeypatch, map_model_folder
+):
+    student, _, swiss, params, run_gate = gate_inputs
+    folder = tmp_path / "reference"
+    folder.mkdir()
+    weights = folder / "weights.bin"
+    weights.write_bytes(b"reference weights")
+    sha = "1" * 64
+    mapped = map_model_folder(folder, sha)
+    monkeypatch.setenv("TEACHER_V1_DIR", str(folder))
+    monkeypatch.delenv("TEACHER_V1_ARCHIVE_SHA256", raising=False)
+    monkeypatch.setitem(evaluate.DETECTORS, "teacher", baselines.load_teacher_v1)
+    monkeypatch.setattr(
+        baselines,
+        "Gliner2Detector",
+        lambda *, checkpoint_dir, _operating_point: SimpleNamespace(
+            files=[checkpoint_dir / weights.name],
+            runtime="test",
+            operating_point=_operating_point,
+            detect=lambda text: [Span(0, len(text), "person")],
+        ),
+    )
+    dataset = tmp_path / "t2-dev.jsonl"
+    ids = [str(i) for i in range(gate.LATENCY_INPUTS)]
+    dataset.write_text(
+        "".join(
+            json.dumps(
+                {"id": name, "text": "A", "entities": [{"start": 0, "end": 1, "label": "A"}]}
+            )
+            + "\n"
+            for name in ids
+        )
+    )
+    latency_ids = tmp_path / "ids.txt"
+    latency_ids.write_text("\n".join(ids))
+    monkeypatch.setattr(evaluate, "measure_latency", lambda *_: Latency(300, 30, 30, 0, 0))
+    evaluate.main(
+        [
+            "teacher",
+            str(dataset),
+            str(tmp_path),
+            "--benchmark-job",
+            JOB,
+            "--latency-ids",
+            str(latency_ids),
+        ]
+    )
+    [teacher] = gate._job_rows(tmp_path / "results.csv", JOB)
+    assert teacher["model_sha256"] == ""
+    point = json.loads(teacher["operating_point"])
+    assert point["archive_sha256"] == sha
+    assert point["files_sha256"] == mapped.files_sha256
+    config = yaml.safe_load(params.read_bytes())
+    config["quality_gate"]["t2_dev_sha256"] = teacher["dataset_sha256"]
+    params.write_text(yaml.safe_dump(config))
+    student.update(
+        {
+            key: teacher[key]
+            for key in (
+                "dataset_sha256",
+                "cpu",
+                "threads",
+                "latency_ids_sha256",
+                "latency_inputs",
+                "latency_calls",
+                "n_entities",
+                "n_protected",
+            )
+        }
+    )
+    for row in swiss:
+        row["dataset_sha256"] = teacher["dataset_sha256"]
+    replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, [student])
+    replace_rows(tmp_path / "recall_per_type.csv", PER_TYPE_COLUMNS, swiss)
+    assert run_gate(use_fixture_results=False).data.params["gate_status"] == "PASS"
 
 
 @pytest.mark.parametrize(
@@ -225,6 +319,84 @@ def test_wrong_evaluation_evidence_cannot_pass(gate_inputs, capsys, metadata, va
     assert reason in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        {"archive_sha256": "a" * 64},
+        {"files_sha256": "a" * 64},
+        {"prompts": []},
+        {"prompts": ["date"]},
+        {"threshold": 0.4},
+        {"threshold": "0.5"},
+        {"prompts_source": "mapping"},
+        {"threshold_source": "mapping"},
+    ],
+)
+def test_gate_rejects_missing_or_inconsistent_unmapped_provenance(gate_inputs, capsys, change):
+    student, _, _, _, run_gate = gate_inputs
+    if change is None:
+        student.pop("operating_point")
+    else:
+        point = json.loads(student["operating_point"])
+        student["operating_point"] = json.dumps(point | change)
+    run = run_gate("demonstration")
+    assert run.data.params["gate_status"] == "FAIL"
+    assert "missing or mismatched operating point provenance" in capsys.readouterr().out
+
+
+def test_gate_accepts_unmapped_explicit_overrides(gate_inputs):
+    student, _, _, _, run_gate = gate_inputs
+    point = json.loads(student["operating_point"])
+    student["operating_point"] = json.dumps(
+        point
+        | {
+            "prompts": ["date"],
+            "threshold": 0.4,
+            "prompts_source": "override",
+            "threshold_source": "override",
+        }
+    )
+    assert run_gate("demonstration").data.params["gate_status"] == "PASS"
+
+
+@pytest.mark.parametrize("mismatch", ["threshold", "prompt-order"])
+def test_release_rejects_swiss_rows_at_different_operating_points(
+    gate_inputs, monkeypatch, capsys, mismatch
+):
+    student, _, swiss, _, run_gate = gate_inputs
+    digest = student["model_sha256"]
+    files_sha256 = json.loads(student["operating_point"])["files_sha256"]
+    mapped = operating_points.Settings("fixture-v2", ("person", "iban"), 0.4, files_sha256)
+    monkeypatch.setattr(operating_points, "MAPPING", {digest: mapped})
+    student["operating_point"] = json.dumps(
+        operating_points.resolve(digest, [], files_sha256=files_sha256).provenance()
+    )
+    for row in swiss:
+        row["operating_point"] = student["operating_point"]
+    swiss[0]["operating_point"] = json.dumps(
+        operating_points.resolve(
+            digest,
+            [],
+            files_sha256=files_sha256,
+            threshold=0.01 if mismatch == "threshold" else None,
+            prompts=["iban", "person"] if mismatch == "prompt-order" else None,
+        ).provenance()
+    )
+    assert run_gate().data.params["gate_status"] == "FAIL"
+    assert "Swiss recall: FAIL - AVS evaluation settings differ from the candidate" in (
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("role", ["teacher", "swiss"])
+def test_release_requires_provenance_on_reference_and_swiss_rows(gate_inputs, capsys, role):
+    _, teacher, swiss, _, run_gate = gate_inputs
+    (teacher if role == "teacher" else swiss[0]).pop("operating_point")
+    assert run_gate().data.params["gate_status"] == "FAIL"
+    assert "missing or mismatched operating point provenance" in capsys.readouterr().out
+
+
 def test_missing_results_are_logged_with_archive_hash(gate_inputs, capsys):
     student, _, _, _, run_gate = gate_inputs
     run = run_gate("demonstration", model="unevaluated")
@@ -264,6 +436,9 @@ def archived_detector(tmp_path):
 
         def __init__(self, model_dir):
             self.files = [model_dir, model_dir / "weights.bin"]
+            self.operating_point = operating_points.resolve(
+                None, ["person"], files_sha256=folder_digest(model_dir)
+            )
 
         def detect(self, text):
             return [Span(0, 3, "AVS")]
@@ -279,6 +454,19 @@ def one_entity_dataset(tmp_path):
         + "\n"
     )
     return dataset
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["unbound", "fallback"])
+def test_evaluator_rejects_mapped_archive_without_binding(
+    tmp_path, one_entity_dataset, archived_detector, map_model_folder, missing
+):
+    detector, archive = archived_detector()
+    map_model_folder(detector.files[0], hashlib.sha256(archive.read_bytes()).hexdigest())
+    if missing:
+        del detector.operating_point
+    with pytest.raises(evaluate.ModelArchiveError, match="operating point"):
+        evaluate.evaluate("checkpoint", detector, one_entity_dataset, tmp_path, model_file=archive)
+    assert not (tmp_path / "results.csv").exists()
 
 
 def test_evaluator_writes_exact_evidence_for_one_job(

@@ -8,10 +8,13 @@ Usage:
 """
 
 import argparse
+import json
 from pathlib import Path
-from shutil import copyfile
 
 import yaml
+
+from pii_anonymizer import operating_points
+from pii_anonymizer.teacher_labels import POLICY31
 
 PARAMS = Path("params.yaml")
 
@@ -29,15 +32,28 @@ def kept_layers(init: str, layers: int, teacher_layers: int) -> list[int]:
     raise ValueError(f"unknown init {init!r}")
 
 
-def build_student(source: Path, destination: Path, init: str, layers: int) -> int:
+def build_student(
+    source: Path,
+    destination: Path,
+    init: str,
+    layers: int,
+    *,
+    archive_sha256: str | None = None,
+    threshold: float | None = None,
+) -> int:
     """Write the student to `destination` and return its parameter count."""
+    if destination.exists():
+        raise FileExistsError(destination)
+    if threshold is not None and not 0 <= threshold <= 1:
+        raise ValueError("Threshold must be between 0 and 1")
+    identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
+    teacher = operating_points.MAPPING.get(identity.archive_sha256)
+
     import torch
     from gliner2 import AutoExtractor
 
     from pii_anonymizer.baselines import disable_hf_telemetry
 
-    if destination.exists():
-        raise FileExistsError(destination)
     disable_hf_telemetry()
     model = AutoExtractor.from_pretrained(str(source), local_files_only=True)
     encoder = model.encoder.encoder
@@ -45,8 +61,20 @@ def build_student(source: Path, destination: Path, init: str, layers: int) -> in
     encoder.layer = torch.nn.ModuleList(encoder.layer[index] for index in keep)
     model.encoder.config.num_hidden_layers = layers
     model.save_pretrained(destination)
-    if (source / "labels.json").is_file():
-        copyfile(source / "labels.json", destination / "labels.json")
+    (destination / "labels.json").write_text(json.dumps(POLICY31) + "\n", encoding="utf-8")
+    provenance = {
+        "mapping_version": operating_points.MAPPING_VERSION,
+        "mapping_sha256": operating_points.MAPPING_SHA256,
+        "teacher_archive_sha256": identity.archive_sha256,
+        "teacher_files_sha256": identity.files_sha256,
+        "teacher_operating_point": teacher.name if teacher else None,
+        "prompts": POLICY31,
+        "threshold": threshold,
+        "threshold_source": "override" if threshold is not None else "unselected",
+    }
+    (destination / "student_export.json").write_text(
+        json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
+    )
     # Count on the saved copy, so the number also proves that the student reloads.
     student = AutoExtractor.from_pretrained(str(destination), local_files_only=True)
     return sum(parameter.numel() for parameter in student.parameters())
@@ -58,8 +86,17 @@ def main() -> None:
     parser.add_argument("student", type=Path, help="new folder for the student")
     settings = yaml.safe_load(PARAMS.read_bytes())["distillation"]
     parser.add_argument("--init", choices=settings["inits"], required=True)
+    parser.add_argument("--archive-sha256", help="verified SHA-256 of the teacher archive")
+    parser.add_argument("--threshold", type=float, help="record the caller's student threshold")
     args = parser.parse_args()
-    count = build_student(args.teacher, args.student, args.init, settings["layers"])
+    count = build_student(
+        args.teacher,
+        args.student,
+        args.init,
+        settings["layers"],
+        archive_sha256=args.archive_sha256,
+        threshold=args.threshold,
+    )
     print(f"{args.student}: {count:,} parameters")
 
 
