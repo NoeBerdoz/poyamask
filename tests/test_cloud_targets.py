@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tarfile
 from contextlib import closing
+from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -13,6 +14,7 @@ from unittest.mock import Mock
 import pytest
 from google.api_core.exceptions import NotFound
 from mlflow import MlflowClient
+from mlflow.store.artifact.gcs_artifact_repo import GCSArtifactRepository
 
 from pii_anonymizer import cloud_targets, target_tracking
 from pii_anonymizer.cloud_training import BUCKET, SERVICE_ACCOUNT
@@ -59,6 +61,24 @@ def test_dry_run_builds_full_l4_job_without_cloud_credentials(monkeypatch, capsy
     assert container["imageUri"].startswith("europe-docker.pkg.dev/vertex-ai/training/")
     assert "scripts/training/cache_targets.py" in container["command"][2]
     subprocess.run(["bash", "-n"], input=container["command"][2], text=True, check=True)
+
+
+def test_target_worker_pins_the_mlflow_gcs_artifact_dependency(tmp_path):
+    job = cloud_targets.target_job("fixture", "0" * 40, "https://mlflow.example", flex_start=False)
+    [pool] = job["jobSpec"]["workerPoolSpecs"]
+    command = pool["containerSpec"]["command"][2]
+    assert f"'google-cloud-storage=={version('google-cloud-storage')}'" in command
+
+    summary = tmp_path / cloud_targets.SUMMARY
+    summary.write_text("{}")
+    storage = Mock()
+    repository = GCSArtifactRepository("gs://fixture/runs/targets", client=storage)
+    repository.log_artifact(str(summary))
+    storage.bucket.assert_called_once_with("fixture")
+    assert storage.bucket.return_value.blob.call_args.args == (f"runs/targets/{summary.name}",)
+    assert storage.bucket.return_value.blob.return_value.upload_from_filename.call_args.args == (
+        str(summary),
+    )
 
 
 def test_worker_tracking_failure_leaves_outputs_recoverable(tmp_path, monkeypatch):
