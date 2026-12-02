@@ -226,6 +226,27 @@ def _screen_fixture(tmp_path, name):
     return run
 
 
+@pytest.mark.parametrize("region", ["europe-west3", "us-east4", "us-west1"])
+@pytest.mark.parametrize("v3", [False, True])
+def test_augmented_screens_accept_l4_capacity_regions(tmp_path, region, v3):
+    name = aug.V3_NAME if v3 else aug.RUN2_NAME
+    run = _screen_fixture(tmp_path, name)
+    record_path = run / "training.json"
+    record = json.loads(record_path.read_text())
+    settings = record["settings"].copy()
+    record["settings"].update(region=region, scheduling_strategy="FLEX_START")
+    record["job"] = f"projects/123/locations/{region}/customJobs/456"
+    record_path.write_text(json.dumps(record))
+
+    candidate = report.Candidate(name, run / "final", "policy31")
+    assert (
+        report.verify_augmented_screen(candidate, record_path, settings, v3=v3)
+        == record["model_sha256"]
+    )
+    with pytest.raises(ValueError, match="Round 3 allows"):
+        report.round3_recorded_training_settings(record)
+
+
 @pytest.mark.parametrize(
     "case",
     [

@@ -177,7 +177,11 @@ def test_submission_respects_budget_after_staging(
     monkeypatch.setattr(cloud_training, "git_sha", lambda: SHA)
     monkeypatch.setattr(cloud_training, "submission_id", Mock(return_value="abc"))
     # The training subset is pulled with DVC in the pipeline, not in the test checkout.
-    monkeypatch.setattr(cloud_training, "check_data", Mock())
+    resolved_data = tmp_path / "resolved.jsonl"
+    resolved_pointer = tmp_path / "resolved.jsonl.dvc"
+    monkeypatch.setattr(
+        cloud_training, "check_data", Mock(return_value=(resolved_data, resolved_pointer))
+    )
     monkeypatch.setattr(cloud_training, "submission_fingerprint", Mock(return_value=SHA))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
     monkeypatch.setenv("TRAINING_RUNNER_STARTED_AT", "1000")
@@ -197,9 +201,11 @@ def test_submission_respects_budget_after_staging(
     monkeypatch.setattr(cloud_training, "wait_for_job", Mock())
     monkeypatch.setattr(cloud_training, "download_outputs", Mock())
 
-    def stage_inputs(_bucket, prefix, _paths):
+    def stage_inputs(_bucket, prefix, paths):
         nonlocal now
         assert prefix == "pipeline/inputs/abc"
+        assert paths["teacher-v1.jsonl"] == resolved_data
+        assert paths["teacher-v1.jsonl.dvc"] == resolved_pointer
         now += staging_minutes * 60
 
     monkeypatch.setattr(cloud_training, "stage_inputs", stage_inputs)
@@ -237,7 +243,11 @@ def test_screen_uses_the_chosen_region_for_all_requests(tmp_path, monkeypatch, o
     monkeypatch.chdir(REPO)
     monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
     monkeypatch.setattr(cloud_training, "check_git", Mock(return_value=SHA))
-    monkeypatch.setattr(cloud_training, "check_data", Mock())
+    monkeypatch.setattr(
+        cloud_training,
+        "check_data",
+        Mock(return_value=(tmp_path / "rows.jsonl", tmp_path / "rows.jsonl.dvc")),
+    )
     monkeypatch.setattr(cloud_training, "submission_fingerprint", Mock(return_value=SHA))
     monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
     monkeypatch.setattr(cloud_training, "download_outputs", Mock())

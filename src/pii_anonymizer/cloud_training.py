@@ -32,9 +32,16 @@ from google.cloud import storage
 from requests import RequestException
 from requests.exceptions import HTTPError
 
+from pii_anonymizer.candidate_report import is_holdout_path
+from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
-from pii_anonymizer.training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
+from pii_anonymizer.training_settings import (
+    DEFAULT_MACHINE,
+    STANDARD_SCHEDULING,
+    TRAINING_DATA_DIR,
+    settings_for,
+)
 
 JOB_DIR = Path("scripts/training")
 PARAMS = Path("params.yaml")
@@ -127,16 +134,31 @@ def check_git() -> str:
     return revision
 
 
-def check_data(pointer: Path) -> None:
-    """Raise TrainingError if the subset is missing or does not match its DVC pointer."""
+def check_data(pointer: Path) -> tuple[Path, Path]:
+    """Verify the training inputs and return the resolved payload and pointer."""
     data = pointer.with_suffix("")
-    if not data.is_file():
+    resolved_data, resolved_pointer = data.resolve(), pointer.resolve()
+    root = TRAINING_DATA_DIR.absolute()
+    holdouts = [
+        path for path in (root.parent / "test").glob("*") if is_holdout_path(Path(path.name))
+    ]
+    for original, resolved in ((data, resolved_data), (pointer, resolved_pointer)):
+        if not resolved.is_relative_to(root):
+            raise TrainingError(f"{original} must resolve under {TRAINING_DATA_DIR}/")
+        if (
+            is_holdout_path(original)
+            or is_holdout_path(resolved)
+            or any(paths_alias(resolved, holdout) for holdout in holdouts)
+        ):
+            raise TrainingError(f"Training input aliases a protected holdout path: {original}")
+    if not resolved_data.is_file():
         raise TrainingError(f"{data} is missing: run `uv run dvc pull {pointer}`")
-    expected = yaml.safe_load(pointer.read_bytes())["outs"][0]["md5"]
-    with data.open("rb") as handle:
+    expected = yaml.safe_load(resolved_pointer.read_bytes())["outs"][0]["md5"]
+    with resolved_data.open("rb") as handle:
         digest = hashlib.file_digest(handle, "md5").hexdigest()
     if digest != expected:
         raise TrainingError(f"{data} does not match its DVC pointer")
+    return resolved_data, resolved_pointer
 
 
 def claim(marker, fingerprint: str) -> bool:
@@ -316,9 +338,9 @@ def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def stage_inputs(bucket, prefix: str, paths: tuple[Path, ...]) -> None:
-    for path in paths:
-        bucket.blob(f"{prefix}/{path.name}").upload_from_filename(
+def stage_inputs(bucket, prefix: str, paths: dict[str, Path]) -> None:
+    for name, path in paths.items():
+        bucket.blob(f"{prefix}/{name}").upload_from_filename(
             path, if_generation_match=0, timeout=300
         )
 
@@ -446,7 +468,7 @@ def main(argv: list[str] | None = None) -> None:
         }
         seconds = cap_seconds(hours, **budget)
         pointer = Path(settings["data"])
-        check_data(pointer)
+        data, resolved_pointer = check_data(pointer)
         revision = git_sha() if ci else check_git()
         identifier = submission_id(args.mode, args.id, args.run, machine=args.machine)
         folder = OUTPUT if ci else OUTPUT / "teacher" / identifier
@@ -463,7 +485,8 @@ def main(argv: list[str] | None = None) -> None:
             max_wait_seconds=max_wait,
             config=config,
         )
-        paths = staged_paths(pointer)
+        paths = {path.name: path for path in staged_paths(pointer)}
+        paths.update({pointer.stem: data, pointer.name: resolved_pointer})
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
@@ -475,7 +498,7 @@ def main(argv: list[str] | None = None) -> None:
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
-            fingerprint = submission_fingerprint(job, paths)
+            fingerprint = submission_fingerprint(job, tuple(paths.values()))
             name = submit_once(
                 session,
                 bucket,

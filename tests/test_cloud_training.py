@@ -298,18 +298,62 @@ def test_fingerprint_changes_with_the_files(tmp_path):
     assert submission_fingerprint(job, (a,)) == submission_fingerprint(job, (a,))
 
 
-def test_check_data(tmp_path):
-    data = tmp_path / "rows.jsonl"
+def test_check_data(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    data = Path("data/train/rows.jsonl")
+    data.parent.mkdir(parents=True)
     data.write_bytes(b"x\n")
-    pointer = tmp_path / "rows.jsonl.dvc"
+    pointer = data.with_suffix(".jsonl.dvc")
     pointer.write_text("outs:\n- md5: 401b30e3b8b5d629635a5c613cdb7919\n  path: rows.jsonl\n")
-    check_data(pointer)
+    assert check_data(pointer) == (data.resolve(), pointer.resolve())
     data.write_bytes(b"y\n")
     with pytest.raises(TrainingError, match="does not match"):
         check_data(pointer)
     data.unlink()
     with pytest.raises(TrainingError, match="missing"):
         check_data(pointer)
+
+
+def test_training_pointer_cannot_traverse_outside_train(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pointer = Path("data/train/../test/rows.jsonl.dvc")
+    Path("data/train").mkdir(parents=True)
+    pointer.parent.mkdir()
+    pointer.touch()
+    pointer.with_suffix("").touch()
+    config = yaml.safe_load(yaml.safe_dump(PARAMS))
+    config["training"]["runs"]["v2-aug"]["data"] = str(pointer)
+    with pytest.raises(ValueError, match=r"training\.runs\.v2-aug\.data"):
+        settings_for(config, "screen", "v2-aug")
+    with pytest.raises(TrainingError, match="must resolve under data/train/"):
+        check_data(pointer)
+
+
+@pytest.mark.parametrize("input_name", ["rows.jsonl", "rows.jsonl.dvc"])
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_training_inputs_refuse_holdout_aliases_before_reading(
+    tmp_path, monkeypatch, input_name, link
+):
+    monkeypatch.chdir(tmp_path)
+    train = Path("data/train")
+    train.mkdir(parents=True)
+    holdout = Path("data/test/t2-dev.jsonl")
+    holdout.parent.mkdir()
+    holdout.touch()
+    for path in (train / "rows.jsonl", train / "rows.jsonl.dvc"):
+        if path.name != input_name:
+            path.touch()
+        elif link == "symlink":
+            path.symlink_to(holdout.absolute())
+        else:
+            path.hardlink_to(holdout)
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("No training input should be opened before both paths are checked")
+
+    monkeypatch.setattr(Path, "open", unexpected_open)
+    with pytest.raises(TrainingError, match="must resolve under data/train/|protected holdout"):
+        check_data(train / "rows.jsonl.dvc")
 
 
 def test_a_dirty_tree_is_refused(monkeypatch):

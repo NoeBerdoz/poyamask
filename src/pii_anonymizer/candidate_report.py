@@ -55,6 +55,7 @@ ROUND3_TRAINING_SETTINGS_SHA256 = {
 }
 ROUND3_LAUNCH_SETTINGS = {"scheduling_strategy", "region", "queue_wait_seconds", "max_wait_seconds"}
 ROUND3_LAUNCH_REGIONS = ("europe-west4", "us-central1", "europe-west1")
+AUGMENTED_SCREEN_REGIONS = (*ROUND3_LAUNCH_REGIONS, "europe-west3", "us-east4", "us-west1")
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
@@ -851,12 +852,12 @@ def verify_augmented_screen(
     """Verify the final augmented checkpoint without opening the 10k archive."""
     record = read_checkpoint_record(candidate, record_path, "policy31")
     context = "Amendment 8" if v3 else "Amendment 7"
-    regions = ROUND3_LAUNCH_REGIONS
-    if v3:
-        regions += ("europe-west3", "us-east4", "us-west1")
     try:
         settings = round3_recorded_training_settings(
-            record, require_strategy=False, context=context, allowed_regions=regions
+            record,
+            require_strategy=False,
+            context=context,
+            allowed_regions=AUGMENTED_SCREEN_REGIONS,
         )
         if effective_settings_bytes(settings) != effective_settings_bytes(expected_settings):
             differences = sorted(
