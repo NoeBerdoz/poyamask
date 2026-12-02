@@ -1,0 +1,110 @@
+{
+  "git_sha": "45defe5138a27f5d93a331cbcb409b10e7de985a",
+  "run_id": "e503f81a8a1e40f8836700ec371db260",
+  "mode": "screen",
+  "model_sha256": "cd577fd9aa5c506b339eca4b2ce620a0f773a8286b1d15a37d29942ca61f3dfd",
+  "epoch_1": null,
+  "checkpoints": {
+    "rows-10000.tar.gz": {
+      "sha256": "fc2b33a1576c36029dd6145d3f9cbcdc7a080252876ba17a50d03c589c532fd8",
+      "step": 1247,
+      "epoch": 1,
+      "rows_seen": 10000
+    },
+    "model.tar.gz": {
+      "sha256": "cd577fd9aa5c506b339eca4b2ce620a0f773a8286b1d15a37d29942ca61f3dfd",
+      "step": 6237,
+      "epoch": 1
+    }
+  },
+  "settings": {
+    "seed": 1,
+    "data": "data/train/teacher-v1.jsonl.dvc",
+    "base_model": "fastino/gliner2-privacy-filter-PII-multi",
+    "model_revision": "1cb4166094dc58fa8d836429f060d6c95f62b495",
+    "epochs": 1,
+    "batch_size": 4,
+    "gradient_accumulation_steps": 2,
+    "max_hours": 5,
+    "rows": 50000,
+    "holdout_rows": 0,
+    "checkpoint_rows": 10000,
+    "recipe": "lora",
+    "encoder_lr": 1e-05,
+    "task_lr": 0.0005,
+    "supervision": "source",
+    "lora": {
+      "r": 16,
+      "alpha": 32,
+      "dropout": 0.05,
+      "lr": 0.0001,
+      "target_modules": [
+        "encoder.query",
+        "encoder.key",
+        "encoder.value"
+      ]
+    },
+    "run_profile": "lora",
+    "data_md5": "6bd031a7829dc8913c41b4a21d889c11",
+    "machine": "l4",
+    "scheduling_strategy": "STANDARD"
+  },
+  "lora_resolved_targets": [
+    "encoder.encoder.layer.0.attention.self.key_proj",
+    "encoder.encoder.layer.0.attention.self.query_proj",
+    "encoder.encoder.layer.0.attention.self.value_proj",
+    "encoder.encoder.layer.1.attention.self.key_proj",
+    "encoder.encoder.layer.1.attention.self.query_proj",
+    "encoder.encoder.layer.1.attention.self.value_proj",
+    "encoder.encoder.layer.10.attention.self.key_proj",
+    "encoder.encoder.layer.10.attention.self.query_proj",
+    "encoder.encoder.layer.10.attention.self.value_proj",
+    "encoder.encoder.layer.11.attention.self.key_proj",
+    "encoder.encoder.layer.11.attention.self.query_proj",
+    "encoder.encoder.layer.11.attention.self.value_proj",
+    "encoder.encoder.layer.2.attention.self.key_proj",
+    "encoder.encoder.layer.2.attention.self.query_proj",
+    "encoder.encoder.layer.2.attention.self.value_proj",
+    "encoder.encoder.layer.3.attention.self.key_proj",
+    "encoder.encoder.layer.3.attention.self.query_proj",
+    "encoder.encoder.layer.3.attention.self.value_proj",
+    "encoder.encoder.layer.4.attention.self.key_proj",
+    "encoder.encoder.layer.4.attention.self.query_proj",
+    "encoder.encoder.layer.4.attention.self.value_proj",
+    "encoder.encoder.layer.5.attention.self.key_proj",
+    "encoder.encoder.layer.5.attention.self.query_proj",
+    "encoder.encoder.layer.5.attention.self.value_proj",
+    "encoder.encoder.layer.6.attention.self.key_proj",
+    "encoder.encoder.layer.6.attention.self.query_proj",
+    "encoder.encoder.layer.6.attention.self.value_proj",
+    "encoder.encoder.layer.7.attention.self.key_proj",
+    "encoder.encoder.layer.7.attention.self.query_proj",
+    "encoder.encoder.layer.7.attention.self.value_proj",
+    "encoder.encoder.layer.8.attention.self.key_proj",
+    "encoder.encoder.layer.8.attention.self.query_proj",
+    "encoder.encoder.layer.8.attention.self.value_proj",
+    "encoder.encoder.layer.9.attention.self.key_proj",
+    "encoder.encoder.layer.9.attention.self.query_proj",
+    "encoder.encoder.layer.9.attention.self.value_proj"
+  ],
+  "parameter_counts": {
+    "total": 307983381,
+    "trainable": 30446613,
+    "lora": 884736,
+    "heads": 29561877
+  },
+  "metrics": {
+    "train_rows": 50000,
+    "holdout_rows": 0,
+    "train_chars": 26256877,
+    "train_seconds": 2665.689306272,
+    "rows_per_second": 18.756874584880123,
+    "chars_per_second": 9849.938977592468,
+    "full_run_hours_estimate": 0.7404692517422222,
+    "total_steps": 6237,
+    "gpu_max_memory_gb": 23.310938624,
+    "skipped_batches": 18
+  },
+  "job": "projects/517094606847/locations/us-central1/customJobs/512986847975047168",
+  "submission_id": "21237aaff5a1d7deb687995b714557bc"
+}

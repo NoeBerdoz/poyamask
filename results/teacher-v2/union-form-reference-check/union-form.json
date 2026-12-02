@@ -1,0 +1,882 @@
+{
+  "datasets": {
+    "t2_val": {
+      "path": "data/val/t2-val.jsonl",
+      "sha256": "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+      "rows": 200
+    },
+    "public_val": {
+      "path": "data/test/teacher-public-val.jsonl",
+      "sha256": "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
+      "rows": 1000
+    }
+  },
+  "published_revision": "1cb4166094dc58fa8d836429f060d6c95f62b495",
+  "teacher_archive_sha256": "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b",
+  "gliner2_version": "2.1.0",
+  "floors": {
+    "T2-val weighted strict recall": {
+      "comparison": ">",
+      "fraction": "2441/2799"
+    },
+    "T2-val weighted character precision": {
+      "comparison": ">=",
+      "fraction": "18173/21949"
+    },
+    "Public strict recall": {
+      "comparison": ">=",
+      "fraction": "10393/11450"
+    },
+    "T2-val CSV strict recall": {
+      "comparison": ">=",
+      "fraction": "40723/45900"
+    },
+    "T2-val plain-text strict recall": {
+      "comparison": ">=",
+      "fraction": "4247/5100"
+    }
+  },
+  "published_42_precision": "18931/21100",
+  "recall_band": "2/933",
+  "reference_mismatches": [],
+  "references": [
+    {
+      "name": "gliner2-card",
+      "labels": [
+        "person",
+        "full_name",
+        "first_name",
+        "middle_name",
+        "last_name",
+        "date_of_birth",
+        "email",
+        "phone_number",
+        "address",
+        "street_address",
+        "city",
+        "state_or_region",
+        "postal_code",
+        "country",
+        "government_id",
+        "national_id_number",
+        "passport_number",
+        "drivers_license_number",
+        "license_number",
+        "tax_id",
+        "tax_number",
+        "bank_account",
+        "account_number",
+        "routing_number",
+        "iban",
+        "payment_card",
+        "card_number",
+        "card_expiry",
+        "card_cvv",
+        "username",
+        "ip_address",
+        "account_id",
+        "sensitive_account_id",
+        "password",
+        "secret",
+        "api_key",
+        "access_token",
+        "recovery_code",
+        "sensitive_date",
+        "document_date",
+        "expiration_date",
+        "transaction_date"
+      ],
+      "threshold": 0.5,
+      "runtime": "torch 2.15.0 model@1cb4166",
+      "model": {
+        "t2_val": {
+          "weighted": {
+            "protected": "2441/3",
+            "gold": "933",
+            "correct_chars": "37862/3",
+            "predicted_chars": "42200/3",
+            "recall": "2441/2799",
+            "precision": "18931/21100"
+          },
+          "selection_recall": "2441/2799",
+          "mean_kind_recall": "434159/512250",
+          "by_kind": {
+            "realistic": {
+              "protected": "615",
+              "gold": "683",
+              "correct_chars": "9402",
+              "predicted_chars": "10372",
+              "recall": "615/683",
+              "precision": "4701/5186"
+            },
+            "planted": {
+              "protected": "596/3",
+              "gold": "250",
+              "correct_chars": "9656/3",
+              "predicted_chars": "11084/3",
+              "recall": "298/375",
+              "precision": "142/163"
+            }
+          },
+          "by_format": {
+            "prompt": {
+              "protected": "533/3",
+              "gold": "197",
+              "correct_chars": "8132/3",
+              "predicted_chars": "8708/3",
+              "recall": "533/591",
+              "precision": "2033/2177"
+            },
+            "email": {
+              "protected": "644/3",
+              "gold": "241",
+              "correct_chars": "11834/3",
+              "predicted_chars": "13385/3",
+              "recall": "644/723",
+              "precision": "11834/13385"
+            },
+            "pdf": {
+              "protected": "319/3",
+              "gold": "134",
+              "correct_chars": "4711/3",
+              "predicted_chars": "5326/3",
+              "recall": "319/402",
+              "precision": "4711/5326"
+            },
+            "docx": {
+              "protected": "260/3",
+              "gold": "106",
+              "correct_chars": "4007/3",
+              "predicted_chars": "4493/3",
+              "recall": "130/159",
+              "precision": "4007/4493"
+            },
+            "csv": {
+              "protected": "421/3",
+              "gold": "153",
+              "correct_chars": "5227/3",
+              "predicted_chars": "6091/3",
+              "recall": "421/459",
+              "precision": "5227/6091"
+            },
+            "txt": {
+              "protected": "88",
+              "gold": "102",
+              "correct_chars": "1317",
+              "predicted_chars": "1399",
+              "recall": "44/51",
+              "precision": "1317/1399"
+            }
+          },
+          "by_label_group": {
+            "Swiss": {
+              "protected": "135",
+              "gold": "176",
+              "recall": "135/176"
+            },
+            "Other": {
+              "protected": "2036/3",
+              "gold": "757",
+              "recall": "2036/2271"
+            }
+          },
+          "lost_vs_published": "0",
+          "false_positive_chars_by_label": {
+            "first_name": "0",
+            "person": "34",
+            "full_name": "0",
+            "last_name": "0",
+            "government_id": "0",
+            "transaction_date": "101",
+            "account_id": "24",
+            "sensitive_account_id": "98",
+            "city": "392",
+            "email": "390",
+            "street_address": "100",
+            "address": "81",
+            "postal_code": "30",
+            "recovery_code": "15",
+            "username": "16",
+            "ip_address": "0",
+            "phone_number": "0",
+            "date_of_birth": "12",
+            "iban": "114",
+            "document_date": "95",
+            "national_id_number": "0",
+            "password": "0",
+            "secret": "7",
+            "access_token": "0",
+            "expiration_date": "22",
+            "drivers_license_number": "12",
+            "license_number": "12",
+            "passport_number": "0",
+            "tax_number": "3",
+            "state_or_region": "22",
+            "api_key": "0",
+            "card_expiry": "11",
+            "sensitive_date": "0",
+            "bank_account": "0",
+            "routing_number": "0",
+            "account_number": "0",
+            "card_number": "0",
+            "tax_id": "3",
+            "middle_name": "0",
+            "payment_card": "0"
+          },
+          "gained_vs_published": "0"
+        },
+        "public_val": {
+          "protected": "5221",
+          "gold": "6870",
+          "correct_chars": "61123",
+          "predicted_chars": "69763",
+          "recall": "5221/6870",
+          "precision": "61123/69763",
+          "false_positive_chars_by_label": {
+            "date_of_birth": "195",
+            "person": "71",
+            "first_name": "120",
+            "full_name": "288",
+            "middle_name": "9",
+            "last_name": "318",
+            "email": "150",
+            "phone_number": "253",
+            "account_id": "244",
+            "sensitive_account_id": "103",
+            "drivers_license_number": "0",
+            "license_number": "8",
+            "tax_id": "253",
+            "tax_number": "125",
+            "city": "579",
+            "postal_code": "203",
+            "government_id": "101",
+            "national_id_number": "159",
+            "document_date": "143",
+            "street_address": "591",
+            "transaction_date": "1005",
+            "username": "212",
+            "iban": "1112",
+            "bank_account": "425",
+            "account_number": "597",
+            "address": "427",
+            "payment_card": "332",
+            "card_number": "1116",
+            "card_cvv": "36",
+            "sensitive_date": "73",
+            "state_or_region": "156",
+            "secret": "58",
+            "expiration_date": "139",
+            "card_expiry": "131",
+            "passport_number": "24",
+            "country": "677",
+            "access_token": "138",
+            "recovery_code": "2",
+            "ip_address": "0",
+            "routing_number": "51",
+            "password": "62",
+            "api_key": "68"
+          }
+        }
+      },
+      "regex+model": {
+        "t2_val": {
+          "weighted": {
+            "protected": "2564/3",
+            "gold": "933",
+            "correct_chars": "39638/3",
+            "predicted_chars": "43976/3",
+            "recall": "2564/2799",
+            "precision": "19819/21988"
+          },
+          "selection_recall": "2564/2799",
+          "mean_kind_recall": "952327/1024500",
+          "by_kind": {
+            "realistic": {
+              "protected": "615",
+              "gold": "683",
+              "correct_chars": "9402",
+              "predicted_chars": "10372",
+              "recall": "615/683",
+              "precision": "4701/5186"
+            },
+            "planted": {
+              "protected": "719/3",
+              "gold": "250",
+              "correct_chars": "11432/3",
+              "predicted_chars": "12860/3",
+              "recall": "719/750",
+              "precision": "2858/3215"
+            }
+          },
+          "by_format": {
+            "prompt": {
+              "protected": "183",
+              "gold": "197",
+              "correct_chars": "2790",
+              "predicted_chars": "2982",
+              "recall": "183/197",
+              "precision": "465/497"
+            },
+            "email": {
+              "protected": "221",
+              "gold": "241",
+              "correct_chars": "4037",
+              "predicted_chars": "4554",
+              "recall": "221/241",
+              "precision": "367/414"
+            },
+            "pdf": {
+              "protected": "358/3",
+              "gold": "134",
+              "correct_chars": "5278/3",
+              "predicted_chars": "5893/3",
+              "recall": "179/201",
+              "precision": "5278/5893"
+            },
+            "docx": {
+              "protected": "100",
+              "gold": "106",
+              "correct_chars": "1522",
+              "predicted_chars": "1684",
+              "recall": "50/53",
+              "precision": "761/842"
+            },
+            "csv": {
+              "protected": "430/3",
+              "gold": "153",
+              "correct_chars": "5362/3",
+              "predicted_chars": "6226/3",
+              "recall": "430/459",
+              "precision": "2681/3113"
+            },
+            "txt": {
+              "protected": "88",
+              "gold": "102",
+              "correct_chars": "1317",
+              "predicted_chars": "1399",
+              "recall": "44/51",
+              "precision": "1317/1399"
+            }
+          },
+          "by_label_group": {
+            "Swiss": {
+              "protected": "176",
+              "gold": "176",
+              "recall": "1"
+            },
+            "Other": {
+              "protected": "2036/3",
+              "gold": "757",
+              "recall": "2036/2271"
+            }
+          },
+          "lost_vs_published": "0",
+          "false_positive_chars_by_label": {
+            "first_name": "0",
+            "person": "34",
+            "full_name": "0",
+            "last_name": "0",
+            "government_id": "0",
+            "transaction_date": "101",
+            "account_id": "24",
+            "sensitive_account_id": "98",
+            "city": "392",
+            "EMAIL": "390",
+            "email": "390",
+            "street_address": "100",
+            "address": "81",
+            "postal_code": "30",
+            "recovery_code": "15",
+            "username": "16",
+            "ip_address": "0",
+            "PHONE": "0",
+            "phone_number": "0",
+            "date_of_birth": "12",
+            "iban": "114",
+            "document_date": "95",
+            "national_id_number": "0",
+            "password": "0",
+            "secret": "7",
+            "access_token": "0",
+            "expiration_date": "22",
+            "drivers_license_number": "12",
+            "license_number": "12",
+            "passport_number": "0",
+            "tax_number": "3",
+            "state_or_region": "22",
+            "api_key": "0",
+            "card_expiry": "11",
+            "sensitive_date": "0",
+            "AVS": "0",
+            "IBAN": "0",
+            "bank_account": "0",
+            "routing_number": "0",
+            "account_number": "0",
+            "card_number": "0",
+            "tax_id": "3",
+            "middle_name": "0",
+            "payment_card": "0"
+          },
+          "gained_vs_published": "41"
+        },
+        "public_val": {
+          "protected": "5224",
+          "gold": "6870",
+          "correct_chars": "61165",
+          "predicted_chars": "69815",
+          "recall": "2612/3435",
+          "precision": "12233/13963",
+          "false_positive_chars_by_label": {
+            "EMAIL": "105",
+            "PHONE": "30",
+            "date_of_birth": "195",
+            "person": "71",
+            "first_name": "120",
+            "full_name": "288",
+            "middle_name": "9",
+            "last_name": "318",
+            "email": "150",
+            "phone_number": "253",
+            "account_id": "244",
+            "sensitive_account_id": "103",
+            "drivers_license_number": "0",
+            "license_number": "8",
+            "tax_id": "253",
+            "tax_number": "125",
+            "city": "579",
+            "postal_code": "203",
+            "government_id": "101",
+            "national_id_number": "159",
+            "document_date": "143",
+            "street_address": "591",
+            "transaction_date": "1005",
+            "username": "212",
+            "iban": "1112",
+            "bank_account": "425",
+            "account_number": "597",
+            "address": "427",
+            "payment_card": "332",
+            "card_number": "1116",
+            "card_cvv": "36",
+            "sensitive_date": "73",
+            "state_or_region": "156",
+            "secret": "58",
+            "expiration_date": "139",
+            "card_expiry": "131",
+            "passport_number": "24",
+            "AVS": "0",
+            "country": "677",
+            "access_token": "138",
+            "recovery_code": "2",
+            "ip_address": "0",
+            "routing_number": "51",
+            "password": "62",
+            "api_key": "68"
+          }
+        }
+      }
+    },
+    {
+      "name": "teacher-v1-reference",
+      "labels": [
+        "account_id",
+        "age",
+        "api_key",
+        "bank_account",
+        "building_number",
+        "card_cvv",
+        "card_number",
+        "city",
+        "company",
+        "coordinates",
+        "date",
+        "drivers_license_number",
+        "email",
+        "employee_id",
+        "first_name",
+        "full_name",
+        "gender",
+        "government_id",
+        "iban",
+        "ip_address",
+        "last_name",
+        "national_id_number",
+        "passport_number",
+        "password",
+        "phone_number",
+        "pin",
+        "postal_code",
+        "routing_number",
+        "sex",
+        "street_address",
+        "swift_bic_code",
+        "tax_number",
+        "time",
+        "title",
+        "username"
+      ],
+      "threshold": 0.5,
+      "runtime": "torch 2.15.0 local checkpoint",
+      "model": {
+        "t2_val": {
+          "weighted": {
+            "protected": "792",
+            "gold": "933",
+            "correct_chars": "36346/3",
+            "predicted_chars": "43898/3",
+            "recall": "264/311",
+            "precision": "18173/21949"
+          },
+          "selection_recall": "264/311",
+          "mean_kind_recall": "288497/341500",
+          "by_kind": {
+            "realistic": {
+              "protected": "583",
+              "gold": "683",
+              "correct_chars": "8795",
+              "predicted_chars": "10717",
+              "recall": "583/683",
+              "precision": "8795/10717"
+            },
+            "planted": {
+              "protected": "209",
+              "gold": "250",
+              "correct_chars": "9961/3",
+              "predicted_chars": "11747/3",
+              "recall": "209/250",
+              "precision": "9961/11747"
+            }
+          },
+          "by_format": {
+            "prompt": {
+              "protected": "515/3",
+              "gold": "197",
+              "correct_chars": "7643/3",
+              "predicted_chars": "8381/3",
+              "recall": "515/591",
+              "precision": "7643/8381"
+            },
+            "email": {
+              "protected": "650/3",
+              "gold": "241",
+              "correct_chars": "11803/3",
+              "predicted_chars": "14104/3",
+              "recall": "650/723",
+              "precision": "11803/14104"
+            },
+            "pdf": {
+              "protected": "353/3",
+              "gold": "134",
+              "correct_chars": "5056/3",
+              "predicted_chars": "6149/3",
+              "recall": "353/402",
+              "precision": "5056/6149"
+            },
+            "docx": {
+              "protected": "277/3",
+              "gold": "106",
+              "correct_chars": "4156/3",
+              "predicted_chars": "4918/3",
+              "recall": "277/318",
+              "precision": "2078/2459"
+            },
+            "csv": {
+              "protected": "326/3",
+              "gold": "153",
+              "correct_chars": "4184/3",
+              "predicted_chars": "6182/3",
+              "recall": "326/459",
+              "precision": "2092/3091"
+            },
+            "txt": {
+              "protected": "85",
+              "gold": "102",
+              "correct_chars": "1168",
+              "predicted_chars": "1388",
+              "recall": "5/6",
+              "precision": "292/347"
+            }
+          },
+          "by_label_group": {
+            "Swiss": {
+              "protected": "151",
+              "gold": "176",
+              "recall": "151/176"
+            },
+            "Other": {
+              "protected": "641",
+              "gold": "757",
+              "recall": "641/757"
+            }
+          },
+          "lost_vs_published": "337/3",
+          "false_positive_chars_by_label": {
+            "first_name": "6",
+            "last_name": "16",
+            "government_id": "30",
+            "title": "39",
+            "city": "421",
+            "age": "4",
+            "date": "447",
+            "email": "228",
+            "street_address": "159",
+            "building_number": "5",
+            "postal_code": "8",
+            "employee_id": "0",
+            "full_name": "19",
+            "ip_address": "0",
+            "time": "1204/3",
+            "company": "807",
+            "phone_number": "0",
+            "account_id": "0",
+            "sex": "0",
+            "password": "0",
+            "pin": "0",
+            "gender": "0",
+            "drivers_license_number": "24",
+            "passport_number": "0",
+            "tax_number": "0",
+            "api_key": "0",
+            "username": "0",
+            "national_id_number": "0",
+            "iban": "0",
+            "bank_account": "0",
+            "card_number": "0"
+          },
+          "gained_vs_published": "272/3"
+        },
+        "public_val": {
+          "protected": "6564",
+          "gold": "6870",
+          "correct_chars": "70208",
+          "predicted_chars": "73651",
+          "recall": "1094/1145",
+          "precision": "70208/73651",
+          "false_positive_chars_by_label": {
+            "date": "583",
+            "title": "44",
+            "first_name": "5",
+            "last_name": "12",
+            "email": "82",
+            "phone_number": "60",
+            "government_id": "5",
+            "drivers_license_number": "0",
+            "national_id_number": "24",
+            "city": "29",
+            "postal_code": "5",
+            "building_number": "9",
+            "street_address": "633",
+            "age": "29",
+            "sex": "27",
+            "gender": "33",
+            "tax_number": "0",
+            "card_number": "0",
+            "passport_number": "0",
+            "password": "11",
+            "full_name": "484",
+            "company": "1091",
+            "bank_account": "22",
+            "time": "114",
+            "iban": "22",
+            "username": "22",
+            "employee_id": "0",
+            "pin": "0",
+            "coordinates": "11",
+            "card_cvv": "0",
+            "api_key": "116",
+            "swift_bic_code": "48",
+            "account_id": "0",
+            "ip_address": "0"
+          }
+        }
+      },
+      "regex+model": {
+        "t2_val": {
+          "weighted": {
+            "protected": "817",
+            "gold": "933",
+            "correct_chars": "37582/3",
+            "predicted_chars": "45620/3",
+            "recall": "817/933",
+            "precision": "18791/22810"
+          },
+          "selection_recall": "817/933",
+          "mean_kind_recall": "76393/85375",
+          "by_kind": {
+            "realistic": {
+              "protected": "583",
+              "gold": "683",
+              "correct_chars": "8795",
+              "predicted_chars": "10781",
+              "recall": "583/683",
+              "precision": "8795/10781"
+            },
+            "planted": {
+              "protected": "234",
+              "gold": "250",
+              "correct_chars": "11197/3",
+              "predicted_chars": "13277/3",
+              "recall": "117/125",
+              "precision": "11197/13277"
+            }
+          },
+          "by_format": {
+            "prompt": {
+              "protected": "177",
+              "gold": "197",
+              "correct_chars": "2639",
+              "predicted_chars": "2885",
+              "recall": "177/197",
+              "precision": "2639/2885"
+            },
+            "email": {
+              "protected": "221",
+              "gold": "241",
+              "correct_chars": "12058/3",
+              "predicted_chars": "14845/3",
+              "recall": "221/241",
+              "precision": "12058/14845"
+            },
+            "pdf": {
+              "protected": "121",
+              "gold": "134",
+              "correct_chars": "1737",
+              "predicted_chars": "6304/3",
+              "recall": "121/134",
+              "precision": "5211/6304"
+            },
+            "docx": {
+              "protected": "98",
+              "gold": "106",
+              "correct_chars": "1479",
+              "predicted_chars": "1733",
+              "recall": "49/53",
+              "precision": "1479/1733"
+            },
+            "csv": {
+              "protected": "115",
+              "gold": "153",
+              "correct_chars": "1485",
+              "predicted_chars": "2151",
+              "recall": "115/153",
+              "precision": "165/239"
+            },
+            "txt": {
+              "protected": "85",
+              "gold": "102",
+              "correct_chars": "1168",
+              "predicted_chars": "1388",
+              "recall": "5/6",
+              "precision": "292/347"
+            }
+          },
+          "by_label_group": {
+            "Swiss": {
+              "protected": "176",
+              "gold": "176",
+              "recall": "1"
+            },
+            "Other": {
+              "protected": "641",
+              "gold": "757",
+              "recall": "641/757"
+            }
+          },
+          "lost_vs_published": "301/3",
+          "false_positive_chars_by_label": {
+            "first_name": "6",
+            "last_name": "16",
+            "government_id": "30",
+            "title": "39",
+            "city": "421",
+            "age": "4",
+            "date": "447",
+            "EMAIL": "390",
+            "email": "228",
+            "street_address": "159",
+            "building_number": "5",
+            "postal_code": "8",
+            "employee_id": "0",
+            "full_name": "19",
+            "ip_address": "0",
+            "time": "1204/3",
+            "PHONE": "0",
+            "company": "807",
+            "phone_number": "0",
+            "account_id": "0",
+            "sex": "0",
+            "password": "0",
+            "pin": "0",
+            "gender": "0",
+            "drivers_license_number": "24",
+            "passport_number": "0",
+            "tax_number": "0",
+            "api_key": "0",
+            "username": "0",
+            "AVS": "0",
+            "IBAN": "0",
+            "national_id_number": "0",
+            "iban": "0",
+            "bank_account": "0",
+            "card_number": "0"
+          },
+          "gained_vs_published": "311/3"
+        },
+        "public_val": {
+          "protected": "6564",
+          "gold": "6870",
+          "correct_chars": "70208",
+          "predicted_chars": "73705",
+          "recall": "1094/1145",
+          "precision": "70208/73705",
+          "false_positive_chars_by_label": {
+            "EMAIL": "105",
+            "PHONE": "30",
+            "date": "583",
+            "title": "44",
+            "first_name": "5",
+            "last_name": "12",
+            "email": "82",
+            "phone_number": "60",
+            "government_id": "5",
+            "drivers_license_number": "0",
+            "national_id_number": "24",
+            "city": "29",
+            "postal_code": "5",
+            "building_number": "9",
+            "street_address": "633",
+            "age": "29",
+            "sex": "27",
+            "gender": "33",
+            "tax_number": "0",
+            "card_number": "0",
+            "passport_number": "0",
+            "AVS": "0",
+            "password": "11",
+            "full_name": "484",
+            "company": "1091",
+            "bank_account": "22",
+            "time": "114",
+            "iban": "22",
+            "username": "22",
+            "employee_id": "0",
+            "pin": "0",
+            "coordinates": "11",
+            "card_cvv": "0",
+            "api_key": "116",
+            "swift_bic_code": "48",
+            "account_id": "0",
+            "ip_address": "0"
+          }
+        }
+      }
+    }
+  ],
+  "examined": [],
+  "verdict": {
+    "form": null,
+    "threshold": null,
+    "reason": "Reference verification complete.",
+    "swept": false
+  }
+}

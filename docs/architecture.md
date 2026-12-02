@@ -64,7 +64,7 @@ The pipeline runs on Agent Platform, Google Cloud's platform for training and ma
 
 1. **Data preparation.** Collect the training datasets, clean them and format them for training. The pipeline does not create the test sets: T1 and the split of T2 into T2-dev and T2-final are fixed in advance (see [smart-goals.md](smart-goals.md)) and versioned with DVC.
 2. **Teacher fine-tuning.** Fine-tune a large PII detection model on our data. This large model is the "teacher".
-3. **Distillation.** Train a smaller student on the gold labels and the union of the published and fine-tuned models' masks. [Distillation design](distillation.md)
+3. **Distillation.** Train a smaller student on the gold labels and targets from teacher v2 run 2. [Distillation design](distillation.md)
 4. **Quantization.** Store the student's numbers with fewer bits, so that it is smaller and can be faster on a laptop.
 5. **Evaluation and quality gates.** Measure the student on T2-dev, then compare the results with thresholds fixed in advance. The metrics cover detection quality (how much personal data is found, and how much is masked by mistake) and performance (size and speed). The gates use T2-dev only: T2-final is kept for the final report.
 

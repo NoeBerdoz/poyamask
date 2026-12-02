@@ -58,6 +58,20 @@ training:
       encoder_lr: 1.0e-5
       task_lr: 5.0e-4
       supervision: source
+    # v1-fixed on the format-augmented subset (#128).
+    v2-aug:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      data: data/train/teacher-v2-aug.jsonl.dvc
+    # v2-aug with the diagnosis-driven data changes (#128).
+    v3-aug:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      data: data/train/teacher-v3-aug.jsonl.dvc
     lora:
       recipe: lora
       # The base encoder is frozen. Its adapters use lora.lr.

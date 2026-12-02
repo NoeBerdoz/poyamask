@@ -37,11 +37,16 @@ def test_every_mode_shares_the_training_values():
 
 def test_run_profiles_and_screen_settings():
     settings = {name: settings_for(PARAMS, "screen", name) for name in PARAMS["training"]["runs"]}
-    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"}
+    assert set(settings) == {"v1-legacy", "v1-fixed", "v2-aug", "v3-aug", "lora", "low-lr"}
     for profile, run in settings.items():
         assert (run["rows"], run["epochs"], run["checkpoint_rows"]) == (50_000, 1, 10_000)
         assert run["run_profile"] == profile
-        assert run["data"] == "data/train/teacher-v1.jsonl.dvc"
+        expected = (
+            f"data/train/teacher-{profile}.jsonl.dvc"
+            if profile in ("v2-aug", "v3-aug")
+            else PARAMS["training"]["data"]
+        )
+        assert run["data"] == expected
         assert run["supervision"] == ("all_targets" if profile == "v1-legacy" else "source")
     assert [settings["low-lr"][key] for key in ("encoder_lr", "task_lr")] == [3e-6, 3e-5]
     assert settings["lora"]["lora"]["lr"] == 1e-4
@@ -77,6 +82,37 @@ def test_required_run_settings_fail_clearly():
     config["training"]["modes"]["screen"].update(rows=200, epochs=3, checkpoint_rows=None)
     screen = settings_for(config, "screen", "low-lr")
     assert (screen["rows"], screen["epochs"], screen["checkpoint_rows"]) == (200, 3, None)
+
+
+def strip(run: dict) -> dict:
+    return {key: value for key, value in run.items() if key not in ("data", "run_profile")}
+
+
+def test_a_run_profile_can_choose_its_data_file():
+    config = yaml.safe_load(Path("params.yaml").read_bytes())
+    recipe = dict(config["training"]["runs"]["low-lr"])
+
+    with_data = settings_for(config, "screen", "v2-aug")
+    assert with_data["data"] == "data/train/teacher-v2-aug.jsonl.dvc"
+
+    without = settings_for(config, "screen", "v1-fixed")
+    assert without["data"] == config["training"]["data"] == "data/train/teacher-v1.jsonl.dvc"
+
+    config["training"]["runs"]["custom"] = {**recipe, "data": "data/train/other.jsonl.dvc"}
+    assert settings_for(config, "screen", "custom")["data"] == "data/train/other.jsonl.dvc"
+
+    for wrong in ("data/train/other.json", "data/test/other.jsonl.dvc", "train/other.jsonl.dvc", 5):
+        config["training"]["runs"]["bad"] = {**recipe, "data": wrong}
+        with pytest.raises(ValueError, match=r"training\.runs\.bad\.data"):
+            settings_for(config, "screen", "bad")
+
+
+@pytest.mark.parametrize("profile", ["v2-aug", "v3-aug"])
+def test_augmented_profiles_use_the_v1_fixed_recipe(profile):
+    fixed = settings_for(PARAMS, "screen", "v1-fixed")
+    augmented = settings_for(PARAMS, "screen", profile)
+    assert augmented["data"] == f"data/train/teacher-{profile}.jsonl.dvc"
+    assert strip(augmented) == strip(fixed)
 
 
 def test_the_ci_cap_fits_the_runner():
@@ -262,18 +298,62 @@ def test_fingerprint_changes_with_the_files(tmp_path):
     assert submission_fingerprint(job, (a,)) == submission_fingerprint(job, (a,))
 
 
-def test_check_data(tmp_path):
-    data = tmp_path / "rows.jsonl"
+def test_check_data(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    data = Path("data/train/rows.jsonl")
+    data.parent.mkdir(parents=True)
     data.write_bytes(b"x\n")
-    pointer = tmp_path / "rows.jsonl.dvc"
+    pointer = data.with_suffix(".jsonl.dvc")
     pointer.write_text("outs:\n- md5: 401b30e3b8b5d629635a5c613cdb7919\n  path: rows.jsonl\n")
-    check_data(pointer)
+    assert check_data(pointer) == (data.resolve(), pointer.resolve())
     data.write_bytes(b"y\n")
     with pytest.raises(TrainingError, match="does not match"):
         check_data(pointer)
     data.unlink()
     with pytest.raises(TrainingError, match="missing"):
         check_data(pointer)
+
+
+def test_training_pointer_cannot_traverse_outside_train(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pointer = Path("data/train/../test/rows.jsonl.dvc")
+    Path("data/train").mkdir(parents=True)
+    pointer.parent.mkdir()
+    pointer.touch()
+    pointer.with_suffix("").touch()
+    config = yaml.safe_load(yaml.safe_dump(PARAMS))
+    config["training"]["runs"]["v2-aug"]["data"] = str(pointer)
+    with pytest.raises(ValueError, match=r"training\.runs\.v2-aug\.data"):
+        settings_for(config, "screen", "v2-aug")
+    with pytest.raises(TrainingError, match="must resolve under data/train/"):
+        check_data(pointer)
+
+
+@pytest.mark.parametrize("input_name", ["rows.jsonl", "rows.jsonl.dvc"])
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_training_inputs_refuse_holdout_aliases_before_reading(
+    tmp_path, monkeypatch, input_name, link
+):
+    monkeypatch.chdir(tmp_path)
+    train = Path("data/train")
+    train.mkdir(parents=True)
+    holdout = Path("data/test/t2-dev.jsonl")
+    holdout.parent.mkdir()
+    holdout.touch()
+    for path in (train / "rows.jsonl", train / "rows.jsonl.dvc"):
+        if path.name != input_name:
+            path.touch()
+        elif link == "symlink":
+            path.symlink_to(holdout.absolute())
+        else:
+            path.hardlink_to(holdout)
+
+    def unexpected_open(*args, **kwargs):
+        pytest.fail("No training input should be opened before both paths are checked")
+
+    monkeypatch.setattr(Path, "open", unexpected_open)
+    with pytest.raises(TrainingError, match="must resolve under data/train/|protected holdout"):
+        check_data(train / "rows.jsonl.dvc")
 
 
 def test_a_dirty_tree_is_refused(monkeypatch):

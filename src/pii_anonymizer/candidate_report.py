@@ -55,6 +55,7 @@ ROUND3_TRAINING_SETTINGS_SHA256 = {
 }
 ROUND3_LAUNCH_SETTINGS = {"scheduling_strategy", "region", "queue_wait_seconds", "max_wait_seconds"}
 ROUND3_LAUNCH_REGIONS = ("europe-west4", "us-central1", "europe-west1")
+AUGMENTED_SCREEN_REGIONS = (*ROUND3_LAUNCH_REGIONS, "europe-west3", "us-east4", "us-west1")
 SWEEP = (0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 PROMPTS = {"card": GLINER2_LABELS, "targets": TARGETS, "policy31": POLICY31}
 FORMATS = {
@@ -222,6 +223,7 @@ class T2Scores:
     lost: Fraction
     false_positive_chars_by_label: dict[str, Fraction] = field(default_factory=dict)
     protected_by_row: list[set[int]] = field(default_factory=list)
+    by_swiss_type: dict[str, Recall] = field(default_factory=dict)
 
     @property
     def mean_kind_recall(self) -> Fraction | None:
@@ -283,6 +285,10 @@ def score_t2(
             group = result.by_label_group["Swiss" if label in SWISS_LABELS else "Other"]
             group.protected += protected * weight
             group.gold += gold * weight
+            if label in SWISS_LABELS:
+                counts_by_type = result.by_swiss_type.setdefault(label, Recall())
+                counts_by_type.protected += protected * weight
+                counts_by_type.gold += gold * weight
         protected = protected_indices(row, predicted)
         result.protected_by_row.append(protected)
         result.lost += len(reference - protected) * weight
@@ -801,11 +807,19 @@ def round3_expected_settings(recipe: str) -> dict:
     return expected
 
 
-def round3_recorded_training_settings(record: dict) -> dict:
+def round3_recorded_training_settings(
+    record: dict,
+    *,
+    require_strategy: bool = True,
+    context: str = "Round 3",
+    allowed_regions: Sequence[str] = ROUND3_LAUNCH_REGIONS,
+) -> dict:
     settings = record["settings"]
     if not isinstance(settings, dict):
         raise ValueError("training record must contain the effective settings")
-    strategy = settings.get("scheduling_strategy")
+    strategy = settings.get(
+        "scheduling_strategy", None if require_strategy else STANDARD_SCHEDULING
+    )
     if strategy not in (STANDARD_SCHEDULING, "FLEX_START"):
         raise ValueError(
             f"Launch setting scheduling_strategy is {strategy!r}. Use STANDARD or FLEX_START"
@@ -820,24 +834,88 @@ def round3_recorded_training_settings(record: dict) -> dict:
             else None
         )
         if match is None:
-            raise ValueError("Round 3 expects a Vertex custom job resource name in training.json")
+            raise ValueError(
+                f"{context} expects a Vertex custom job resource name in training.json"
+            )
         regions.append(match[1])
     for region in regions:
-        if region not in ROUND3_LAUNCH_REGIONS:
-            allowed = ", ".join(ROUND3_LAUNCH_REGIONS)
-            raise ValueError(f"Launch setting region is {region!r}. Round 3 allows {allowed}")
+        if region not in allowed_regions:
+            allowed = ", ".join(allowed_regions)
+            raise ValueError(f"Launch setting region is {region!r}. {context} allows {allowed}")
 
     return {key: value for key, value in settings.items() if key not in ROUND3_LAUNCH_SETTINGS}
 
 
+def verify_augmented_screen(
+    candidate: Candidate, record_path: Path, expected_settings: dict, *, v3: bool = False
+) -> str:
+    """Verify the final augmented checkpoint without opening the 10k archive."""
+    record = read_checkpoint_record(candidate, record_path, "policy31")
+    context = "Amendment 8" if v3 else "Amendment 7"
+    try:
+        settings = round3_recorded_training_settings(
+            record,
+            require_strategy=False,
+            context=context,
+            allowed_regions=AUGMENTED_SCREEN_REGIONS,
+        )
+        if effective_settings_bytes(settings) != effective_settings_bytes(expected_settings):
+            differences = sorted(
+                key
+                for key in settings.keys() | expected_settings.keys()
+                if effective_settings_bytes(settings.get(key))
+                != effective_settings_bytes(expected_settings.get(key))
+                or (key in settings) != (key in expected_settings)
+            )
+            raise ValueError(f"{context} training settings differ: {', '.join(differences)}")
+        checkpoints = record["checkpoints"]
+        final = checkpoints["model.tar.gz"]
+        step, total = final["step"], record["metrics"]["total_steps"]
+        digest = final["sha256"]
+        valid = (
+            record.get("mode", "screen") == "screen"
+            and type(final["epoch"]) is int
+            and final["epoch"] == 1
+            and record["metrics"]["train_rows"] == expected_settings["rows"]
+            and type(step) is type(total) is int
+            and 0 < step == total
+            and digest == record["model_sha256"]
+        )
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"training record is missing the {context} checkpoint metadata") from error
+    if not valid:
+        raise ValueError("training record does not identify a completed one-epoch screen")
+    milestone = checkpoints.get("rows-10000.tar.gz")
+    if not isinstance(milestone, dict):
+        raise ValueError("training record must contain the rows-10000 checkpoint metadata")
+    milestone_digest, milestone_step = milestone.get("sha256"), milestone.get("step")
+    if (
+        not isinstance(milestone_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", milestone_digest)
+        or type(milestone_step) is not int
+        or not 0 < milestone_step < step
+    ):
+        raise ValueError("rows-10000 checkpoint needs a valid SHA-256 and an earlier step")
+    if digest == milestone_digest:
+        raise ValueError("Final archive SHA-256 matches the recorded rows-10000 checkpoint")
+    if _verified_model_sha256(record_path.with_name("model.tar.gz"), [candidate.source]) != digest:
+        raise ValueError("final archive SHA-256 differs from the training record")
+    return digest
+
+
 def verify_full_checkpoint(candidate: Candidate, record_path: Path) -> tuple[str, str]:
     """Verify the declared epoch and identify the full run by its two archive digests."""
-    record = read_checkpoint_record(candidate, record_path, "policy31")
     recipe, _ = candidate.name.rsplit("-e", 1)
     epoch, _ = FULL_RUN_ORDER[candidate.name]
+    return verify_full_epoch(candidate, record_path, epoch, round3_expected_settings(recipe))
+
+
+def verify_full_epoch(
+    candidate: Candidate, record_path: Path, epoch: int, expected_settings: dict
+) -> tuple[str, str]:
+    record = read_checkpoint_record(candidate, record_path, "policy31")
     try:
         settings = round3_recorded_training_settings(record)
-        expected_settings = round3_expected_settings(recipe)
         for key in sorted(expected_settings.keys() | settings.keys()):
             if key not in expected_settings:
                 raise ValueError(f"Training setting {key} is unexpected in Round 3")
@@ -1554,6 +1632,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     mode.add_argument(
         "--official-round3", action="store_true", help="request the official Round 3 verdict"
     )
+    mode.add_argument(
+        "--augmented-v2", action="store_true", help="select an augmented epoch under Amendment 6"
+    )
+    mode.add_argument(
+        "--augmented-v2-run2", action="store_true", help="score the final epoch under Amendment 7"
+    )
+    mode.add_argument("--augmented-v3", action="store_true", help="select v3 under Amendment 8")
+    parser.add_argument("--v2-run2-checkpoint", type=Path, help="frozen v2 run 2 final checkpoint")
+    parser.add_argument("--run-dir", type=Path, help="augmented training run directory")
+    parser.add_argument("--data-md5", help="augmented training DVC pointer MD5")
+    parser.add_argument("--round3-report", type=Path, help="frozen Round 3 JSON report")
+    parser.add_argument("--round3-run-dir", type=Path, help="full Round 3 v1-fixed run directory")
+    parser.add_argument("--run1-report", type=Path, help="frozen first augmented run JSON report")
+    parser.add_argument("--round2-run-dir", type=Path, help="Round 2 v1-fixed screen directory")
     parser.add_argument(
         "--training-record",
         action="append",
@@ -1577,6 +1669,49 @@ def main(argv: Sequence[str] | None = None) -> None:
         help=f"output directory for {MARKDOWN_REPORT} and {JSON_REPORT}",
     )
     args = parser.parse_args(argv)
+    round3_inputs = (args.round3_report, args.round3_run_dir)
+    run2_inputs = (args.run1_report, args.round2_run_dir)
+    if args.augmented_v2 or args.augmented_v2_run2 or args.augmented_v3:
+        from pii_anonymizer.augmented_v2 import PROTOCOL, RUN2_PROTOCOL, V3_PROTOCOL, run_selection
+
+        if not args.run_dir or not args.data_md5:
+            parser.error("Augmented selection requires --run-dir and --data-md5")
+        if args.augmented_v3:
+            if not args.v2_run2_checkpoint or any((*round3_inputs, *run2_inputs)):
+                parser.error("--augmented-v3 requires --v2-run2-checkpoint as its comparison")
+            protocol, comparisons = V3_PROTOCOL, ()
+        elif args.v2_run2_checkpoint:
+            parser.error("--v2-run2-checkpoint requires --augmented-v3")
+        elif args.augmented_v2_run2:
+            if not all(run2_inputs) or any(round3_inputs):
+                parser.error("--augmented-v2-run2 requires --run1-report and --round2-run-dir")
+            protocol, comparisons = RUN2_PROTOCOL, run2_inputs
+        else:
+            if not all(round3_inputs) or any(run2_inputs):
+                parser.error("--augmented-v2 requires --round3-report and --round3-run-dir")
+            protocol, comparisons = PROTOCOL, round3_inputs
+        if args.candidate or args.report_only or args.training_record:
+            parser.error(
+                "Augmented selection takes checkpoints and records from the run directories"
+            )
+        try:
+            status = run_selection(
+                args.out_dir,
+                args.run_dir,
+                args.data_md5,
+                *comparisons,
+                t2_path=args.t2_val,
+                public_path=args.public_val,
+                protocol=protocol,
+                incumbent_checkpoint=args.v2_run2_checkpoint,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if status == "withheld":
+            raise SystemExit(1)
+        return
+    if any((args.run_dir, args.data_md5, *round3_inputs, *run2_inputs, args.v2_run2_checkpoint)):
+        parser.error("Augmented selection inputs require an augmented selection mode")
 
     full_run = args.official_round3
     use_policy31 = args.official_round2 or full_run

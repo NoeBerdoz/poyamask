@@ -1,8 +1,10 @@
 """Resolve the same training settings on the launcher and the job worker."""
 
 import math
+from pathlib import Path
 
 MODES = ("ci", "trial", "full", "screen")
+TRAINING_DATA_DIR = Path("data/train")
 DEFAULT_MACHINE = "t4"
 STANDARD_SCHEDULING = "STANDARD"
 
@@ -45,6 +47,8 @@ def run_profile(runs: dict, name: str) -> dict:
     if required(profile, "supervision", path) not in ("source", "all_targets"):
         raise ValueError(f"{path}.supervision must be source or all_targets")
     effective = {key: profile[key] for key in DEFAULT_RECIPE}
+    if "data" in profile:
+        effective["data"] = profile["data"]
     if recipe == "lora":
         config = required(profile, "lora", path)
         path += ".lora"
@@ -101,4 +105,16 @@ def settings_for(params: dict, mode: str, run: str | None = None) -> dict:
     if checkpoint is not None and (type(checkpoint) is not int or checkpoint <= 0):
         raise ValueError(f"{path}.checkpoint_rows must be null or a positive integer")
     profile = DEFAULT_RECIPE if run is None else run_profile(runs, run)
-    return {**effective, **profile, "run_profile": run}
+    settings = {**effective, **profile, "run_profile": run}
+    data = settings.get("data")
+    if (
+        not isinstance(data, str)
+        or not data.startswith(f"{TRAINING_DATA_DIR}/")
+        or not data.endswith(".jsonl.dvc")
+        or ".." in Path(data).parts
+    ):
+        key = f"training.runs.{run}.data" if "data" in profile else "training.data"
+        raise ValueError(
+            f"{key} must be a DVC pointer under {TRAINING_DATA_DIR}/ ending in .jsonl.dvc"
+        )
+    return settings

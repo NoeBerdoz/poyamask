@@ -1,6 +1,6 @@
 # Distillation: the student
 
-The student starts from teacher v1 ([teacher.md](teacher.md)) and learns from its mask and the published GLiNER2-PII mask. The architecture and candidate settings of NoeBerdoz/tsm-machledata-anonymizer#69 are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one.
+The student starts from v2 run 2 and learns from its targets at the promoted operating point, ordered `POLICY31` at 0.40. The architecture and candidate settings of NoeBerdoz/tsm-machledata-anonymizer#69 are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one. [Teacher selection](teacher.md)
 
 ## Layers
 
@@ -10,28 +10,28 @@ The student keeps **6** of the teacher's 12 encoder layers. With half the layers
 
 We do not know in advance which starting weights and which vocabulary work best, so we build each combination and let NoeBerdoz/tsm-machledata-anonymizer#70 compare them after training.
 
-**Starting weights.** Both copy layers of the teacher v1, never random weights.
+**Starting weights.** Both copy layers of v2 run 2.
 
 - `every-other` keeps layers 0, 2, 4, 6, 8 and 10, as DistilBERT did. The student sees features from the bottom to the top of the teacher.
 - `first` keeps layers 0 to 5. The layers stay in their original order, but the student starts without the teacher's top layers.
 
-**Vocabulary.** Both prune the teacher's 250,112 tokens, as NoeBerdoz/tsm-machledata-anonymizer#71 does for the teacher.
+**Vocabulary.** The two original candidates pruned the 250,112-token vocabulary with lists built on the v1 subset, as in NoeBerdoz/tsm-machledata-anonymizer#71.
 
-- `data/train/teacher-v1-kept-tokens.json`: the 82,857 tokens of the training subset (#71).
+- `data/train/teacher-v1-kept-tokens.json` holds the 82,857 tokens of the v1 training subset.
 - `data/train/teacher-v1-kept-tokens-min10.json`: the 43,382 of them counted at least 10 times, plus the special and prompt tokens. A token counts once per occurrence in the training texts and once per distinct word that uses it. A word that loses its token is cut into smaller tokens that remain, so the two lists must be compared on recall, not only on size.
 
-**Sizes.** Measured on the built students with `o3_curve build`, which prunes the vocabulary and converts to int8 as the teacher's O3 points do. Both starting weights give the same sizes, since only the values differ. O3 allows at most 155,555,553 bytes, one eighth of the teacher.
+**Sizes.** Measured on the v1 student builds with `o3_curve build`, which prunes the vocabulary and converts to int8 as the teacher's O3 points do. Both starting weights give the same sizes, since only the values differ. O3 allows at most 155,555,553 bytes, one eighth of the teacher.
 
 | Vocabulary | Parameters | Pruned fp32 | int8 | Under the O3 limit | Smaller than the teacher |
 |---|---|---|---|---|---|
-| #71, 82,857 tokens | 136,119,573 | 549,692,586 B | 154,173,836 B | 1,381,717 B | 8.07 times |
+| Original list, 82,857 tokens | 136,119,573 | 549,692,586 B | 154,173,836 B | 1,381,717 B | 8.07 times |
 | min10, 43,382 tokens | 105,802,773 | 425,963,850 B | 121,079,724 B | 34,475,829 B | 10.28 times |
 
-With the full #71 vocabulary, the int8 student is only 1.4 MB under the limit, so growth of more than 1.4 MB in its files, such as new quantization metadata, would break O3. The min10 vocabulary leaves 34 MB.
+With the full kept-token list, the int8 student is only 1.4 MB under the limit, so growth of more than 1.4 MB in its files, such as new quantization metadata, would break O3. The min10 vocabulary leaves 34 MB.
 
 ## Union targets
 
-For NoeBerdoz/tsm-machledata-anonymizer#68, form M was [chosen on T2-val and public validation by a rule fixed before scoring](#target-selection). Published GLiNER2-PII uses its 42 card prompts and teacher v1 uses the 35 ordered `TARGETS`. Each runs its own `detect()` at 0.50. Each non-whitespace character gets 0 if neither member covers it, 0.75 if one covers it, and 1 if both cover it.
+The union M cache remains a historical comparison. A rule fixed before scoring selected M as the fallback on T2-val and public validation. Published GLiNER2-PII uses its 42 card prompts and teacher v1 uses the 35 ordered `TARGETS`. Each runs its own `detect()` at 0.50. Each non-whitespace character gets 0 if neither member covers it, 0.75 if one covers it, and 1 if both cover it.
 
 `python -m pii_anonymizer.union_targets --teacher-dir teacher-v1 --teacher-archive models/teacher-v1/model.tar.gz` builds `data/train/teacher-v1-union-targets.sqlite` from the frozen 50,000 training rows. Set `HF_HUB_OFFLINE=1` to use a local copy of the pinned published snapshot. The cache stores each member's decoded `(start, end, label)` triples, including empty results, by row ID and text SHA-256. Offsets index the original Python string and ends are exclusive. Metadata records the subset MD5, checkpoint identities, prompt order, cutoff and GLiNER2 runtime version. Run the same command to resume, or add `--verify N` to recheck N evenly spaced cached rows. After the full build and verification, use `dvc add data/train/teacher-v1-union-targets.sqlite` and `dvc push data/train/teacher-v1-union-targets.sqlite.dvc` to version and publish the cache to the project's DVC remote.
 
@@ -40,6 +40,8 @@ For NoeBerdoz/tsm-machledata-anonymizer#68, form M was [chosen on T2-val and pub
 The pre-scoring rule required floors for weighted T2-val strict recall and character precision, public strict recall, and weighted T2-val strict recall on CSV and plain text. It tested the decoded union (M) and a per-label probability blend (P), first at 0.50 and then over 0.40–0.65. Neither form met every floor, so the rule selected its fallback, M at 0.50. M reached weighted T2-val recall of 2,713/2,799 and public recall of 6,601/6,870. Its weighted T2-val character precision of 40,285/49,274 fell below the 18,173/21,949 floor.
 
 ## Loss
+
+The loss below records the union design. The next pull request for NoeBerdoz/tsm-machledata-anonymizer#68 adds the v2 targets and updated loss contract.
 
 NoeBerdoz/tsm-machledata-anonymizer#70 will mix a character BCE against the union targets with the typed gold span BCE:
 
@@ -54,7 +56,7 @@ L = alpha * BCE(student character scores, union targets) + (1 - alpha) * BCE(stu
 
 ## Build it
 
-With the teacher v1 unpacked in `teacher-v1/` ([teacher.md](teacher.md#the-run)), build an untrained student and print its parameter count:
+With the teacher v1 unpacked in `teacher-v1/`, reproduce the earlier untrained student build and print its parameter count. [Teacher v1 archive](teacher.md#the-run)
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student teacher-v1 student-every-other --init every-other
@@ -67,8 +69,8 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.o3_curve build student-every-ot
   --tokens data/train/teacher-v1-kept-tokens-min10.json
 ```
 
-Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 10`. With the default of 1, the command rebuilds the #71 list byte for byte.
+Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 10`. With the default of 1, the command rebuilds the original list byte for byte.
 
-## What #70 decides
+## Student selection
 
 NoeBerdoz/tsm-machledata-anonymizer#70 trains the 2 starting weights x 2 vocabularies x 2 alphas as 1-epoch screens, compares them on T2-val ([t2-val.md](t2-val.md)), then trains the chosen student and its alpha = 0 control in full. The choice and its numbers go in this file.
