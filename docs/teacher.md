@@ -1,6 +1,6 @@
 # The teacher
 
-`v2-aug-run2-e1` with ordered `POLICY31` at 0.40 is the teacher for distillation and the 7 December demo. It was promoted under Amendment 8 (NoeBerdoz/tsm-machledata-anonymizer#128). The [Amendments 6–8 workflow](t2-val.md#augmented-teacher-v2) documents the scoring commands.
+`v2-aug-run2-e1` with ordered `POLICY31` at 0.40 is the teacher for distillation and the 7 December demo. It was promoted under Amendment 8 (NoeBerdoz/tsm-machledata-anonymizer#128). [Full teacher search](teacher-search.md) · [Amendments 6–8 scoring commands](t2-val.md#augmented-teacher-v2)
 
 ## What changed in v2 run 2
 

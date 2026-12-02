@@ -7,6 +7,9 @@ scores out of reported test results.
 For the augmented runs, the [Amendments 6–8 workflow](#augmented-teacher-v2)
 uses T2-dev, T1 and the Swiss set as development sets.
 
+The [teacher search record](teacher-search.md) traces the amendments and links
+to the archived reports for every round.
+
 T2-val has 80 realistic snippets and 120 variants of 40 planted templates.
 French, German, Italian and English each have 50 rows. The text and document
 layouts were written from scratch with fictitious details, following the
