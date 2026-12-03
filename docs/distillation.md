@@ -29,6 +29,42 @@ We do not know in advance which starting weights and which vocabulary work best,
 
 With the full kept-token list, the int8 student is only 1.4 MB under the limit, so growth of more than 1.4 MB in its files, such as new quantization metadata, would break O3. The min10 vocabulary leaves 34 MB.
 
+## Promoted teacher targets
+
+The distilled student and its control train on the same 50,000 examples in
+`data/train/teacher-v2-aug.jsonl` (MD5 `4a131158bdd933649e08f663bb65650b`).
+The cache at `data/train/teacher-v2-targets.sqlite` uses the promoted v2 run 2
+archive, verified against the extracted model files and the versioned operating
+point mapping. The cache records the archive and file SHA-256 digests, mapping
+version and digest, ordered prompts, cutoff, training file and MD5, row counts,
+code revision, runtime versions and device, and start and end times.
+
+Each training ID and text SHA-256 has two targets from one teacher inference pass.
+
+- A float32 probability per Python character offset and per ordered `POLICY31`
+  label. It is the maximum sigmoid score over valid spans of that label covering
+  the character, across all inference windows, with zero where no span covers it.
+  Interior whitespace takes the probability of spans covering it. The cache
+  stores these values losslessly as compressed SQLite blobs.
+- The teacher's decoded `(start, end, label)` spans at 0.40, with exclusive ends.
+  These are the fallback targets. Rows without decoded spans also have entries.
+
+Open the cache with `open_training_cache()` from `pii_anonymizer.teacher_targets`
+to validate the complete row set and text hashes against the frozen JSONL. The
+loader also validates every row's SHA-256 binding its key, spans and probability
+payload before opening the cache for training. Use
+`load_character_targets(cache, row_id, text)` for the character-by-label array
+and `load_spans(cache, row_id, text)` for the decoded fallback.
+
+On spaced sample rows, the builder checks the stored spans against a fresh
+`detect()` and replays decoding at 0.40 from the captured span scores. It checks
+the loaded probabilities against the fresh projection and compares their
+thresholded coverage with the pre-decoding candidates. The maximum over spans
+discards their boundaries and overlaps. Thresholded character coverage can
+therefore differ from the coverage of the final spans after suppression.
+
+See [the cache build instructions](cloud-training.md#build-the-promoted-teacher-target-cache).
+
 ## Union targets
 
 The union M cache remains a historical comparison. A rule fixed before scoring selected M as the fallback on T2-val and public validation. Published GLiNER2-PII uses its 42 card prompts and teacher v1 uses the 35 ordered `TARGETS`. Each runs its own `detect()` at 0.50. Each non-whitespace character gets 0 if neither member covers it, 0.75 if one covers it, and 1 if both cover it.
@@ -41,18 +77,23 @@ The pre-scoring rule required floors for weighted T2-val strict recall and chara
 
 ## Loss
 
-The loss below records the union design. The next pull request for NoeBerdoz/tsm-machledata-anonymizer#68 adds the v2 targets and updated loss contract.
-
-NoeBerdoz/tsm-machledata-anonymizer#70 will mix a character BCE against the union targets with the typed gold span BCE:
+NoeBerdoz/tsm-machledata-anonymizer#70 mixes a character BCE against the v2
+teacher probabilities with a typed gold span BCE.
 
 ```text
-L = alpha * BCE(student character scores, union targets) + (1 - alpha) * BCE(student span scores, gold labels)
+L = alpha * BCE(student character probabilities, teacher character probabilities)
+  + (1 - alpha) * BCE(student span probabilities, gold span labels)
 ```
 
-- Score valid student spans for all 35 prompts. The score for each character is the maximum sigmoid score among those spans that cover it, or 0 if none covers it. Use `load_character_targets(cache, row_id, text)` from `pii_anonymizer.union_targets` to get the aligned targets. Omit whitespace (returned as `None`) and zero union targets on gold-positive characters from the mean character BCE.
-- For the mean typed span BCE, use 0 or 1 gold targets and supervise the row's source-annotated types plus injected positives. See [teacher.md](teacher.md#schema-scoped-labels).
-- With **alpha = 0**, the model learns from the gold labels only. This is the control student of O1, with the same architecture, data and budget, which answers "does distillation help?".
-- The candidates are **alpha = 0.5**, an even mix, and **alpha = 0.7**, which leans on the teacher as DistilBERT did. They are fixed in `params.yaml` before any training.
+- Project each student's valid span scores to character probabilities using the
+  same per-label maximum over ordered `POLICY31`. The decoded spans are available
+  as fallback targets and can be projected to binary coverage by label.
+- Compute typed gold span BCE over the retained prompts using gold targets of
+  zero or one. Supervise each row's source-annotated types plus injected positives.
+  Keep every gold entity in evaluation denominators. [Schema-scoped labels](teacher.md#schema-scoped-labels)
+- Train the candidates at **alpha = 0.5** and **alpha = 0.7**. Use **alpha = 0**
+  for the gold-only control, with the same starting weights, prompts, training
+  rows and budget as the selected distilled run.
 
 ## Build it
 

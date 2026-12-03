@@ -229,6 +229,85 @@ Use `--region` with `europe-west1`, `europe-west3`, `us-central1`, `us-east4` or
 
 Re-run the same command to re-attach to the job. The submission includes the mode, profile, run name and machine. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
 
+## Build the promoted teacher target cache
+
+The full NoeBerdoz/tsm-machledata-anonymizer#68 cache uses one L4 on
+`g2-standard-8`, under the same training service account and five-hour job
+cap as the teacher screens. Set up Google login and the MLflow HTTPS URL as
+for a teacher screen. From a clean committed checkout, recover the DVC inputs
+and submit the job when approved.
+
+```sh
+uv run dvc pull data/train/teacher-v2-aug.jsonl.dvc models/teacher-v2/model.tar.gz.dvc
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full
+```
+
+Add `--dry-run` to print the job without contacting cloud services. The job
+defaults to `europe-west4`. Add `--flex-start` to queue for L4 capacity. Reuse
+the same ID and arguments from the same commit to reattach.
+
+The worker publishes `teacher-v2-targets.sqlite` and its JSON summary under
+`gs://tsm-machledata-anonymizer-training/pipeline/outputs/<submission_id>/`.
+It publishes both before opening the MLflow run. The run in `tsm-training`
+logs the submission ID, output URI, verified provenance, row and sample counts,
+run time, size and SHA-256. A separate tracking receipt records the finished
+run ID. Without that receipt the recovered summary shows tracking as pending.
+The launcher verifies the download and places it at `data/train/teacher-v2-targets.sqlite`.
+
+If the job fails during tracking, use the same `--id` value to
+recover the verified cache. With an MLflow login that can write to
+`tsm-training`, retry tracking from the published output. Both commands use
+the existing Cloud Storage output and skip job submission.
+
+```sh
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --recover
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --retry-tracking
+```
+
+Use the submission ID to look up actual charges in the billing export after
+the run and record them here. Version the verified cache with DVC.
+
+```sh
+uv run dvc add data/train/teacher-v2-targets.sqlite
+uv run dvc push data/train/teacher-v2-targets.sqlite.dvc
+```
+
+### Full cache run on 2 December 2026
+
+| Region | Job ID | Outcome | Compute cost before credits |
+|---|---|---|---:|
+| `europe-west4` | `3133762689264779264` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-west1` | `3063581411819651072` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-east4` | `6538781769049571328` | Published and verified all 50,000 rows | USD 0.71 estimated |
+
+The `us-east4` job used one NVIDIA L4 on `g2-standard-8` with standard
+scheduling. It ran from 22:43:06 to 23:26:21 UTC (43 min 15 s). Using the
+published `g2-standard-8` reference rate of USD 0.98181 per hour gives USD 0.71
+for the worker before credits and separate disk or storage charges. The billing
+export had no rows for these submissions when checked on 3 December. The paid
+submission ID for the next billing lookup is `819bf37e86ffeb6f4f74c1aa71159326`.
+[Google Cloud custom training pricing](https://cloud.google.com/products/gemini-enterprise-agent-platform/pricing?hl=en#custom_training)
+
+The worker exited with an MLflow artifact-upload error after publishing the
+cache. Retrying tracking from the durable output finished
+`tsm-training` run `051fac0f1fb34b6884ecebb9ec3fd413` and uploaded its summary
+artifact. The worker installation now pins the GCS client used by MLflow.
+
+For a local build, unpack the promoted archive into a fresh checkpoint
+directory and start the builder with the frozen training file in `data/train/`.
+
+```sh
+mkdir -p .pipeline/teacher-v2-targets-model
+tar -xzf models/teacher-v2/model.tar.gz -C .pipeline/teacher-v2-targets-model
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.teacher_targets \
+  --teacher-dir .pipeline/teacher-v2-targets-model
+```
+
+To measure a prefix, use `--limit 200 --cache .pipeline/teacher-v2-trial.sqlite`.
+The local builder requires clean tracked build sources. Re-running the command
+resumes a cache with matching provenance and validates the stored row digests.
+The training loader requires the complete 50,000-row cache.
+
 ## Run the DVC pipeline
 
 Complete the [training setup](gcp-setup.md#training-from-github-actions) first.
