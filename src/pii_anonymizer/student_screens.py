@@ -12,7 +12,7 @@ import yaml
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer.student import file_sha256, student_submission_id
 from pii_anonymizer.student_attempts import OUTSTANDING, budget_available, read_attempts
-from pii_anonymizer.student_continuation import WORKER_REVISION, Continuation
+from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
 
 
 def carry_placement_failure(cell, carried, inputs, digests, *, plan):
@@ -96,6 +96,9 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
         status = latest["status"] if latest else None
         if status == "succeeded":
             return True
+        if latest and latest.get("evidence", {}).get("placement_deadline"):
+            print(f"{profile} is missing at the placement deadline.", flush=True)
+            return False
         if status == "training_failed":
             return False
         if latest and "placement" not in latest:
@@ -124,6 +127,9 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
                 )
             if not budget_available(counted):
                 print(f"{profile} exhausted its student attempt budget.", flush=True)
+                return False
+            if cloud.cutoff_reached(args.placement_deadline):
+                print(f"{profile} is missing at the placement deadline.", flush=True)
                 return False
             number = latest["number"] + 1 if latest else 1
             region, mode = next_placement(placements, latest)
@@ -164,7 +170,8 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
 def plan_full_before_selection(args, config, profiles, placements):
     """Verify all possible initial inputs without selecting or using any scores."""
     continuation = args.verified_continuation
-    pointer = Path(cloud.settings_for(config, "full", args.run)["data"])
+    full_settings = cloud.settings_for(config, "full", args.run)
+    pointer = Path(full_settings["data"])
     data, resolved = cloud.check_data(pointer)
     common = {path.name: path for path in cloud.staged_paths(pointer)}
     common.update({pointer.stem: data, pointer.name: resolved})
@@ -179,6 +186,23 @@ def plan_full_before_selection(args, config, profiles, placements):
         digests = {name: file_sha256(path) for name, path in paths.items()}
         continuation.verify_inputs(profile, paths, digests)
     region, mode = placements[0]
+    identifier = student_submission_id(continuation.experiment, args.run, 1)
+    job = cloud.build_job(
+        identifier,
+        "full",
+        WORKER_REVISION,
+        PLAN_URI,
+        cloud.cap_seconds(full_settings["max_hours"], runner=False),
+        args.run,
+        machine="l4",
+        config=config,
+    )
+    # The actual selection and init digests are bound and verified at launch.
+    binding = {"initial_sha256": "plan", "selection_sha256": None, "cache_sha256": None}
+    cloud.bind_student_job(job, identifier, args.run, binding)
+    continuation.verify_job(
+        job, identifier, full_settings, {"student-init/student_export.json": "plan"}
+    )
     print(
         f"{args.run} attempt 1 in {region} ({mode}), conditional on a locked screen selection.",
         flush=True,
@@ -218,6 +242,8 @@ def run_grid(args):
             print(
                 "Placement order: " + ", ".join(f"{region}:{mode}" for region, mode in placements)
             )
+            if args.placement_deadline:
+                print(f"Placement deadline: {args.placement_deadline.isoformat()}")
         if args.mode == "full":
             if not args.student_selection:
                 return plan_full_before_selection(args, config, screens, placements)

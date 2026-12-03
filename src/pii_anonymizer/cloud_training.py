@@ -21,7 +21,7 @@ import os
 import re
 import subprocess
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import google.auth
@@ -43,7 +43,7 @@ from pii_anonymizer.student import (
     verify_initial_checkpoint,
     verify_screen_identity,
 )
-from pii_anonymizer.student_attempts import MAX_ATTEMPTS, budget_available, read_attempts
+from pii_anonymizer.student_attempts import MAX_SUBMISSIONS, budget_available, read_attempts
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
@@ -291,6 +291,8 @@ def wait_for_job(
     runner_deadline: float | None = None,
     queue_wait_seconds: int | None = QUEUE_WAIT_SECONDS,
     student: bool = False,
+    output_names=lambda: [],
+    placement_deadline: datetime | None = None,
 ) -> None:
     url = f"{job_endpoint}/{name}"
     deadline = math.inf
@@ -298,6 +300,9 @@ def wait_for_job(
         deadline = time.monotonic() + queue_wait_seconds + seconds
     if runner_deadline is not None:
         deadline = min(deadline, runner_deadline - FINISH_RESERVE_SECONDS)
+    worker_observed = False
+    worker_observed_before_cutoff = False
+    cutoff_cancel_requested = False
     while time.monotonic() < deadline:
         try:
             job = request(session, "GET", url)
@@ -305,7 +310,18 @@ def wait_for_job(
             time.sleep(10)
             continue
         state = job["state"]
+        past_cutoff = cutoff_reached(placement_deadline)
+        worker_observed |= state == "JOB_STATE_RUNNING"
+        worker_observed_before_cutoff |= state == "JOB_STATE_RUNNING" and not past_cutoff
         if state == "JOB_STATE_SUCCEEDED":
+            if past_cutoff and not worker_observed_before_cutoff:
+                if not logged_worker_before_cutoff(session, name, placement_deadline):
+                    raise TerminalJobError(
+                        f"No worker start by the placement deadline. Job {name}",
+                        infrastructure=False,
+                        worker_started=True,
+                        evidence={"placement_deadline": placement_deadline.isoformat()},
+                    )
             return
         if state in {
             "JOB_STATE_FAILED",
@@ -326,10 +342,13 @@ def wait_for_job(
             )
             queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
             unstarted = not job.get("startTime") and (queue_ended or capacity)
-            if student and not unstarted and (queue_ended or capacity):
-                if provisioning := provisioning_logs(session, name, state):
-                    evidence["provisioning_logs"] = provisioning
-                    unstarted = True
+            retryable = capacity or unstarted
+            if student:
+                retryable, unstarted = student_failure(
+                    session, name, state, job, worker_observed, evidence, output_names
+                )
+                if cutoff_cancel_requested:
+                    evidence["placement_deadline"] = placement_deadline.isoformat()
             if not unstarted and reached_cap(job, seconds):
                 raise TerminalJobError(
                     f"Training cap of {seconds} seconds reached. Job {name}",
@@ -339,10 +358,26 @@ def wait_for_job(
                 )
             raise TerminalJobError(
                 f"Agent Platform job ended in {state}. Job {name}",
-                infrastructure=capacity or unstarted,
+                infrastructure=retryable,
                 worker_started=not unstarted,
                 evidence=evidence,
             )
+        if (
+            past_cutoff
+            and not cutoff_cancel_requested
+            and not worker_observed
+            and state in {"JOB_STATE_QUEUED", "JOB_STATE_PENDING"}
+            and provisioning_logs(session, name, state)
+            and not output_names()
+        ):
+            try:
+                request(session, "POST", f"{url}:cancel")
+            except RequestException:
+                raise TrainingError(
+                    f"Placement deadline reached. Reconcile the cancellation of {name}"
+                ) from None
+            cutoff_cancel_requested = True
+            print(f"Placement deadline reached. Awaiting cancellation of {name}.", flush=True)
         time.sleep(10)
     try:
         request(session, "POST", f"{url}:cancel")
@@ -355,11 +390,35 @@ def cancelled_during_provisioning(session, name):
     return bool(provisioning_logs(session, name, "JOB_STATE_CANCELLED"))
 
 
-def provisioning_logs(session, name, state):
+def student_failure(session, name, state, job, worker_observed, evidence, output_names):
+    """Free a placement slot only with pre-worker evidence and no training output."""
+    outputs = output_names()
+    evidence["training_outputs"] = outputs
+    error = job.get("error", {})
+    message = error.get("message", "")
+    capacity = error.get("code") == 8 or "resources are insufficient" in message.casefold()
+    queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
+    if not worker_observed and not outputs and (queue_ended or capacity):
+        if capacity and not job.get("startTime"):
+            return True, True
+        if logs := provisioning_logs(session, name, state):
+            evidence["provisioning_logs"] = logs
+            return True, True
+    # Generic worker errors and capacity/availability codes do not establish
+    # a mid-run infrastructure failure.
+    interruption = re.search(
+        r"\b(?:preempted|preemption|host (?:was )?lost|host (?:loss|failure))\b",
+        message,
+        re.IGNORECASE,
+    )
+    return bool(interruption and "training.json" not in outputs), False
+
+
+def job_log_page(session, name):
     # Vertex can set startTime while the service is still provisioning the worker.
     log_name = f"projects/{PROJECT}/logs/ml.googleapis.com%2F{name.rsplit('/', 1)[-1]}"
     try:
-        page = request(
+        return request(
             session,
             "POST",
             "https://logging.googleapis.com/v2/entries:list",
@@ -371,8 +430,25 @@ def provisioning_logs(session, name, state):
         )
     except (RequestException, ValueError):
         return None
+
+
+def logged_worker_before_cutoff(session, name, cutoff):
+    page = job_log_page(session, name) or {}
+    for entry in page.get("entries", []):
+        if entry.get("textPayload") == "Job is running." and entry.get("timestamp"):
+            if datetime.fromisoformat(entry["timestamp"]) <= cutoff:
+                return True
+    return False
+
+
+def provisioning_logs(session, name, state):
+    page = job_log_page(session, name) or {}
     messages = [entry.get("textPayload", "") for entry in page.get("entries", [])]
-    allowed = {"Waiting for job to be provisioned.", "Finished tearing down training program."}
+    allowed = {
+        "Waiting for job to be provisioned.",
+        "Tearing down training program.",
+        "Finished tearing down training program.",
+    }
     if state == "JOB_STATE_EXPIRED":
         allowed.add("Job expired.")
     if state == "JOB_STATE_CANCELLED":
@@ -381,7 +457,7 @@ def provisioning_logs(session, name, state):
         allowed.add("Job cancelled.")
     if (
         not page.get("nextPageToken")
-        and any(message.startswith("Vertex AI is provisioning") for message in messages)
+        and messages
         and all(
             message.startswith("Vertex AI is provisioning") or message in allowed
             for message in messages
@@ -549,7 +625,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
     parser.add_argument("--run", help="a teacher or student run profile from params.yaml")
     parser.add_argument(
-        "--attempt", type=int, choices=range(1, MAX_ATTEMPTS + 1), help="student attempt number"
+        "--attempt",
+        type=int,
+        choices=range(1, MAX_SUBMISSIONS + 1),
+        help="student submission number",
     )
     parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
     parser.add_argument("--student-selection", type=Path, help="frozen screen selection JSON")
@@ -569,6 +648,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--plan-after-cancel", help="assume this submitted job ends before starting"
     )
+    parser.add_argument("--placement-deadline", type=utc_deadline, metavar="UTC")
     parser.add_argument("--target-cache", type=Path, help="verified full teacher cache")
     parser.add_argument("--cache-sha256", help="expected SHA-256 of the frozen teacher cache")
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
@@ -616,7 +696,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         if args.max_wait_seconds is not None and args.max_wait_seconds < 0:
             parser.error("--max-wait-seconds must be non-negative")
         return args
-    if any((args.placement, args.per_region is not None, args.continue_experiment, args.plan)):
+    if any(
+        (
+            args.placement,
+            args.per_region is not None,
+            args.continue_experiment,
+            args.plan,
+            args.placement_deadline,
+        )
+    ):
         parser.error("Placement and plan options require --screens or a student --full run")
     if (args.mode == "ci") == bool(args.id):
         parser.error("--trial, --full and --screen need --id. CI takes no --id")
@@ -640,9 +728,27 @@ def uses_driver(args):
     return args.mode == "screens" or (
         args.mode == "full"
         and bool(
-            args.placement or args.per_region is not None or args.plan or args.continue_experiment
+            args.placement
+            or args.per_region is not None
+            or args.plan
+            or args.continue_experiment
+            or args.placement_deadline
         )
     )
+
+
+def utc_deadline(value):
+    try:
+        deadline = datetime.fromisoformat(value)
+    except ValueError:
+        deadline = None
+    if deadline is None or deadline.utcoffset() != UTC.utcoffset(None):
+        raise argparse.ArgumentTypeError("Use a UTC timestamp such as 2026-12-03T15:00:00Z")
+    return deadline
+
+
+def cutoff_reached(at):
+    return at is not None and datetime.now(UTC) >= at
 
 
 def stage_student(
@@ -737,7 +843,7 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None, 
                 )
             ):
                 raise TrainingError(
-                    "A new attempt requires remaining budget and an unchanged retryable job"
+                    "A new attempt requires a failed job and unchanged inputs, with budget left"
                 )
             record = {
                 "number": number,
@@ -805,6 +911,13 @@ def student_input_fingerprint(job, identifier, profile, digests):
     ]
     payload = {"job": logical_job, "sources": digests}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def bind_student_job(job, identifier, profile, binding):
+    job["displayName"] = f"{profile}-{identifier[:8]}"
+    job["labels"]["model"] = "student"
+    args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
+    args.append(json.dumps({**binding, "staged_directory": args[0]}, sort_keys=True))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -877,6 +990,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
             else (os.environ["MLFLOW_TRACKING_URI"])
         )
         validate_tracking_uri(uri)
+        if continuation and not plan and uri == "https://plan.invalid":
+            raise TrainingError("Continuation requires the original tracking URI")
         job = build_job(
             identifier,
             args.mode,
@@ -893,11 +1008,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
         if student:
             student_paths, binding = stage_student(args, student, revision, params_sha256)
             paths.update(student_paths)
-            job["displayName"] = f"{args.run}-{identifier[:8]}"
-            job["labels"]["model"] = "student"
-            container_args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
-            binding["staged_directory"] = container_args[0]
-            container_args.append(json.dumps(binding, sort_keys=True))
+            bind_student_job(job, identifier, args.run, binding)
         elif any(
             (
                 args.student_init,
@@ -924,6 +1035,9 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     profile = continuation.verify_winner(json.loads(raw)["choice"])
                 proof = continuation.verify_inputs(
                     profile, paths, digests, full=full, control=student.get("role") == "control"
+                )
+                proof["effective_job_sha256"] = continuation.verify_job(
+                    job, identifier, settings, digests
                 )
             if plan and continuation and (previous := getattr(args, "previous_attempt", None)):
                 if "MLFLOW_TRACKING_URI" in os.environ and previous["input_fingerprint"] != inputs:
@@ -969,6 +1083,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
             else:
                 stage_inputs(bucket, prefix, paths)
             cap_seconds(hours, **budget)
+            if student and cutoff_reached(args.placement_deadline):
+                raise TrainingError("Placement deadline reached before job creation")
             if attempt and attempt["status"] == "staging":
                 save_attempt(folder, attempt, status="pending")
 
@@ -999,8 +1115,23 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 runner_deadline=runner_deadline,
                 queue_wait_seconds=queue_wait_seconds,
                 student=bool(student),
+                output_names=lambda: sorted(
+                    blob.name.rsplit("/", 1)[-1]
+                    for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{identifier}/")
+                ),
+                placement_deadline=args.placement_deadline,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
+            if continuation:
+                record = json.loads((folder / "training.json").read_bytes())
+                try:
+                    continuation.verify_runtime(record)
+                except ValueError as error:
+                    record.update(status="failed", failure=str(error))
+                    (folder / "training.json").write_text(json.dumps(record, indent=2) + "\n")
+                    raise TerminalJobError(
+                        str(error), infrastructure=False, worker_started=True
+                    ) from None
             if attempt:
                 save_attempt(folder, attempt, status="succeeded")
     except (

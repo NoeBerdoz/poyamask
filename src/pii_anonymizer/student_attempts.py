@@ -3,24 +3,19 @@
 import json
 import re
 
-from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student import experiment_id, student_submission_id
 
 MAX_WORKER_ATTEMPTS = 3
-MAX_PLACEMENT_FAILURES = 12
-MAX_ATTEMPTS = MAX_WORKER_ATTEMPTS + MAX_PLACEMENT_FAILURES
+MAX_SUBMISSIONS = 12
 OUTSTANDING = {"staging", "pending", "submitted"}
 TERMINAL = {"job_failed", "training_failed", "succeeded"}
 
 
 def budget_available(attempts):
-    placement_failures = sum(
-        attempt["status"] == "job_failed" and not attempt.get("worker_started", False)
-        for attempt in attempts
+    worker_attempts = sum(
+        attempt.get("worker_started", attempt["status"] != "job_failed") for attempt in attempts
     )
-    return (
-        placement_failures < MAX_PLACEMENT_FAILURES
-        and len(attempts) - placement_failures < MAX_WORKER_ATTEMPTS
-    )
+    return len(attempts) < MAX_SUBMISSIONS and worker_attempts < MAX_WORKER_ATTEMPTS
 
 
 def read_attempts(cell, profile, guard=lambda *paths: None):
@@ -65,7 +60,19 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
                     or attempts[-1]["input_fingerprint"] != attempt["input_fingerprint"]
                 )
             )
-            or (proof is not None and proof["experiment"] != experiment)
+            or (
+                proof is not None
+                and (
+                    proof["experiment"] != experiment
+                    or experiment_id(
+                        proof["worker_revision"], proof["staged_sha256"]["params.yaml"]
+                    )
+                    != experiment
+                    or proof["staged_sha256"]["params.yaml"]
+                    != proof["repository_files_sha256"]["params.yaml"]
+                    or not re.fullmatch("[0-9a-f]{64}", proof["effective_job_sha256"])
+                )
+            )
         ):
             raise ValueError(f"{profile}: inconsistent attempt history")
         attempts.append(attempt)

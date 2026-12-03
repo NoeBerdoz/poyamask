@@ -35,6 +35,7 @@ from pii_anonymizer.student import (
     verify_screen_identity,
 )
 from pii_anonymizer.student_attempts import OUTSTANDING, read_attempts
+from pii_anonymizer.student_continuation import EFFECTIVE_JOBS, RECEIPT_SHA256, WORKER_REVISION
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
@@ -322,7 +323,16 @@ def lock(points, phase):
 
 
 def run_attempts(folder, profile):
-    return read_attempts(folder, profile, guard)
+    attempts = read_attempts(folder, profile, guard)
+    for attempt in attempts:
+        if proof := attempt.get("continuation"):
+            if (
+                proof["worker_revision"] != WORKER_REVISION
+                or proof["receipt_sha256"] != RECEIPT_SHA256
+                or proof["effective_job_sha256"] != EFFECTIVE_JOBS.get(profile)
+            ):
+                raise ValueError(f"{profile}: unverified launcher continuation receipt")
+    return attempts
 
 
 def score_runs(args, validation, report):
@@ -380,7 +390,7 @@ def score_runs(args, validation, report):
             root.name != experiment_id(record["git_sha"], record["settings"]["params_sha256"])
             or record["submission_id"] != latest["submission_id"]
             or record["job"] != latest.get("job")
-            or (latest["status"] == "job_failed" and not latest.get("worker_started"))
+            or latest["status"] == "job_failed"
             or (latest["status"] == "training_failed" and record["status"] != "failed")
             or (latest["status"] == "succeeded" and record["status"] != "succeeded")
         ):

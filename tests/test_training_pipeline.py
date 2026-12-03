@@ -54,7 +54,7 @@ def bucket():
             )
         return blobs[path]
 
-    return Mock(blob=Mock(side_effect=blob))
+    return Mock(blob=Mock(side_effect=blob), list_blobs=Mock(return_value=[]))
 
 
 def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, bucket):
@@ -144,7 +144,9 @@ def test_student_launcher_advances_only_after_definitive_failure(
     inputs.write_text("frozen inputs")
     monkeypatch.setattr(cloud_training, "check_data", lambda pointer: (inputs, inputs))
     monkeypatch.setattr(cloud_training, "staged_paths", lambda pointer: ())
-    monkeypatch.setattr(cloud_training, "stage_student", lambda *args: ({}, {}))
+    monkeypatch.setattr(
+        cloud_training, "stage_student", lambda *args: ({}, {"selection_sha256": None})
+    )
     monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
     download_outputs = Mock()
     monkeypatch.setattr(cloud_training, "download_outputs", download_outputs)

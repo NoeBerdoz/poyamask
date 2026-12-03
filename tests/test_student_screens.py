@@ -2,6 +2,7 @@ import json
 import threading
 import time
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -10,8 +11,8 @@ import pytest
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer import student_screens as screens
 from pii_anonymizer.student import student_submission_id
-from pii_anonymizer.student_attempts import MAX_PLACEMENT_FAILURES
-from pii_anonymizer.student_continuation import Continuation
+from pii_anonymizer.student_attempts import MAX_SUBMISSIONS
+from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
 from pii_anonymizer.student_selection import run_attempts
 
 
@@ -35,7 +36,7 @@ def test_unavailable_placement_is_refused(region, mode, reason):
 @pytest.mark.parametrize(
     ("started", "messages", "retryable"),
     [
-        (False, [], True),
+        (False, ["Job cancelled."], True),
         (
             True,
             [
@@ -45,6 +46,26 @@ def test_unavailable_placement_is_refused(region, mode, reason):
                 "Job cancelled.",
             ],
             True,
+        ),
+        (
+            True,
+            [
+                "Waiting for job to be provisioned.",
+                "Vertex AI is provisioning job running framework...",
+                "Tearing down training program.",
+                "Job cancelled.",
+            ],
+            True,
+        ),
+        (
+            True,
+            [
+                "Vertex AI is provisioning job running framework...",
+                "Job is running.",
+                "Tearing down training program.",
+                "Job cancelled.",
+            ],
+            False,
         ),
         (True, ["Worker training started.", "Job cancelled."], False),
     ],
@@ -68,7 +89,7 @@ def test_cancellation_is_retryable_during_provisioning(monkeypatch, started, mes
     assert error.value.worker_started is not retryable
     if started and retryable:
         assert error.value.evidence["provisioning_logs"] == messages
-    assert request.call_count == (2 if started else 1)
+    assert request.call_count == 2
 
 
 def test_carry_keeps_original_claim_and_enforces_staged_bytes(tmp_path):
@@ -154,7 +175,7 @@ def test_grid_limits_concurrency_and_rotates_only_infrastructure_failures(tmp_pa
         )
     assert peaks == {"europe-west4": 1, "us-central1": 1}
     assert len(visits) == 8
-    assert visits[exhausted] == ["europe-west4", "us-central1"] * (MAX_PLACEMENT_FAILURES // 2)
+    assert visits[exhausted] == ["europe-west4", "us-central1"] * (MAX_SUBMISSIONS // 2)
     assert visits[worker_bug] == ["us-central1"]
     assert visits[one_retry] == ["europe-west4", "us-central1"]
 
@@ -229,3 +250,104 @@ def test_continuation_refuses_worker_source_revision_change(monkeypatch, tmp_pat
     )
     with pytest.raises(ValueError, match="outside the host launcher"):
         Continuation("launcher", tmp_path, tmp_path / "receipt", None, None, [])
+
+
+@pytest.mark.parametrize(
+    ("message", "outputs", "retryable"),
+    [
+        ("Worker was preempted by Vertex AI.", [], True),
+        ("Worker was preempted by Vertex AI.", ["training.json"], False),
+        ("Internal worker error.", [], False),
+        ("Resource exhausted in worker.", [], False),
+    ],
+)
+def test_only_confirmed_midrun_infrastructure_can_retry(monkeypatch, message, outputs, retryable):
+    monkeypatch.setattr(cloud.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        cloud,
+        "request",
+        Mock(
+            side_effect=[
+                {"state": "JOB_STATE_RUNNING"},
+                {"state": "JOB_STATE_FAILED", "error": {"code": 8, "message": message}},
+            ]
+        ),
+    )
+    with pytest.raises(cloud.TerminalJobError) as caught:
+        cloud.wait_for_job(
+            Mock(),
+            "job",
+            30,
+            job_endpoint="https://example.com",
+            student=True,
+            output_names=lambda: outputs,
+        )
+    assert caught.value.infrastructure is retryable
+    assert caught.value.worker_started
+
+
+def test_cutoff_cancels_provisioning_and_waits_for_confirmed_terminal_state(monkeypatch):
+    monkeypatch.setattr(cloud.time, "sleep", lambda _: None)
+    start = "2026-12-03T04:01:15Z"
+    logs = [{"textPayload": "Waiting for job to be provisioned."}]
+    request = Mock(
+        side_effect=[
+            {"state": "JOB_STATE_PENDING", "startTime": start},
+            {"entries": logs},
+            {},
+            {"state": "JOB_STATE_CANCELLED", "startTime": start},
+            {"entries": [*logs, {"textPayload": "Job cancelled."}]},
+        ]
+    )
+    monkeypatch.setattr(cloud, "request", request)
+    with pytest.raises(cloud.TerminalJobError) as caught:
+        cloud.wait_for_job(
+            Mock(),
+            "job",
+            30,
+            job_endpoint="https://example.com",
+            student=True,
+            placement_deadline=datetime(2000, 1, 1, tzinfo=UTC),
+        )
+    assert caught.value.infrastructure and not caught.value.worker_started
+    assert caught.value.evidence["placement_deadline"] == "2000-01-01T00:00:00+00:00"
+    assert request.call_args_list[2].args[1:] == ("POST", "https://example.com/job:cancel")
+
+
+def test_effective_job_allows_placement_but_refuses_a_different_worker():
+    profile = "student-distilled"
+    config = cloud.yaml.safe_load(cloud.PARAMS.read_bytes())
+    settings = cloud.settings_for(config, "full", profile)
+    identifier = "a" * 32
+    continuation = object.__new__(Continuation)
+    digests = {
+        "student-init/student_export.json": "initial",
+        "teacher-v2-targets.sqlite": "cache",
+        "student-selection.json": "locked selection",
+    }
+    for wait in (None, 900):
+        job = cloud.build_job(
+            identifier,
+            "full",
+            WORKER_REVISION,
+            PLAN_URI,
+            18_000,
+            profile,
+            machine="l4",
+            max_wait_seconds=wait,
+            config=config,
+        )
+        cloud.bind_student_job(
+            job,
+            identifier,
+            profile,
+            {
+                "initial_sha256": "initial",
+                "cache_sha256": "cache",
+                "selection_sha256": "locked selection",
+            },
+        )
+        continuation.verify_job(job, identifier, settings, digests)
+    job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["imageUri"] += "-changed"
+    with pytest.raises(ValueError, match="Effective student job differs"):
+        continuation.verify_job(job, identifier, settings, digests)

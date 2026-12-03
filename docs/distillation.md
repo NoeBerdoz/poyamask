@@ -129,17 +129,18 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   Token coverage is reported independently of selection.
 - Use seed 1, the same row order, optimizer, learning rates, batch of 4, accumulation
   of 2, five-hour cap and L4 machine as v2 run 2. Record the target cache digest and
-  code and configuration revisions. A confirmed infrastructure failure may be rerun
-  with identical inputs, up to three attempts total, all recorded. Non-finite loss
-  or weights or more than 1% skipped batches fails the run and makes it ineligible.
-  Report missing grid cells. A shared defect invalidates all affected comparisons
-  and requires a common fix and rerun.
-- **Amendment 1, pending vote.** An infrastructure failure before any worker
-  started (creation refused, capacity refusal, Flex Start wait expired,
-  cancellation while provisioning) is a placement failure. Record it and rerun
-  unchanged without charging it to the three training attempts. At most three
-  attempts may start a worker. The launcher stops after twelve placement failures
-  per cell or full run.
+  code and configuration revisions. Report missing grid cells. A shared defect
+  invalidates all affected comparisons and requires a common fix and rerun.
+- **Amendment 1, adopted 3 December 2026 at 11:35 UTC.** An infrastructure
+  failure before a worker starts is a placement failure. Verify the refusal or
+  provisioning-only logs and absence of training outputs. Record the failure
+  and rerun with identical inputs. Every submission counts toward the cap of
+  12 per run, including earlier submissions. Up to three attempts may start a
+  worker. After a worker starts, only confirmed infrastructure failures, such
+  as preemption or host loss, are retryable. Non-finite loss or weights, more
+  than 1% skipped batches, reaching the training cap, or a worker error stops
+  the run as `training_failed`. Keep pending and ambiguous submissions attached
+  to their recorded attempt. Only one submission can be live for a run.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
@@ -285,7 +286,7 @@ uv run python -m pii_anonymizer.cloud_training --screens --plan \
 
 For the initial placements that failed at `6d0724a`, use the verified receipt
 in the round 3 report with `--carry-attempts`. The driver checks the staged
-training files against the receipt before it carries attempt 1 to the new
+training files against the receipt before it carries submission 1 to the new
 revision, with the original submission ID and fingerprint in the history.
 
 To continue the frozen `4d8a525` experiment from a launcher-only revision,
@@ -293,11 +294,16 @@ pass `--continue-experiment "$EXPERIMENT"` and
 `--continuation-receipt .review/round3-placement-recovery.json` to the grid and
 both full runs. The launcher checks the pinned worker files and every staged
 byte against the original receipt. It records the launcher revision and
-digests on new attempts, and uses the verified original worker revision for
-the experiment ID and full-run selection checks. Use the original
+digests on new attempts, including the effective job, and uses the original
+worker revision for the experiment ID and full-run selection checks. Use the original
 `MLFLOW_TRACKING_URI` so the recorded retry fingerprint also matches.
 `--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
 the next placement if that outstanding job ends before a worker starts.
+Use `--placement-deadline 2026-12-03T15:00:00Z` for the eighth cell. The
+driver stops new submissions at that cutoff and requests cancellation only
+when observable evidence still shows provisioning without training outputs.
+The eighth cell is disclosed as missing if no worker starts by the cutoff or
+it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
@@ -318,11 +324,11 @@ INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "
 CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
 uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
   --id student-distilled --student-init "$INITIAL" \
-  --placement europe-west4:on-demand --placement us-central1:flex \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
 uv run python -m pii_anonymizer.cloud_training --full --run student-control \
   --id student-control --student-init "$INITIAL" \
-  --placement europe-west4:on-demand --placement us-central1:flex \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION"
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
