@@ -102,6 +102,20 @@ def test_cancellation_is_retryable_during_provisioning(monkeypatch, started, mes
     assert request.call_count == 2
 
 
+def test_provisioning_logs_follow_empty_pages_and_veto_worker_output(monkeypatch):
+    request = Mock(
+        side_effect=[
+            {"entries": [], "nextPageToken": "first-page-token"},
+            {"entries": [{"textPayload": "Job cancelled."}], "nextPageToken": "older"},
+            {"entries": [{"textPayload": "Worker failed."}]},
+        ]
+    )
+    monkeypatch.setattr(cloud, "request", request)
+    assert not cloud.cancelled_during_provisioning(Mock(), "job")
+    assert request.call_args_list[1].kwargs["json"]["pageToken"] == "first-page-token"
+    assert request.call_args_list[2].kwargs["json"]["pageToken"] == "older"
+
+
 def test_carry_keeps_original_claim_and_enforces_staged_bytes(tmp_path):
     profile = "student-first-full-a5"
     origin = "1" * 32

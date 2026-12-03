@@ -94,6 +94,7 @@ QUEUE_WAIT_SECONDS = 20 * 60
 FINISH_RESERVE_SECONDS = 15 * 60
 FLEX_DEFAULT_WAIT_SECONDS = 24 * 60 * 60
 CUTOFF_RECONCILE_SECONDS = 120
+MAX_JOB_LOG_PAGES = 8
 
 
 class TrainingError(RuntimeError):
@@ -346,7 +347,9 @@ def wait_for_job(
         worker_observed_before_cutoff |= state == "JOB_STATE_RUNNING" and not past_cutoff
         if state == "JOB_STATE_SUCCEEDED":
             if past_cutoff and not worker_observed_before_cutoff:
-                if not logged_worker_before_cutoff(session, name, placement_deadline):
+                if not logged_worker_before_cutoff(
+                    session, name, placement_deadline, since=job.get("createTime")
+                ):
                     raise TerminalJobError(
                         f"No worker start by the placement deadline. Job {name}",
                         infrastructure=False,
@@ -406,7 +409,10 @@ def wait_for_job(
                     f"Placement deadline reached. Job {name} remains attached for reconciliation"
                 )
             if not cutoff_cancel_requested and state in {"JOB_STATE_QUEUED", "JOB_STATE_PENDING"}:
-                if provisioning_logs(session, name, state) and not output_names():
+                if (
+                    provisioning_logs(session, name, state, since=job.get("createTime"))
+                    and not output_names()
+                ):
                     try:
                         request(session, "POST", f"{url}:cancel")
                     except RequestException:
@@ -444,7 +450,7 @@ def student_failure(session, name, state, job, worker_observed, evidence, output
             "JOB_STATE_FAILED",
         }
     ):
-        if logs := provisioning_logs(session, name, state):
+        if logs := provisioning_logs(session, name, state, since=job.get("createTime")):
             evidence["provisioning_logs"] = logs
             return True, True
     # The generic google.rpc.Status codes do not distinguish a worker failure.
@@ -456,37 +462,53 @@ def student_failure(session, name, state, job, worker_observed, evidence, output
     return False, False
 
 
-def job_log_page(session, name):
+def job_logs(session, name, *, since=None, running_before=None):
     # Vertex can set startTime while the service is still provisioning the worker.
     log_name = f"projects/{PROJECT}/logs/ml.googleapis.com%2F{name.rsplit('/', 1)[-1]}"
-    try:
-        return request(
-            session,
-            "POST",
-            "https://logging.googleapis.com/v2/entries:list",
-            json={
-                "resourceNames": [f"projects/{PROJECT}"],
-                "filter": f'logName="{log_name}"',
-                "pageSize": 1000,
-            },
+    filters = [f'logName="{log_name}"']
+    if since:
+        filters.append(f"timestamp >= {json.dumps(since)}")
+    if running_before:
+        filters.extend(
+            (
+                'textPayload="Job is running."',
+                f"timestamp <= {json.dumps(running_before.isoformat())}",
+            )
         )
+    parameters = {
+        "resourceNames": [f"projects/{PROJECT}"],
+        "filter": " AND ".join(filters),
+        "orderBy": "timestamp desc",
+        "pageSize": 1000,
+    }
+    entries = []
+    try:
+        for _ in range(MAX_JOB_LOG_PAGES):
+            page = request(
+                session, "POST", "https://logging.googleapis.com/v2/entries:list", json=parameters
+            )
+            entries.extend(page.get("entries", []))
+            if not (token := page.get("nextPageToken")):
+                return entries, True
+            parameters = {**parameters, "pageToken": token}
     except (RequestException, ValueError):
-        return None
+        pass
+    return entries, False
 
 
-def logged_worker_before_cutoff(session, name, cutoff):
-    page = job_log_page(session, name) or {}
-    for entry in page.get("entries", []):
+def logged_worker_before_cutoff(session, name, cutoff, *, since=None):
+    entries, _ = job_logs(session, name, since=since, running_before=cutoff)
+    for entry in entries:
         if entry.get("textPayload") == "Job is running." and entry.get("timestamp"):
             if datetime.fromisoformat(entry["timestamp"]) <= cutoff:
                 return True
     return False
 
 
-def provisioning_logs(session, name, state):
-    page = job_log_page(session, name) or {}
-    messages = [entry.get("textPayload", "") for entry in page.get("entries", [])]
-    if not page.get("nextPageToken") and provisioning_only(state, messages):
+def provisioning_logs(session, name, state, *, since=None):
+    entries, complete = job_logs(session, name, since=since)
+    messages = [entry.get("textPayload", "") for entry in entries]
+    if complete and provisioning_only(state, messages):
         return messages
     return None
 
