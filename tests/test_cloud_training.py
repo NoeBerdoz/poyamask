@@ -43,7 +43,16 @@ def test_run_profiles_and_screen_settings():
         for vocabulary in ("", "-min10")
         for alpha in ("05", "07")
     }
-    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"} | students
+    finals = ("student-final", "student-control")
+    assert set(settings) == {"v1-legacy", "v1-fixed", "lora", "low-lr"} | students | set(finals)
+    winner, control = (settings_for(PARAMS, "full", name) for name in finals)
+    assert (winner["alpha"], control["alpha"]) == (0.7, 0)
+    assert (
+        winner["student_sha256"]
+        == control["student_sha256"]
+        == PARAMS["training"]["runs"]["student-every-other-a07"]["student_sha256"]
+    )
+    assert (winner["epochs"], winner["rows"], winner["max_hours"]) == (2, None, 3)
     for profile, run in settings.items():
         assert (run["rows"], run["epochs"], run["checkpoint_rows"]) == (50_000, 1, 10_000)
         assert run["run_profile"] == profile

@@ -142,6 +142,24 @@ training:
       alpha: 0.7
       student_sha256: 17fa597ce68232b01c489cd76bc5e3780d97f7af7d1aaa2d4c275a1f98fc92e5
       max_hours: 1.5
+    # The screen winner (every-other, #71 vocabulary, alpha 0.7) and its alpha = 0 control,
+    # trained with --full for 2 epochs (docs/distillation.md#student-selection).
+    student-final:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0.7
+      student_sha256: ec35d92cb2f8dfb9e1493e0c93a8ac0a4f387515e720e867434ae1395dd823a3
+      max_hours: 3
+    student-control:
+      recipe: student
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      alpha: 0
+      student_sha256: ec35d92cb2f8dfb9e1493e0c93a8ac0a4f387515e720e867434ae1395dd823a3
+      max_hours: 3
 
 # The student (#69, docs/distillation.md). #70 screens every candidate on T2-val and keeps one.
 distillation:
