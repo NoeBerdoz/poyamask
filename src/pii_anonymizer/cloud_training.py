@@ -43,6 +43,7 @@ from pii_anonymizer.student import (
     verify_initial_checkpoint,
     verify_screen_identity,
 )
+from pii_anonymizer.student_attempts import MAX_ATTEMPTS, budget_available, read_attempts
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
@@ -92,9 +93,11 @@ class TrainingError(RuntimeError):
 class TerminalJobError(TrainingError):
     """Agent Platform definitively refused creation or confirmed a failed job."""
 
-    def __init__(self, message, *, infrastructure=True):
+    def __init__(self, message, *, infrastructure=True, worker_started=False, evidence=None):
         super().__init__(message)
         self.infrastructure = infrastructure
+        self.worker_started = worker_started
+        self.evidence = evidence or {}
 
 
 def check_student_placement(region, mode):
@@ -261,7 +264,10 @@ def submit_once(
                         detail = ""
                     detail = " ".join(detail.split())[:400] if isinstance(detail, str) else ""
                     message = f"Agent Platform rejected job creation (HTTP {status})"
-                    raise TerminalJobError(f"{message}. {detail}" if detail else message) from None
+                    raise TerminalJobError(
+                        f"{message}. {detail}" if detail else message,
+                        evidence={"create_http_status": status},
+                    ) from None
             # The service may still accept the request. Never send it again.
             print(f"Create response unavailable. Looking up submission {submission}.", flush=True)
 
@@ -307,27 +313,35 @@ def wait_for_job(
             "JOB_STATE_EXPIRED",
             "JOB_STATE_PARTIALLY_SUCCEEDED",
         }:
-            if reached_cap(job, seconds):
-                raise TerminalJobError(
-                    f"Training cap of {seconds} seconds reached. Job {name}", infrastructure=False
-                )
             error = job.get("error", {})
+            evidence = {
+                "state": state,
+                "start_time": job.get("startTime"),
+                "end_time": job.get("endTime"),
+                "error_code": error.get("code"),
+                "error_message": " ".join(error.get("message", "").split())[:400],
+            }
             capacity = error.get("code") in (8, 14) or "resources are insufficient" in (
                 error.get("message", "").casefold()
             )
-            unstarted = not job.get("startTime") and state in {
-                "JOB_STATE_CANCELLED",
-                "JOB_STATE_EXPIRED",
-            }
-            provisioning = (
-                student
-                and state == "JOB_STATE_CANCELLED"
-                and not unstarted
-                and cancelled_during_provisioning(session, name)
-            )
+            queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
+            unstarted = not job.get("startTime") and (queue_ended or capacity)
+            if student and not unstarted and (queue_ended or capacity):
+                if provisioning := provisioning_logs(session, name, state):
+                    evidence["provisioning_logs"] = provisioning
+                    unstarted = True
+            if not unstarted and reached_cap(job, seconds):
+                raise TerminalJobError(
+                    f"Training cap of {seconds} seconds reached. Job {name}",
+                    infrastructure=False,
+                    worker_started=True,
+                    evidence=evidence,
+                )
             raise TerminalJobError(
                 f"Agent Platform job ended in {state}. Job {name}",
-                infrastructure=capacity or unstarted or provisioning,
+                infrastructure=capacity or unstarted,
+                worker_started=not unstarted,
+                evidence=evidence,
             )
         time.sleep(10)
     try:
@@ -338,6 +352,10 @@ def wait_for_job(
 
 
 def cancelled_during_provisioning(session, name):
+    return bool(provisioning_logs(session, name, "JOB_STATE_CANCELLED"))
+
+
+def provisioning_logs(session, name, state):
     # Vertex can set startTime while the service is still provisioning the worker.
     log_name = f"projects/{PROJECT}/logs/ml.googleapis.com%2F{name.rsplit('/', 1)[-1]}"
     try:
@@ -352,18 +370,25 @@ def cancelled_during_provisioning(session, name):
             },
         )
     except (RequestException, ValueError):
-        return False
+        return None
     messages = [entry.get("textPayload", "") for entry in page.get("entries", [])]
-    return (
+    allowed = {"Waiting for job to be provisioned.", "Finished tearing down training program."}
+    if state == "JOB_STATE_EXPIRED":
+        allowed.add("Job expired.")
+    if state == "JOB_STATE_CANCELLED":
+        if "Job cancelled." not in messages:
+            return None
+        allowed.add("Job cancelled.")
+    if (
         not page.get("nextPageToken")
-        and "Job cancelled." in messages
         and any(message.startswith("Vertex AI is provisioning") for message in messages)
         and all(
-            message.startswith("Vertex AI is provisioning")
-            or message in {"Waiting for job to be provisioned.", "Job cancelled."}
+            message.startswith("Vertex AI is provisioning") or message in allowed
             for message in messages
         )
-    )
+    ):
+        return messages
+    return None
 
 
 def reached_cap(job: dict, seconds: int) -> bool:
@@ -448,10 +473,12 @@ def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def stage_inputs(bucket, prefix: str, paths: dict[str, Path]) -> None:
+def stage_inputs(bucket, prefix: str, paths: dict[str, Path], *, expected=None) -> None:
     for name, path in paths.items():
         blob = bucket.blob(f"{prefix}/{name}")
         digest = file_sha256(path)
+        if expected is not None and digest != expected[name]:
+            raise TrainingError(f"Staged input {name} changed after verification")
         blob.metadata = {"sha256": digest}
         try:
             blob.upload_from_filename(path, if_generation_match=0, timeout=300)
@@ -521,19 +548,26 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--screens", action="store_const", const="screens", dest="mode")
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
     parser.add_argument("--run", help="a teacher or student run profile from params.yaml")
-    parser.add_argument("--attempt", type=int, choices=(1, 2, 3), help="student attempt number")
+    parser.add_argument(
+        "--attempt", type=int, choices=range(1, MAX_ATTEMPTS + 1), help="student attempt number"
+    )
     parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
     parser.add_argument("--student-selection", type=Path, help="frozen screen selection JSON")
     parser.add_argument(
         "--placement",
         action="append",
         metavar="REGION:MODE",
-        help="grid placement, repeat to supply alternatives",
+        help="student placement, repeat to supply ordered alternatives",
     )
     parser.add_argument("--per-region", type=int, help="maximum simultaneous grid jobs per region")
     parser.add_argument("--carry-attempts", type=Path, help="verified prior placement failures")
     parser.add_argument(
         "--plan", action="store_true", help="verify the grid plan without launching"
+    )
+    parser.add_argument("--continue-experiment", type=Path, help="existing frozen W4 directory")
+    parser.add_argument("--continuation-receipt", type=Path, help="verified Round 3 input receipt")
+    parser.add_argument(
+        "--plan-after-cancel", help="assume this submitted job ends before starting"
     )
     parser.add_argument("--target-cache", type=Path, help="verified full teacher cache")
     parser.add_argument("--cache-sha256", help="expected SHA-256 of the frozen teacher cache")
@@ -552,20 +586,38 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.set_defaults(mode="ci")
     args = parser.parse_args(argv)
-    if args.mode == "screens":
-        if any((args.id, args.run, args.attempt, args.student_selection, args.flex_start)):
-            parser.error("--screens sets each profile, attempt and scheduling mode itself")
-        if args.region != DEFAULT_REGION or args.machine != DEFAULT_MACHINE:
-            parser.error("--screens uses --placement and always selects L4")
-        if not args.student_init or not args.cache_sha256:
-            parser.error("--screens requires --student-init and --cache-sha256")
+    driver = uses_driver(args)
+    if bool(args.continue_experiment) != bool(args.continuation_receipt):
+        parser.error("--continue-experiment and --continuation-receipt must be used together")
+    if args.plan_after_cancel and not (
+        args.plan and args.continue_experiment and args.mode == "screens"
+    ):
+        parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
+    if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
+        parser.error("--carry-attempts applies only when starting a new screen grid")
+    if driver:
+        if args.mode == "screens":
+            if any((args.id, args.run, args.student_selection)):
+                parser.error("--screens sets each profile itself")
+            if not args.cache_sha256:
+                parser.error("--screens requires --cache-sha256")
+        elif args.run not in {"student-distilled", "student-control"} or not args.id:
+            parser.error(
+                "Use --run student-distilled or student-control and --id for full placement"
+            )
+        elif not args.student_selection and not (args.plan and args.continue_experiment):
+            parser.error("Full runs require --student-selection")
+        if args.attempt or args.flex_start or args.region != DEFAULT_REGION:
+            parser.error("The placement driver sets the region, attempt and scheduling mode")
+        if not args.student_init:
+            parser.error("The placement driver requires --student-init")
         if args.per_region is not None and args.per_region < 1:
             parser.error("--per-region must be positive")
         if args.max_wait_seconds is not None and args.max_wait_seconds < 0:
             parser.error("--max-wait-seconds must be non-negative")
         return args
-    if any((args.placement, args.per_region is not None, args.carry_attempts, args.plan)):
-        parser.error("--placement, --per-region, --carry-attempts and --plan require --screens")
+    if any((args.placement, args.per_region is not None, args.continue_experiment, args.plan)):
+        parser.error("Placement and plan options require --screens or a student --full run")
     if (args.mode == "ci") == bool(args.id):
         parser.error("--trial, --full and --screen need --id. CI takes no --id")
     if args.mode == "screen" and not args.run:
@@ -582,6 +634,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     elif args.flex_start:
         args.max_wait_seconds = FLEX_DEFAULT_WAIT_SECONDS
     return args
+
+
+def uses_driver(args):
+    return args.mode == "screens" or (
+        args.mode == "full"
+        and bool(
+            args.placement or args.per_region is not None or args.plan or args.continue_experiment
+        )
+    )
 
 
 def stage_student(
@@ -658,17 +719,26 @@ def student_attempt_location(output, revision, params_sha256, profile, number):
     return output / "student" / experiment / profile / f"attempt-{number}", identifier
 
 
-def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
+def student_attempt(folder, number, identifier, fingerprint, *, placement=None, continuation=None):
     path = folder / "attempt.json"
-    if number > 1:
-        previous = folder.parent / f"attempt-{number - 1}" / path.name
-        if not previous.is_file():
-            raise TrainingError("The previous student attempt must be recorded")
-        record = json.loads(previous.read_bytes())
-        if record["status"] != "job_failed" or record["input_fingerprint"] != fingerprint:
-            raise TrainingError("A new attempt requires a failed job and unchanged inputs")
-    with attempt_lock(path):
+    # Serialize history validation and creation across all attempts in this cell.
+    with attempt_lock(folder.parent / "history.json"):
+        history = read_attempts(folder.parent, folder.parent.name)
         if not path.is_file():
+            if (
+                number != len(history) + 1
+                or not budget_available(history)
+                or (
+                    history
+                    and (
+                        history[-1]["status"] != "job_failed"
+                        or history[-1]["input_fingerprint"] != fingerprint
+                    )
+                )
+            ):
+                raise TrainingError(
+                    "A new attempt requires remaining budget and an unchanged retryable job"
+                )
             record = {
                 "number": number,
                 "submission_id": identifier,
@@ -677,6 +747,8 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
             }
             if placement is not None:
                 record["placement"] = placement
+            if continuation is not None:
+                record["continuation"] = continuation
             write_attempt(path, record)
             return record
         record = json.loads(path.read_bytes())
@@ -686,6 +758,13 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
             or record["submission_id"] != identifier
         ):
             raise TrainingError("The student attempt is already bound to different inputs")
+        if recorded_proof := record.get("continuation"):
+            if not continuation or any(
+                continuation[key] != value
+                for key, value in recorded_proof.items()
+                if key != "launcher_revision"
+            ):
+                raise TrainingError("Reattach with the same verified worker and input receipt")
         if record.get("placement") != placement:
             raise TrainingError("Reattach using the recorded placement for this attempt")
     return record
@@ -730,7 +809,7 @@ def student_input_fingerprint(job, identifier, profile, digests):
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    if args.mode == "screens":
+    if uses_driver(args):
         from pii_anonymizer.student_screens import run_grid
 
         run_grid(args)
@@ -745,7 +824,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
     # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
     max_wait = args.max_wait_seconds
     queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
-    if not plan:
+    continuation = getattr(args, "verified_continuation", None)
+    if not plan and not continuation:
         OUTPUT.mkdir(exist_ok=True)
     status = OUTPUT / "training-status.txt"
     identifier = "unassigned"
@@ -783,6 +863,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
             folder, identifier = student_attempt_location(
                 OUTPUT, revision, params_sha256, args.run, number
             )
+            if continuation:
+                folder = continuation.root / args.run / folder.name
             if not plan:
                 folder.mkdir(parents=True, exist_ok=True)
             status = folder / "status.txt"
@@ -828,7 +910,32 @@ def launch(args, *, revision=None, carried=None, plan=False):
             raise TrainingError("Student inputs require a student run profile")
         if student:
             digests = {name: file_sha256(path) for name, path in paths.items()}
+            if digests.get("student-selection.json") != binding["selection_sha256"]:
+                raise TrainingError("Screen selection changed during verification")
             inputs = student_input_fingerprint(job, identifier, args.run, digests)
+            proof = None
+            if continuation:
+                profile = args.run
+                full = args.mode == "full"
+                if full:
+                    raw = paths["student-selection.json"].read_bytes()
+                    if hashlib.sha256(raw).hexdigest() != binding["selection_sha256"]:
+                        raise TrainingError("Screen selection changed during verification")
+                    profile = continuation.verify_winner(json.loads(raw)["choice"])
+                proof = continuation.verify_inputs(
+                    profile, paths, digests, full=full, control=student.get("role") == "control"
+                )
+            if plan and continuation and (previous := getattr(args, "previous_attempt", None)):
+                if "MLFLOW_TRACKING_URI" in os.environ and previous["input_fingerprint"] != inputs:
+                    raise TrainingError(
+                        "Recorded attempt fingerprint differs from the planned inputs"
+                    )
+                if "MLFLOW_TRACKING_URI" not in os.environ:
+                    print(
+                        "Plan deferred the historical job fingerprint check "
+                        "until MLFLOW_TRACKING_URI is set.",
+                        flush=True,
+                    )
             if carried:
                 from pii_anonymizer.student_screens import carry_placement_failure
 
@@ -836,10 +943,14 @@ def launch(args, *, revision=None, carried=None, plan=False):
             if plan:
                 print(f"{args.run} attempt {number} in {args.region} ({mode})", flush=True)
                 return
-            attempt = student_attempt(folder, number, identifier, inputs, placement=placement)
+            attempt = student_attempt(
+                folder, number, identifier, inputs, placement=placement, continuation=proof
+            )
             print(f"Attempt record in {folder}", flush=True)
-            if attempt["status"] == "job_failed" and not attempt.get("job"):
+            if attempt["status"] in {"job_failed", "training_failed"}:
                 raise TrainingError(attempt["failure"])
+            if attempt["status"] == "succeeded":
+                return
             fingerprint = hashlib.sha256(
                 json.dumps(
                     {"job": job, "region": args.region, "sources": digests}, sort_keys=True
@@ -853,22 +964,27 @@ def launch(args, *, revision=None, carried=None, plan=False):
         bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
 
         def stage_and_check_budget(bucket, prefix):
-            stage_inputs(bucket, prefix, paths)
+            if student:
+                stage_inputs(bucket, prefix, paths, expected=digests)
+            else:
+                stage_inputs(bucket, prefix, paths)
             cap_seconds(hours, **budget)
             if attempt and attempt["status"] == "staging":
                 save_attempt(folder, attempt, status="pending")
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
-            name = submit_once(
-                session,
-                bucket,
-                identifier,
-                fingerprint,
-                job,
-                stage_and_check_budget,
-                jobs_url=jobs_url,
-            )
+            name = attempt.get("job") if attempt else None
+            if not name:
+                name = submit_once(
+                    session,
+                    bucket,
+                    identifier,
+                    fingerprint,
+                    job,
+                    stage_and_check_budget,
+                    jobs_url=jobs_url,
+                )
             status.write_text(f"Agent Platform job {name}\n")
             if attempt:
                 if attempt["status"] in {"staging", "pending", "submitted"}:
@@ -899,12 +1015,25 @@ def launch(args, *, revision=None, carried=None, plan=False):
         if attempt:
             if isinstance(exc, TerminalJobError):
                 terminal = "job_failed" if exc.infrastructure else "training_failed"
-                save_attempt(folder, attempt, status=terminal, failure=message)
+                save_attempt(
+                    folder,
+                    attempt,
+                    status=terminal,
+                    failure=message,
+                    worker_started=exc.worker_started,
+                    evidence=exc.evidence,
+                )
             elif (folder / "training.json").is_file():
                 training = json.loads((folder / "training.json").read_bytes())
                 if training.get("status") == "failed":
-                    save_attempt(folder, attempt, status="training_failed", failure=message)
-        if not plan:
+                    save_attempt(
+                        folder,
+                        attempt,
+                        status="training_failed",
+                        failure=message,
+                        worker_started=True,
+                    )
+        if not plan and status.parent.is_dir():
             status.write_text(f"{message} (submission {identifier})\n")
         raise SystemExit(f"{message} (submission {identifier})") from None
 

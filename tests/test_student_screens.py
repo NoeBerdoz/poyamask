@@ -10,6 +10,8 @@ import pytest
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer import student_screens as screens
 from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student_attempts import MAX_PLACEMENT_FAILURES
+from pii_anonymizer.student_continuation import Continuation
 from pii_anonymizer.student_selection import run_attempts
 
 
@@ -34,7 +36,16 @@ def test_unavailable_placement_is_refused(region, mode, reason):
     ("started", "messages", "retryable"),
     [
         (False, [], True),
-        (True, ["Vertex AI is provisioning job running framework.", "Job cancelled."], True),
+        (
+            True,
+            [
+                "Waiting for job to be provisioned.",
+                "Vertex AI is provisioning job running framework...",
+                "Finished tearing down training program.",
+                "Job cancelled.",
+            ],
+            True,
+        ),
         (True, ["Worker training started.", "Job cancelled."], False),
     ],
 )
@@ -54,6 +65,9 @@ def test_cancellation_is_retryable_during_provisioning(monkeypatch, started, mes
             student=True,
         )
     assert error.value.infrastructure is retryable
+    assert error.value.worker_started is not retryable
+    if started and retryable:
+        assert error.value.evidence["provisioning_logs"] == messages
     assert request.call_count == (2 if started else 1)
 
 
@@ -118,6 +132,7 @@ def test_grid_limits_concurrency_and_rotates_only_infrastructure_failures(tmp_pa
             "status": status,
             "number": args.attempt,
             "submission_id": identifier,
+            "input_fingerprint": "same training inputs",
             "placement": {"region": args.region, "mode": "flex", "max_wait_seconds": 86_400},
         }
         (folder / "attempt.json").write_text(json.dumps(record))
@@ -139,6 +154,78 @@ def test_grid_limits_concurrency_and_rotates_only_infrastructure_failures(tmp_pa
         )
     assert peaks == {"europe-west4": 1, "us-central1": 1}
     assert len(visits) == 8
-    assert visits[exhausted] == ["europe-west4", "us-central1", "europe-west4"]
+    assert visits[exhausted] == ["europe-west4", "us-central1"] * (MAX_PLACEMENT_FAILURES // 2)
     assert visits[worker_bug] == ["us-central1"]
     assert visits[one_retry] == ["europe-west4", "us-central1"]
+
+
+def test_full_driver_uses_ordered_mode_fallback_and_three_worker_attempts(tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud, "check_git", lambda *, require_pushed: "fixture")
+    monkeypatch.setattr(cloud, "OUTPUT", tmp_path)
+    params_digest = cloud.file_sha256(cloud.PARAMS)
+    visits = []
+    profile = "student-distilled"
+
+    def fake_launch(args, *, revision, carried, plan):
+        folder, identifier = cloud.student_attempt_location(
+            tmp_path, revision, params_digest, profile, args.attempt
+        )
+        visits.append((args.region, args.flex_start))
+        placement = {"region": args.region, "mode": "flex" if args.flex_start else "on-demand"}
+        placement["max_wait_seconds"] = args.max_wait_seconds
+        folder.mkdir(parents=True)
+        record = cloud.student_attempt(
+            folder, args.attempt, identifier, "unchanged", placement=placement
+        )
+        cloud.save_attempt(folder, record, status="job_failed", worker_started=args.attempt >= 4)
+        raise SystemExit("retryable")
+
+    monkeypatch.setattr(cloud, "launch", fake_launch)
+    with pytest.raises(SystemExit, match=profile):
+        cloud.main(
+            [
+                "--full",
+                "--run",
+                profile,
+                "--id",
+                profile,
+                "--student-init",
+                "init",
+                "--student-selection",
+                "selection.json",
+                "--placement",
+                "europe-west4:flex",
+                "--placement",
+                "europe-west4:on-demand",
+            ]
+        )
+    assert visits == [("europe-west4", True), ("europe-west4", False)] * 3
+    folder, _ = cloud.student_attempt_location(tmp_path, "fixture", params_digest, profile, 6)
+    history = run_attempts(folder.parent, profile)
+    assert [attempt["worker_started"] for attempt in history] == [False] * 3 + [True] * 3
+
+
+@pytest.mark.parametrize("name", ["student-init/model.safetensors", "teacher-v2-targets.sqlite"])
+def test_continuation_refuses_staged_byte_changes(name):
+    continuation = object.__new__(Continuation)
+    continuation.experiment = "experiment"
+    continuation.launcher_revision = "launcher"
+    continuation.specs = {"params.yaml": "params digest"}
+    continuation.cells = {"screen": {"staged_sha256": {name: "frozen"}}}
+    assert continuation.verify_inputs("screen", {}, {name: "frozen"})["staged_sha256"] == {
+        name: "frozen"
+    }
+    with pytest.raises(ValueError, match=name):
+        continuation.verify_inputs("screen", {}, {name: "changed"})
+
+
+def test_continuation_refuses_worker_source_revision_change(monkeypatch, tmp_path):
+    from pii_anonymizer import student_continuation
+
+    monkeypatch.setattr(
+        student_continuation,
+        "git_bytes",
+        lambda *args: b"src/pii_anonymizer/student.py\x00",
+    )
+    with pytest.raises(ValueError, match="outside the host launcher"):
+        Continuation("launcher", tmp_path, tmp_path / "receipt", None, None, [])

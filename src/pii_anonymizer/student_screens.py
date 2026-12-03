@@ -3,6 +3,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import BoundedSemaphore
 from types import SimpleNamespace
 
@@ -10,6 +11,8 @@ import yaml
 
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer.student import file_sha256, student_submission_id
+from pii_anonymizer.student_attempts import OUTSTANDING, budget_available, read_attempts
+from pii_anonymizer.student_continuation import WORKER_REVISION, Continuation
 
 
 def carry_placement_failure(cell, carried, inputs, digests, *, plan):
@@ -73,109 +76,191 @@ def screen_placements(values, per_region):
     return ordered, {region: BoundedSemaphore(limit) for region, limit in limits.items()}
 
 
-def latest_attempt(cell):
-    for number in (3, 2, 1):
-        path = cell / f"attempt-{number}" / "attempt.json"
-        if path.is_file():
-            return json.loads(path.read_bytes())
-    return None
+def next_placement(placements, latest):
+    if latest:
+        last = latest["placement"]
+        previous = (last["region"], last["mode"])
+        if previous in placements:
+            return placements[(placements.index(previous) + 1) % len(placements)]
+    return placements[0]
 
 
 def run_cell(args, revision, profile, settings, cell, carried, placements, slots):
-    latest = latest_attempt(cell)
-    if latest is None and carried:
-        latest = carried["record"]
-    elif latest is not None:
+    history = read_attempts(cell, profile)
+    if not history and carried:
+        history = [carried["record"]]
+    elif history:
         carried = None
-    if latest and "placement" not in latest:
-        print(f"{profile} requires a verified recovery receipt on the new revision", flush=True)
-        return False
     while True:
+        latest = history[-1] if history else None
         status = latest["status"] if latest else None
         if status == "succeeded":
             return True
         if status == "training_failed":
             return False
-        if status in {"staging", "pending", "submitted"}:
+        if latest and "placement" not in latest:
+            print(f"{profile} requires a verified recovery receipt on the new revision", flush=True)
+            return False
+        assumed_cancel = (
+            args.plan_after_cancel
+            and status == "submitted"
+            and latest.get("job") == args.plan_after_cancel
+        )
+        if status in OUTSTANDING and not assumed_cancel:
             placement = latest["placement"]
             region, mode = placement["region"], placement["mode"]
             number = latest["number"]
             wait = placement["max_wait_seconds"]
+            if args.plan:
+                print(f"{profile} reattaches to attempt {number}.", flush=True)
         else:
-            number = latest["number"] + 1 if latest else 1
-            last_region = latest["placement"]["region"] if latest else None
-            alternative = next((item for item in placements if item[0] != last_region), None)
-            if number > 3 or alternative is None:
-                return False
-            region, mode = alternative
-            wait = (
-                (
-                    args.max_wait_seconds
-                    if args.max_wait_seconds is not None
-                    else cloud.FLEX_DEFAULT_WAIT_SECONDS
+            counted = history
+            if assumed_cancel:
+                ended = {**latest, "status": "job_failed", "worker_started": False}
+                counted = [*history[:-1], ended]
+                print(
+                    f"{profile} assumes attempt {latest['number']} ends before a worker starts.",
+                    flush=True,
                 )
-                if mode == "flex"
-                else None
-            )
-        if region not in slots:
-            print(f"{profile} needs reattachment in its recorded region {region}", flush=True)
-            return False
+            if not budget_available(counted):
+                print(f"{profile} exhausted its student attempt budget.", flush=True)
+                return False
+            number = latest["number"] + 1 if latest else 1
+            region, mode = next_placement(placements, latest)
+            wait = None
+            if mode == "flex":
+                wait = args.max_wait_seconds
+                if wait is None:
+                    wait = cloud.FLEX_DEFAULT_WAIT_SECONDS
         options = SimpleNamespace(**vars(args))
-        options.mode = "screen"
+        options.mode = settings["mode"]
         options.run = options.id = profile
         options.machine = "l4"
         options.attempt = number
         options.region = region
         options.flex_start = mode == "flex"
         options.max_wait_seconds = wait
-        options.student_init = args.student_init / f"{settings['init']}-{settings['vocabulary']}"
+        options.previous_attempt = latest
+        if options.mode == "screen":
+            checkpoint = f"{settings['init']}-{settings['vocabulary']}"
+            options.student_init = args.student_init / checkpoint
         with slots[region]:
             try:
                 cloud.launch(options, revision=revision, carried=carried, plan=args.plan)
             except SystemExit as error:
                 print(f"{profile} attempt {number}. {error}", flush=True)
-                current = latest_attempt(cell)
-                if not current or current["number"] != number or current["status"] != "job_failed":
+                history = read_attempts(cell, profile)
+                if (
+                    not history
+                    or history[-1]["number"] != number
+                    or history[-1]["status"] != "job_failed"
+                ):
                     return False
             else:
                 return True
         carried = None
-        latest = current
+
+
+def plan_full_before_selection(args, config, profiles, placements):
+    """Verify all possible initial inputs without selecting or using any scores."""
+    continuation = args.verified_continuation
+    pointer = Path(cloud.settings_for(config, "full", args.run)["data"])
+    data, resolved = cloud.check_data(pointer)
+    common = {path.name: path for path in cloud.staged_paths(pointer)}
+    common.update({pointer.stem: data, pointer.name: resolved})
+    for profile, settings in profiles.items():
+        options = SimpleNamespace(**vars(args))
+        options.machine = "l4"
+        options.student_init = args.student_init / f"{settings['init']}-{settings['vocabulary']}"
+        paths, _ = cloud.stage_student(
+            options, settings, WORKER_REVISION, continuation.specs["params.yaml"]
+        )
+        paths.update(common)
+        digests = {name: file_sha256(path) for name, path in paths.items()}
+        continuation.verify_inputs(profile, paths, digests)
+    region, mode = placements[0]
+    print(
+        f"{args.run} attempt 1 in {region} ({mode}), conditional on a locked screen selection.",
+        flush=True,
+    )
+    print("Verified staged inputs for all candidates. The actual selection is bound at launch.")
 
 
 def run_grid(args):
     try:
-        revision = cloud.check_git(require_pushed=not args.plan)
+        # A clean local launcher can submit a pinned, already published worker revision.
+        revision = cloud.check_git(require_pushed=not (args.plan or args.continue_experiment))
         config = yaml.safe_load(cloud.PARAMS.read_bytes())
         params_sha256 = file_sha256(cloud.PARAMS)
         profiles = {
-            name: entry["student"]
-            for name, entry in config["training"]["student_runs"].items()
-            if entry["student"]["mode"] == "screen"
+            name: entry["student"] for name, entry in config["training"]["student_runs"].items()
         }
-        carried = read_recovery(args.carry_attempts, profiles)
+        screens = {
+            name: settings for name, settings in profiles.items() if settings["mode"] == "screen"
+        }
+        args.verified_continuation = None
+        if args.continue_experiment:
+            args.verified_continuation = Continuation(
+                revision,
+                args.continue_experiment,
+                args.continuation_receipt,
+                cloud.JOB_DIR,
+                cloud.PARAMS,
+                screens,
+            )
+            revision = WORKER_REVISION
+            root = args.verified_continuation.root
+            print(f"Verified worker revision {revision} for experiment {root.name}.", flush=True)
+        else:
+            root = cloud.OUTPUT / "student" / cloud.experiment_id(revision, params_sha256)
         placements, slots = screen_placements(args.placement, args.per_region)
+        if args.plan:
+            print(
+                "Placement order: " + ", ".join(f"{region}:{mode}" for region, mode in placements)
+            )
+        if args.mode == "full":
+            if not args.student_selection:
+                return plan_full_before_selection(args, config, screens, placements)
+            profiles = {args.run: profiles[args.run]}
+        else:
+            profiles = screens
+        carried = read_recovery(args.carry_attempts, profiles)
+        histories = {name: read_attempts(root / name, name) for name in profiles}
+        if args.plan_after_cancel and not any(
+            history
+            and history[-1]["status"] == "submitted"
+            and history[-1].get("job") == args.plan_after_cancel
+            for history in histories.values()
+        ):
+            raise ValueError("--plan-after-cancel must name a recorded, submitted job")
+        for history in histories.values():
+            if history and history[-1]["status"] in OUTSTANDING and "placement" in history[-1]:
+                region = history[-1]["placement"]["region"]
+                if region not in slots:
+                    quota = cloud.check_student_placement(region, history[-1]["placement"]["mode"])
+                    slots[region] = BoundedSemaphore(min(args.per_region or 1, quota))
+        with ThreadPoolExecutor(max_workers=len(profiles)) as pool:
+            futures = {}
+            for index, (profile, settings) in enumerate(profiles.items()):
+                # Spread new grid cells across regions. Existing cells use the supplied order.
+                order = placements
+                if not histories[profile] and profile not in carried and args.mode == "screens":
+                    offset = index % len(placements)
+                    order = placements[offset:] + placements[:offset]
+                futures[profile] = pool.submit(
+                    run_cell,
+                    args,
+                    revision,
+                    profile,
+                    settings,
+                    root / profile,
+                    carried.get(profile),
+                    order,
+                    slots,
+                )
+            failed = [profile for profile, result in futures.items() if not result.result()]
     except (ValueError, OSError, KeyError, cloud.TrainingError) as error:
         raise SystemExit(str(error)) from None
-    with ThreadPoolExecutor(max_workers=len(profiles)) as pool:
-        futures = {}
-        for index, (profile, settings) in enumerate(profiles.items()):
-            folder, _ = cloud.student_attempt_location(
-                cloud.OUTPUT, revision, params_sha256, profile, 1
-            )
-            offset = index % len(placements)
-            futures[profile] = pool.submit(
-                run_cell,
-                args,
-                revision,
-                profile,
-                settings,
-                folder.parent,
-                carried.get(profile),
-                placements[offset:] + placements[:offset],
-                slots,
-            )
-        failed = [profile for profile, result in futures.items() if not result.result()]
     if failed:
         problem = "valid plan" if args.plan else "successful result"
-        raise SystemExit(f"Screens without a {problem}. {', '.join(failed)}")
+        raise SystemExit(f"Student runs without a {problem}. {', '.join(failed)}")

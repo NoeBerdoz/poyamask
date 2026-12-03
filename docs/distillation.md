@@ -134,6 +134,12 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   or weights or more than 1% skipped batches fails the run and makes it ineligible.
   Report missing grid cells. A shared defect invalidates all affected comparisons
   and requires a common fix and rerun.
+- **Amendment 1, pending vote.** An infrastructure failure before any worker
+  started (creation refused, capacity refusal, Flex Start wait expired,
+  cancellation while provisioning) is a placement failure. Record it and rerun
+  unchanged without charging it to the three training attempts. At most three
+  attempts may start a worker. The launcher stops after twelve placement failures
+  per cell or full run.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
@@ -263,12 +269,14 @@ can look up the original submission. Retries check the prior record and input
 fingerprint.
 
 To run the whole grid, use `--screens` with the parent directory of the four
-initial checkpoints. The driver rotates infrastructure failures to a different
-allowed region and permits up to three attempts per cell. It defaults to Flex
-Start in `europe-west4` and `us-central1`, with one active job per region. Set
-`--per-region` to change the concurrency or repeat `--placement REGION:MODE`
-to choose placements. Modes are `flex` and `on-demand`. `--plan` verifies the
-inputs and prints the next placements without submitting jobs.
+initial checkpoints. For confirmed infrastructure failures, the driver advances
+through the supplied placements in order and wraps at the end. Two modes in the
+same region are distinct placements. It defaults to Flex Start in
+`europe-west4` and `us-central1`, with one active job per region. Set
+`--per-region` to change concurrency or repeat `--placement REGION:MODE` to
+choose placements. Modes are `flex` and `on-demand`. A retry first reattaches to
+any outstanding attempt in its recorded placement. `--plan` reads existing
+records and verifies local inputs without submitting jobs.
 
 ```sh
 uv run python -m pii_anonymizer.cloud_training --screens --plan \
@@ -279,6 +287,17 @@ For the initial placements that failed at `6d0724a`, use the verified receipt
 in the round 3 report with `--carry-attempts`. The driver checks the staged
 training files against the receipt before it carries attempt 1 to the new
 revision, with the original submission ID and fingerprint in the history.
+
+To continue the frozen `4d8a525` experiment from a launcher-only revision,
+pass `--continue-experiment "$EXPERIMENT"` and
+`--continuation-receipt .review/round3-placement-recovery.json` to the grid and
+both full runs. The launcher checks the pinned worker files and every staged
+byte against the original receipt. It records the launcher revision and
+digests on new attempts, and uses the verified original worker revision for
+the experiment ID and full-run selection checks. Use the original
+`MLFLOW_TRACKING_URI` so the recorded retry fingerprint also matches.
+`--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
+the next placement if that outstanding job ends before a worker starts.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
@@ -298,10 +317,12 @@ SELECTION=.pipeline/student-screen.json
 INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "$SELECTION")"
 CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
 uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
-  --id student-distilled --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-distilled --student-init "$INITIAL" \
+  --placement europe-west4:on-demand --placement us-central1:flex \
   --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
 uv run python -m pii_anonymizer.cloud_training --full --run student-control \
-  --id student-control --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-control --student-init "$INITIAL" \
+  --placement europe-west4:on-demand --placement us-central1:flex \
   --student-selection "$SELECTION"
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
