@@ -9,7 +9,7 @@ from pii_anonymizer.student import QAT_EXPERIMENT, QAT_PROFILE, student_submissi
 
 MAX_WORKER_ATTEMPTS = 3
 MAX_SUBMISSIONS = 12
-QAT_SPEND_CEILING = Decimal(15)
+QAT_SPEND_CEILING = Decimal(20)
 QAT_COST_BASELINE = "cost-baseline.json"
 QAT_COST_RESERVATION = "cost-reservation.json"
 QAT_COST_REFUSAL = "cost-refusal.json"

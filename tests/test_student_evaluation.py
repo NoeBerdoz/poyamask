@@ -694,15 +694,16 @@ def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, m
     from pii_anonymizer import cloud_training as cloud
     from pii_anonymizer import student_screens as screens
     from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
-    from pii_anonymizer.student_attempts import canonical_hash
+    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
 
     cell, write = qat_history
+    baseline = QAT_SPEND_CEILING - 3
     args = SimpleNamespace(
         verified_continuation=None,
         plan=False,
         plan_after_cancel=None,
         placement_deadline=None,
-        qat_accrued_usd=Decimal(12),
+        qat_accrued_usd=baseline,
         qat_attempt_usd=Decimal(2),
         restart_placement_after=None,
         max_wait_seconds=None,
@@ -744,7 +745,8 @@ def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, m
     assert not (cell / "attempt-2").exists()
     history = [json.loads(latest.read_bytes())]
     receipt = json.loads(refusal.read_bytes())
-    assert receipt["pre_qat_usd"] == "12"
+    assert receipt["ceiling_usd"] == str(QAT_SPEND_CEILING)
+    assert receipt["pre_qat_usd"] == str(baseline)
     assert receipt["reservations"] == [
         {
             "submission_id": history[0]["submission_id"],
@@ -752,18 +754,25 @@ def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, m
         }
     ]
     assert receipt["proposed_worker_ceiling_usd"] == "2"
-    assert receipt["projected_usd"] == "16"
+    assert receipt["projected_usd"] == str(QAT_SPEND_CEILING + 1)
     assert receipt["history_sha256"] == canonical_hash(history)
     if defect == "history":
         write_json(latest, {**history[0], "failure": "Different interruption"})
     elif defect == "baseline":
-        write_json(cell / "cost-baseline.json", {"pre_qat_usd": "13"})
+        write_json(cell / "cost-baseline.json", {"pre_qat_usd": str(baseline + 1)})
     elif defect == "reservation":
         path = latest.with_name("cost-reservation.json")
         original = json.loads(path.read_bytes())
         write_json(path, {**original, "per_worker_ceiling_usd": "3"})
     elif defect == "bound":
-        write_json(refusal, {**receipt, "proposed_worker_ceiling_usd": "1", "projected_usd": "15"})
+        write_json(
+            refusal,
+            {
+                **receipt,
+                "proposed_worker_ceiling_usd": "1",
+                "projected_usd": str(QAT_SPEND_CEILING),
+            },
+        )
     if defect:
         with pytest.raises(ValueError, match="QAT spend refusal"):
             w5.verify_qat_lock(failure_args, {}, "", choices, reports)
@@ -790,6 +799,7 @@ def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, m
     assert delivery["threshold"] == 0.4
     assert delivery["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]
     assert delivery["qat_termination"]["reason"] == "spend_ceiling_exceeded"
+    assert f"USD {QAT_SPEND_CEILING}" in delivery["qat_termination"]["failure"]
     assert delivery["qat_termination"]["evidence"] == receipt
 
 
@@ -799,7 +809,7 @@ def test_qat_spend_refusal_before_first_worker(locked_runs, qat_history, monkeyp
     from pii_anonymizer import cloud_training as cloud
     from pii_anonymizer import student_screens as screens
     from pii_anonymizer.student import QAT_PROFILE
-    from pii_anonymizer.student_attempts import canonical_hash
+    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
 
     cell, _ = qat_history
     args = SimpleNamespace(
@@ -807,7 +817,7 @@ def test_qat_spend_refusal_before_first_worker(locked_runs, qat_history, monkeyp
         plan=False,
         plan_after_cancel=None,
         placement_deadline=None,
-        qat_accrued_usd=Decimal(14),
+        qat_accrued_usd=QAT_SPEND_CEILING - 1,
         qat_attempt_usd=Decimal(2),
         restart_placement_after=None,
         max_wait_seconds=None,

@@ -152,7 +152,10 @@ def reserve_qat_cost(args, cell, history, number):
     if not args.plan and not baseline_path.is_file():
         cloud.write_attempt(baseline_path, {"pre_qat_usd": projection["pre_qat_usd"]})
     if qat_amount(projection["projected_usd"]) > QAT_SPEND_CEILING:
-        print(f"{cloud.QAT_PROFILE} would exceed the shared USD 15 ceiling.", flush=True)
+        print(
+            f"{cloud.QAT_PROFILE} would exceed the shared USD {QAT_SPEND_CEILING} ceiling.",
+            flush=True,
+        )
         if not args.plan:
             path = cell / QAT_COST_REFUSAL
             cloud.write_attempt(path, projection)

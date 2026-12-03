@@ -316,7 +316,8 @@ and the request withheld. An ambiguous claim and a submitted job stay attached
 for reconciliation. The driver requests cancellation only while logs show
 provisioning without training outputs.
 The eighth cell is disclosed as missing if no worker starts by the cutoff or
-it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
+it exhausts either limit first. Probe jobs counted toward the USD 15 ceiling
+in force at that cutoff.
 
 An incomplete terminal log lookup leaves the attempt attached. When a
 cancelled job has no outputs and the launcher has not observed a worker, it
@@ -526,7 +527,9 @@ QAT, including prior runs, probes and ancillary costs, and a conservative
 upper bound for a capped worker across the selected placements. The first
 reservation freezes the pre-QAT spend. On restart the driver keeps that
 baseline, each started worker's recorded reservation and the next worker's
-bound under the USD 15 ceiling. A live spend refusal writes `cost-refusal.json`
+bound within the shared USD 20 ceiling. The project owner raised the ceiling
+from USD 15 to USD 20 on 3 December 2026, before the QAT launch.
+A live spend refusal writes `cost-refusal.json`
 in the QAT experiment directory with the applicable attempt history and cost
 calculation. Reconcile final billed cost alongside the attempt records.
 

@@ -40,6 +40,7 @@ from pii_anonymizer.student import (
 )
 from pii_anonymizer.student_attempts import (
     QAT_COST_REFUSAL,
+    QAT_SPEND_CEILING,
     budget_exhaustion,
     canonical_hash,
     read_qat_cell,
@@ -433,7 +434,7 @@ def qat_spend_termination(path, history):
     evidence, digest = verify_qat_spend_refusal(path, history, guard)
     return {
         "reason": "spend_ceiling_exceeded",
-        "failure": "The proposed QAT worker would exceed the shared USD 15 ceiling.",
+        "failure": f"The proposed QAT worker exceeds the shared USD {QAT_SPEND_CEILING} ceiling.",
         "evidence": evidence,
         "cost_refusal_sha256": digest,
         "history_sha256": evidence["history_sha256"],

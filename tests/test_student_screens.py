@@ -762,7 +762,7 @@ def test_qat_restart_reserves_each_worker_once(qat_history, monkeypatch):
         plan=False,
         plan_after_cancel=None,
         placement_deadline=None,
-        qat_accrued_usd=Decimal(10),
+        qat_accrued_usd=student_attempts.QAT_SPEND_CEILING - 4,
         qat_attempt_usd=Decimal(2),
         restart_placement_after=None,
         max_wait_seconds=None,
@@ -782,11 +782,12 @@ def test_qat_restart_reserves_each_worker_once(qat_history, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         screens.run_cell(*drive)
     write(1, "interruption")
-    args.qat_accrued_usd = Decimal(12)
+    args.qat_accrued_usd = student_attempts.QAT_SPEND_CEILING - 2
     assert screens.run_cell(*drive)
     assert visits == [1, 2]
     reservation = json.loads((cell / "attempt-2" / "cost-reservation.json").read_bytes())
-    assert reservation["projected_usd"] == "14"
+    assert reservation["projected_usd"] == reservation["ceiling_usd"]
+    assert reservation["ceiling_usd"] == str(student_attempts.QAT_SPEND_CEILING)
 
 
 def test_qat_history_rejects_an_unconfirmed_worker_failure(qat_history):
