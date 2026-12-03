@@ -11,6 +11,7 @@ from torch import nn  # noqa: E402
 from torch.ao.quantization import default_dynamic_qconfig, float_qparams_weight_only_qconfig  # noqa: E402
 from torch.nn.utils import parametrize  # noqa: E402
 
+from pii_anonymizer.quantization import _supports_full_range, use_quantized_engine  # noqa: E402
 from pii_anonymizer.quantize_gliner2 import load_int8_model, write_int8_model  # noqa: E402
 from pii_anonymizer.student_qat import StudentQAT, fake_activation, fake_embedding, fake_weight  # noqa: E402
 from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
@@ -105,7 +106,11 @@ def test_zero_update_export(tmp_path):
     write_int8_model(source, destination)
     exported = load_int8_model(destination)
     assert json.loads((destination / "labels.json").read_bytes()) == POLICY31
-    assert exported.quantization_runtime.activation_range == "full"
+    runtime = exported.quantization_runtime
+    # The mixed loader enables full range only when the selected engine passes its probe.
+    with use_quantized_engine(runtime.engine):
+        expected_range = "full" if _supports_full_range(runtime.engine) else "reduced"
+    assert runtime.activation_range == expected_range
     for name, fake in simulated_weights.items():
         projection = exported.get_submodule(name)
         weight = projection.weight if name in qat.float_layers else projection.weight()
