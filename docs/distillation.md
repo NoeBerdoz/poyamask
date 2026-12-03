@@ -303,11 +303,28 @@ wheel hashes are unavailable for comparison. Use the original
 `--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
 the next placement if that outstanding job ends before a worker starts.
 The eighth cell persists and enforces `2026-12-03T15:00:00Z` on every launch and
-reattachment. If the cutoff passes before the create claim, the launcher
-records a terminal cutoff. A job already submitted stays attached. The driver
-requests cancellation only while logs show provisioning without training outputs.
+reattachment. The launcher checks the cutoff immediately before creating the
+Vertex job. It records whether the create claim was absent or was acquired
+and the request withheld. An ambiguous claim and a submitted job stay attached
+for reconciliation. The driver requests cancellation only while logs show
+provisioning without training outputs.
 The eighth cell is disclosed as missing if no worker starts by the cutoff or
 it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
+
+An incomplete terminal log lookup leaves the attempt attached. When a
+cancelled job has no outputs and the launcher has not observed a worker, it
+polls for the `Job cancelled.` entry for up to three minutes. If the entry is
+still unavailable, rerun the original launcher command to reconcile the job.
+
+To repair a legacy `training_failed` record, rerun the original placement
+driver command with `--reconcile-log-failure PROFILE`, for example
+`--reconcile-log-failure student-every-other-min10-a7` on the continued grid.
+This rechecks only that profile's latest terminal job. It corrects the record
+only after verifying a timely worker start for a successful job, or complete
+provisioning-only logs and no output for a placement failure. The corrected
+attempt preserves the earlier classification and evidence in `prior_log_failure`.
+After a placement correction, rerun the original command without the recovery
+flag to continue within the existing placement deadline and attempt limits.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \

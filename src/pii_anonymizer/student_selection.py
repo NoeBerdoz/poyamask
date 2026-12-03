@@ -34,7 +34,7 @@ from pii_anonymizer.student import (
     student_configuration,
     verify_screen_identity,
 )
-from pii_anonymizer.student_attempts import OUTSTANDING, read_attempts
+from pii_anonymizer.student_attempts import CUTOFF_STATUSES, OUTSTANDING, read_attempts
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
@@ -378,7 +378,7 @@ def score_runs(args, validation, report):
         guard(path)
         if status in OUTSTANDING and path.exists():
             raise ValueError(f"{name}: outstanding attempt already has a training record")
-        if status == "placement_cutoff" or (
+        if status in CUTOFF_STATUSES or (
             status != "succeeded" and latest.get("evidence", {}).get("placement_deadline")
         ):
             report["runs"][name] = {

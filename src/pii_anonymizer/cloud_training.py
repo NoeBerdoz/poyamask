@@ -44,6 +44,7 @@ from pii_anonymizer.student import (
     verify_screen_identity,
 )
 from pii_anonymizer.student_attempts import (
+    CUTOFF_STATUSES,
     FROZEN_EXPERIMENT,
     FROZEN_HISTORY,
     MAX_SUBMISSIONS,
@@ -102,7 +103,23 @@ class TrainingError(RuntimeError):
 
 
 class PlacementCutoff(TrainingError):
-    """The creation claim is absent and the placement deadline has passed."""
+    """The placement deadline passed before this launcher sent a create request."""
+
+    def __init__(self, *, claim_acquired=False):
+        message = "Placement deadline reached before job creation"
+        if claim_acquired:
+            message += ". Create claim acquired, request withheld"
+        super().__init__(message)
+        self.claim_acquired = claim_acquired
+
+
+class IncompleteLogEvidence(TrainingError):
+    def __init__(self, name):
+        super().__init__(f"Incomplete job logs. Job {name} remains attached for reconciliation")
+
+
+PROVISIONING_FAILURE_STATES = {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED", "JOB_STATE_FAILED"}
+CANCEL_LOG_WAIT_SECONDS = 180
 
 
 class TerminalJobError(TrainingError):
@@ -263,7 +280,7 @@ def submit_once(
         existing = marker.download_as_text(timeout=25)
     except NotFound:
         if cutoff_reached(placement_deadline):
-            raise PlacementCutoff("Placement deadline reached before job creation") from None
+            raise PlacementCutoff() from None
         # Binding inputs does not consume the one permitted create request.
         # Staging can be replayed until the separate create claim is acquired.
         staging = bucket.blob(f"pipeline/{submission}/staging")
@@ -271,7 +288,7 @@ def submit_once(
             raise TrainingError(f"Submission {submission} belongs to different inputs") from None
         stage_inputs(bucket, f"pipeline/inputs/{submission}")
         if cutoff_reached(placement_deadline):
-            raise PlacementCutoff("Placement deadline reached before job creation") from None
+            raise PlacementCutoff() from None
         acquired = claim(marker, fingerprint)
         existing = fingerprint if acquired else marker.download_as_text(timeout=25)
     else:
@@ -280,6 +297,8 @@ def submit_once(
         raise TrainingError(f"Submission {submission} belongs to different inputs")
     if acquired:
         try:
+            if cutoff_reached(placement_deadline):
+                raise PlacementCutoff(claim_acquired=True)
             return request(session, "POST", jobs_url, json=job)["name"]
         except (RequestException, ValueError, KeyError) as exc:
             if isinstance(exc, HTTPError) and exc.response is not None:
@@ -320,6 +339,7 @@ def wait_for_job(
     student: bool = False,
     output_names=lambda: [],
     placement_deadline: datetime | None = None,
+    reconcile_state: str | None = None,
 ) -> dict | None:
     url = f"{job_endpoint}/{name}"
     deadline = math.inf
@@ -335,6 +355,8 @@ def wait_for_job(
         try:
             job = request(session, "GET", url)
         except RequestException:
+            if reconcile_state:
+                raise TrainingError(f"Could not verify the terminal state of job {name}") from None
             if cutoff_reached(placement_deadline) and not worker_observed:
                 raise TrainingError(
                     f"Placement deadline reached. Job {name} remains attached for reconciliation"
@@ -342,19 +364,27 @@ def wait_for_job(
             time.sleep(10)
             continue
         state = job["state"]
+        if reconcile_state and state != reconcile_state:
+            raise TrainingError(f"Expected {reconcile_state} for job {name}, found {state}")
         past_cutoff = cutoff_reached(placement_deadline)
         worker_observed |= state == "JOB_STATE_RUNNING"
         worker_observed_before_cutoff |= state == "JOB_STATE_RUNNING" and not past_cutoff
         if state == "JOB_STATE_SUCCEEDED":
-            if past_cutoff and not worker_observed_before_cutoff:
-                if not logged_worker_before_cutoff(
+            if (past_cutoff and not worker_observed_before_cutoff) or reconcile_state:
+                worker_logged, complete = logged_worker_before_cutoff(
                     session, name, placement_deadline, since=job.get("createTime")
-                ):
+                )
+                if not complete:
+                    raise IncompleteLogEvidence(name)
+                if not worker_logged:
                     raise TerminalJobError(
                         f"No worker start by the placement deadline. Job {name}",
                         infrastructure=False,
                         worker_started=True,
-                        evidence={"placement_deadline": placement_deadline.isoformat()},
+                        evidence={
+                            "placement_deadline": placement_deadline.isoformat(),
+                            "logs_complete": True,
+                        },
                     )
             if placement_deadline is not None:
                 return {
@@ -440,19 +470,16 @@ def student_failure(session, name, state, job, worker_observed, evidence, output
     outputs = output_names()
     evidence["training_outputs"] = outputs
     error = job.get("error", {})
-    if (
-        not worker_observed
-        and not outputs
-        and state
-        in {
-            "JOB_STATE_CANCELLED",
-            "JOB_STATE_EXPIRED",
-            "JOB_STATE_FAILED",
-        }
-    ):
-        if logs := provisioning_logs(session, name, state, since=job.get("createTime")):
-            evidence["provisioning_logs"] = logs
-            return True, True
+    if worker_observed:
+        evidence["worker_observed"] = True
+    if not worker_observed and not outputs and state in PROVISIONING_FAILURE_STATES:
+        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+        evidence["logs_complete"] = True
+        if logs:
+            outputs = evidence["training_outputs"] = output_names()
+            if not outputs:
+                evidence["provisioning_logs"] = logs
+                return True, True
     # The generic google.rpc.Status codes do not distinguish a worker failure.
     if "training.json" not in outputs:
         for detail in error.get("details", []):
@@ -497,20 +524,33 @@ def job_logs(session, name, *, since=None, running_before=None):
 
 
 def logged_worker_before_cutoff(session, name, cutoff, *, since=None):
-    entries, _ = job_logs(session, name, since=since, running_before=cutoff)
+    entries, complete = job_logs(session, name, since=since, running_before=cutoff)
+    if not complete:
+        return False, complete
     for entry in entries:
         if entry.get("textPayload") == "Job is running." and entry.get("timestamp"):
             if datetime.fromisoformat(entry["timestamp"]) <= cutoff:
-                return True
-    return False
+                return True, complete
+    return False, complete
 
 
 def provisioning_logs(session, name, state, *, since=None):
     entries, complete = job_logs(session, name, since=since)
     messages = [entry.get("textPayload", "") for entry in entries]
-    if complete and provisioning_only(state, messages):
-        return messages
-    return None
+    return messages if complete and provisioning_only(state, messages) else None
+
+
+def terminal_provisioning_logs(session, name, state, *, since=None):
+    deadline = time.monotonic() + CANCEL_LOG_WAIT_SECONDS
+    while True:
+        entries, complete = job_logs(session, name, since=since)
+        messages = [entry.get("textPayload", "") for entry in entries]
+        if complete and (state != "JOB_STATE_CANCELLED" or "Job cancelled." in messages):
+            return messages if provisioning_only(state, messages) else None
+        remaining = deadline - time.monotonic()
+        if not complete or remaining <= 0:
+            raise IncompleteLogEvidence(name)
+        time.sleep(min(10, remaining))
 
 
 def reached_cap(job: dict, seconds: int) -> bool:
@@ -747,6 +787,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--plan-after-cancel", help="assume this submitted job ends before starting"
     )
     parser.add_argument("--placement-deadline", type=utc_deadline, metavar="UTC")
+    parser.add_argument(
+        "--reconcile-log-failure",
+        metavar="PROFILE",
+        help="recheck only this profile's latest terminal attempt for incomplete log evidence",
+    )
     parser.add_argument("--target-cache", type=Path, help="verified full teacher cache")
     parser.add_argument("--cache-sha256", help="expected SHA-256 of the frozen teacher cache")
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
@@ -773,6 +818,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
     if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
         parser.error("--carry-attempts applies only when starting a new screen grid")
+    if args.reconcile_log_failure and (
+        not driver
+        or args.plan
+        or args.carry_attempts
+        or (args.mode == "full" and args.reconcile_log_failure != args.run)
+    ):
+        parser.error(
+            "--reconcile-log-failure requires --screens or the matching student --full run"
+        )
     if driver:
         if args.mode == "screens":
             if any((args.id, args.run, args.student_selection)):
@@ -831,6 +885,7 @@ def uses_driver(args):
             or args.plan
             or args.continue_experiment
             or args.placement_deadline
+            or args.reconcile_log_failure
         )
     )
 
@@ -988,15 +1043,57 @@ def attempt_lock(path):
     return FileLock(path.with_suffix(".lock"))
 
 
-def save_attempt(folder, record, **updates):
+def save_attempt(folder, record, *, reconcile=False, **updates):
     path = folder / "attempt.json"
     stages = {"staging": 0, "pending": 1, "submitted": 2}
     with attempt_lock(path):
         latest = json.loads(path.read_bytes())
-        if stages.get(updates["status"], 3) > stages.get(latest["status"], 3):
+        if reconcile:
+            if latest != record:
+                raise TrainingError("Attempt changed during log reconciliation")
+            previous = {
+                key: latest.pop(key) for key in ("status", "failure", "worker_started", "evidence")
+            }
+            latest.update(updates, prior_log_failure=previous)
+            write_attempt(path, latest)
+            record.clear()
+        elif stages.get(updates["status"], 3) > stages.get(latest["status"], 3):
             latest.update(updates)
             write_attempt(path, latest)
         record.update(latest)
+
+
+def legacy_log_failure_state(attempt, deadline):
+    """Identify legacy outcomes that may have treated missing logs as negative evidence."""
+    if attempt["status"] != "training_failed" or not attempt.get("job"):
+        return None
+    if attempt.get("worker_started") is not True:
+        return None
+    evidence = attempt.get("evidence", {})
+    name = attempt["job"]
+    failure = attempt.get("failure", "")
+    if (
+        deadline is not None
+        and evidence == {"placement_deadline": deadline.isoformat()}
+        and failure == f"No worker start by the placement deadline. Job {name}"
+    ):
+        return "JOB_STATE_SUCCEEDED"
+    state = evidence.get("state")
+    if (
+        state in PROVISIONING_FAILURE_STATES
+        and evidence.get("training_outputs") == []
+        and not (
+            {"provisioning_logs", "vertex_error_info", "logs_complete", "worker_observed"}
+            & evidence.keys()
+        )
+        and (
+            failure == f"Agent Platform job ended in {state}. Job {name}"
+            or failure.startswith("Training cap of ")
+            and failure.endswith(f" seconds reached. Job {name}")
+        )
+    ):
+        return state
+    return None
 
 
 def student_input_fingerprint(job, identifier, profile, digests):
@@ -1043,6 +1140,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
     status = OUTPUT / "training-status.txt"
     identifier = "unassigned"
     attempt = None
+    reconcile_state = getattr(args, "reconcile_state", None)
     try:
         config = yaml.safe_load(PARAMS.read_bytes())
         settings = settings_for(config, args.mode, args.run)
@@ -1166,7 +1264,10 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 folder, number, identifier, inputs, placement=placement, continuation=proof
             )
             print(f"Attempt record in {folder}", flush=True)
-            if attempt["status"] in {"job_failed", "training_failed", "placement_cutoff"}:
+            if reconcile_state:
+                if legacy_log_failure_state(attempt, args.placement_deadline) != reconcile_state:
+                    raise TrainingError("The recorded attempt changed before log reconciliation")
+            elif attempt["status"] in {"job_failed", "training_failed"} | CUTOFF_STATUSES:
                 raise TrainingError(attempt["failure"])
             if attempt["status"] == "succeeded":
                 return
@@ -1231,6 +1332,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 student=bool(student),
                 output_names=output_names,
                 placement_deadline=args.placement_deadline,
+                reconcile_state=reconcile_state,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
             if continuation:
@@ -1245,7 +1347,9 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     ) from None
             if attempt:
                 details = {"evidence": cutoff_evidence} if cutoff_evidence else {}
-                save_attempt(folder, attempt, status="succeeded", **details)
+                save_attempt(
+                    folder, attempt, status="succeeded", reconcile=bool(reconcile_state), **details
+                )
     except (
         GoogleAPICallError,
         TrainingError,
@@ -1255,17 +1359,40 @@ def launch(args, *, revision=None, carried=None, plan=False):
         RequestException,
     ) as exc:
         message = str(exc) if isinstance(exc, (TrainingError, ValueError)) else type(exc).__name__
-        if attempt:
-            if isinstance(exc, PlacementCutoff):
+        if attempt and reconcile_state:
+            if (
+                isinstance(exc, TerminalJobError)
+                and exc.infrastructure
+                and not exc.worker_started
+                and exc.evidence.get("provisioning_logs")
+            ):
                 save_attempt(
                     folder,
                     attempt,
-                    status="placement_cutoff",
+                    status="job_failed",
+                    reconcile=True,
+                    failure=message,
+                    worker_started=False,
+                    evidence=exc.evidence,
+                )
+                print(f"Reconciled job {attempt['job']} as a placement failure.", flush=True)
+                return
+        elif attempt:
+            if isinstance(exc, PlacementCutoff):
+                claim_evidence = (
+                    {"create_claim_acquired": True, "create_request_withheld": True}
+                    if exc.claim_acquired
+                    else {"create_claim_absent": True}
+                )
+                save_attempt(
+                    folder,
+                    attempt,
+                    status="placement_cutoff_claimed" if exc.claim_acquired else "placement_cutoff",
                     failure=message,
                     worker_started=False,
                     evidence={
                         "placement_deadline": args.placement_deadline.isoformat(),
-                        "create_claim_absent": True,
+                        **claim_evidence,
                     },
                 )
             elif isinstance(exc, TerminalJobError):
@@ -1287,7 +1414,9 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     worker_started=exc.worker_started,
                     evidence=exc.evidence,
                 )
-            elif (folder / "training.json").is_file():
+            elif (
+                not isinstance(exc, IncompleteLogEvidence) and (folder / "training.json").is_file()
+            ):
                 training = json.loads((folder / "training.json").read_bytes())
                 if training.get("status") == "failed":
                     save_attempt(

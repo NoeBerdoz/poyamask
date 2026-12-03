@@ -13,7 +13,8 @@ DEADLINE_PROFILE = "student-every-other-min10-a7"
 FROZEN_DEADLINE = "2026-12-03T15:00:00Z"
 ATTACHED_FIELDS = ("number", "submission_id", "input_fingerprint", "placement", "job")
 OUTSTANDING = {"staging", "pending", "submitted"}
-TERMINAL = {"job_failed", "training_failed", "succeeded", "placement_cutoff"}
+CUTOFF_STATUSES = {"placement_cutoff", "placement_cutoff_claimed"}
+TERMINAL = {"job_failed", "training_failed", "succeeded"} | CUTOFF_STATUSES
 
 # Canonical hashes of the 19 pre-amendment records, keyed by profile and submission order.
 # The attached job keeps its identity while its status and terminal evidence can change.

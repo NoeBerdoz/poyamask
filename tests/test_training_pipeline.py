@@ -17,7 +17,7 @@ import yaml
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from requests import Response, Timeout
 
-from pii_anonymizer import baselines, cloud_training, training_pipeline
+from pii_anonymizer import baselines, cloud_training, student_screens, training_pipeline
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
@@ -86,9 +86,8 @@ def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, buc
     stage_inputs.assert_called_once_with(bucket, "pipeline/inputs/abc")
 
 
-def test_placement_cutoff_during_staging_records_terminal_without_create(
-    tmp_path, monkeypatch, bucket
-):
+@pytest.fixture
+def student_launch(tmp_path, monkeypatch, bucket):
     inputs = tmp_path / "input"
     inputs.write_text("frozen inputs")
     monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
@@ -97,17 +96,13 @@ def test_placement_cutoff_during_staging_records_terminal_without_create(
     monkeypatch.setattr(
         cloud_training, "stage_student", lambda *args: ({}, {"selection_sha256": None})
     )
-    stage = Mock()
-    monkeypatch.setattr(cloud_training, "stage_inputs", stage)
+    monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
     monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
     monkeypatch.setattr(
         cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
     )
-    request = Mock()
-    monkeypatch.setattr(cloud_training, "request", request)
     monkeypatch.setattr(cloud_training, "AuthorizedSession", Mock(return_value=nullcontext(Mock())))
-    monkeypatch.setattr(cloud_training, "cutoff_reached", Mock(side_effect=[False, True]))
     args = cloud_training.parse_args(
         [
             "--screen",
@@ -119,16 +114,122 @@ def test_placement_cutoff_during_staging_records_terminal_without_create(
             "l4",
         ]
     )
+    return args
+
+
+@pytest.mark.parametrize("during_claim", [False, True])
+def test_placement_cutoff_records_whether_create_claim_was_acquired(
+    tmp_path, monkeypatch, bucket, student_launch, during_claim
+):
+    args = student_launch
     args.placement_deadline = cloud_training.utc_deadline("2026-12-03T15:00:00Z")
+    checks = [False, False, True] if during_claim else [False, True]
+    monkeypatch.setattr(cloud_training, "cutoff_reached", Mock(side_effect=checks))
+    request = Mock()
+    monkeypatch.setattr(cloud_training, "request", request)
     with pytest.raises(SystemExit, match="Placement deadline reached before job creation"):
         cloud_training.launch(args, revision=SHA)
-    stage.assert_called_once()
+    cloud_training.stage_inputs.assert_called_once()
     request.assert_not_called()
     (path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
     record = json.loads(path.read_bytes())
-    assert record["status"] == "placement_cutoff"
-    assert record["evidence"]["create_claim_absent"] is True
-    bucket.blob(f"pipeline/{record['submission_id']}/claim").upload_from_string.assert_not_called()
+    marker = bucket.blob(f"pipeline/{record['submission_id']}/claim")
+    if during_claim:
+        assert record["status"] == "placement_cutoff_claimed"
+        assert record["evidence"]["create_claim_acquired"] is True
+        assert record["evidence"]["create_request_withheld"] is True
+        marker.upload_from_string.assert_called_once()
+    else:
+        assert record["status"] == "placement_cutoff"
+        assert record["evidence"]["create_claim_absent"] is True
+        marker.upload_from_string.assert_not_called()
+    with pytest.raises(SystemExit, match="Placement deadline reached before job creation"):
+        cloud_training.launch(args, revision=SHA)
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["JOB_STATE_SUCCEEDED", "JOB_STATE_CANCELLED"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_student_reconciles_terminal_job_after_transient_log_failure(
+    tmp_path, monkeypatch, student_launch, state, legacy
+):
+    args = student_launch
+    success = state == "JOB_STATE_SUCCEEDED"
+    if success:
+        args.placement_deadline = cloud_training.utc_deadline("2026-12-03T15:00:00Z")
+    job = "projects/517094606847/locations/europe-west4/customJobs/679441629836214272"
+    log = (
+        {"textPayload": "Job is running.", "timestamp": "2026-12-03T14:59:00Z"}
+        if success
+        else {"textPayload": "Job cancelled."}
+    )
+    if success:
+        monkeypatch.setattr(
+            cloud_training, "cutoff_reached", Mock(side_effect=[False, False, False, True, True])
+        )
+    take_out = Mock()
+    monkeypatch.setattr(cloud_training, "download_outputs", take_out)
+    request = Mock(side_effect=[{"name": job}, {"state": state}, Timeout()])
+    monkeypatch.setattr(cloud_training, "request", request)
+    with pytest.raises(SystemExit, match="Incomplete job logs.*remains attached"):
+        cloud_training.launch(args, revision=SHA)
+
+    (path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
+    record = json.loads(path.read_bytes())
+    assert record["status"] == "submitted"
+    assert record["job"] == job
+    take_out.assert_not_called()
+
+    if legacy:
+        evidence = (
+            {"placement_deadline": args.placement_deadline.isoformat()}
+            if success
+            else {"state": state, "training_outputs": []}
+        )
+        failure = (
+            f"No worker start by the placement deadline. Job {job}"
+            if success
+            else f"Agent Platform job ended in {state}. Job {job}"
+        )
+        prior = dict(
+            status="training_failed", worker_started=True, failure=failure, evidence=evidence
+        )
+        cloud_training.write_attempt(path, record | prior)
+        args.reconcile_log_failure = args.run
+        args.verified_continuation = None
+        args.student_init = tmp_path
+
+    request.reset_mock(side_effect=True)
+    request.side_effect = [{"state": state}, {"entries": [log]}]
+    if legacy:
+        assert student_screens.run_cell(
+            args,
+            SHA,
+            args.run,
+            {"mode": "screen", "init": "every-other", "vocabulary": "full"},
+            path.parent.parent,
+            None,
+            [("us-central1", "on-demand")],
+            {"europe-west4": nullcontext()},
+        )
+    elif success:
+        cloud_training.launch(args, revision=SHA)
+    else:
+        with pytest.raises(SystemExit, match=state):
+            cloud_training.launch(args, revision=SHA)
+    assert [call.args[2] for call in request.call_args_list] == [
+        f"{DEFAULT_ENDPOINT}/{job}",
+        "https://logging.googleapis.com/v2/entries:list",
+    ]
+    result = json.loads(path.read_bytes())
+    assert result["job"] == job
+    assert result["status"] == ("succeeded" if success else "job_failed")
+    if success:
+        assert "failure" not in result
+    else:
+        assert result["worker_started"] is False
+    assert result.get("prior_log_failure") == (prior if legacy else None)
+    assert take_out.call_count == int(success)
 
 
 @pytest.mark.parametrize("status", [400, 403, 429])

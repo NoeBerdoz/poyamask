@@ -12,6 +12,7 @@ from pii_anonymizer.candidate_report import is_holdout_path
 from pii_anonymizer.student import experiment_id, file_sha256
 from pii_anonymizer.student_attempts import (
     ATTACHED_FIELDS,
+    CUTOFF_STATUSES,
     DEADLINE_PROFILE,
     FROZEN_DEADLINE,
     FROZEN_EXPERIMENT,
@@ -150,16 +151,21 @@ def validate_frozen_attempt(profile, attempt):
             "placement_deadline"
         ) != FROZEN_DEADLINE.replace("Z", "+00:00"):
             raise ValueError(f"{profile}: no verification that the worker started by the cutoff")
-    if (
-        profile == DEADLINE_PROFILE
-        and status == "placement_cutoff"
-        and (
+    if profile == DEADLINE_PROFILE and status in CUTOFF_STATUSES:
+        if (
             attempt.get("job")
-            or evidence.get("create_claim_absent") is not True
+            or attempt.get("worker_started") is not False
             or evidence.get("placement_deadline") != FROZEN_DEADLINE.replace("Z", "+00:00")
-        )
-    ):
-        raise ValueError(f"{profile}: cutoff lacks evidence that the create claim was absent")
+            or (status == "placement_cutoff" and evidence.get("create_claim_absent") is not True)
+            or (
+                status == "placement_cutoff_claimed"
+                and (
+                    evidence.get("create_claim_acquired") is not True
+                    or evidence.get("create_request_withheld") is not True
+                )
+            )
+        ):
+            raise ValueError(f"{profile}: cutoff lacks evidence that creation was withheld")
     if status == "job_failed" and not placement_failure(attempt):
         detail = evidence.get("vertex_error_info", {})
         if attempt.get("worker_started") is not True or not vertex_interruption(detail):

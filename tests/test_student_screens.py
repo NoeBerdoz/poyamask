@@ -116,6 +116,41 @@ def test_provisioning_logs_follow_empty_pages_and_veto_worker_output(monkeypatch
     assert request.call_args_list[2].kwargs["json"]["pageToken"] == "older"
 
 
+@pytest.mark.parametrize("cancel_log_arrives", [False, True])
+def test_cancelled_job_waits_for_terminal_log(monkeypatch, cancel_log_arrives):
+    now = 0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: now)
+    monkeypatch.setattr(cloud.time, "sleep", sleep)
+    logs = [
+        {"textPayload": "Waiting for job to be provisioned."},
+        {"textPayload": "Vertex AI is provisioning job running framework…"},
+        {"textPayload": "Finished tearing down training program."},
+    ]
+
+    def request(_session, method, _url, **kwargs):
+        if method == "GET":
+            return {"state": "JOB_STATE_CANCELLED", "startTime": "2026-12-03T04:01:15Z"}
+        if cancel_log_arrives and now >= 40:
+            return {"entries": [*logs, {"textPayload": "Job cancelled."}]}
+        return {"entries": logs}
+
+    monkeypatch.setattr(cloud, "request", request)
+    expected = cloud.TerminalJobError if cancel_log_arrives else cloud.IncompleteLogEvidence
+    with pytest.raises(expected) as caught:
+        cloud.wait_for_job(Mock(), "job", 30, job_endpoint="endpoint", student=True)
+    if cancel_log_arrives:
+        assert now == 40
+        assert caught.value.infrastructure and not caught.value.worker_started
+        assert caught.value.evidence["provisioning_logs"][-1] == "Job cancelled."
+    else:
+        assert now == cloud.CANCEL_LOG_WAIT_SECONDS
+
+
 def test_carry_keeps_original_claim_and_enforces_staged_bytes(tmp_path):
     profile = "student-first-full-a5"
     origin = "1" * 32

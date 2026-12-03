@@ -349,10 +349,11 @@ def test_pending_cells_block_selection_and_keep_the_complete_history(tmp_path, m
         scorer.score_runs(args, None, report)
     downloaded.unlink()
 
-    pending_record["status"] = "placement_cutoff"
-    (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
-    scorer.score_runs(args, None, report)
-    assert report["runs"][pending]["status"] == "missing"
+    for status in ("placement_cutoff", "placement_cutoff_claimed"):
+        pending_record["status"] = status
+        (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
+        scorer.score_runs(args, None, report)
+        assert report["runs"][pending]["status"] == "missing"
 
     pending_record["status"] = "job_failed"
     (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
