@@ -1,0 +1,300 @@
+import io
+import json
+import tarfile
+from fractions import Fraction
+from hashlib import sha256
+from types import SimpleNamespace
+
+import pytest
+
+from pii_anonymizer import operating_points
+from pii_anonymizer import student_evaluation as w5
+from pii_anonymizer import student_selection as selection
+from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
+from pii_anonymizer.model_identity import files_digest
+from pii_anonymizer.results import sha256_file
+from pii_anonymizer.spans import Span
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+
+
+def write_json(path, content):
+    path.write_text(json.dumps(content, default=str), encoding="utf-8")
+    return path
+
+
+def validation_report(name, phase, epochs, **metadata):
+    points = [
+        selection.Point(
+            name,
+            cutoff,
+            Counts(Fraction(9), Fraction(10), Fraction(9), Fraction(10)),
+            Counts(Fraction(9), Fraction(10)),
+            epoch=epoch,
+            **metadata,
+        )
+        for epoch in epochs
+        for cutoff in selection.GRID
+    ]
+    return {
+        "points": [selection.point_payload(point) for point in points],
+        **selection.lock(points, phase),
+    }
+
+
+def create_archive(path, labels):
+    raw = json.dumps(labels).encode()
+    with tarfile.open(path, "w:gz") as archive:
+        member = tarfile.TarInfo("labels.json")
+        member.size = len(raw)
+        archive.addfile(member, io.BytesIO(raw))
+    return path, sha256_file(path)
+
+
+def create_int8(folder):
+    folder.mkdir()
+    write_json(folder / "labels.json", POLICY31)
+    (folder / "model-int8.pt").write_bytes(b"weights")
+    digests = {p.name: sha256(p.read_bytes()).digest() for p in folder.iterdir()}
+    digest = files_digest(digests)
+    write_json(
+        folder / "quantization.json",
+        {
+            "source_model": folder.name,
+            "artifact_sha256": digest,
+            "weights_sha256": digests["model-int8.pt"].hex(),
+            "files": [*digests, "quantization.json"],
+        },
+    )
+    return folder, digest, sum(p.stat().st_size for p in folder.iterdir())
+
+
+class Detector:
+    runtime = "tiny fixture"
+
+    def __init__(self, labels, cutoff, spans=()):
+        self.operating_point = operating_points.resolve(None, labels, threshold=cutoff)
+        self.spans = list(spans)
+
+    def detect(self, text, lang=None):
+        assert text == "a b c"
+        assert lang == "fr"
+        return self.spans
+
+
+@pytest.fixture
+def locked_runs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for directory in ("data/test", "data/val", "data/train"):
+        (tmp_path / directory).mkdir(parents=True)
+    runs = {}
+    args = {}
+    for role, profile in zip(("distilled", "control"), selection.FULL_PROFILES, strict=True):
+        archive, digest = create_archive(tmp_path / f"{role}.tar.gz", POLICY31)
+        args[f"{role}_checkpoint"] = archive
+        runs[profile] = {
+            "status": "succeeded",
+            **validation_report(profile, "full", (1, 2), checkpoint_sha256=digest),
+        }
+    datasets = {str(path): digest for path, digest in VALIDATION_SHA256.items()}
+    full = write_json(
+        tmp_path / "full.json",
+        {
+            "phase": "full",
+            "rule_revision": 2,
+            "verdict": "both epochs locked",
+            "reference_errors": [],
+            "datasets": datasets,
+            "runs": runs,
+        },
+    )
+    args["full_selection"] = full
+    for role, profile in zip(("distilled", "control"), selection.FULL_PROFILES, strict=True):
+        artifact, int8_digest, size = create_int8(tmp_path / f"{role}-int8")
+        report = write_json(
+            tmp_path / f"{role}-int8.json",
+            {
+                "phase": "int8",
+                "rule_revision": 2,
+                "profile": profile,
+                "source_epoch": 1,
+                "source_checkpoint_sha256": runs[profile]["choice"]["checkpoint_sha256"],
+                "full_selection_sha256": sha256_file(full),
+                "reference_errors": [],
+                "datasets": datasets,
+                "o3_limit": selection.SIZE_LIMIT,
+                "prompts": POLICY31,
+                "artifact_sha256": int8_digest,
+                "artifact_bytes": size,
+                "o3_size_pass": True,
+                **validation_report("int8", "int8", (0,), int8_bytes=size),
+            },
+        )
+        args[f"{role}_int8"], args[f"{role}_int8_selection"] = artifact, report
+    for role, labels, field in (
+        ("v1", TARGETS, "TEACHER_V1_SHA256"),
+        ("v2", POLICY31, "TEACHER_SHA256"),
+    ):
+        args[f"teacher_{role}"], digest = create_archive(tmp_path / f"{role}.tar.gz", labels)
+        monkeypatch.setattr(w5, field, digest)
+    vocab = w5.o3_curve.TOKENS
+    vocab.write_text("fixture vocabulary", encoding="utf-8")
+    monkeypatch.setitem(w5.TOKEN_SHA256, "full", sha256_file(vocab))
+    return SimpleNamespace(**args)
+
+
+@pytest.mark.parametrize(
+    "changed", ["missing_epoch", "missing_int8", "changed_threshold", "changed_export"]
+)
+def test_refuses_unlocked_or_changed_inputs_before_development(locked_runs, monkeypatch, changed):
+    def fail():
+        pytest.fail("development was opened before both locks were verified")
+
+    monkeypatch.setattr(w5, "load_development", fail)
+    if changed == "missing_epoch":
+        raw = json.loads(locked_runs.full_selection.read_bytes())
+        raw["runs"]["student-control"].pop("choice")
+        write_json(locked_runs.full_selection, raw)
+    elif changed == "missing_int8":
+        locked_runs.control_int8_selection.unlink()
+    elif changed == "changed_threshold":
+        report = locked_runs.control_int8_selection
+        raw = json.loads(report.read_bytes())
+        raw["choice"]["threshold"] = 0.4
+        write_json(report, raw)
+    else:
+        (locked_runs.control_int8 / "model-int8.pt").write_text("changed", encoding="utf-8")
+    with pytest.raises((FileNotFoundError, ValueError)):
+        w5.development(locked_runs)
+
+
+def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):
+    row = {
+        "id": "sample",
+        "text": "a b c",
+        "lang": "fr",
+        "entities": [
+            {"start": 0, "end": 1, "label": "PERSON"},
+            {"start": 2, "end": 3, "label": "AVS"},
+        ],
+    }
+    for path in w5.DEVELOPMENT:
+        write_json(path, row)
+    monkeypatch.setattr(w5, "T1_SHA256", sha256_file(w5.T1))
+    monkeypatch.setattr(w5, "SWISS_SHA256", sha256_file(w5.SWISS))
+    w5.PARAMS.write_text(f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}")
+    ids = tmp_path / "ids.txt"
+    ids.write_text("sample\n")
+    monkeypatch.setattr(w5, "LATENCY_IDS", ids)
+    monkeypatch.setattr(w5, "LATENCY_TEXTS", 1)
+    monkeypatch.setattr(w5, "latency_ids", lambda rows: [rows[0]["id"]])
+    monkeypatch.setattr(w5, "load_regex", lambda: Detector(POLICY31, 0.5, [Span(2, 3, "AVS")]))
+    mask = [Span(0, 1, "PERSON")]
+
+    def load_fp32(folder, *, threshold=0.5, **kwargs):
+        labels = json.loads((folder / "labels.json").read_bytes())
+        return Detector(labels, threshold, mask)
+
+    def load_int8(int8_dir=None, *, threshold=0.50):
+        return Detector(POLICY31, threshold, mask if int8_dir is None else [])
+
+    monkeypatch.setattr(w5, "load_gliner2_checkpoint", load_fp32)
+    monkeypatch.setattr(w5, "Gliner2Detector", load_int8)
+    monkeypatch.setattr(
+        w5.o3_curve,
+        "build",
+        lambda *args, **kwargs: {
+            "tokens_sha256": "fixture",
+            "points": {
+                point: {"size_bytes": 10, "sha256": "fixture"} for point in w5.o3_curve.POINTS
+            },
+        },
+    )
+    monkeypatch.setattr(w5.o3_curve, "load_point", lambda *args: Detector(POLICY31, 0.4, mask))
+
+    report = w5.development(locked_runs)
+    assert report["o1"]["qat_trigger"]
+    assert report["models"]["teacher-v1"]["point"]["prompts"] == TARGETS
+    assert report["models"]["student-control-int8"]["point"]["threshold"] == 0.65
+    swiss = report["models"]["student-distilled-int8"]["scores"][w5.SWISS.stem]
+    assert swiss["model_only"]["n_protected"] == 0
+    assert swiss["regex_plus_model"]["swiss_identifiers"] == {"n_protected": 1, "n_entities": 1}
+    assert swiss["regex_plus_model"]["per_type"]["PERSON"] == {"n_protected": 0, "n_entities": 1}
+    assert set(report["o3"]["points"]) == {"v2-fp32", "v2-pruned", "v2-pruned-int8", "student-int8"}
+    assert report["o3"]["latency_context"] == "local CPU, not the reference laptop"
+    assert all(point["latency"]["calls"] == 10 for point in report["o3"]["points"].values())
+
+
+@pytest.mark.parametrize(
+    ("student", "teacher", "size_pass", "trigger"),
+    [
+        (Fraction(19, 20), Fraction(1), True, False),
+        (Fraction(949, 1000), Fraction(1), True, True),
+        (Fraction(95, 100), Fraction(1), False, False),
+        (Fraction(94, 100), Fraction(1), False, False),
+        (Fraction(958, 1080), Fraction(9, 10), True, True),
+        (Fraction(959, 1080), Fraction(9, 10), True, False),
+    ],
+)
+def test_o1_and_qat_use_exact_frozen_inequalities(student, teacher, size_pass, trigger):
+    models = {
+        name: {
+            "scores": {
+                w5.T1.stem: {"model_only": {"strict_recall": Fraction(1)}},
+                w5.T2_DEV.stem: {"model_only": {"strict_recall": recall}},
+            }
+        }
+        for name, recall in (
+            ("student-distilled-int8", student),
+            ("teacher-v1", teacher),
+            ("v2-aug-run2-e1", Fraction(1)),
+            ("published-gliner2", Fraction(959, 1080)),
+        )
+    }
+    result = w5.o1_verdict(models, size_pass)
+    assert result["qat_trigger"] is trigger
+    assert result["datasets"][w5.T2_DEV.stem]["teacher_v2_retention"] == student
+
+
+@pytest.mark.parametrize("limit", [100, 10_000])
+def test_control_export_binds_its_epoch_and_checks_deployable_bytes(
+    locked_runs, monkeypatch, tmp_path, limit
+):
+    from pii_anonymizer import quantize_gliner2
+
+    def export(source, destination):
+        assert json.loads((source / "labels.json").read_bytes()) == POLICY31
+        create_int8(destination)
+
+    def measure(detector, labels, thresholds, name, *, int8_bytes):
+        assert labels == POLICY31
+        assert thresholds == selection.GRID
+        return [
+            selection.Point(
+                name,
+                cutoff,
+                Counts(Fraction(9), Fraction(10), Fraction(9), Fraction(10)),
+                Counts(Fraction(9), Fraction(10)),
+                int8_bytes=int8_bytes,
+            )
+            for cutoff in thresholds
+        ]
+
+    monkeypatch.setattr(quantize_gliner2, "write_int8_model", export)
+    monkeypatch.setattr(
+        selection, "Gliner2Detector", lambda **kwargs: SimpleNamespace(runtime="test")
+    )
+    monkeypatch.setattr(selection, "SIZE_LIMIT", limit)
+    args = SimpleNamespace(
+        full_selection=locked_runs.full_selection,
+        checkpoint=locked_runs.control_checkpoint,
+        profile="student-control",
+        int8_output=tmp_path / "new-int8",
+    )
+    report = {}
+    selection.score_int8(args, SimpleNamespace(measure=measure), report)
+    assert report["profile"] == "student-control"
+    assert report["source_epoch"] == 1
+    assert report["source_checkpoint_sha256"] == sha256_file(locked_runs.control_checkpoint)
+    assert report["artifact_bytes"] == sum(p.stat().st_size for p in args.int8_output.iterdir())
+    assert report["o3_size_pass"] is (report["artifact_bytes"] <= limit)
+    assert report["choice"]["threshold"] == 0.65

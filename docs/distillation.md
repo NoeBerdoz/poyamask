@@ -188,9 +188,10 @@ run. A tie left at the end goes to epoch 1, then the higher threshold. Lock both
 choices before reading either run's development scores. Report a control that
 beats the distilled student as a distillation result.
 
-Convert the locked distilled student to int8 (PTQ) and check the deployable bytes
-against 155,555,553 B. An oversize export fails O3. Choose the int8 threshold by the
-same validation procedure and fallbacks before reading any development set.
+Convert the locked distilled student and control to int8 (PTQ) and check each
+export's deployable bytes against 155,555,553 B. An oversize export fails O3.
+Choose each int8 threshold by the same validation procedure and fallbacks before
+reading any development set.
 
 Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and Swiss with regex
 plus model, with exact counts beside teacher v1 and v2 run 2. Run QAT only if the
@@ -307,13 +308,79 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
   --screen-selection "$SELECTION" --run "student-distilled=$DISTILLED_RUN_DIRECTORY" \
   --run "student-control=$CONTROL_RUN_DIRECTORY"
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection int8 \
-  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-int8.json \
-  --full-selection .pipeline/student-full.json --checkpoint "$LOCKED_DISTILLED_ARCHIVE" \
-  --int8-output .pipeline/student-int8
 ```
 
-The worker writes `epoch-1.tar.gz` after the first full epoch and
-`model.tar.gz` after the last epoch. For int8, pass the archive whose SHA-256
-matches the locked distilled choice. Use the threshold in the int8 selection
-report for inference.
+### W5 PTQ and development evaluation
+
+Use the locked full-selection report and the cell directories for the two full
+runs. The worker writes `epoch-1.tar.gz` after the first epoch and `model.tar.gz`
+after the last epoch. The validation command verifies the selected archive's
+SHA-256 and writes the deployable int8 folder and a separate report for each run.
+
+Before development scoring, materialize `models/teacher-v1/model.tar.gz`,
+`models/teacher-v2/model.tar.gz`, `data/train/teacher-v1-kept-tokens.json` and
+`data/test/t2-dev.jsonl` from their DVC pointers. Prepare the frozen
+`data/test/t1-openpii-1m.jsonl` and `data/test/t1-swiss.jsonl` with the documented
+commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
+
+```sh
+FULL_SELECTION=.pipeline/student-full.json
+TEACHER_V2=models/teacher-v2/model.tar.gz
+
+locked_archive() {
+  jq -er --arg profile "$1" --arg cell "$2" '
+    select(.verdict == "both epochs locked") | .runs[$profile]
+    | $cell + "/attempt-\(.attempts[-1].number)/"
+      + (if .choice.epoch == 1 then "epoch-1.tar.gz" else "model.tar.gz" end)
+  ' "$FULL_SELECTION"
+}
+
+DISTILLED_ARCHIVE=$(locked_archive student-distilled "$DISTILLED_RUN_DIRECTORY")
+CONTROL_ARCHIVE=$(locked_archive student-control "$CONTROL_RUN_DIRECTORY")
+
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+  --profile student-distilled --teacher-archive "$TEACHER_V2" \
+  --full-selection "$FULL_SELECTION" --checkpoint "$DISTILLED_ARCHIVE" \
+  --int8-output .pipeline/student-distilled-int8 --output .pipeline/student-distilled-int8.json
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+  --profile student-control --teacher-archive "$TEACHER_V2" \
+  --full-selection "$FULL_SELECTION" --checkpoint "$CONTROL_ARCHIVE" \
+  --int8-output .pipeline/student-control-int8 --output .pipeline/student-control-int8.json
+
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
+  --full-selection "$FULL_SELECTION" --teacher-v2 "$TEACHER_V2" \
+  --teacher-v1 models/teacher-v1/model.tar.gz \
+  --distilled-checkpoint "$DISTILLED_ARCHIVE" --control-checkpoint "$CONTROL_ARCHIVE" \
+  --distilled-int8 .pipeline/student-distilled-int8 \
+  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --control-int8 .pipeline/student-control-int8 \
+  --control-int8-selection .pipeline/student-control-int8.json \
+  --output .pipeline/student-development.json
+```
+
+The int8 command exits nonzero on an O3 size failure and still records the
+validation result. Development scoring requires both locked int8 cutoffs and
+verifies each artifact against its report. The development report includes
+overall counts, recall per type and pooled Swiss identifier counts. It records
+the exact O1 comparisons to teacher v1 and published GLiNER2, retention against
+v2 run 2, and the QAT trigger for the size-eligible int8 distilled student.
+
+The same report gives all four O3 points with ordered `POLICY31`, the three
+teacher points at 0.40, and the student at its locked int8 cutoff. It includes
+T1 and T2-dev recall, deployable size, and p50 and p95 over the same 30 T2-dev
+snippets and 300 timed calls per model. The timing is labelled
+“local CPU, not the reference laptop.” The O3 speed verdict uses the separate
+i5-1130G7 run. Evaluate O2 and O4 on the delivered artifact after it is locked.
+
+For a plumbing check with the initial `every-other-min10` checkpoint, run the
+validation sweep, followed by fixed-point scoring and timing on T2-val.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation dry-run \
+  --initial .pipeline/student-init/every-other-min10 \
+  --int8-output .pipeline/student-dry-int8 --output .pipeline/student-dry.json
+```
+
+If the initial checkpoint yields no valid operating point, the dry run records
+the selection failure and exercises fixed-point scoring at the lowest grid
+threshold. That probe leaves the checkpoint without a locked threshold.

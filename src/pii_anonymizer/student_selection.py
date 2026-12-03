@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from fractions import Fraction
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +16,7 @@ from pii_anonymizer.benchmark import set_thread_variables
 from pii_anonymizer.candidate_report import (
     DEFAULT_DATASET,
     PUBLIC_DATASET,
+    VALIDATION_SHA256,
     Counts,
     is_holdout_path,
     load_slices,
@@ -44,6 +46,7 @@ PRECISION = Fraction(18_931, 21_100)
 PUBLIC_RECALL = Fraction(5_904, 6_870)
 TIE_BAND = Fraction(2, 933)
 SIZE_LIMIT = 155_555_553
+FULL_PROFILES = ("student-distilled", "student-control")
 PARAMS = Path("params.yaml")
 OUTSTANDING = {"staging", "pending", "submitted"}
 TERMINAL = {"job_failed", "training_failed", "succeeded"}
@@ -483,37 +486,101 @@ def score_runs(args, validation, report):
             report["verdict"] = "selection failed"
 
 
-def score_int8(args, validation, report):
-    from pii_anonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
-
-    guard(args.full_selection, args.checkpoint, args.int8_output)
-    full = json.loads(args.full_selection.read_bytes())
+def full_choices(full):
+    """Read both locked epoch choices before using either of them."""
     if (
         full.get("phase") != "full"
         or full.get("rule_revision") != 2
         or full.get("verdict") != "both epochs locked"
+        or full.get("datasets") != {str(p): sha for p, sha in VALIDATION_SHA256.items()}
+        or full.get("reference_errors") != []
     ):
         raise ValueError("Int8 selection requires the locked revision 2 full runs")
-    choice = full["runs"]["student-distilled"]["choice"]
-    with TemporaryDirectory() as temp:
-        directory = Path(temp) / "selected-student"
-        extract_checkpoint(args.checkpoint, directory, choice["checkpoint_sha256"])
-        write_int8_model(directory, args.int8_output)
-    artifact = read_int8_artifact(args.int8_output)
-    size = sum(path.stat().st_size for path in artifact.files)
+    choices = {}
+    for profile in FULL_PROFILES:
+        run = full["runs"][profile]
+        choice = run.get("choice")
+        if (
+            run.get("status") != "succeeded"
+            or not choice
+            or choice.get("name") != profile
+            or choice.get("epoch") not in (1, 2)
+            or not choice.get("checkpoint_sha256")
+        ):
+            raise ValueError(f"{profile}: no locked epoch choice")
+        check_choice(run, "full", profile)
+        choices[profile] = choice
+    return choices
+
+
+def check_choice(report, phase, name):
+    """Check that a stored validation sweep still yields exactly its recorded choice."""
+    points = []
+    for record in report["points"]:
+        values = record.copy()
+        for field in ("weighted", "public"):
+            counts = values[field]
+            values[field] = Counts(
+                **{key: Fraction(counts[key]) for key in Counts.__dataclass_fields__}
+            )
+        for key in ("eligible", "precision_shortfall", "public_recall_shortfall"):
+            values.pop(key)
+        point = Point(**values)
+        if (
+            point.name != name
+            or json.loads(json.dumps(point_payload(point), default=str)) != record
+        ):
+            raise ValueError(f"{name}: invalid validation point")
+        points.append(point)
+    expected = {
+        (epoch, threshold) for epoch in ((1, 2) if phase == "full" else (0,)) for threshold in GRID
+    }
+    if len(points) != len(expected) or {(p.epoch, p.threshold) for p in points} != expected:
+        raise ValueError(f"{name}: incomplete validation sweep")
+    computed = json.loads(json.dumps(lock(points, phase), default=str))
+    if any(report.get(key) != value for key, value in computed.items()):
+        raise ValueError(f"{name}: stored operating point differs from the frozen rule")
+
+
+def export_int8(directory, destination, validation, report):
+    from pii_anonymizer.benchmark import size_on_disk
+    from pii_anonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
+
+    if json.loads((directory / "labels.json").read_bytes()) != POLICY31:
+        raise ValueError("The int8 source must use ordered POLICY31")
+    write_int8_model(directory, destination)
+    artifact = read_int8_artifact(destination)
+    size = size_on_disk(artifact.files)
     report.update(
         artifact_sha256=artifact.artifact_sha256,
         artifact_bytes=size,
-        source_checkpoint_sha256=choice["checkpoint_sha256"],
-        full_selection_sha256=file_sha256(args.full_selection),
         o3_limit=SIZE_LIMIT,
+        o3_size_pass=size <= SIZE_LIMIT,
+        prompts=POLICY31,
     )
-    if size > SIZE_LIMIT:
-        report["verdict"] = "O3 failed, int8 export exceeds size limit"
-        return
-    detector = Gliner2Detector(int8_dir=args.int8_output, labels=POLICY31)
+    detector = Gliner2Detector(int8_dir=destination, labels=POLICY31)
     points = validation.measure(detector, POLICY31, GRID, "int8", int8_bytes=size)
-    report.update(points=[point_payload(point) for point in points], **lock(points, "int8"))
+    report.update(
+        runtime=detector.runtime,
+        points=[point_payload(point) for point in points],
+        **lock(points, "int8"),
+    )
+
+
+def score_int8(args, validation, report):
+    guard(args.full_selection, args.checkpoint, args.int8_output)
+    raw = args.full_selection.read_bytes()
+    choice = full_choices(json.loads(raw))[args.profile]
+    report.update(
+        profile=args.profile,
+        source_epoch=choice["epoch"],
+        source_checkpoint_sha256=choice["checkpoint_sha256"],
+        full_selection_sha256=sha256(raw).hexdigest(),
+    )
+    with TemporaryDirectory() as temp:
+        directory = Path(temp) / args.profile
+        extract_checkpoint(args.checkpoint, directory, choice["checkpoint_sha256"])
+        export_int8(directory, args.int8_output, validation, report)
 
 
 def main():
@@ -526,10 +593,14 @@ def main():
     parser.add_argument("--full-selection", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--int8-output", type=Path)
+    parser.add_argument("--profile", choices=FULL_PROFILES, help="int8 source profile")
     args = parser.parse_args()
     int8_args = (args.full_selection, args.checkpoint, args.int8_output)
     if (args.phase == "int8" and not all(int8_args)) or (args.phase != "int8" and any(int8_args)):
         parser.error("int8 requires --full-selection, --checkpoint and --int8-output")
+    if args.profile and args.phase != "int8":
+        parser.error("--profile is available for int8 selection")
+    args.profile = args.profile or FULL_PROFILES[0]
     if args.run and args.phase not in ("screen", "full"):
         parser.error("--run is available for screen and full selection")
     if args.screen_selection and args.phase != "full":
@@ -563,7 +634,11 @@ def main():
     with args.output.open("x", encoding="utf-8") as output:
         output.write(json.dumps(report, default=str, indent=2) + "\n")
     print(report["verdict"], flush=True)
-    if report["verdict"].startswith(("incomplete", "selection failed", "O3 failed")):
+    if report.get("o3_size_pass") is False:
+        print("O3 failed, int8 export exceeds size limit", flush=True)
+    if report.get("o3_size_pass") is False or report["verdict"].startswith(
+        ("incomplete", "selection failed")
+    ):
         raise SystemExit(1)
 
 
