@@ -94,9 +94,9 @@ def next_placement(placements, latest):
 
 
 def run_cell(args, revision, profile, settings, cell, carried, placements, slots):
-    if (args.verified_continuation or args.reconcile_log_failure) and not args.plan:
+    if args.verified_continuation and not args.plan:
         history = read_attempts(cell, profile)
-        if history and history[-1]["status"] == "succeeded" and not args.reconcile_log_failure:
+        if history and history[-1]["status"] == "succeeded":
             return True
         cell.mkdir(parents=True, exist_ok=True)
         try:
@@ -137,13 +137,7 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
     while True:
         latest = history[-1] if history else None
         status = latest["status"] if latest else None
-        reconcile_state = None
-        if args.reconcile_log_failure:
-            if latest:
-                reconcile_state = cloud.legacy_log_failure_state(latest, args.placement_deadline)
-            if not reconcile_state or "placement" not in latest:
-                raise cloud.TrainingError(f"{profile} has no terminal log failure to reconcile")
-        elif status == "succeeded":
+        if status == "succeeded":
             return True
         elif latest and latest.get("evidence", {}).get("placement_deadline"):
             print(f"{profile} is missing at the placement deadline.", flush=True)
@@ -158,7 +152,7 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
             and status == "submitted"
             and latest.get("job") == args.plan_after_cancel
         )
-        if reconcile_state or (status in OUTSTANDING and not assumed_cancel):
+        if status in OUTSTANDING and not assumed_cancel:
             placement = latest["placement"]
             region, mode = placement["region"], placement["mode"]
             number = latest["number"]
@@ -205,7 +199,6 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
         options.flex_start = mode == "flex"
         options.max_wait_seconds = wait
         options.previous_attempt = latest
-        options.reconcile_state = reconcile_state
         if options.mode == "screen":
             checkpoint = f"{settings['init']}-{settings['vocabulary']}"
             options.student_init = args.student_init / checkpoint
@@ -216,8 +209,7 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
                 print(f"{profile} attempt {number}. {error}", flush=True)
                 history = read_attempts(cell, profile)
                 if (
-                    reconcile_state
-                    or not history
+                    not history
                     or history[-1]["number"] != number
                     or history[-1]["status"] != "job_failed"
                 ):
@@ -304,6 +296,8 @@ def run_grid(args):
             print(f"Verified worker revision {revision} for experiment {root.name}.", flush=True)
         else:
             root = cloud.OUTPUT / "student" / cloud.experiment_id(revision, params_sha256)
+        if args.reconcile_log_failure:
+            return cloud.reconcile_pinned_cancellation(root / args.reconcile_log_failure)
         placements, slots = screen_placements(args.placement, args.per_region)
         if args.plan:
             print(
@@ -317,10 +311,6 @@ def run_grid(args):
             profiles = {args.run: profiles[args.run]}
         else:
             profiles = screens
-        if name := args.reconcile_log_failure:
-            if name not in profiles:
-                raise ValueError(f"{name} is not a profile in this placement driver")
-            profiles = {name: profiles[name]}
         carried = read_recovery(args.carry_attempts, profiles)
         histories = {name: read_attempts(root / name, name) for name in profiles}
         if args.plan_after_cancel and not any(
@@ -331,11 +321,7 @@ def run_grid(args):
         ):
             raise ValueError("--plan-after-cancel must name a recorded, submitted job")
         for history in histories.values():
-            if (
-                history
-                and (history[-1]["status"] in OUTSTANDING or args.reconcile_log_failure)
-                and "placement" in history[-1]
-            ):
+            if history and history[-1]["status"] in OUTSTANDING and "placement" in history[-1]:
                 region = history[-1]["placement"]["region"]
                 if region not in slots:
                     quota = cloud.check_student_placement(region, history[-1]["placement"]["mode"])

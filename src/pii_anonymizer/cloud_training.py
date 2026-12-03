@@ -26,6 +26,7 @@ from pathlib import Path
 
 import google.auth
 import yaml
+from filelock import Timeout as LockTimeout
 from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
@@ -45,10 +46,13 @@ from pii_anonymizer.student import (
 )
 from pii_anonymizer.student_attempts import (
     CUTOFF_STATUSES,
+    DEADLINE_PROFILE,
+    FROZEN_DEADLINE,
     FROZEN_EXPERIMENT,
     FROZEN_HISTORY,
     MAX_SUBMISSIONS,
     budget_available,
+    canonical_hash,
     provisioning_only,
     read_attempts,
     vertex_interruption,
@@ -339,7 +343,6 @@ def wait_for_job(
     student: bool = False,
     output_names=lambda: [],
     placement_deadline: datetime | None = None,
-    reconcile_state: str | None = None,
 ) -> dict | None:
     url = f"{job_endpoint}/{name}"
     deadline = math.inf
@@ -355,8 +358,6 @@ def wait_for_job(
         try:
             job = request(session, "GET", url)
         except RequestException:
-            if reconcile_state:
-                raise TrainingError(f"Could not verify the terminal state of job {name}") from None
             if cutoff_reached(placement_deadline) and not worker_observed:
                 raise TrainingError(
                     f"Placement deadline reached. Job {name} remains attached for reconciliation"
@@ -364,13 +365,11 @@ def wait_for_job(
             time.sleep(10)
             continue
         state = job["state"]
-        if reconcile_state and state != reconcile_state:
-            raise TrainingError(f"Expected {reconcile_state} for job {name}, found {state}")
         past_cutoff = cutoff_reached(placement_deadline)
         worker_observed |= state == "JOB_STATE_RUNNING"
         worker_observed_before_cutoff |= state == "JOB_STATE_RUNNING" and not past_cutoff
         if state == "JOB_STATE_SUCCEEDED":
-            if (past_cutoff and not worker_observed_before_cutoff) or reconcile_state:
+            if past_cutoff and not worker_observed_before_cutoff:
                 worker_logged, complete = logged_worker_before_cutoff(
                     session, name, placement_deadline, since=job.get("createTime")
                 )
@@ -818,14 +817,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
     if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
         parser.error("--carry-attempts applies only when starting a new screen grid")
-    if args.reconcile_log_failure and (
-        not driver
+    if args.reconcile_log_failure is not None and (
+        args.mode != "screens"
+        or not args.continue_experiment
+        or args.reconcile_log_failure != DEADLINE_PROFILE
         or args.plan
-        or args.carry_attempts
-        or (args.mode == "full" and args.reconcile_log_failure != args.run)
     ):
         parser.error(
-            "--reconcile-log-failure requires --screens or the matching student --full run"
+            f"--reconcile-log-failure requires --screens --continue-experiment "
+            f"and profile {DEADLINE_PROFILE}"
         )
     if driver:
         if args.mode == "screens":
@@ -885,7 +885,6 @@ def uses_driver(args):
             or args.plan
             or args.continue_experiment
             or args.placement_deadline
-            or args.reconcile_log_failure
         )
     )
 
@@ -1043,57 +1042,92 @@ def attempt_lock(path):
     return FileLock(path.with_suffix(".lock"))
 
 
-def save_attempt(folder, record, *, reconcile=False, **updates):
+def save_attempt(folder, record, **updates):
     path = folder / "attempt.json"
     stages = {"staging": 0, "pending": 1, "submitted": 2}
     with attempt_lock(path):
         latest = json.loads(path.read_bytes())
-        if reconcile:
-            if latest != record:
-                raise TrainingError("Attempt changed during log reconciliation")
-            previous = {
-                key: latest.pop(key) for key in ("status", "failure", "worker_started", "evidence")
-            }
-            latest.update(updates, prior_log_failure=previous)
-            write_attempt(path, latest)
-            record.clear()
-        elif stages.get(updates["status"], 3) > stages.get(latest["status"], 3):
+        if stages.get(updates["status"], 3) > stages.get(latest["status"], 3):
             latest.update(updates)
             write_attempt(path, latest)
         record.update(latest)
 
 
-def legacy_log_failure_state(attempt, deadline):
-    """Identify legacy outcomes that may have treated missing logs as negative evidence."""
-    if attempt["status"] != "training_failed" or not attempt.get("job"):
-        return None
-    if attempt.get("worker_started") is not True:
-        return None
-    evidence = attempt.get("evidence", {})
-    name = attempt["job"]
-    failure = attempt.get("failure", "")
-    if (
-        deadline is not None
-        and evidence == {"placement_deadline": deadline.isoformat()}
-        and failure == f"No worker start by the placement deadline. Job {name}"
-    ):
-        return "JOB_STATE_SUCCEEDED"
-    state = evidence.get("state")
-    if (
-        state in PROVISIONING_FAILURE_STATES
-        and evidence.get("training_outputs") == []
-        and not (
-            {"provisioning_logs", "vertex_error_info", "logs_complete", "worker_observed"}
-            & evidence.keys()
-        )
-        and (
-            failure == f"Agent Platform job ended in {state}. Job {name}"
-            or failure.startswith("Training cap of ")
-            and failure.endswith(f" seconds reached. Job {name}")
-        )
-    ):
-        return state
-    return None
+# Canonical hash of the original erroneous attempt-3 record, including its
+# submission ID, Vertex job resource, placement and terminal evidence.
+PINNED_LOG_FAILURE = "6bcb067d4c4fb44143993ada64a421cf5204573af94f5607b477fa0bf0c7935e"
+
+
+def training_output_names(bucket, submission, folder):
+    remote = {
+        blob.name.rsplit("/", 1)[-1]
+        for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{submission}/")
+    }
+    local = {path.name for path in folder.glob("*.tar.gz*")}
+    if (folder / "training.json").exists():
+        local.add("training.json")
+    return sorted(remote | local)
+
+
+def reconcile_pinned_cancellation(cell):
+    if cell.parent.name != FROZEN_EXPERIMENT or cell.name != DEADLINE_PROFILE or not cell.is_dir():
+        raise TrainingError("Cancellation reconciliation requires the original frozen screen cell")
+    try:
+        with attempt_lock(cell / "launcher.json").acquire(timeout=0):
+            history = read_attempts(cell, DEADLINE_PROFILE)
+            if len(history) != 3 or canonical_hash(history[-1]) != PINNED_LOG_FAILURE:
+                raise TrainingError("Latest attempt does not match the pinned cancellation failure")
+            record = history[-1]
+            folder = cell / "attempt-3"
+            evidence = verify_pinned_cancellation(record, folder)
+            path = folder / "attempt.json"
+            with attempt_lock(path):
+                if read_attempts(cell, DEADLINE_PROFILE) != history:
+                    raise TrainingError(
+                        "Attempt history changed during cancellation reconciliation"
+                    )
+                previous = {
+                    key: record[key] for key in ("status", "failure", "worker_started", "evidence")
+                }
+                write_attempt(
+                    path,
+                    {
+                        **record,
+                        "status": "job_failed",
+                        "worker_started": False,
+                        "evidence": evidence,
+                        "prior_log_failure": previous,
+                    },
+                )
+    except LockTimeout:
+        raise TrainingError(f"{DEADLINE_PROFILE} already has an active launcher") from None
+    except (GoogleAPICallError, RequestException) as error:
+        raise TrainingError(
+            f"Could not verify cancellation evidence: {type(error).__name__}"
+        ) from None
+    print(f"Reconciled job {record['job']} as a placement failure.", flush=True)
+
+
+def verify_pinned_cancellation(record, folder):
+    name = record["job"]
+    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
+    url = f"https://{record['placement']['region']}-aiplatform.googleapis.com/v1/{name}"
+    state = "JOB_STATE_CANCELLED"
+    with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
+        job = request(session, "GET", url)
+        if job["state"] != state:
+            raise TrainingError(f"Expected {state} for job {name}, found {job['state']}")
+        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+    if not logs:
+        raise TrainingError(f"Job {name} lacks complete provisioning-only cancellation logs")
+    if training_output_names(bucket, record["submission_id"], folder):
+        raise TrainingError(f"Job {name} has training outputs")
+    evidence = {**record["evidence"], "provisioning_logs": logs, "logs_complete": True}
+    deadline = utc_deadline(FROZEN_DEADLINE)
+    if cutoff_reached(deadline):
+        evidence["placement_deadline"] = deadline.isoformat()
+    return evidence
 
 
 def student_input_fingerprint(job, identifier, profile, digests):
@@ -1140,7 +1174,6 @@ def launch(args, *, revision=None, carried=None, plan=False):
     status = OUTPUT / "training-status.txt"
     identifier = "unassigned"
     attempt = None
-    reconcile_state = getattr(args, "reconcile_state", None)
     try:
         config = yaml.safe_load(PARAMS.read_bytes())
         settings = settings_for(config, args.mode, args.run)
@@ -1264,10 +1297,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 folder, number, identifier, inputs, placement=placement, continuation=proof
             )
             print(f"Attempt record in {folder}", flush=True)
-            if reconcile_state:
-                if legacy_log_failure_state(attempt, args.placement_deadline) != reconcile_state:
-                    raise TrainingError("The recorded attempt changed before log reconciliation")
-            elif attempt["status"] in {"job_failed", "training_failed"} | CUTOFF_STATUSES:
+            if attempt["status"] in {"job_failed", "training_failed"} | CUTOFF_STATUSES:
                 raise TrainingError(attempt["failure"])
             if attempt["status"] == "succeeded":
                 return
@@ -1284,14 +1314,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
         bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
 
         def output_names():
-            remote = {
-                blob.name.rsplit("/", 1)[-1]
-                for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{identifier}/")
-            }
-            local = {path.name for path in folder.glob("*.tar.gz")}
-            if (folder / "training.json").is_file():
-                local.add("training.json")
-            return sorted(remote | local)
+            return training_output_names(bucket, identifier, folder)
 
         def stage_and_check_budget(bucket, prefix):
             if student:
@@ -1332,7 +1355,6 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 student=bool(student),
                 output_names=output_names,
                 placement_deadline=args.placement_deadline,
-                reconcile_state=reconcile_state,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
             if continuation:
@@ -1347,9 +1369,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     ) from None
             if attempt:
                 details = {"evidence": cutoff_evidence} if cutoff_evidence else {}
-                save_attempt(
-                    folder, attempt, status="succeeded", reconcile=bool(reconcile_state), **details
-                )
+                save_attempt(folder, attempt, status="succeeded", **details)
     except (
         GoogleAPICallError,
         TrainingError,
@@ -1359,25 +1379,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
         RequestException,
     ) as exc:
         message = str(exc) if isinstance(exc, (TrainingError, ValueError)) else type(exc).__name__
-        if attempt and reconcile_state:
-            if (
-                isinstance(exc, TerminalJobError)
-                and exc.infrastructure
-                and not exc.worker_started
-                and exc.evidence.get("provisioning_logs")
-            ):
-                save_attempt(
-                    folder,
-                    attempt,
-                    status="job_failed",
-                    reconcile=True,
-                    failure=message,
-                    worker_started=False,
-                    evidence=exc.evidence,
-                )
-                print(f"Reconciled job {attempt['job']} as a placement failure.", flush=True)
-                return
-        elif attempt:
+        if attempt:
             if isinstance(exc, PlacementCutoff):
                 claim_evidence = (
                     {"create_claim_acquired": True, "create_request_withheld": True}
