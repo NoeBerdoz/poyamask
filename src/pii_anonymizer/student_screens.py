@@ -3,7 +3,6 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
 from pathlib import Path
 from threading import BoundedSemaphore
 from types import SimpleNamespace
@@ -18,8 +17,13 @@ from pii_anonymizer.student_attempts import (
     DEADLINE_PROFILE,
     FROZEN_DEADLINE,
     OUTSTANDING,
+    QAT_COST_BASELINE,
+    QAT_COST_REFUSAL,
+    QAT_COST_RESERVATION,
+    QAT_SPEND_CEILING,
     budget_exhaustion,
-    placement_failure,
+    qat_amount,
+    qat_cost_projection,
     read_attempts,
 )
 from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
@@ -136,35 +140,34 @@ def bind_deadline(args, profile, cell):
 
 
 def reserve_qat_cost(args, cell, history, number):
-    baseline_path = cell / "cost-baseline.json"
+    baseline_path = cell / QAT_COST_BASELINE
     baseline = args.qat_accrued_usd
     if baseline_path.is_file():
-        baseline = Decimal(json.loads(baseline_path.read_bytes())["pre_qat_usd"])
+        baseline = json.loads(baseline_path.read_bytes())["pre_qat_usd"]
     elif history:
-        first = json.loads((cell / "attempt-1" / "cost-reservation.json").read_bytes())
-        baseline = Decimal(first["accrued_usd"])
+        first = json.loads((cell / "attempt-1" / QAT_COST_RESERVATION).read_bytes())
+        baseline = first["accrued_usd"]
 
-    reserved = baseline
-    for attempt in history:
-        if not placement_failure(attempt):
-            receipt = cell / f"attempt-{attempt['number']}" / "cost-reservation.json"
-            reserved += Decimal(json.loads(receipt.read_bytes())["per_worker_ceiling_usd"])
-    projected = reserved + args.qat_attempt_usd
-    if projected > 15:
+    projection = qat_cost_projection(cell, history, baseline, args.qat_attempt_usd)
+    if not args.plan and not baseline_path.is_file():
+        cloud.write_attempt(baseline_path, {"pre_qat_usd": projection["pre_qat_usd"]})
+    if qat_amount(projection["projected_usd"]) > QAT_SPEND_CEILING:
         print(f"{cloud.QAT_PROFILE} would exceed the shared USD 15 ceiling.", flush=True)
+        if not args.plan:
+            path = cell / QAT_COST_REFUSAL
+            cloud.write_attempt(path, projection)
+            print(f"QAT spend refusal recorded in {path}", flush=True)
         return False
     if not args.plan:
-        if not baseline_path.is_file():
-            cloud.write_attempt(baseline_path, {"pre_qat_usd": str(baseline)})
         folder = cell / f"attempt-{number}"
         folder.mkdir(exist_ok=True)
         cloud.write_attempt(
-            folder / "cost-reservation.json",
+            folder / QAT_COST_RESERVATION,
             {
-                "ceiling_usd": "15",
-                "pre_qat_usd": str(baseline),
-                "per_worker_ceiling_usd": str(args.qat_attempt_usd),
-                "projected_usd": str(projected),
+                "ceiling_usd": projection["ceiling_usd"],
+                "pre_qat_usd": projection["pre_qat_usd"],
+                "per_worker_ceiling_usd": projection["proposed_worker_ceiling_usd"],
+                "projected_usd": projection["projected_usd"],
             },
         )
     return True

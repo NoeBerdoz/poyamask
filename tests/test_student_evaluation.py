@@ -685,3 +685,140 @@ def test_qat_calibration_and_lock_require_latest_success(
         write_json(folder / "attempt.json", {**attempt, "input_fingerprint": "changed"})
         with pytest.raises(ValueError, match="differs from its training or attempt record"):
             w5.verify_qat_lock(args, {"datasets": {}}, "", choices, reports)
+
+
+@pytest.mark.parametrize("defect", [None, "history", "baseline", "reservation", "bound", "plan"])
+def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, monkeypatch, defect):
+    from decimal import Decimal
+
+    from pii_anonymizer import cloud_training as cloud
+    from pii_anonymizer import student_screens as screens
+    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+    from pii_anonymizer.student_attempts import canonical_hash
+
+    cell, write = qat_history
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=False,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_accrued_usd=Decimal(12),
+        qat_attempt_usd=Decimal(2),
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    launched = []
+
+    def preempt(options, **_kwargs):
+        launched.append(options.attempt)
+        write(options.attempt, "interruption")
+        if defect == "plan":
+            raise KeyboardInterrupt
+        raise SystemExit("preempted")
+
+    monkeypatch.setattr(cloud, "launch", preempt)
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    drive = (args, "revision", QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots)
+    refusal = cell / "cost-refusal.json"
+    latest = cell / "attempt-1" / "attempt.json"
+    reports = {
+        "student-distilled": {
+            "choice": {"threshold": 0.4},
+            "artifact_sha256": QAT_PTQ_SHA256,
+            "o3_size_pass": True,
+        },
+    }
+    choices = {"student-distilled": {"checkpoint_sha256": QAT_SOURCE_SHA256, "epoch": 2}}
+    failure_args = SimpleNamespace(qat_failed_attempt=latest)
+    if defect == "plan":
+        with pytest.raises(KeyboardInterrupt):
+            screens.run_cell(*drive)
+        args.plan = True
+        assert not screens.run_cell(*drive)
+        assert not refusal.exists()
+        with pytest.raises(ValueError, match="budget remaining"):
+            w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+        return
+    assert not screens.run_cell(*drive)
+    assert launched == [1]
+    assert not (cell / "attempt-2").exists()
+    history = [json.loads(latest.read_bytes())]
+    receipt = json.loads(refusal.read_bytes())
+    assert receipt["pre_qat_usd"] == "12"
+    assert receipt["reservations"] == [
+        {
+            "submission_id": history[0]["submission_id"],
+            "per_worker_ceiling_usd": "2",
+        }
+    ]
+    assert receipt["proposed_worker_ceiling_usd"] == "2"
+    assert receipt["projected_usd"] == "16"
+    assert receipt["history_sha256"] == canonical_hash(history)
+    if defect == "history":
+        write_json(latest, {**history[0], "failure": "Different interruption"})
+    elif defect == "baseline":
+        write_json(cell / "cost-baseline.json", {"pre_qat_usd": "13"})
+    elif defect == "reservation":
+        path = latest.with_name("cost-reservation.json")
+        original = json.loads(path.read_bytes())
+        write_json(path, {**original, "per_worker_ceiling_usd": "3"})
+    elif defect == "bound":
+        write_json(refusal, {**receipt, "proposed_worker_ceiling_usd": "1", "projected_usd": "15"})
+    if defect:
+        with pytest.raises(ValueError, match="QAT spend refusal"):
+            w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+        return
+
+    w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+    explicit_reports = {"student-distilled": reports["student-distilled"]}
+    w5.verify_qat_lock(
+        SimpleNamespace(qat_failed_attempt=refusal), {}, "", choices, explicit_reports
+    )
+    assert explicit_reports == reports
+    ptq = {
+        "scores": {
+            w5.T1.stem: {"model_only": {"strict_recall": Fraction(1)}},
+            w5.T2_DEV.stem: {"model_only": {"strict_recall": Fraction(954, 1080)}},
+        }
+    }
+    models = dict.fromkeys(
+        ("student-distilled-int8", "teacher-v1", "v2-aug-run2-e1", "published-gliner2"), ptq
+    )
+    delivery = w5.qat_delivery(models, reports[QAT_PROFILE])
+    assert delivery["experimental_deliverable"] == "student-distilled-int8"
+    assert delivery["artifact_sha256"] == QAT_PTQ_SHA256
+    assert delivery["threshold"] == 0.4
+    assert delivery["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]
+    assert delivery["qat_termination"]["reason"] == "spend_ceiling_exceeded"
+    assert delivery["qat_termination"]["evidence"] == receipt
+
+
+def test_qat_spend_refusal_before_first_worker(locked_runs, qat_history, monkeypatch):
+    from decimal import Decimal
+
+    from pii_anonymizer import cloud_training as cloud
+    from pii_anonymizer import student_screens as screens
+    from pii_anonymizer.student import QAT_PROFILE
+    from pii_anonymizer.student_attempts import canonical_hash
+
+    cell, _ = qat_history
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=False,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_accrued_usd=Decimal(14),
+        qat_attempt_usd=Decimal(2),
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    monkeypatch.setattr(cloud, "launch", lambda *a, **kw: pytest.fail("Unexpected cloud launch"))
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    assert not screens.run_cell(
+        args, "revision", QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots
+    )
+    assert not list(cell.glob("attempt-*"))
+    termination = w5.qat_failure_termination(cell / "cost-refusal.json")
+    assert termination["reason"] == "spend_ceiling_exceeded"
+    assert termination["history_sha256"] == canonical_hash([])
+    assert termination["evidence"]["reservations"] == []

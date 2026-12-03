@@ -526,8 +526,9 @@ QAT, including prior runs, probes and ancillary costs, and a conservative
 upper bound for a capped worker across the selected placements. The first
 reservation freezes the pre-QAT spend. On restart the driver keeps that
 baseline, each started worker's recorded reservation and the next worker's
-bound under the USD 15 ceiling. Reconcile final billed cost alongside the
-attempt records.
+bound under the USD 15 ceiling. A live spend refusal writes `cost-refusal.json`
+in the QAT experiment directory with the applicable attempt history and cost
+calculation. Reconcile final billed cost alongside the attempt records.
 
 ```sh
 uv run --offline pytest -q tests/test_student_qat.py
@@ -566,8 +567,12 @@ before opening any development data.
 
 If training ends as `training_failed` or exhausts a QAT attempt limit, pass
 `--qat-failed-attempt "$QAT_ATTEMPT/attempt.json"` in place of those three flags
-using the latest attempt directory. The report records the termination reason
-and PTQ delivery. A retryable failure with budget remaining leaves QAT open.
+using the latest attempt directory. For a live spend refusal, pass
+`--qat-failed-attempt "$QAT_CELL/cost-refusal.json"`, where `QAT_CELL` is the
+parent of the attempt directories. Lock verification checks the refusal against
+the current history and the persisted cost records. The report records the
+termination reason and PTQ delivery. A retryable failure with budget remaining
+and no verified spend refusal leaves QAT open.
 An oversized export or an incomplete
 operating-point selection ends QAT eligibility before QAT development scoring.
 

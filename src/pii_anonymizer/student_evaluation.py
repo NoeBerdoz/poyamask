@@ -38,7 +38,14 @@ from pii_anonymizer.student import (
     extract_checkpoint,
     verify_initial_checkpoint,
 )
-from pii_anonymizer.student_attempts import budget_exhaustion, canonical_hash, read_qat_history
+from pii_anonymizer.student_attempts import (
+    QAT_COST_REFUSAL,
+    budget_exhaustion,
+    canonical_hash,
+    read_qat_cell,
+    read_qat_history,
+    verify_qat_spend_refusal,
+)
 from pii_anonymizer.student_selection import (
     FULL_PROFILES,
     GRID,
@@ -363,27 +370,10 @@ def verify_qat_lock(args, full, full_digest, choices, int8_reports):
     ):
         raise ValueError("QAT requires the frozen distilled epoch-2 and PTQ locks")
     if failed_attempt is not None:
-        guard(failed_attempt)
-        if failed_attempt.name != "attempt.json":
-            raise ValueError("QAT failure must name the latest attempt.json")
-        history = read_qat_history(failed_attempt.parent, guard)
-        latest = history[-1]
-        reason = latest["status"]
-        if reason == "job_failed":
-            reason = budget_exhaustion(history, QAT_PROFILE)
-            if reason is None:
-                raise ValueError("QAT infrastructure failure is retryable with budget remaining")
-        elif reason != "training_failed":
-            raise ValueError("QAT failure requires a terminal worker failure or exhausted history")
+        termination = qat_failure_termination(failed_attempt)
         int8_reports[QAT_PROFILE] = {
-            "verdict": reason,
-            "termination": {
-                "reason": reason,
-                "failure": latest["failure"],
-                "evidence": latest.get("evidence", {}),
-                "attempt_sha256": sha256_file(failed_attempt),
-                "history_sha256": canonical_hash(history),
-            },
+            "verdict": termination["reason"],
+            "termination": termination,
             "choice": None,
             "o3_size_pass": None,
         }
@@ -408,6 +398,46 @@ def verify_qat_lock(args, full, full_digest, choices, int8_reports):
     ):
         raise ValueError("QAT validation lock differs from its training or attempt record")
     int8_reports[QAT_PROFILE] = report
+
+
+def qat_failure_termination(path):
+    guard(path)
+    if path.name == QAT_COST_REFUSAL:
+        history = read_qat_cell(path.parent, guard)
+        return qat_spend_termination(path, history)
+    if path.name != "attempt.json":
+        raise ValueError(f"QAT failure must name the latest attempt.json or {QAT_COST_REFUSAL}")
+    history = read_qat_history(path.parent, guard)
+    latest = history[-1]
+    reason = latest["status"]
+    if reason == "job_failed":
+        reason = budget_exhaustion(history, QAT_PROFILE)
+        if reason is None:
+            refusal = path.parent.parent / QAT_COST_REFUSAL
+            guard(refusal)
+            if refusal.is_file():
+                return qat_spend_termination(refusal, history)
+            raise ValueError("QAT infrastructure failure is retryable with budget remaining")
+    elif reason != "training_failed":
+        raise ValueError("QAT failure requires a terminal worker failure or exhausted history")
+    return {
+        "reason": reason,
+        "failure": latest["failure"],
+        "evidence": latest.get("evidence", {}),
+        "attempt_sha256": sha256_file(path),
+        "history_sha256": canonical_hash(history),
+    }
+
+
+def qat_spend_termination(path, history):
+    evidence, digest = verify_qat_spend_refusal(path, history, guard)
+    return {
+        "reason": "spend_ceiling_exceeded",
+        "failure": "The proposed QAT worker would exceed the shared USD 15 ceiling.",
+        "evidence": evidence,
+        "cost_refusal_sha256": digest,
+        "history_sha256": evidence["history_sha256"],
+    }
 
 
 def verify_locks(args):
@@ -661,7 +691,11 @@ def main(argv=None):
     for command in (dev, verify):
         for name in ("qat-int8", "qat-int8-selection", "qat-training"):
             command.add_argument(f"--{name}", type=Path)
-        command.add_argument("--qat-failed-attempt", type=Path)
+        command.add_argument(
+            "--qat-failed-attempt",
+            type=Path,
+            help="latest QAT attempt.json or the experiment's cost-refusal.json",
+        )
     for command in (dry, dev):
         command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -670,7 +704,7 @@ def main(argv=None):
         if any(qat) and not all(qat):
             parser.error("Provide --qat-int8, --qat-int8-selection and --qat-training together")
         if any(qat) and args.qat_failed_attempt:
-            parser.error("Use either a QAT int8 export or a terminal QAT training failure")
+            parser.error("Use either a QAT int8 export or evidence of a terminal QAT failure")
     try:
         set_thread_variables()
         if args.phase == "verify-locks":
