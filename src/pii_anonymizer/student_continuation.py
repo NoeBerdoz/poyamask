@@ -224,8 +224,13 @@ def effective_job_sha256(job, identifier, settings, digests):
     spec = request["jobSpec"]
     scheduling = spec["scheduling"]
     strategy = scheduling.pop("strategy", "STANDARD")
+    has_wait = "maxWaitDuration" in scheduling
     wait = scheduling.pop("maxWaitDuration", None)
-    if (strategy, wait is not None) not in {("FLEX_START", True), ("STANDARD", False)}:
+    if (strategy, has_wait) not in {
+        ("FLEX_START", True),
+        ("STANDARD", False),
+        ("SPOT", False),
+    } or (has_wait and wait is None):
         raise ValueError("Unexpected student scheduling settings")
     container = spec["workerPoolSpecs"][0]["containerSpec"]
     environment = container["env"]

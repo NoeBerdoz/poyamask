@@ -53,7 +53,7 @@ from pii_anonymizer.student_attempts import (
     MAX_SUBMISSIONS,
     budget_available,
     canonical_hash,
-    provisioning_only,
+    capacity_refused,
     read_attempts,
     vertex_interruption,
 )
@@ -84,8 +84,8 @@ REGIONS = (
 )
 # Project quotas and Vertex machine support checked on 3 December 2026.
 STUDENT_PLACEMENTS = {
-    "europe-west4": {"flex": 4, "on-demand": 4},
-    "us-central1": {"flex": 4, "on-demand": 4},
+    "europe-west4": {"flex": 4, "on-demand": 4, "spot": 4},
+    "us-central1": {"flex": 4, "on-demand": 4, "spot": 4},
     "us-east4": {"on-demand": 1},
     "us-west1": {"on-demand": 1},
 }
@@ -405,9 +405,7 @@ def wait_for_job(
                 "error_code": error.get("code"),
                 "error_message": " ".join(error.get("message", "").split())[:400],
             }
-            capacity = error.get("code") in (8, 14) or "resources are insufficient" in (
-                error.get("message", "").casefold()
-            )
+            capacity = capacity_refused(error.get("code"), error.get("message", ""))
             queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
             unstarted = not job.get("startTime") and (queue_ended or capacity)
             retryable = capacity or unstarted
@@ -471,33 +469,43 @@ def student_failure(session, name, state, job, worker_observed, evidence, output
     error = job.get("error", {})
     if worker_observed:
         evidence["worker_observed"] = True
-    if not worker_observed and not outputs and state in PROVISIONING_FAILURE_STATES:
-        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+    worker_started = worker_observed or bool(outputs)
+    if not worker_started:
+        entries = terminal_job_logs(session, name, state, since=job.get("createTime"))
         evidence["logs_complete"] = True
-        if logs:
+        worker_started = any(worker_log(entry) for entry in entries)
+        placeable = state in PROVISIONING_FAILURE_STATES and (
+            state != "JOB_STATE_FAILED"
+            or capacity_refused(error.get("code"), error.get("message", ""))
+        )
+        if placeable and not worker_started:
+            logs = service_log_messages(entries)
+            if not logs:
+                raise IncompleteLogEvidence(name)
             outputs = evidence["training_outputs"] = output_names()
             if not outputs:
-                evidence["provisioning_logs"] = logs
+                evidence.update(provisioning_logs=logs, vertex_service_logs=True)
                 return True, True
+            worker_started = True
     # The generic google.rpc.Status codes do not distinguish a worker failure.
-    if "training.json" not in outputs:
+    if worker_started and "training.json" not in outputs:
         for detail in error.get("details", []):
             if vertex_interruption(detail):
                 evidence["vertex_error_info"] = detail
                 return True, False
-    return False, False
+    return False, not worker_started
 
 
 def job_logs(session, name, *, since=None, running_before=None):
     # Vertex can set startTime while the service is still provisioning the worker.
-    log_name = f"projects/{PROJECT}/logs/ml.googleapis.com%2F{name.rsplit('/', 1)[-1]}"
-    filters = [f'logName="{log_name}"']
+    job_id = name.rsplit("/", 1)[-1]
+    filters = ['resource.type="ml_job"', f"resource.labels.job_id={json.dumps(job_id)}"]
     if since:
         filters.append(f"timestamp >= {json.dumps(since)}")
     if running_before:
         filters.extend(
             (
-                'textPayload="Job is running."',
+                '(textPayload="Job is running." OR resource.labels.task_name!="service")',
                 f"timestamp <= {json.dumps(running_before.isoformat())}",
             )
         )
@@ -527,25 +535,45 @@ def logged_worker_before_cutoff(session, name, cutoff, *, since=None):
     if not complete:
         return False, complete
     for entry in entries:
-        if entry.get("textPayload") == "Job is running." and entry.get("timestamp"):
+        if worker_log(entry) and entry.get("timestamp"):
             if datetime.fromisoformat(entry["timestamp"]) <= cutoff:
                 return True, complete
     return False, complete
 
 
+def log_task(entry):
+    return entry.get("resource", {}).get("labels", {}).get("task_name")
+
+
+def worker_log(entry):
+    task = log_task(entry)
+    return entry.get("textPayload") == "Job is running." or bool(task and task != "service")
+
+
+def service_log_messages(entries):
+    if all(log_task(entry) == "service" and not worker_log(entry) for entry in entries):
+        return [entry.get("textPayload", "") for entry in entries]
+    return None
+
+
 def provisioning_logs(session, name, state, *, since=None):
     entries, complete = job_logs(session, name, since=since)
-    messages = [entry.get("textPayload", "") for entry in entries]
-    return messages if complete and provisioning_only(state, messages) else None
+    messages = service_log_messages(entries)
+    if complete and messages and (state != "JOB_STATE_CANCELLED" or "Job cancelled." in messages):
+        return messages
+    return None
 
 
-def terminal_provisioning_logs(session, name, state, *, since=None):
+def terminal_job_logs(session, name, state, *, since=None):
     deadline = time.monotonic() + CANCEL_LOG_WAIT_SECONDS
     while True:
         entries, complete = job_logs(session, name, since=since)
-        messages = [entry.get("textPayload", "") for entry in entries]
-        if complete and (state != "JOB_STATE_CANCELLED" or "Job cancelled." in messages):
-            return messages if provisioning_only(state, messages) else None
+        cancelled = any(
+            log_task(entry) == "service" and entry.get("textPayload") == "Job cancelled."
+            for entry in entries
+        )
+        if complete and (state != "JOB_STATE_CANCELLED" or cancelled):
+            return entries
         remaining = deadline - time.monotonic()
         if not complete or remaining <= 0:
             raise IncompleteLogEvidence(name)
@@ -588,14 +616,19 @@ def build_job(
     *,
     machine: str = DEFAULT_MACHINE,
     max_wait_seconds: int | None = None,
+    spot: bool = False,
     config: dict | None = None,
 ) -> dict:
+    if spot and (machine != "l4" or max_wait_seconds is not None):
+        raise TrainingError("Spot requires L4 without a Flex Start queue limit")
     if config is None:
         config = yaml.safe_load(PARAMS.read_bytes())
     settings = yaml.safe_load((JOB_DIR / "job.yaml").read_bytes())
     settings["serviceAccount"] = SERVICE_ACCOUNT
     scheduling = {"timeout": f"{seconds}s", "disableRetries": True}
-    if max_wait_seconds is not None:
+    if spot:
+        scheduling["strategy"] = "SPOT"
+    elif max_wait_seconds is not None:
         scheduling.update(strategy="FLEX_START", maxWaitDuration=f"{max_wait_seconds}s")
     settings["scheduling"] = scheduling
     pool = settings["workerPoolSpecs"][0]
@@ -775,6 +808,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="REGION:MODE",
         help="student placement, repeat to supply ordered alternatives",
     )
+    parser.add_argument(
+        "--restart-placement-after",
+        metavar="SUBMISSION_ID",
+        help="start at the first supplied placement if this recorded submission can be retried",
+    )
     parser.add_argument("--per-region", type=int, help="maximum simultaneous grid jobs per region")
     parser.add_argument("--carry-attempts", type=Path, help="verified prior placement failures")
     parser.add_argument(
@@ -817,6 +855,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
     if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
         parser.error("--carry-attempts applies only when starting a new screen grid")
+    if args.restart_placement_after and (not driver or not args.placement):
+        parser.error(
+            "--restart-placement-after requires the student placement driver and --placement"
+        )
     if args.reconcile_log_failure is not None and (
         args.mode != "screens"
         or not args.continue_experiment
@@ -1053,9 +1095,12 @@ def save_attempt(folder, record, **updates):
         record.update(latest)
 
 
-# Canonical hash of the original erroneous attempt-3 record, including its
-# submission ID, Vertex job resource, placement and terminal evidence.
-PINNED_LOG_FAILURE = "6bcb067d4c4fb44143993ada64a421cf5204573af94f5607b477fa0bf0c7935e"
+# Canonical hashes of the original erroneous records, including submission ID,
+# Vertex job resource, placement and terminal evidence.
+PINNED_LOG_FAILURES = {
+    3: ("6bcb067d4c4fb44143993ada64a421cf5204573af94f5607b477fa0bf0c7935e", "JOB_STATE_CANCELLED"),
+    4: ("d37d6c00d2f3f14021ccac5294a49d49f3117b9df7075018ed3bd68d5030f1c7", "JOB_STATE_FAILED"),
+}
 
 
 def training_output_names(bucket, submission, folder):
@@ -1069,23 +1114,23 @@ def training_output_names(bucket, submission, folder):
     return sorted(remote | local)
 
 
-def reconcile_pinned_cancellation(cell):
+def reconcile_pinned_log_failure(cell):
     if cell.parent.name != FROZEN_EXPERIMENT or cell.name != DEADLINE_PROFILE or not cell.is_dir():
-        raise TrainingError("Cancellation reconciliation requires the original frozen screen cell")
+        raise TrainingError("Log reconciliation requires the original frozen screen cell")
     try:
         with attempt_lock(cell / "launcher.json").acquire(timeout=0):
             history = read_attempts(cell, DEADLINE_PROFILE)
-            if len(history) != 3 or canonical_hash(history[-1]) != PINNED_LOG_FAILURE:
-                raise TrainingError("Latest attempt does not match the pinned cancellation failure")
+            number = len(history)
+            pinned = PINNED_LOG_FAILURES.get(number)
+            if not pinned or canonical_hash(history[-1]) != pinned[0]:
+                raise TrainingError("Latest attempt does not match a pinned log failure")
             record = history[-1]
-            folder = cell / "attempt-3"
-            evidence = verify_pinned_cancellation(record, folder)
+            folder = cell / f"attempt-{number}"
+            evidence = verify_pinned_failure(record, folder, pinned[1])
             path = folder / "attempt.json"
             with attempt_lock(path):
                 if read_attempts(cell, DEADLINE_PROFILE) != history:
-                    raise TrainingError(
-                        "Attempt history changed during cancellation reconciliation"
-                    )
+                    raise TrainingError("Attempt history changed during log reconciliation")
                 previous = {
                     key: record[key] for key in ("status", "failure", "worker_started", "evidence")
                 }
@@ -1103,27 +1148,38 @@ def reconcile_pinned_cancellation(cell):
         raise TrainingError(f"{DEADLINE_PROFILE} already has an active launcher") from None
     except (GoogleAPICallError, RequestException) as error:
         raise TrainingError(
-            f"Could not verify cancellation evidence: {type(error).__name__}"
+            f"Could not verify placement failure evidence: {type(error).__name__}"
         ) from None
     print(f"Reconciled job {record['job']} as a placement failure.", flush=True)
 
 
-def verify_pinned_cancellation(record, folder):
+def verify_pinned_failure(record, folder, state):
     name = record["job"]
     credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
     bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
     url = f"https://{record['placement']['region']}-aiplatform.googleapis.com/v1/{name}"
-    state = "JOB_STATE_CANCELLED"
     with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
         job = request(session, "GET", url)
         if job["state"] != state:
             raise TrainingError(f"Expected {state} for job {name}, found {job['state']}")
-        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+        error = job.get("error", {})
+        code, message = error.get("code"), error.get("message", "")
+        if state == "JOB_STATE_FAILED" and not capacity_refused(code, message):
+            raise TrainingError(f"Vertex did not confirm a capacity refusal for job {name}")
+        entries = terminal_job_logs(session, name, state, since=job.get("createTime"))
+        logs = service_log_messages(entries)
     if not logs:
-        raise TrainingError(f"Job {name} lacks complete provisioning-only cancellation logs")
+        raise TrainingError(f"Job {name} lacks complete provisioning-only Vertex logs")
     if training_output_names(bucket, record["submission_id"], folder):
         raise TrainingError(f"Job {name} has training outputs")
-    evidence = {**record["evidence"], "provisioning_logs": logs, "logs_complete": True}
+    evidence = {
+        **record["evidence"],
+        "provisioning_logs": logs,
+        "logs_complete": True,
+        "vertex_service_logs": True,
+    }
+    if state == "JOB_STATE_FAILED":
+        evidence.update(error_code=code, error_message=" ".join(message.split())[:400])
     deadline = utc_deadline(FROZEN_DEADLINE)
     if cutoff_reached(deadline):
         evidence["placement_deadline"] = deadline.isoformat()
@@ -1167,6 +1223,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
     ci = args.mode == "ci"
     # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
     max_wait = args.max_wait_seconds
+    mode = getattr(args, "placement_mode", None) or ("flex" if args.flex_start else "on-demand")
     queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
     continuation = getattr(args, "verified_continuation", None)
     if not plan and not continuation:
@@ -1179,7 +1236,6 @@ def launch(args, *, revision=None, carried=None, plan=False):
         settings = settings_for(config, args.mode, args.run)
         student = settings.get("student")
         if student:
-            mode = "flex" if args.flex_start else "on-demand"
             check_student_placement(args.region, mode)
             placement = {"region": args.region, "mode": mode, "max_wait_seconds": max_wait}
         else:
@@ -1232,6 +1288,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
             args.run,
             machine=args.machine,
             max_wait_seconds=max_wait,
+            spot=mode == "spot",
             config=config,
         )
         paths = {path.name: path for path in staged_paths(pointer)}

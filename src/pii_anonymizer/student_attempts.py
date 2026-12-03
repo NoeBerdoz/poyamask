@@ -68,6 +68,7 @@ def canonical_hash(value):
 
 
 def provisioning_only(state, messages):
+    """Validate older records written before Vertex task metadata was captured."""
     allowed = {
         "Waiting for job to be provisioned.",
         "Tearing down training program.",
@@ -85,6 +86,10 @@ def provisioning_only(state, messages):
     )
 
 
+def capacity_refused(code, message):
+    return code in (8, 14) or "resources are insufficient" in message.casefold()
+
+
 def placement_failure(attempt):
     if attempt["status"] != "job_failed":
         return False
@@ -96,9 +101,19 @@ def placement_failure(attempt):
     http_status = evidence.get("create_http_status", 0)
     if not attempt.get("job") and 400 <= http_status < 500 and http_status != 408:
         return True
-    return bool(attempt.get("job")) and provisioning_only(
-        evidence.get("state"), evidence.get("provisioning_logs", [])
-    )
+    if not attempt.get("job"):
+        return False
+    state = evidence.get("state")
+    messages = evidence.get("provisioning_logs", [])
+    if evidence.get("vertex_service_logs") is not True:
+        return provisioning_only(state, messages)
+    if evidence.get("logs_complete") is not True or not messages or "Job is running." in messages:
+        return False
+    if state == "JOB_STATE_CANCELLED":
+        return "Job cancelled." in messages
+    if state == "JOB_STATE_FAILED":
+        return capacity_refused(evidence.get("error_code"), evidence.get("error_message", ""))
+    return state == "JOB_STATE_EXPIRED"
 
 
 def vertex_interruption(detail):
