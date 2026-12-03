@@ -32,6 +32,7 @@ QAT_SOURCE_SHA256 = "a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05
 QAT_CACHE_SHA256 = "d23d2d2f78badd253259c6aa50e084dae14f695e18dd05b55f250a6ead9ddc5f"
 QAT_PTQ_SHA256 = "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
 QAT_SOURCE_NAME = "qat-source.tar.gz"
+QAT_EXPERIMENT = hashlib.sha256(f"{QAT_PROFILE}:{QAT_SOURCE_SHA256}".encode()).hexdigest()[:32]
 INITIAL_MANIFEST = "student_export.json"
 SCREEN_VERDICTS = frozenset(
     {"eligible", "fallback, public recall guard missed", "fallback, precision guard missed"}
@@ -50,7 +51,7 @@ def experiment_id(revision: str, params_sha256: str) -> str:
 
 def student_experiment_id(revision: str, params_sha256: str, profile: str | None) -> str:
     if profile == QAT_PROFILE:
-        return hashlib.sha256(f"{QAT_PROFILE}:{QAT_SOURCE_SHA256}".encode()).hexdigest()[:32]
+        return QAT_EXPERIMENT
     return experiment_id(revision, params_sha256)
 
 

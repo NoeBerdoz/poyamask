@@ -38,7 +38,7 @@ from pii_anonymizer.student import (
     extract_checkpoint,
     verify_initial_checkpoint,
 )
-from pii_anonymizer.student_attempts import read_attempts
+from pii_anonymizer.student_attempts import budget_exhaustion, canonical_hash, read_qat_history
 from pii_anonymizer.student_selection import (
     FULL_PROFILES,
     GRID,
@@ -49,7 +49,7 @@ from pii_anonymizer.student_selection import (
     export_int8,
     full_choices,
     guard,
-    read_record,
+    read_qat_checkpoint,
     reference_gold,
 )
 from pii_anonymizer.subset import read_jsonl
@@ -345,6 +345,7 @@ def qat_delivery(models, int8_report):
         "qat_o1": o1,
         "ptq_o1": o1_verdict(models, True, Fraction(959, 1080)),
         "qat_regressions": regressions,
+        **({"qat_termination": int8_report["termination"]} if "termination" in int8_report else {}),
     }
 
 
@@ -363,18 +364,26 @@ def verify_qat_lock(args, full, full_digest, choices, int8_reports):
         raise ValueError("QAT requires the frozen distilled epoch-2 and PTQ locks")
     if failed_attempt is not None:
         guard(failed_attempt)
-        cell = failed_attempt.parent.parent
-        history = read_attempts(cell, QAT_PROFILE, guard)
-        if (
-            not history
-            or history[-1]["status"] != "training_failed"
-            or failed_attempt != cell / f"attempt-{history[-1]['number']}" / "attempt.json"
-        ):
-            raise ValueError("QAT failure must name the terminal training_failed attempt")
+        if failed_attempt.name != "attempt.json":
+            raise ValueError("QAT failure must name the latest attempt.json")
+        history = read_qat_history(failed_attempt.parent, guard)
+        latest = history[-1]
+        reason = latest["status"]
+        if reason == "job_failed":
+            reason = budget_exhaustion(history, QAT_PROFILE)
+            if reason is None:
+                raise ValueError("QAT infrastructure failure is retryable with budget remaining")
+        elif reason != "training_failed":
+            raise ValueError("QAT failure requires a terminal worker failure or exhausted history")
         int8_reports[QAT_PROFILE] = {
-            "verdict": "training_failed",
-            "failure": history[-1]["failure"],
-            "attempt_sha256": sha256_file(failed_attempt),
+            "verdict": reason,
+            "termination": {
+                "reason": reason,
+                "failure": latest["failure"],
+                "evidence": latest.get("evidence", {}),
+                "attempt_sha256": sha256_file(failed_attempt),
+                "history_sha256": canonical_hash(history),
+            },
             "choice": None,
             "o3_size_pass": None,
         }
@@ -383,14 +392,7 @@ def verify_qat_lock(args, full, full_digest, choices, int8_reports):
     guard(training, report_path, args.qat_int8)
     if training.name != "training.json":
         raise ValueError("QAT training metadata must be training.json")
-    record = read_record(training.parent, QAT_PROFILE, {"mode": "full", "role": "qat"}, None, None)
-    final = record["checkpoints"]["model.tar.gz"]
-    if (
-        record["status"] != "succeeded"
-        or final["epoch"] != 1
-        or final["sha256"] != record["model_sha256"]
-    ):
-        raise ValueError("QAT requires a successful end-of-epoch checkpoint")
+    final, history_digest = read_qat_checkpoint(training.parent)
     report = locked_int8(
         report_path,
         args.qat_int8,
@@ -399,10 +401,12 @@ def verify_qat_lock(args, full, full_digest, choices, int8_reports):
         full_digest,
         full["datasets"],
     )
-    if report.get("qat_start_sha256") != QAT_SOURCE_SHA256 or report.get(
-        "qat_training_sha256"
-    ) != sha256_file(training):
-        raise ValueError("QAT validation lock differs from its training record")
+    if (
+        report.get("qat_start_sha256") != QAT_SOURCE_SHA256
+        or report.get("qat_training_sha256") != sha256_file(training)
+        or report.get("qat_history_sha256") != history_digest
+    ):
+        raise ValueError("QAT validation lock differs from its training or attempt record")
     int8_reports[QAT_PROFILE] = report
 
 
@@ -570,13 +574,12 @@ def development(args):
                         "source_checkpoint_sha256",
                         "qat_start_sha256",
                         "qat_training_sha256",
+                        "qat_history_sha256",
                         "artifact_sha256",
                         "artifact_bytes",
                         "o3_size_pass",
                         "choice",
                         "verdict",
-                        "failure",
-                        "attempt_sha256",
                     )
                     if key in qat_report
                 },

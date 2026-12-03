@@ -117,3 +117,62 @@ def test_zero_update_export(tmp_path):
         converted = score(exported)
     # CPU int8 uses integer accumulation and backend-specific activation rounding.
     torch.testing.assert_close(simulated, converted, rtol=0, atol=0.01)
+
+
+def test_zero_update_entity_extraction(tmp_path, monkeypatch):
+    from pii_anonymizer import student_qat
+
+    torch.manual_seed(1)
+    model = tiny_model("span", counting_layer="count_lstm_v2", max_width=1)
+    query_projection = model.count_embed.transformer.transformer.layers[0].linear1
+    visited = []
+    original = student_qat.dynamic_linear
+
+    def observed(projection, value):
+        if projection is query_projection:
+            visited.append(projection)
+        return original(projection, value)
+
+    monkeypatch.setattr(student_qat, "dynamic_linear", observed)
+    with torch.no_grad():
+        count = model.count_pred[-1]
+        count.bias[1] = 10
+        for projection in (
+            model.count_embed.transformer.out_projector[-1],
+            model.span_rep.span_rep_layer.out_project[-1],
+        ):
+            projection.weight.mul_(0.1)
+            projection.bias.fill_(1)
+
+    def entities(extractor):
+        queries = []
+        with extractor.count_embed.register_forward_hook(
+            lambda _module, _inputs, output: queries.append(output.detach())
+        ):
+            result = extractor.extract_entities(
+                "Alice writes", ["person"], include_spans=True, include_confidence=True
+            )
+        return result["entities"]["person"], queries
+
+    transformer = model.count_embed.transformer.transformer
+    nested_tensor = transformer.use_nested_tensor
+    qat = StudentQAT(model)
+    simulated, simulated_queries = entities(model)
+    assert visited and simulated
+    qat.strip()
+    assert transformer.use_nested_tensor == nested_tensor
+    assert not transformer.layers[0]._forward_pre_hooks
+    source, destination = tmp_path / "fp32", tmp_path / "int8"
+    model.save_pretrained(source)
+    write_int8_model(source, destination)
+    converted, converted_queries = entities(load_int8_model(destination))
+    assert converted
+    assert simulated_queries
+    torch.testing.assert_close(simulated_queries, converted_queries, rtol=0, atol=0.01)
+    for before, after in zip(simulated, converted, strict=True):
+        assert (before["text"], before["start"], before["end"]) == (
+            after["text"],
+            after["start"],
+            after["end"],
+        )
+        assert before["confidence"] == pytest.approx(after["confidence"], abs=1e-3)

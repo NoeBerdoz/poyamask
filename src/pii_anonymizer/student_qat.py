@@ -7,6 +7,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.nn.utils import parametrize
 
+from pii_anonymizer.quantization import _keep_unfused
 from pii_anonymizer.quantize_gliner2 import FLOAT_ACTIVATION_PATTERN, Int8SpanExtractor
 
 SCHEME = {
@@ -93,6 +94,26 @@ class StudentQAT:
             parametrize.register_parametrization(module, "weight", LinearWeight(), unsafe=True)
             forward = float_linear if name in self.float_layers else dynamic_linear
             module.forward = MethodType(forward, module)
+        # Inference fast paths can fuse the query transformer and bypass its
+        # Linear.forward calls. Match the int8 loader while QAT is installed.
+        projections = set(self.linears.values())
+        layers = {
+            module
+            for module in model.modules()
+            if isinstance(module, nn.TransformerEncoderLayer)
+            and (module.linear1 in projections or module.linear2 in projections)
+        }
+        self.transformer_hooks = [
+            layer.register_forward_pre_hook(_keep_unfused) for layer in layers
+        ]
+        self.nested_tensor_settings = {
+            module: module.use_nested_tensor
+            for module in model.modules()
+            if isinstance(module, nn.TransformerEncoder)
+            and any(layer in layers for layer in module.layers)
+        }
+        for module in self.nested_tensor_settings:
+            module.use_nested_tensor = False
         self.embedding.forward = MethodType(word_embedding, self.embedding)
         # Use the CPU deployment's unfactorized span path so activation fake quant
         # runs on the same tensors. Parametrization also covers direct weight reads.
@@ -101,6 +122,10 @@ class StudentQAT:
         )
 
     def strip(self):
+        for hook in self.transformer_hooks:
+            hook.remove()
+        for module, enabled in self.nested_tensor_settings.items():
+            module.use_nested_tensor = enabled
         for module in self.linears.values():
             del module.forward
             parametrize.remove_parametrizations(module, "weight", leave_parametrized=False)

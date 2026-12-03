@@ -39,7 +39,13 @@ from pii_anonymizer.student import (
     student_configuration,
     verify_screen_identity,
 )
-from pii_anonymizer.student_attempts import CUTOFF_STATUSES, OUTSTANDING, read_attempts
+from pii_anonymizer.student_attempts import (
+    CUTOFF_STATUSES,
+    OUTSTANDING,
+    canonical_hash,
+    read_attempts,
+    read_qat_history,
+)
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
@@ -374,7 +380,9 @@ def score_runs(args, validation, report):
     profiles = {
         name: entry["student"]
         for name, entry in yaml.safe_load(PARAMS.read_bytes())["training"]["student_runs"].items()
-        if "student" in entry and entry["student"]["mode"] == args.phase
+        if "student" in entry
+        and entry["student"]["mode"] == args.phase
+        and (args.phase != "full" or name in FULL_PROFILES)
     }
     runs = parse_runs(args.run, profiles)
     if args.phase == "full" and (not runs or not args.screen_selection):
@@ -624,6 +632,24 @@ def export_int8(directory, destination, validation, report, *, qat=False):
     )
 
 
+def read_qat_checkpoint(folder):
+    history = read_qat_history(folder, guard)
+    latest = history[-1]
+    if latest["status"] != "succeeded" or not latest.get("job"):
+        raise ValueError("QAT requires the latest successful worker attempt")
+    record = read_record(folder, QAT_PROFILE, {"mode": "full", "role": "qat"}, None, None)
+    if (
+        record["status"] != "succeeded"
+        or record.get("job") != latest["job"]
+        or record.get("submission_id") != latest["submission_id"]
+    ):
+        raise ValueError("QAT training record differs from the successful attempt")
+    final = record["checkpoints"]["model.tar.gz"]
+    if final["epoch"] != 1 or final["sha256"] != record["model_sha256"]:
+        raise ValueError("QAT end-of-epoch checkpoint does not match training metadata")
+    return final, canonical_hash(history)
+
+
 def score_int8(args, validation, report):
     guard(args.full_selection, args.checkpoint, args.int8_output)
     raw = args.full_selection.read_bytes()
@@ -635,18 +661,12 @@ def score_int8(args, validation, report):
         checkpoint = args.checkpoint
         if checkpoint.name != "model.tar.gz":
             raise ValueError("QAT selection requires the final model.tar.gz")
-        record = read_record(
-            checkpoint.parent, QAT_PROFILE, {"mode": "full", "role": "qat"}, None, None
-        )
-        if record["status"] != "succeeded":
-            raise ValueError("QAT training failed")
-        final = record["checkpoints"][checkpoint.name]
-        if final["epoch"] != 1 or final["sha256"] != record["model_sha256"]:
-            raise ValueError("QAT end-of-epoch checkpoint does not match training metadata")
+        final, history_digest = read_qat_checkpoint(checkpoint.parent)
         choice = {"epoch": 1, "checkpoint_sha256": final["sha256"]}
         report.update(
             qat_start_sha256=QAT_SOURCE_SHA256,
             qat_training_sha256=file_sha256(checkpoint.with_name("training.json")),
+            qat_history_sha256=history_digest,
         )
     else:
         choice = choices[args.profile]

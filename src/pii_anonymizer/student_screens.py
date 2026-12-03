@@ -3,6 +3,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from threading import BoundedSemaphore
 from types import SimpleNamespace
@@ -17,7 +18,8 @@ from pii_anonymizer.student_attempts import (
     DEADLINE_PROFILE,
     FROZEN_DEADLINE,
     OUTSTANDING,
-    budget_available,
+    budget_exhaustion,
+    placement_failure,
     read_attempts,
 )
 from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
@@ -133,6 +135,41 @@ def bind_deadline(args, profile, cell):
     return SimpleNamespace(**{**vars(args), "placement_deadline": deadline})
 
 
+def reserve_qat_cost(args, cell, history, number):
+    baseline_path = cell / "cost-baseline.json"
+    baseline = args.qat_accrued_usd
+    if baseline_path.is_file():
+        baseline = Decimal(json.loads(baseline_path.read_bytes())["pre_qat_usd"])
+    elif history:
+        first = json.loads((cell / "attempt-1" / "cost-reservation.json").read_bytes())
+        baseline = Decimal(first["accrued_usd"])
+
+    reserved = baseline
+    for attempt in history:
+        if not placement_failure(attempt):
+            receipt = cell / f"attempt-{attempt['number']}" / "cost-reservation.json"
+            reserved += Decimal(json.loads(receipt.read_bytes())["per_worker_ceiling_usd"])
+    projected = reserved + args.qat_attempt_usd
+    if projected > 15:
+        print(f"{cloud.QAT_PROFILE} would exceed the shared USD 15 ceiling.", flush=True)
+        return False
+    if not args.plan:
+        if not baseline_path.is_file():
+            cloud.write_attempt(baseline_path, {"pre_qat_usd": str(baseline)})
+        folder = cell / f"attempt-{number}"
+        folder.mkdir(exist_ok=True)
+        cloud.write_attempt(
+            folder / "cost-reservation.json",
+            {
+                "ceiling_usd": "15",
+                "pre_qat_usd": str(baseline),
+                "per_worker_ceiling_usd": str(args.qat_attempt_usd),
+                "projected_usd": str(projected),
+            },
+        )
+    return True
+
+
 def drive_cell(args, revision, profile, settings, cell, carried, placements, slots):
     args = bind_deadline(args, profile, cell)
     history = read_attempts(cell, profile)
@@ -183,30 +220,17 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
                     f"{profile} assumes attempt {latest['number']} ends before a worker starts.",
                     flush=True,
                 )
-            if not budget_available(counted):
-                print(f"{profile} exhausted its student attempt budget.", flush=True)
+            if reason := budget_exhaustion(counted, profile):
+                detail = f" ({reason})" if profile == cloud.QAT_PROFILE else ""
+                print(f"{profile} exhausted its student attempt budget{detail}.", flush=True)
                 return False
             if args.plan and cloud.cutoff_reached(args.placement_deadline):
                 print(f"{profile} is missing at the placement deadline.", flush=True)
                 return False
             number = latest["number"] + 1 if latest else 1
             if profile == cloud.QAT_PROFILE and args.qat_attempt_usd is not None:
-                workers = sum(not cloud.placement_failure(attempt) for attempt in counted)
-                if args.qat_accrued_usd + (workers + 1) * args.qat_attempt_usd > 15:
-                    print(f"{profile} would exceed the shared USD 15 ceiling.", flush=True)
+                if not reserve_qat_cost(args, cell, counted, number):
                     return False
-                if not args.plan:
-                    folder = cell / f"attempt-{number}"
-                    folder.mkdir(exist_ok=True)
-                    cloud.write_attempt(
-                        folder / "cost-reservation.json",
-                        {
-                            "ceiling_usd": "15",
-                            "accrued_usd": str(args.qat_accrued_usd),
-                            "per_worker_ceiling_usd": str(args.qat_attempt_usd),
-                            "worker_attempts_reserved": workers + 1,
-                        },
-                    )
             region, mode = next_placement(
                 placements, latest, restart_after=args.restart_placement_after
             )

@@ -520,12 +520,14 @@ Run the zero-update and gradient fixtures before scheduling. `student-qat` has
 its own experiment and uses the same placement driver and amendment 1
 evidence rules. The initial placement is an L4 in `us-central1:spot` with a
 five-hour worker cap. Subsequent placements can use Spot, on-demand or Flex
-Start. Supply accrued shared spend and a conservative upper bound for a capped
-worker across the selected placements. Include the prior runs, probes and
-ancillary costs in the shared spend. Each new submission reserves that bound
-for each worker attempt already used and the next worker. The driver records
-the reservation and enforces the USD 15 ceiling. Reconcile the final billed
-cost alongside the attempt records.
+Start. The QAT driver tracks up to 12 evidenced pre-worker placement failures
+and up to three started workers as separate limits. Supply shared spend before
+QAT, including prior runs, probes and ancillary costs, and a conservative
+upper bound for a capped worker across the selected placements. The first
+reservation freezes the pre-QAT spend. On restart the driver keeps that
+baseline, each started worker's recorded reservation and the next worker's
+bound under the USD 15 ceiling. Reconcile final billed cost alongside the
+attempt records.
 
 ```sh
 uv run --offline pytest -q tests/test_student_qat.py
@@ -562,9 +564,11 @@ before opening any development data.
 --qat-training "$QAT_ATTEMPT/training.json"
 ```
 
-If training ends as `training_failed`, pass
+If training ends as `training_failed` or exhausts a QAT attempt limit, pass
 `--qat-failed-attempt "$QAT_ATTEMPT/attempt.json"` in place of those three flags
-to record the delivery decision. An oversized export or an incomplete
+using the latest attempt directory. The report records the termination reason
+and PTQ delivery. A retryable failure with budget remaining leaves QAT open.
+An oversized export or an incomplete
 operating-point selection ends QAT eligibility before QAT development scoring.
 
 The development report records `delivery` with the artifact digest and

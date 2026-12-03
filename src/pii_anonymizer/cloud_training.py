@@ -817,7 +817,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
     parser.add_argument("--qat-source", type=Path, help="locked distilled epoch-2 archive")
-    parser.add_argument("--qat-accrued-usd", type=usd_amount)
+    parser.add_argument("--qat-accrued-usd", type=usd_amount, help="shared spend before QAT")
     parser.add_argument(
         "--qat-attempt-usd", type=usd_amount, help="upper bound for a capped worker"
     )
@@ -1087,7 +1087,7 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None, 
         if not path.is_file():
             if (
                 number != len(history) + 1
-                or not budget_available(history)
+                or not budget_available(history, folder.parent.name)
                 or (
                     history
                     and (
@@ -1495,6 +1495,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     ) from None
             if attempt:
                 details = {"evidence": cutoff_evidence} if cutoff_evidence else {}
+                if args.run == QAT_PROFILE:
+                    details["worker_started"] = True
                 save_attempt(folder, attempt, status="succeeded", **details)
     except (
         GoogleAPICallError,

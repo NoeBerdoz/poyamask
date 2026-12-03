@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student import QAT_EXPERIMENT, QAT_PROFILE, student_submission_id
 
 MAX_WORKER_ATTEMPTS = 3
 MAX_SUBMISSIONS = 12
@@ -124,9 +124,35 @@ def vertex_interruption(detail):
     )
 
 
-def budget_available(attempts):
+def budget_exhaustion(attempts, profile=None):
     worker_attempts = sum(not placement_failure(attempt) for attempt in attempts)
-    return len(attempts) < MAX_SUBMISSIONS and worker_attempts < MAX_WORKER_ATTEMPTS
+    if worker_attempts >= MAX_WORKER_ATTEMPTS:
+        return "worker_attempts_exhausted"
+    if profile == QAT_PROFILE:
+        if len(attempts) - worker_attempts >= MAX_SUBMISSIONS:
+            return "placement_failures_exhausted"
+    elif len(attempts) >= MAX_SUBMISSIONS:
+        return "submissions_exhausted"
+    return None
+
+
+def budget_available(attempts, profile=None):
+    return budget_exhaustion(attempts, profile) is None
+
+
+def qat_retryable_failure(attempt):
+    if not attempt.get("failure"):
+        return False
+    evidence = attempt.get("evidence", {})
+    if placement_failure(attempt):
+        return not attempt.get("job") or evidence.get("vertex_service_logs") is True
+    return (
+        attempt.get("worker_started") is True
+        and bool(attempt.get("job"))
+        and isinstance(evidence.get("training_outputs"), list)
+        and "training.json" not in evidence["training_outputs"]
+        and vertex_interruption(evidence.get("vertex_error_info", {}))
+    )
 
 
 def read_attempts(cell, profile, guard=lambda *paths: None):
@@ -150,7 +176,7 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
         proof = attempt.get("continuation")
         if (
             number != len(attempts) + 1
-            or not budget_available(attempts)
+            or not budget_available(attempts, profile)
             or attempt["number"] != number
             or attempt["status"] not in OUTSTANDING | TERMINAL
             or not isinstance(attempt["input_fingerprint"], str)
@@ -172,6 +198,13 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
                 )
             )
             or (proof is not None and experiment != FROZEN_EXPERIMENT)
+            or (
+                profile == QAT_PROFILE
+                and (
+                    origin != experiment
+                    or (attempt["status"] == "job_failed" and not qat_retryable_failure(attempt))
+                )
+            )
         ):
             raise ValueError(f"{profile}: inconsistent attempt history")
         if experiment == FROZEN_EXPERIMENT:
@@ -182,3 +215,14 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
     if experiment == FROZEN_EXPERIMENT and len(attempts) < len(FROZEN_HISTORY.get(profile, ())):
         raise ValueError(f"{profile}: incomplete frozen attempt history")
     return attempts
+
+
+def read_qat_history(folder, guard):
+    """Require an attempt directory in the frozen QAT experiment's current history."""
+    cell = folder.parent
+    if cell.name != QAT_PROFILE or cell.parent.name != QAT_EXPERIMENT:
+        raise ValueError("Expected the frozen QAT experiment directory")
+    history = read_attempts(cell, QAT_PROFILE, guard)
+    if not history or folder.name != f"attempt-{history[-1]['number']}":
+        raise ValueError("QAT input must name the latest recorded attempt")
+    return history
