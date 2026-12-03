@@ -34,6 +34,9 @@ from pii_anonymizer.student_selection import run_attempts
         ("europe-west2", "on-demand", "no project"),
         ("us-east4", "flex", "no project"),
         ("us-west1", "flex", "no project"),
+        ("europe-west1", "spot", "does not offer"),
+        ("us-east4", "spot", "no project"),
+        ("us-west1", "spot", "no project"),
     ],
 )
 def test_unavailable_placement_is_refused(region, mode, reason):
@@ -41,6 +44,8 @@ def test_unavailable_placement_is_refused(region, mode, reason):
         screens.screen_placements([f"{region}:{mode}"], None)
     assert cloud.check_student_placement("us-east4", "on-demand") == 1
     assert cloud.check_student_placement("europe-west4", "flex") == 4
+    assert cloud.check_student_placement("europe-west4", "spot") == 4
+    assert cloud.check_student_placement("us-central1", "spot") == 4
 
 
 @pytest.mark.parametrize(
@@ -264,24 +269,42 @@ def test_full_driver_uses_ordered_mode_fallback_and_three_worker_attempts(tmp_pa
     params_digest = cloud.file_sha256(cloud.PARAMS)
     visits = []
     profile = "student-distilled"
+    first, first_id = cloud.student_attempt_location(tmp_path, "fixture", params_digest, profile, 1)
+    first.mkdir(parents=True)
+    attached = cloud.student_attempt(
+        first,
+        1,
+        first_id,
+        "unchanged",
+        placement={"region": "europe-west4", "mode": "on-demand", "max_wait_seconds": None},
+    )
+    cloud.save_attempt(first, attached, status="submitted", job="attached-job")
 
     def fake_launch(args, *, revision, carried, plan):
         folder, identifier = cloud.student_attempt_location(
             tmp_path, revision, params_digest, profile, args.attempt
         )
-        visits.append((args.region, args.flex_start))
-        placement = {"region": args.region, "mode": "flex" if args.flex_start else "on-demand"}
+        visits.append((args.region, args.placement_mode, args.max_wait_seconds))
+        placement = {"region": args.region, "mode": args.placement_mode}
         placement["max_wait_seconds"] = args.max_wait_seconds
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         record = cloud.student_attempt(
             folder, args.attempt, identifier, "unchanged", placement=placement
         )
+        evidence = {"create_http_status": 429, "training_outputs": []}
+        if args.attempt == 1:
+            assert record["job"] == "attached-job"
+            evidence = {
+                "state": "JOB_STATE_CANCELLED",
+                "provisioning_logs": ["Job cancelled."],
+                "training_outputs": [],
+            }
         cloud.save_attempt(
             folder,
             record,
             status="job_failed",
             worker_started=args.attempt >= 4,
-            evidence={"create_http_status": 429, "training_outputs": []},
+            evidence=evidence,
         )
         raise SystemExit("retryable")
 
@@ -299,12 +322,25 @@ def test_full_driver_uses_ordered_mode_fallback_and_three_worker_attempts(tmp_pa
                 "--student-selection",
                 "selection.json",
                 "--placement",
-                "europe-west4:flex",
+                "us-central1:spot",
+                "--placement",
+                "europe-west4:spot",
                 "--placement",
                 "europe-west4:on-demand",
+                "--placement",
+                "europe-west4:flex",
+                "--restart-placement-after",
+                first_id,
             ]
         )
-    assert visits == [("europe-west4", True), ("europe-west4", False)] * 3
+    assert visits == [
+        ("europe-west4", "on-demand", None),
+        ("us-central1", "spot", None),
+        ("europe-west4", "spot", None),
+        ("europe-west4", "on-demand", None),
+        ("europe-west4", "flex", 86400),
+        ("us-central1", "spot", None),
+    ]
     folder, _ = cloud.student_attempt_location(tmp_path, "fixture", params_digest, profile, 6)
     history = run_attempts(folder.parent, profile)
     assert [attempt["worker_started"] for attempt in history] == [False] * 3 + [True] * 3
@@ -362,6 +398,7 @@ def test_only_confirmed_midrun_infrastructure_can_retry(
                 {"state": "JOB_STATE_RUNNING"},
                 {
                     "state": "JOB_STATE_FAILED",
+                    "jobSpec": {"scheduling": {"strategy": "SPOT"}},
                     "error": {"code": 8, "message": message, "details": [detail]},
                 },
             ]
@@ -544,6 +581,7 @@ def test_capacity_refusal_distinguishes_vertex_service_and_worker_logs(monkeypat
         side_effect=[
             {
                 "state": "JOB_STATE_FAILED",
+                "jobSpec": {"scheduling": {"strategy": "SPOT"}},
                 "startTime": "2026-12-03T12:21:15Z",
                 "error": {"code": 14, "message": error_message},
             },
@@ -628,7 +666,8 @@ def test_effective_job_allows_placement_but_refuses_a_different_worker():
         "teacher-v2-targets.sqlite": "cache",
         "student-selection.json": "locked selection",
     }
-    for wait in (None, 900):
+    fingerprints = set()
+    for spot, wait in ((False, None), (False, 900), (True, None)):
         job = cloud.build_job(
             identifier,
             "full",
@@ -638,6 +677,7 @@ def test_effective_job_allows_placement_but_refuses_a_different_worker():
             profile,
             machine="l4",
             max_wait_seconds=wait,
+            spot=spot,
             config=config,
         )
         cloud.bind_student_job(
@@ -651,6 +691,30 @@ def test_effective_job_allows_placement_but_refuses_a_different_worker():
             },
         )
         continuation.verify_job(job, identifier, settings, digests)
+        fingerprints.add(cloud.student_input_fingerprint(job, identifier, profile, digests))
+    assert len(fingerprints) == 1
+    spec = job["jobSpec"]
+    assert spec["scheduling"] == {"timeout": "18000s", "disableRetries": True, "strategy": "SPOT"}
+    assert spec["workerPoolSpecs"][0]["machineSpec"] == config["training"]["machines"]["l4"]
+    with pytest.raises(ValueError, match="Unexpected student scheduling settings"):
+        spec["scheduling"]["maxWaitDuration"] = "900s"
+        continuation.verify_job(job, identifier, settings, digests)
+    spec["scheduling"].pop("maxWaitDuration")
     job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["imageUri"] += "-changed"
     with pytest.raises(ValueError, match="Effective student job differs"):
         continuation.verify_job(job, identifier, settings, digests)
+
+
+@pytest.mark.parametrize(("machine", "wait"), [("t4", None), ("l4", 60)])
+def test_spot_rejects_non_l4_and_flex_queue_limit(machine, wait):
+    with pytest.raises(cloud.TrainingError, match="Spot requires L4"):
+        cloud.build_job(
+            "fixture",
+            "screen",
+            WORKER_REVISION,
+            PLAN_URI,
+            2700,
+            machine=machine,
+            max_wait_seconds=wait,
+            spot=True,
+        )

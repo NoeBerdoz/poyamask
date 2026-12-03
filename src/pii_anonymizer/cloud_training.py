@@ -84,8 +84,8 @@ REGIONS = (
 )
 # Project quotas and Vertex machine support checked on 3 December 2026.
 STUDENT_PLACEMENTS = {
-    "europe-west4": {"flex": 4, "on-demand": 4},
-    "us-central1": {"flex": 4, "on-demand": 4},
+    "europe-west4": {"flex": 4, "on-demand": 4, "spot": 4},
+    "us-central1": {"flex": 4, "on-demand": 4, "spot": 4},
     "us-east4": {"on-demand": 1},
     "us-west1": {"on-demand": 1},
 }
@@ -616,14 +616,19 @@ def build_job(
     *,
     machine: str = DEFAULT_MACHINE,
     max_wait_seconds: int | None = None,
+    spot: bool = False,
     config: dict | None = None,
 ) -> dict:
+    if spot and (machine != "l4" or max_wait_seconds is not None):
+        raise TrainingError("Spot requires L4 without a Flex Start queue limit")
     if config is None:
         config = yaml.safe_load(PARAMS.read_bytes())
     settings = yaml.safe_load((JOB_DIR / "job.yaml").read_bytes())
     settings["serviceAccount"] = SERVICE_ACCOUNT
     scheduling = {"timeout": f"{seconds}s", "disableRetries": True}
-    if max_wait_seconds is not None:
+    if spot:
+        scheduling["strategy"] = "SPOT"
+    elif max_wait_seconds is not None:
         scheduling.update(strategy="FLEX_START", maxWaitDuration=f"{max_wait_seconds}s")
     settings["scheduling"] = scheduling
     pool = settings["workerPoolSpecs"][0]
@@ -803,6 +808,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         metavar="REGION:MODE",
         help="student placement, repeat to supply ordered alternatives",
     )
+    parser.add_argument(
+        "--restart-placement-after",
+        metavar="SUBMISSION_ID",
+        help="start at the first supplied placement if this recorded submission can be retried",
+    )
     parser.add_argument("--per-region", type=int, help="maximum simultaneous grid jobs per region")
     parser.add_argument("--carry-attempts", type=Path, help="verified prior placement failures")
     parser.add_argument(
@@ -845,6 +855,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
     if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
         parser.error("--carry-attempts applies only when starting a new screen grid")
+    if args.restart_placement_after and (not driver or not args.placement):
+        parser.error(
+            "--restart-placement-after requires the student placement driver and --placement"
+        )
     if args.reconcile_log_failure is not None and (
         args.mode != "screens"
         or not args.continue_experiment
@@ -1209,6 +1223,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
     ci = args.mode == "ci"
     # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
     max_wait = args.max_wait_seconds
+    mode = getattr(args, "placement_mode", None) or ("flex" if args.flex_start else "on-demand")
     queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
     continuation = getattr(args, "verified_continuation", None)
     if not plan and not continuation:
@@ -1221,7 +1236,6 @@ def launch(args, *, revision=None, carried=None, plan=False):
         settings = settings_for(config, args.mode, args.run)
         student = settings.get("student")
         if student:
-            mode = "flex" if args.flex_start else "on-demand"
             check_student_placement(args.region, mode)
             placement = {"region": args.region, "mode": mode, "max_wait_seconds": max_wait}
         else:
@@ -1274,6 +1288,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
             args.run,
             machine=args.machine,
             max_wait_seconds=max_wait,
+            spot=mode == "spot",
             config=config,
         )
         paths = {path.name: path for path in staged_paths(pointer)}

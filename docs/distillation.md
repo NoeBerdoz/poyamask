@@ -275,8 +275,13 @@ through the supplied placements in order and wraps at the end. Two modes in the
 same region are distinct placements. It defaults to Flex Start in
 `europe-west4` and `us-central1`, with one active job per region. Set
 `--per-region` to change concurrency or repeat `--placement REGION:MODE` to
-choose placements. Modes are `flex` and `on-demand`. A retry first reattaches to
-any outstanding attempt in its recorded placement. `--plan` reads existing
+choose placements. Modes are `flex`, `on-demand`, and `spot`. Spot uses the
+same L4 machine and training timeout with no Flex Start queue limit. It is
+available in `us-central1` and `europe-west4`, with a project quota of four
+Spot L4s in each region. A retry first reattaches to any outstanding attempt
+in its recorded placement. Use `--restart-placement-after SUBMISSION_ID` to
+start at the first placement after that submission has a retryable failure.
+Later retries advance through the supplied order. `--plan` reads existing
 records and verifies local inputs without submitting jobs.
 
 ```sh

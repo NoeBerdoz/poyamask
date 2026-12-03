@@ -84,13 +84,19 @@ def screen_placements(values, per_region):
     return ordered, {region: BoundedSemaphore(limit) for region, limit in limits.items()}
 
 
-def next_placement(placements, latest):
-    if latest:
+def next_placement(placements, latest, *, restart_after=None):
+    if latest and (restart_after is None or latest["submission_id"] != restart_after):
         last = latest["placement"]
         previous = (last["region"], last["mode"])
         if previous in placements:
             return placements[(placements.index(previous) + 1) % len(placements)]
     return placements[0]
+
+
+def placement_wait_seconds(mode, requested):
+    if mode == "flex":
+        return cloud.FLEX_DEFAULT_WAIT_SECONDS if requested is None else requested
+    return None
 
 
 def run_cell(args, revision, profile, settings, cell, carried, placements, slots):
@@ -184,12 +190,10 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
                 print(f"{profile} is missing at the placement deadline.", flush=True)
                 return False
             number = latest["number"] + 1 if latest else 1
-            region, mode = next_placement(placements, latest)
-            wait = None
-            if mode == "flex":
-                wait = args.max_wait_seconds
-                if wait is None:
-                    wait = cloud.FLEX_DEFAULT_WAIT_SECONDS
+            region, mode = next_placement(
+                placements, latest, restart_after=args.restart_placement_after
+            )
+            wait = placement_wait_seconds(mode, args.max_wait_seconds)
         options = SimpleNamespace(**vars(args))
         options.mode = settings["mode"]
         options.run = options.id = profile
@@ -197,6 +201,7 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
         options.attempt = number
         options.region = region
         options.flex_start = mode == "flex"
+        options.placement_mode = mode
         options.max_wait_seconds = wait
         options.previous_attempt = latest
         if options.mode == "screen":
@@ -247,6 +252,8 @@ def plan_full_before_selection(args, config, profiles, placements):
         cloud.cap_seconds(full_settings["max_hours"], runner=False),
         args.run,
         machine="l4",
+        max_wait_seconds=placement_wait_seconds(mode, args.max_wait_seconds),
+        spot=mode == "spot",
         config=config,
     )
     # The actual selection and init digests are bound and verified at launch.
@@ -313,6 +320,12 @@ def run_grid(args):
             profiles = screens
         carried = read_recovery(args.carry_attempts, profiles)
         histories = {name: read_attempts(root / name, name) for name in profiles}
+        if args.restart_placement_after and not any(
+            attempt["submission_id"] == args.restart_placement_after
+            for history in histories.values()
+            for attempt in history
+        ):
+            raise ValueError("--restart-placement-after must name a recorded submission")
         if args.plan_after_cancel and not any(
             history
             and history[-1]["status"] == "submitted"
