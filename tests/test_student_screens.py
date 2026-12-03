@@ -10,9 +10,15 @@ import pytest
 
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer import student_screens as screens
-from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student import experiment_id, student_submission_id
 from pii_anonymizer.student_attempts import MAX_SUBMISSIONS
-from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
+from pii_anonymizer.student_continuation import (
+    EFFECTIVE_JOBS,
+    PLAN_URI,
+    RECEIPT_SHA256,
+    WORKER_REVISION,
+    Continuation,
+)
 from pii_anonymizer.student_selection import run_attempts
 
 
@@ -312,6 +318,56 @@ def test_cutoff_cancels_provisioning_and_waits_for_confirmed_terminal_state(monk
     assert caught.value.infrastructure and not caught.value.worker_started
     assert caught.value.evidence["placement_deadline"] == "2000-01-01T00:00:00+00:00"
     assert request.call_args_list[2].args[1:] == ("POST", "https://example.com/job:cancel")
+
+
+def test_cutoff_leaves_an_unresolved_job_attached(monkeypatch):
+    monkeypatch.setattr(cloud, "CUTOFF_RECONCILE_SECONDS", 0)
+    request = Mock(return_value={"state": "JOB_STATE_PENDING"})
+    monkeypatch.setattr(cloud, "request", request)
+    with pytest.raises(cloud.TrainingError, match="remains attached") as caught:
+        cloud.wait_for_job(
+            Mock(),
+            "job",
+            30,
+            job_endpoint="https://example.com",
+            student=True,
+            placement_deadline=datetime(2000, 1, 1, tzinfo=UTC),
+        )
+    assert not isinstance(caught.value, cloud.TerminalJobError)
+    request.assert_called_once()
+
+
+def test_scorer_accepts_fourth_attempt_only_in_its_verified_experiment(tmp_path):
+    profile = "student-every-other-min10-a7"
+    params_digest = "a" * 64
+    experiment = experiment_id(WORKER_REVISION, params_digest)
+    receipt = {
+        "experiment": experiment,
+        "worker_revision": WORKER_REVISION,
+        "receipt_sha256": RECEIPT_SHA256,
+        "effective_job_sha256": EFFECTIVE_JOBS[profile],
+        "repository_files_sha256": {"params.yaml": params_digest},
+        "staged_sha256": {"params.yaml": params_digest},
+    }
+    for root in (experiment, experiment_id("different trainer", params_digest)):
+        cell = tmp_path / root / profile
+        for number in range(1, 5):
+            folder = cell / f"attempt-{number}"
+            folder.mkdir(parents=True)
+            record = {
+                "number": number,
+                "submission_id": student_submission_id(root, profile, number),
+                "input_fingerprint": "unchanged",
+                "status": "job_failed" if number < 4 else "succeeded",
+            }
+            if number == 4:
+                record["continuation"] = receipt
+            cloud.write_attempt(folder / "attempt.json", record)
+        if root == experiment:
+            assert len(run_attempts(cell, profile)) == 4
+        else:
+            with pytest.raises(ValueError, match="inconsistent attempt history"):
+                run_attempts(cell, profile)
 
 
 def test_effective_job_allows_placement_but_refuses_a_different_worker():

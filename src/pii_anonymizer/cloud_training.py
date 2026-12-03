@@ -84,6 +84,7 @@ SETUP_RESERVE_SECONDS = 10 * 60
 QUEUE_WAIT_SECONDS = 20 * 60
 FINISH_RESERVE_SECONDS = 15 * 60
 FLEX_DEFAULT_WAIT_SECONDS = 24 * 60 * 60
+CUTOFF_RECONCILE_SECONDS = 120
 
 
 class TrainingError(RuntimeError):
@@ -303,10 +304,15 @@ def wait_for_job(
     worker_observed = False
     worker_observed_before_cutoff = False
     cutoff_cancel_requested = False
+    cutoff_reconcile_until = None
     while time.monotonic() < deadline:
         try:
             job = request(session, "GET", url)
         except RequestException:
+            if cutoff_reached(placement_deadline) and not worker_observed:
+                raise TrainingError(
+                    f"Placement deadline reached. Job {name} remains attached for reconciliation"
+                ) from None
             time.sleep(10)
             continue
         state = job["state"]
@@ -347,7 +353,7 @@ def wait_for_job(
                 retryable, unstarted = student_failure(
                     session, name, state, job, worker_observed, evidence, output_names
                 )
-                if cutoff_cancel_requested:
+                if past_cutoff and unstarted:
                     evidence["placement_deadline"] = placement_deadline.isoformat()
             if not unstarted and reached_cap(job, seconds):
                 raise TerminalJobError(
@@ -362,22 +368,25 @@ def wait_for_job(
                 worker_started=not unstarted,
                 evidence=evidence,
             )
-        if (
-            past_cutoff
-            and not cutoff_cancel_requested
-            and not worker_observed
-            and state in {"JOB_STATE_QUEUED", "JOB_STATE_PENDING"}
-            and provisioning_logs(session, name, state)
-            and not output_names()
-        ):
-            try:
-                request(session, "POST", f"{url}:cancel")
-            except RequestException:
+        if past_cutoff and not worker_observed:
+            if cutoff_reconcile_until is None:
+                cutoff_reconcile_until = time.monotonic() + CUTOFF_RECONCILE_SECONDS
+            if time.monotonic() >= cutoff_reconcile_until:
                 raise TrainingError(
-                    f"Placement deadline reached. Reconcile the cancellation of {name}"
-                ) from None
-            cutoff_cancel_requested = True
-            print(f"Placement deadline reached. Awaiting cancellation of {name}.", flush=True)
+                    f"Placement deadline reached. Job {name} remains attached for reconciliation"
+                )
+            if not cutoff_cancel_requested and state in {"JOB_STATE_QUEUED", "JOB_STATE_PENDING"}:
+                if provisioning_logs(session, name, state) and not output_names():
+                    try:
+                        request(session, "POST", f"{url}:cancel")
+                    except RequestException:
+                        raise TrainingError(
+                            f"Placement deadline reached. Reconcile the cancellation of {name}"
+                        ) from None
+                    cutoff_cancel_requested = True
+                    print(
+                        f"Placement deadline reached. Awaiting cancellation of {name}.", flush=True
+                    )
         time.sleep(10)
     try:
         request(session, "POST", f"{url}:cancel")
