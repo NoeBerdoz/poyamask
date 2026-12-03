@@ -42,8 +42,10 @@ from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
 
 GRID = tuple(i / 100 for i in range(30, 66, 5))
+T2_VAL_GOLD_THIRDS = 2_799
+PUBLIC_VAL_GOLD = 6_870
 PRECISION = Fraction(18_931, 21_100)
-PUBLIC_RECALL = Fraction(5_904, 6_870)
+PUBLIC_RECALL = Fraction(5_904, PUBLIC_VAL_GOLD)
 TIE_BAND = Fraction(2, 933)
 SIZE_LIMIT = 155_555_553
 FULL_PROFILES = ("student-distilled", "student-control")
@@ -212,8 +214,18 @@ def references(validation, archive):
         (teacher,) = validation.measure(detector, POLICY31, (0.40,), "v2-aug-run2-e1")
     errors = []
     for point, expected in (
-        (published, (Fraction(2441, 2799), PRECISION, Fraction(5221, 6870))),
-        (teacher, (Fraction(2566, 2799), Fraction(38527, 42465), Fraction(6214, 6870))),
+        (
+            published,
+            (Fraction(2441, T2_VAL_GOLD_THIRDS), PRECISION, Fraction(5221, PUBLIC_VAL_GOLD)),
+        ),
+        (
+            teacher,
+            (
+                Fraction(2566, T2_VAL_GOLD_THIRDS),
+                Fraction(38527, 42465),
+                Fraction(6214, PUBLIC_VAL_GOLD),
+            ),
+        ),
     ):
         actual = point.weighted.recall, point.weighted.precision, point.public.recall
         if actual != expected:
@@ -496,6 +508,7 @@ def full_choices(full):
         or full.get("reference_errors") != []
     ):
         raise ValueError("Int8 selection requires the locked revision 2 full runs")
+    gold = reference_gold(full)
     choices = {}
     for profile in FULL_PROFILES:
         run = full["runs"][profile]
@@ -508,12 +521,27 @@ def full_choices(full):
             or not choice.get("checkpoint_sha256")
         ):
             raise ValueError(f"{profile}: no locked epoch choice")
-        check_choice(run, "full", profile)
+        check_choice(run, "full", profile, gold)
         choices[profile] = choice
     return choices
 
 
-def check_choice(report, phase, name):
+def reference_gold(report):
+    """Read and verify gold totals from the official reference report."""
+    frozen = Fraction(T2_VAL_GOLD_THIRDS, 3), Fraction(PUBLIC_VAL_GOLD)
+    baselines = report["references"]
+    if [point["name"] for point in baselines] != ["published", "v2-aug-run2-e1"]:
+        raise ValueError("Missing frozen validation references")
+    totals = [
+        (Fraction(point["weighted"]["gold"]), Fraction(point["public"]["gold"]))
+        for point in baselines
+    ]
+    if any(gold != frozen for gold in totals):
+        raise ValueError("Reference gold denominators differ from the frozen validation sets")
+    return totals[0]
+
+
+def check_choice(report, phase, name, gold):
     """Check that a stored validation sweep still yields exactly its recorded choice."""
     points = []
     for record in report["points"]:
@@ -526,6 +554,11 @@ def check_choice(report, phase, name):
         for key in ("eligible", "precision_shortfall", "public_recall_shortfall"):
             values.pop(key)
         point = Point(**values)
+        if (point.weighted.gold, point.public.gold) != gold:
+            raise ValueError(
+                f"{name}: gold denominators differ from the frozen validation sets "
+                f"at epoch {point.epoch}, threshold {point.threshold:.2f}"
+            )
         if (
             point.name != name
             or json.loads(json.dumps(point_payload(point), default=str)) != record

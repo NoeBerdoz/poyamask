@@ -45,6 +45,7 @@ from pii_anonymizer.student_selection import (
     export_int8,
     full_choices,
     guard,
+    reference_gold,
 )
 from pii_anonymizer.subset import read_jsonl
 from pii_anonymizer.t2_holdout import paths_alias
@@ -159,7 +160,7 @@ def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
     }
     if any(report.get(key) != value for key, value in expected.items()) or not report.get("choice"):
         raise ValueError(f"{profile}: int8 threshold is missing or belongs to a different lock")
-    check_choice(report, "int8", "int8")
+    check_choice(report, "int8", "int8", reference_gold(report))
     files = model_files(folder)
     manifest = folder / MANIFEST_FILE
     guard(manifest, *files)
@@ -258,25 +259,19 @@ def o1_verdict(models, size_pass):
     }
 
 
-def development(args):
+def verify_locks(args):
+    """Verify both full choices and int8 reports without opening development data."""
     guard(
         args.full_selection,
-        args.teacher_v1,
-        args.teacher_v2,
-        args.distilled_checkpoint,
-        args.control_checkpoint,
         args.distilled_int8,
         args.control_int8,
         args.distilled_int8_selection,
         args.control_int8_selection,
-        o3_curve.TOKENS,
     )
     raw = args.full_selection.read_bytes()
     full = json.loads(raw)
     choices = full_choices(full)
     full_digest = sha256(raw).hexdigest()
-    archive_paths = (args.distilled_checkpoint, args.control_checkpoint)
-    int8_paths = (args.distilled_int8, args.control_int8)
     int8_reports = {
         profile: locked_int8(
             report, folder, profile, choices[profile], full_digest, full["datasets"]
@@ -284,10 +279,18 @@ def development(args):
         for profile, report, folder in zip(
             FULL_PROFILES,
             (args.distilled_int8_selection, args.control_int8_selection),
-            int8_paths,
+            (args.distilled_int8, args.control_int8),
             strict=True,
         )
     }
+    return full_digest, choices, int8_reports
+
+
+def development(args):
+    archive_paths = (args.distilled_checkpoint, args.control_checkpoint)
+    int8_paths = (args.distilled_int8, args.control_int8)
+    guard(args.teacher_v1, args.teacher_v2, *archive_paths, o3_curve.TOKENS)
+    full_digest, choices, int8_reports = verify_locks(args)
     if sha256_file(o3_curve.TOKENS) != TOKEN_SHA256["full"]:
         raise ValueError("The O3 teacher points require the frozen full vocabulary")
 
@@ -427,26 +430,37 @@ def main(argv=None):
     dry.add_argument("--initial", type=Path, required=True)
     dry.add_argument("--int8-output", type=Path, required=True)
     dev = commands.add_parser("development", help="score both locked runs and the O3 curve")
+    verify = commands.add_parser(
+        "verify-locks", help="verify locks before preparing development data"
+    )
     for name in (
-        "full-selection",
         "teacher-v1",
         "teacher-v2",
         "distilled-checkpoint",
         "control-checkpoint",
+    ):
+        dev.add_argument(f"--{name}", type=Path, required=True)
+    for name in (
+        "full-selection",
         "distilled-int8",
         "control-int8",
         "distilled-int8-selection",
         "control-int8-selection",
     ):
-        dev.add_argument(f"--{name}", type=Path, required=True)
+        for command in (dev, verify):
+            command.add_argument(f"--{name}", type=Path, required=True)
     for command in (dry, dev):
         command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        set_thread_variables()
+        if args.phase == "verify-locks":
+            verify_locks(args)
+            print("Both full choices and int8 operating points verified", flush=True)
+            return 0
         guard(args.output)
         if args.output.exists():
             raise FileExistsError(args.output)
-        set_thread_variables()
         report = dry_run(args) if args.phase == "dry-run" else development(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as output:

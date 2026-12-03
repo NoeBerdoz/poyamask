@@ -22,19 +22,27 @@ def write_json(path, content):
     return path
 
 
-def validation_report(name, phase, epochs, **metadata):
+REFERENCES = [
+    {"name": name, "weighted": {"gold": "933"}, "public": {"gold": "6870"}}
+    for name in ("published", "v2-aug-run2-e1")
+]
+
+
+def validation_report(name, phase, epochs, *, changed_denominator=None, **metadata):
     points = [
         selection.Point(
             name,
             cutoff,
-            Counts(Fraction(9), Fraction(10), Fraction(9), Fraction(10)),
-            Counts(Fraction(9), Fraction(10)),
+            Counts(Fraction(900), Fraction(933), Fraction(9), Fraction(10)),
+            Counts(Fraction(6214), Fraction(6870)),
             epoch=epoch,
             **metadata,
         )
         for epoch in epochs
         for cutoff in selection.GRID
     ]
+    if changed_denominator:
+        getattr(points[0], changed_denominator).gold -= 1
     return {
         "points": [selection.point_payload(point) for point in points],
         **selection.lock(points, phase),
@@ -102,6 +110,7 @@ def locked_runs(tmp_path, monkeypatch):
             "phase": "full",
             "rule_revision": 2,
             "verdict": "both epochs locked",
+            "references": REFERENCES,
             "reference_errors": [],
             "datasets": datasets,
             "runs": runs,
@@ -120,6 +129,7 @@ def locked_runs(tmp_path, monkeypatch):
                 "source_checkpoint_sha256": runs[profile]["choice"]["checkpoint_sha256"],
                 "full_selection_sha256": sha256_file(full),
                 "reference_errors": [],
+                "references": REFERENCES,
                 "datasets": datasets,
                 "o3_limit": selection.SIZE_LIMIT,
                 "prompts": POLICY31,
@@ -165,6 +175,64 @@ def test_refuses_unlocked_or_changed_inputs_before_development(locked_runs, monk
         (locked_runs.control_int8 / "model-int8.pt").write_text("changed", encoding="utf-8")
     with pytest.raises((FileNotFoundError, ValueError)):
         w5.development(locked_runs)
+
+
+@pytest.mark.parametrize("phase", ["full", "int8"])
+@pytest.mark.parametrize("denominator", ["weighted", "public"])
+def test_recomputed_lock_with_changed_gold_denominator_keeps_development_closed(
+    locked_runs, monkeypatch, phase, denominator
+):
+    def fail():
+        pytest.fail("development was opened with partial validation counts")
+
+    monkeypatch.setattr(w5, "load_development", fail)
+    profile = "student-control"
+    if phase == "full":
+        report = json.loads(locked_runs.full_selection.read_bytes())
+        run = report["runs"][profile]
+        run.update(
+            validation_report(
+                profile,
+                phase,
+                (1, 2),
+                changed_denominator=denominator,
+                checkpoint_sha256=run["choice"]["checkpoint_sha256"],
+            )
+        )
+        write_json(locked_runs.full_selection, report)
+        for path in (locked_runs.distilled_int8_selection, locked_runs.control_int8_selection):
+            int8 = json.loads(path.read_bytes())
+            int8["full_selection_sha256"] = sha256_file(locked_runs.full_selection)
+            write_json(path, int8)
+    else:
+        path = locked_runs.control_int8_selection
+        report = json.loads(path.read_bytes())
+        report.update(
+            validation_report(
+                "int8",
+                phase,
+                (0,),
+                changed_denominator=denominator,
+                int8_bytes=report["artifact_bytes"],
+            )
+        )
+        write_json(path, report)
+    with pytest.raises(ValueError, match="gold denominators differ"):
+        w5.development(locked_runs)
+
+
+def test_verify_locks_requires_no_development_inputs(locked_runs, capsys):
+    argv = ["verify-locks"]
+    for name in (
+        "full_selection",
+        "distilled_int8",
+        "control_int8",
+        "distilled_int8_selection",
+        "control_int8_selection",
+    ):
+        argv += ["--" + name.replace("_", "-"), str(getattr(locked_runs, name))]
+    assert w5.main(argv) == 0
+    assert "Both full choices and int8 operating points verified" in capsys.readouterr().out
 
 
 def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):

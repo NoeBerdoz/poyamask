@@ -317,11 +317,8 @@ runs. The worker writes `epoch-1.tar.gz` after the first epoch and `model.tar.gz
 after the last epoch. The validation command verifies the selected archive's
 SHA-256 and writes the deployable int8 folder and a separate report for each run.
 
-Before development scoring, materialize `models/teacher-v1/model.tar.gz`,
-`models/teacher-v2/model.tar.gz`, `data/train/teacher-v1-kept-tokens.json` and
-`data/test/t2-dev.jsonl` from their DVC pointers. Prepare the frozen
-`data/test/t1-openpii-1m.jsonl` and `data/test/t1-swiss.jsonl` with the documented
-commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
+The export commands use the locked checkpoints, the promoted teacher, the
+pinned published model, T2-val, and public validation.
 
 ```sh
 FULL_SELECTION=.pipeline/student-full.json
@@ -347,6 +344,20 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int
   --full-selection "$FULL_SELECTION" --checkpoint "$CONTROL_ARCHIVE" \
   --int8-output .pipeline/student-control-int8 --output .pipeline/student-control-int8.json
 
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation verify-locks \
+  --full-selection "$FULL_SELECTION" \
+  --distilled-int8 .pipeline/student-distilled-int8 \
+  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --control-int8 .pipeline/student-control-int8 \
+  --control-int8-selection .pipeline/student-control-int8.json
+```
+
+After `verify-locks` succeeds, materialize `models/teacher-v1/model.tar.gz`,
+`data/train/teacher-v1-kept-tokens.json` and `data/test/t2-dev.jsonl` from their
+DVC pointers. Prepare the frozen `data/test/t1-openpii-1m.jsonl` and
+`data/test/t1-swiss.jsonl` with the documented commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
+
+```sh
 HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
   --full-selection "$FULL_SELECTION" --teacher-v2 "$TEACHER_V2" \
   --teacher-v1 models/teacher-v1/model.tar.gz \
@@ -371,6 +382,23 @@ T1 and T2-dev recall, deployable size, and p50 and p95 over the same 30 T2-dev
 snippets and 300 timed calls per model. The timing is labelled
 “local CPU, not the reference laptop.” The O3 speed verdict uses the separate
 i5-1130G7 run. Evaluate O2 and O4 on the delivered artifact after it is locked.
+
+#### Reference-laptop O3 protocol
+
+On the Intel Core i5-1130G7, time v2 run 2 fp32, its pruned fp32 and pruned int8
+versions, and the locked distilled int8 student. Use ordered `POLICY31` for
+all four points and the same operating points as in the local curve. Use the
+same 30 frozen T2-dev snippets from `src/pii_anonymizer/latency_ids.txt`, with
+five warm-up calls and ten timed calls per snippet for each point. Report p50,
+p95, runtime and version, and the actual quantization backend for each int8
+point. [Benchmark protocol](benchmark-protocol.md)
+
+> The student's p95 latency must be at most two thirds of the teacher's p95, which means at least 1.5 times faster.
+
+Apply that O3 requirement to the locked int8 student's unrounded p95 and the
+fp32 teacher's unrounded p95 on the reference laptop. [O3 Compression](smart-goals.md#o3-compression)
+
+#### Dry run
 
 For a plumbing check with the initial `every-other-min10` checkpoint, run the
 validation sweep, followed by fixed-point scoring and timing on T2-val.
