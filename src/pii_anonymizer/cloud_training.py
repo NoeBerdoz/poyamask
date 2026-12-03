@@ -48,6 +48,7 @@ PARAMS = Path("params.yaml")
 OUTPUT = Path(".pipeline")
 PROJECT = "tsmmachledata-projet"
 DEFAULT_REGION = "europe-west4"
+REGIONS = (DEFAULT_REGION, "europe-west1", "europe-west3", "us-central1", "us-east4", "us-west1")
 BUCKET = "tsm-machledata-anonymizer-training"
 SERVICE_ACCOUNT = f"mlflow-training@{PROJECT}.iam.gserviceaccount.com"
 SUBMISSION_LABEL = "submission_id"
@@ -118,14 +119,16 @@ def submission_id(
     return hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
-def check_git() -> str:
-    """The HEAD commit, after checking that the tree is clean and the commit is pushed."""
+def check_git(*, require_pushed: bool = True) -> str:
+    """The HEAD commit from a clean tree, optionally requiring a remote ref."""
     dirty = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=no"], text=True
     )
     if dirty.strip():
         raise TrainingError("Commit your changes first: the run records the commit")
     revision = git_sha()
+    if not require_pushed:
+        return revision
     remote = subprocess.run(
         ["git", "branch", "-r", "--contains", revision], capture_output=True, text=True
     )
@@ -402,14 +405,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--machine", choices=("t4", "l4"), default=DEFAULT_MACHINE)
     parser.add_argument(
         "--region",
-        choices=(
-            DEFAULT_REGION,
-            "europe-west1",
-            "europe-west3",
-            "us-central1",
-            "us-east4",
-            "us-west1",
-        ),
+        choices=REGIONS,
         default=DEFAULT_REGION,
         help=f"training region (default: {DEFAULT_REGION})",
     )

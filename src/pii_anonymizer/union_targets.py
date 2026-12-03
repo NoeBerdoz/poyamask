@@ -42,13 +42,18 @@ def _training_rows(path: Path) -> list[tuple[str, str]]:
             "only the frozen training subset data/train/teacher-v1.jsonl "
             "can be used to build union targets"
         )
+    return read_training_rows(path, SUBSET_MD5, SUBSET_ROWS)
+
+
+def read_training_rows(path: Path, expected_md5: str, expected_rows: int) -> list[tuple[str, str]]:
+    """Load row identities from a fingerprinted training file."""
     raw = path.read_bytes()
-    if md5(raw).hexdigest() != SUBSET_MD5:
-        raise ValueError(f"{path} does not match the frozen training subset MD5 {SUBSET_MD5}")
+    if md5(raw).hexdigest() != expected_md5:
+        raise ValueError(f"{path} does not match the frozen training subset MD5 {expected_md5}")
     records = (json.loads(line) for line in raw.splitlines())
     rows = [(record["id"], record["text"]) for record in records]
-    if len(rows) != SUBSET_ROWS or len({row_id for row_id, _ in rows}) != SUBSET_ROWS:
-        raise ValueError("expected 50,000 training rows with distinct IDs")
+    if len(rows) != expected_rows or len({row_id for row_id, _ in rows}) != expected_rows:
+        raise ValueError(f"expected {expected_rows:,} training rows with distinct IDs")
     return rows
 
 
@@ -120,6 +125,11 @@ def _prepare(
             cache.execute("INSERT OR IGNORE INTO metadata VALUES (1, ?)", (encoded,))
     if cache.execute("SELECT json FROM metadata WHERE id = 1").fetchone() != (encoded,):
         raise ValueError("cache metadata does not match this run")
+    return check_row_keys(cache, rows)
+
+
+def check_row_keys(cache: sqlite3.Connection, rows: Sequence[tuple[str, str]]) -> int:
+    """Validate the positions, IDs and text fingerprints of the cached prefix."""
     count = 0
     for position, row_id, text_hash in cache.execute(
         "SELECT position, row_id, text_sha256 FROM targets ORDER BY position"
@@ -158,6 +168,11 @@ def _build(
             print(f"Cached {position + 1:,} / {stop:,} rows", flush=True)
 
 
+def sample_positions(cached: int, samples: int) -> list[int]:
+    """Evenly space samples across a prefix, including both ends when possible."""
+    return [i * (cached - 1) // max(1, samples - 1) for i in range(samples)]
+
+
 def _verify(
     cache: sqlite3.Connection,
     rows: Sequence[tuple[str, str]],
@@ -165,9 +180,7 @@ def _verify(
     cached: int,
     samples: int,
 ) -> None:
-    # Include both ends of the cached prefix when verifying more than one row.
-    positions = [i * (cached - 1) // max(1, samples - 1) for i in range(samples)]
-    for position in positions:
+    for position in sample_positions(cached, samples):
         row_id, text = rows[position]
         published, teacher = cache.execute(
             "SELECT published, teacher_v1 FROM targets WHERE position = ?", (position,)
