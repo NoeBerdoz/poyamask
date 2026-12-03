@@ -2,6 +2,8 @@
 
 The student starts from v2 run 2 and learns from its targets at the promoted operating point, ordered `POLICY31` at 0.40. The architecture and candidate settings of NoeBerdoz/tsm-machledata-anonymizer#69 are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one. [Teacher selection](teacher.md)
 
+[Student phase results](#results-23-december-2026)
+
 ## Layers
 
 The student keeps **6** of the teacher's 12 encoder layers. With half the layers, DistilBERT kept 97 % of BERT's score and ran 1.63 times as fast on CPU (Sanh et al., 2019). O3 needs the student to be at least 1.5 times faster than the teacher, and int8 alone gave 1.38 times on the published model ([smart-goals.md](smart-goals.md#o3-compression)), so fewer layers are what we count on for the speed-up. Everything else stays as in the teacher: the word and relative-position embeddings, the tokenizer and the task heads. So the untrained student already loads and runs, and it learns from the same span scores as the teacher.
@@ -116,6 +118,7 @@ Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 
 
 **Frozen on the night of 2–3 December 2026, revision 2, before any student was trained or scored.**
 This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
+[Student phase results](#results-23-december-2026)
 
 ### Inputs and failures
 
@@ -214,6 +217,179 @@ or threshold. Lock the delivered artifact, threshold and release floors in
 The frozen budget estimate is USD 7–12 on L4 on demand across 12 student epochs.
 Record training, evaluation and retry costs separately and publish each screen
 with its status.
+
+## Results, 2–3 December 2026
+
+### Screens
+
+All eight cells completed. The table lists their numbered placement records in
+order. × marks a failed placement and ✓ marks the completed training run.
+The metrics show each cell's best eligible point under revision 2.
+Cells that missed a guard show their fallback point.
+
+| Cell | Placements in order | Cutoff | Weighted T2-val recall | Weighted T2-val character precision | Public validation recall | Decision |
+| --- | --- | --- | --- | --- | --- | --- |
+| `student-first-full-a5` | 1. europe-west3 (Flex) ×<br>2. europe-west4 (Flex) ✓ | 0.45 | 2464/2799 (88.0%) | 1430/1591 (89.9%) | 6,127/6,870 (89.2%) | Locked |
+| `student-first-full-a7` | 1. us-central1 (Flex) ×<br>2. europe-west4 (Flex) ✓ | 0.55 | 2330/2799 (83.2%) | 35859/39944 (89.8%) | 6,009/6,870 (87.5%) | Eligible |
+| `student-first-min10-a5` | 1. europe-west1 (Flex) ×<br>2. europe-west4 (Flex) ✓ | 0.60 | 2285/2799 (81.6%) | 11792/13141 (89.7%) | 5,973/6,870 (86.9%) | Eligible |
+| `student-first-min10-a7` | 1. europe-west3 (Flex) ×<br>2. us-central1 (Flex) ×<br>3. europe-west4 (Flex) ✓ | 0.65 | 2213/2799 (79.1%) | 4941/5495 (89.9%) | 5,854/6,870 (85.2%) | public recall guard missed |
+| `student-every-other-full-a5` | 1. us-east4 (Flex) ×<br>2. europe-west4 (Flex) ✓ | 0.30 | 2584/2799 (92.3%) | 38398/45239 (84.9%) | 6,174/6,870 (89.9%) | precision guard missed |
+| `student-every-other-full-a7` | 1. europe-west4 (Flex) ×<br>2. us-central1 (Flex) ×<br>3. europe-west4 (Flex) ✓ | 0.35 | 856/933 (91.7%) | 37/43 (86.0%) | 6,158/6,870 (89.6%) | precision guard missed |
+| `student-every-other-min10-a5` | 1. us-west1 (Flex) ×<br>2. europe-west4 (Flex) ✓ | 0.40 | 2539/2799 (90.7%) | 38017/44668 (85.1%) | 6,119/6,870 (89.1%) | precision guard missed |
+| `student-every-other-min10-a7` | 1. europe-west3 (Flex) ×<br>2. us-central1 (Flex) ×<br>3. europe-west4 (Flex) ×<br>4. us-central1 (on demand) ×<br>5. europe-west4 (on demand) ×<br>6. us-central1 (Spot) ✓ | 0.30 | 856/933 (91.7%) | 38373/45761 (83.9%) | 6,164/6,870 (89.7%) | precision guard missed |
+
+The precision guard was 18931/21100 (89.7%) and the public recall
+guard was 5,904/6,870 (85.9%). Every `every-other` cell missed the
+precision guard. `student-first-min10-a7` missed the public recall guard.
+The best eligible recall was 2464/2799 (88.0%) at 0.45, so
+`student-first-full-a5` was locked. Both other eligible cells were
+outside the 6/2,799 (0.2%) tie band used for the size comparison.
+
+### Full runs and PTQ
+
+The distilled run and the control each completed on their first placement,
+an L4 Spot worker in `us-central1`. The independent recomputation specified
+in the adopted W5 plan checked both epochs at every cutoff from the exact
+T2-val and public validation counts. It confirmed the distilled eligible
+choice and the control's exact-F1 fallback. Both choices were bound to
+their checkpoint digests before development scoring.
+
+| Full run | Epoch | Cutoff | Skipped batches | Training time (s) | Selection |
+| --- | --- | --- | --- | --- | --- |
+| Distilled | 2 | 0.40 | 36/25,000 (0.1%) | 3,694.1 | eligible |
+| Control | 2 | 0.30 | 34/25,000 (0.1%) | 3,540.9 | fallback, precision guard missed |
+
+The PTQ exports were calibrated separately on validation data. Both selected
+eligible cutoffs and fit the 155,555,553 B size limit.
+
+| PTQ export | Cutoff | Deployable bytes (B) | Below limit (B) |
+| --- | --- | --- | --- |
+| Distilled | 0.40 | 154,172,538 | 1,383,015 |
+| Control | 0.65 | 154,172,536 | 1,383,017 |
+
+### Development recall and precision
+
+T1 refers to OpenPII-1M. Recall counts strictly protected entities. The
+T1-Swiss columns here count all entity types. The next table pools only AVS,
+IBAN and PHONE. Both T2-dev columns below use the model alone.
+
+| Model | Cutoff | T1 recall | T1-Swiss model recall | T1-Swiss regex + model recall | T2-dev recall | T2-dev character precision |
+| --- | --- | --- | --- | --- | --- | --- |
+| Published GLiNER2-PII | 0.50 | 5,867/7,275 (80.6%) | 4,393/5,614 (78.3%) | 4,511/5,614 (80.4%) | 959/1,080 (88.8%) | 12,064/13,072 (92.3%) |
+| Teacher v1 | 0.50 | 7,211/7,275 (99.1%) | 5,403/5,614 (96.2%) | 5,481/5,614 (97.6%) | 865/1,080 (80.1%) | 11,304/11,964 (94.5%) |
+| Teacher v2 run 2 | 0.40 | 7,172/7,275 (98.6%) | 5,122/5,614 (91.2%) | 5,187/5,614 (92.4%) | 991/1,080 (91.8%) | 12,417/12,990 (95.6%) |
+| Distilled fp32 | 0.40 | 7,167/7,275 (98.5%) | 5,083/5,614 (90.5%) | 5,143/5,614 (91.6%) | 954/1,080 (88.3%) | 12,040/12,719 (94.7%) |
+| Distilled PTQ int8 | 0.40 | 7,158/7,275 (98.4%) | 5,075/5,614 (90.4%) | 5,134/5,614 (91.4%) | 954/1,080 (88.3%) | 12,052/12,724 (94.7%) |
+| Control fp32 | 0.30 | 7,190/7,275 (98.8%) | 5,226/5,614 (93.1%) | 5,280/5,614 (94.1%) | 992/1,080 (91.9%) | 12,355/13,438 (91.9%) |
+| Control PTQ int8 | 0.65 | 7,069/7,275 (97.2%) | 5,057/5,614 (90.1%) | 5,113/5,614 (91.1%) | 895/1,080 (82.9%) | 11,518/11,990 (96.1%) |
+| Distilled QAT int8 | 0.50 | 7,108/7,275 (97.7%) | 5,047/5,614 (89.9%) | 5,107/5,614 (91.0%) | 936/1,080 (86.7%) | 11,923/12,522 (95.2%) |
+
+For the O1 development check, distilled PTQ int8 passed both T1 recall floors.
+It retained 7,158/7,211 (99.3%) of teacher v1 recall on T1
+and 954/865 (110.3%) on T2-dev, clearing the 95.0% floor on each.
+Retention against teacher v2 run 2 was 7,158/7,172 (99.8%)
+on T1 and 954/991 (96.3%) on T2-dev. The published GLiNER2-PII
+floor on T2-dev was 959/1,080 (88.8%). Distilled PTQ int8 protected
+954/1,080 (88.3%), five entities short, which triggered QAT.
+The fp32 control recalled more entities than the fp32 distilled student
+on both T1 and T2-dev. After PTQ, the distilled student recalled more
+than the control on both sets.
+
+For O2, the frozen T2-dev character-precision floor was
+12,064/13,072 (92.3%). Both distilled points and the int8 control
+passed. The fp32 control missed the floor on the exact counts.
+
+| Model | T1-Swiss model only | T1-Swiss regex + model | T2-dev model only | T2-dev regex + model |
+| --- | --- | --- | --- | --- |
+| Published GLiNER2-PII | 662/781 (84.8%) | 780/781 (99.9%) | 213/260 (81.9%) | 260/260 (100.0%) |
+| Teacher v1 | 704/781 (90.1%) | 780/781 (99.9%) | 229/260 (88.1%) | 260/260 (100.0%) |
+| Teacher v2 run 2 | 715/781 (91.5%) | 780/781 (99.9%) | 248/260 (95.4%) | 260/260 (100.0%) |
+| Distilled fp32 | 721/781 (92.3%) | 780/781 (99.9%) | 242/260 (93.1%) | 260/260 (100.0%) |
+| Distilled PTQ int8 | 722/781 (92.4%) | 780/781 (99.9%) | 242/260 (93.1%) | 260/260 (100.0%) |
+| Control fp32 | 726/781 (93.0%) | 780/781 (99.9%) | 250/260 (96.2%) | 260/260 (100.0%) |
+| Control PTQ int8 | 725/781 (92.8%) | 780/781 (99.9%) | 249/260 (95.8%) | 260/260 (100.0%) |
+| Distilled QAT int8 | 721/781 (92.3%) | 780/781 (99.9%) | 243/260 (93.5%) | 260/260 (100.0%) |
+
+With regex plus model, all points cleared 99.0% pooled Swiss recall on
+both development sets. Distilled PTQ int8 protected
+168/168 (100.0%) AVS numbers, 213/214 (99.5%) IBANs and
+399/399 (100.0%) phone numbers on T1-Swiss. On T2-dev the counts were
+84/84 (100.0%), 72/72 (100.0%) and 104/104 (100.0%), respectively.
+
+### Quantization-aware training
+
+NoeBerdoz/tsm-machledata-anonymizer#74 continued the locked distilled epoch 2
+for one epoch. It kept the first six layers, full vocabulary, target cache,
+50,000 training rows and alpha 0.5. The fresh optimizer used encoder and task
+learning rates of 1e-6 and 5e-5, weight decay 0.01 and 10.0% linear warmup
+followed by linear decay. Training used seed 1, batch size 4, accumulation 2
+and fp16. Float32 fake quantization simulated per-tensor int8 linear weights,
+dynamic uint8 activations and per-row uint8 word embeddings. The encoder
+output projections kept float32 activations.
+
+The run completed on its first L4 Spot placement in `us-central1`. It
+skipped 17/12,500 batches (0.1%) and trained for 2,460.1 s.
+The 154,172,532 B export picked an eligible validation cutoff of 0.50.
+It protected 7,108/7,275 (97.7%) entities on T1 and 936/1,080 (86.7%)
+on T2-dev. It passed the T2-dev character-precision and pooled Swiss guards
+and still missed the published T2-dev recall floor. The recorded delivery
+decision kept distilled PTQ int8 at 0.40 as the experimental deliverable
+and recorded its O1 miss.
+
+### O3 development timings
+
+Apple M5 Max timings are labelled “local CPU, not the reference laptop.”
+The int8 backend was QNNPACK. Distilled PTQ int8 was slower than the fp32
+teacher at p50 and p95 on this CPU. The Intel Core i7-1355U used oneDNN for
+int8. Each run timed 300 calls per point on the same 30 T2-dev texts.
+
+| Curve point | Bytes | T1 recall | T2-dev recall | Apple p50 (ms) | Apple p95 (ms) | Intel p50 (ms) | Intel p95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Teacher v2 fp32 | 1,244,445,146 | 7,172/7,275 (98.6%) | 991/1,080 (91.8%) | 82.00 | 109.54 | 758.27 | 1,082.65 |
+| Teacher v2 pruned fp32 | 719,813,224 | 7,166/7,275 (98.5%) | 990/1,080 (91.7%) | 81.86 | 108.81 | 783.15 | 1,124.26 |
+| Teacher v2 pruned int8 | 196,946,892 | 7,154/7,275 (98.3%) | 964/1,080 (89.3%) | 182.11 | 246.64 | 589.27 | 864.64 |
+| Distilled PTQ int8 | 154,172,538 | 7,158/7,275 (98.4%) | 954/1,080 (88.3%) | 106.89 | 148.78 | 331.76 | 483.97 |
+
+On the Intel Core i7-1355U, the student-to-fp32-teacher p95 ratio was
+0.447, below the two-thirds limit. This is a non-reference CPU. The
+official verdict is on the i5-1130G7.
+
+### Operations and costs
+
+Amendment 1 was adopted before screen scoring after repeated capacity
+failures. An evidenced failure before a worker starts counts toward a
+separate limit of 12 placement failures and is excluded from the three
+worker attempts. This let the same training configuration move between
+regions and scheduling modes while preserving the original worker inputs
+and revision.
+
+- Attempt 2 of `student-first-min10-a7`, `student-every-other-full-a7`
+  and `student-every-other-min10-a7` was corrected by hand before scoring.
+  The operator had cancelled each job during provisioning. The original
+  launcher treated the teardown log as a training failure. The corrected
+  records kept the cancelled job references and added the provisioning and
+  teardown evidence and the absence of training output.
+- The pinned launcher recovery reconciled attempt 3 of
+  `student-every-other-min10-a7` as a Flex Start cancellation during
+  provisioning. It preserved the prior failure classification, Vertex
+  cancellation evidence and empty training output list.
+- The pinned launcher recovery reconciled attempt 4 of the same cell as
+  an on-demand capacity refusal. It preserved the prior failure
+  classification, Vertex capacity error and empty training output list.
+  Both recoveries recorded that no worker started. The continuation
+  receipts retained the frozen worker revision and input digests across
+  launcher revisions. Dependencies resolved at startup, so transitive
+  wheel hashes were unavailable for comparison.
+
+From 23 November to 13:30 UTC on 3 December, the Vertex GPU wait log
+recorded 35.9 h of waiting, 22.2 h of computing and 27.6 h of waiting
+with no GPU job computing. These are elapsed totals with overlapping
+intervals counted once and probe jobs excluded.
+
+The billing snapshot through 13:00 UTC on 3 December covered the cache
+and seven screens. Later costs use on-demand rates and have status
+“estimate, billing export pending.” The project owner raised the shared
+QAT ceiling from USD 15 to USD 20 before launch.
 
 ## Build, launch and score
 
