@@ -464,18 +464,63 @@ i5-1130G7 run. Evaluate O2 and O4 on the delivered artifact after it is locked.
 
 #### Reference-laptop O3 protocol
 
-On the Intel Core i5-1130G7, time v2 run 2 fp32, its pruned fp32 and pruned int8
-versions, and the locked distilled int8 student. Use ordered `POLICY31` for
-all four points and the same operating points as in the local curve. Use the
-same 30 frozen T2-dev snippets from `src/pii_anonymizer/latency_ids.txt`, with
-five warm-up calls and ten timed calls per snippet for each point. Report p50,
-p95, runtime and version, and the actual quantization backend for each int8
-point. [Benchmark protocol](benchmark-protocol.md)
+From the repository root on the build machine, use the promoted teacher
+archive, the full selection report and the distilled int8 export and selection
+report from above. Materialize `data/train/teacher-v1-kept-tokens.json` and
+`data/test/t2-dev.jsonl` from their DVC pointers before preparing.
 
-> The student's p95 latency must be at most two thirds of the teacher's p95, which means at least 1.5 times faster.
+```sh
+uv run --offline --locked python -m pii_anonymizer.o3_reference prepare \
+  --teacher-v2 models/teacher-v2/model.tar.gz \
+  --full-selection .pipeline/student-full.json \
+  --distilled-int8 .pipeline/student-distilled-int8 \
+  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --bundle .pipeline/o3-reference-bundle
+```
 
-Apply that O3 requirement to the locked int8 student's unrounded p95 and the
-fp32 teacher's unrounded p95 on the reference laptop. [O3 Compression](smart-goals.md#o3-compression)
+Preparation uses the development curve builder for the pruned fp32 and pruned
+int8 teacher. It bundles those two models with the original fp32 teacher and
+the locked distilled int8 student. The teacher points use 0.40 from the
+operating-point mapping and the student uses its locked int8 threshold. All
+four use ordered `POLICY31`. The bundle includes the 30 frozen T2-dev snippets
+from `src/pii_anonymizer/latency_ids.txt`, in file order, and a manifest with
+the operating points and a SHA-256 for each payload file. The command prints
+the total bundle size in bytes.
+
+Copy the whole bundle to the target and put the repository's `src` directory
+on `PYTHONPATH`. The target needs Python 3.13 or newer, CPU PyTorch 2.15 and
+GLiNER2 2.1 with its `local` dependencies. The timing code and its detector
+loaders import `torch`, `gliner2`, `transformers` and `huggingface_hub`.
+GLiNER2's local loading stack uses NumPy, Tokenizers and Safetensors and
+declares PEFT as a local dependency. The recipe uses the target's existing
+venv and runs offline.
+
+```sh
+python -c 'import torch, gliner2, transformers, huggingface_hub, numpy, tokenizers, safetensors, peft; print(torch.__version__, torch.backends.quantized.supported_engines)'
+PYTHONPATH=/path/to/repository/src python -m pii_anonymizer.o3_reference time \
+  --bundle /path/to/o3-reference-bundle --output ./o3-reference-timing.json
+```
+
+Timing checks the bundle inventory and every payload SHA-256 before loading
+any models. The int8 exporter saves quantized state dictionaries. The loader
+reconstructs the modules and repacks the weights using the target runtime's
+engine policy, which prefers oneDNN on x86 and then tries the supported
+fallbacks. The wheel and CPU need a usable backend for the quantized embedding
+and dynamic linear kernels. QNNPACK must also pass the loader's full-range
+activation probe. The JSON records both the initial PyTorch engine and the
+actual `torch.backends.quantized.engine` during each int8 measurement. The
+int8 runtime strings identify the activation range and float activation layers.
+
+Run the reference measurement on the Intel Core i5-1130G7. The command uses
+four intra-op and one inter-op PyTorch thread. For each model and snippet it
+makes five warm-up calls followed by ten timed calls at batch size one. The
+JSON records p50 and p95 in milliseconds without display rounding over all
+300 timed calls per model, the runtime versions, the CPU model, the OS, and
+the bundle manifest SHA-256. The verdict line reports whether
+“student p95 ≤ 2/3 of the fp32 teacher p95” using the exact reported p95 values
+and identifies the CPU and its reference status. Only the i5-1130G7 run
+supplies the reference result. [Benchmark protocol](benchmark-protocol.md) ·
+[O3 Compression](smart-goals.md#o3-compression)
 
 #### Dry run
 
