@@ -21,11 +21,12 @@ import os
 import re
 import subprocess
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import google.auth
 import yaml
+from filelock import Timeout as LockTimeout
 from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
@@ -43,6 +44,20 @@ from pii_anonymizer.student import (
     verify_initial_checkpoint,
     verify_screen_identity,
 )
+from pii_anonymizer.student_attempts import (
+    CUTOFF_STATUSES,
+    DEADLINE_PROFILE,
+    FROZEN_DEADLINE,
+    FROZEN_EXPERIMENT,
+    FROZEN_HISTORY,
+    MAX_SUBMISSIONS,
+    budget_available,
+    canonical_hash,
+    provisioning_only,
+    read_attempts,
+    vertex_interruption,
+)
+from pii_anonymizer.student_continuation import validate_frozen_attempt
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
@@ -83,18 +98,42 @@ SETUP_RESERVE_SECONDS = 10 * 60
 QUEUE_WAIT_SECONDS = 20 * 60
 FINISH_RESERVE_SECONDS = 15 * 60
 FLEX_DEFAULT_WAIT_SECONDS = 24 * 60 * 60
+CUTOFF_RECONCILE_SECONDS = 120
+MAX_JOB_LOG_PAGES = 8
 
 
 class TrainingError(RuntimeError):
     pass
 
 
+class PlacementCutoff(TrainingError):
+    """The placement deadline passed before this launcher sent a create request."""
+
+    def __init__(self, *, claim_acquired=False):
+        message = "Placement deadline reached before job creation"
+        if claim_acquired:
+            message += ". Create claim acquired, request withheld"
+        super().__init__(message)
+        self.claim_acquired = claim_acquired
+
+
+class IncompleteLogEvidence(TrainingError):
+    def __init__(self, name):
+        super().__init__(f"Incomplete job logs. Job {name} remains attached for reconciliation")
+
+
+PROVISIONING_FAILURE_STATES = {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED", "JOB_STATE_FAILED"}
+CANCEL_LOG_WAIT_SECONDS = 180
+
+
 class TerminalJobError(TrainingError):
     """Agent Platform definitively refused creation or confirmed a failed job."""
 
-    def __init__(self, message, *, infrastructure=True):
+    def __init__(self, message, *, infrastructure=True, worker_started=False, evidence=None):
         super().__init__(message)
         self.infrastructure = infrastructure
+        self.worker_started = worker_started
+        self.evidence = evidence or {}
 
 
 def check_student_placement(region, mode):
@@ -230,18 +269,30 @@ def find_job(session, submission: str, *, jobs_url: str) -> str | None:
 
 
 def submit_once(
-    session, bucket, submission: str, fingerprint: str, job: dict, stage_inputs, *, jobs_url: str
+    session,
+    bucket,
+    submission: str,
+    fingerprint: str,
+    job: dict,
+    stage_inputs,
+    *,
+    jobs_url: str,
+    placement_deadline=None,
 ) -> str:
     marker = bucket.blob(f"pipeline/{submission}/claim")
     try:
         existing = marker.download_as_text(timeout=25)
     except NotFound:
+        if cutoff_reached(placement_deadline):
+            raise PlacementCutoff() from None
         # Binding inputs does not consume the one permitted create request.
         # Staging can be replayed until the separate create claim is acquired.
         staging = bucket.blob(f"pipeline/{submission}/staging")
         if not claim(staging, fingerprint) and staging.download_as_text(timeout=25) != fingerprint:
             raise TrainingError(f"Submission {submission} belongs to different inputs") from None
         stage_inputs(bucket, f"pipeline/inputs/{submission}")
+        if cutoff_reached(placement_deadline):
+            raise PlacementCutoff() from None
         acquired = claim(marker, fingerprint)
         existing = fingerprint if acquired else marker.download_as_text(timeout=25)
     else:
@@ -250,6 +301,8 @@ def submit_once(
         raise TrainingError(f"Submission {submission} belongs to different inputs")
     if acquired:
         try:
+            if cutoff_reached(placement_deadline):
+                raise PlacementCutoff(claim_acquired=True)
             return request(session, "POST", jobs_url, json=job)["name"]
         except (RequestException, ValueError, KeyError) as exc:
             if isinstance(exc, HTTPError) and exc.response is not None:
@@ -261,7 +314,10 @@ def submit_once(
                         detail = ""
                     detail = " ".join(detail.split())[:400] if isinstance(detail, str) else ""
                     message = f"Agent Platform rejected job creation (HTTP {status})"
-                    raise TerminalJobError(f"{message}. {detail}" if detail else message) from None
+                    raise TerminalJobError(
+                        f"{message}. {detail}" if detail else message,
+                        evidence={"create_http_status": status},
+                    ) from None
             # The service may still accept the request. Never send it again.
             print(f"Create response unavailable. Looking up submission {submission}.", flush=True)
 
@@ -285,50 +341,117 @@ def wait_for_job(
     runner_deadline: float | None = None,
     queue_wait_seconds: int | None = QUEUE_WAIT_SECONDS,
     student: bool = False,
-) -> None:
+    output_names=lambda: [],
+    placement_deadline: datetime | None = None,
+) -> dict | None:
     url = f"{job_endpoint}/{name}"
     deadline = math.inf
     if queue_wait_seconds is not None:
         deadline = time.monotonic() + queue_wait_seconds + seconds
     if runner_deadline is not None:
         deadline = min(deadline, runner_deadline - FINISH_RESERVE_SECONDS)
+    worker_observed = False
+    worker_observed_before_cutoff = False
+    cutoff_cancel_requested = False
+    cutoff_reconcile_until = None
     while time.monotonic() < deadline:
         try:
             job = request(session, "GET", url)
         except RequestException:
+            if cutoff_reached(placement_deadline) and not worker_observed:
+                raise TrainingError(
+                    f"Placement deadline reached. Job {name} remains attached for reconciliation"
+                ) from None
             time.sleep(10)
             continue
         state = job["state"]
+        past_cutoff = cutoff_reached(placement_deadline)
+        worker_observed |= state == "JOB_STATE_RUNNING"
+        worker_observed_before_cutoff |= state == "JOB_STATE_RUNNING" and not past_cutoff
         if state == "JOB_STATE_SUCCEEDED":
-            return
+            if past_cutoff and not worker_observed_before_cutoff:
+                worker_logged, complete = logged_worker_before_cutoff(
+                    session, name, placement_deadline, since=job.get("createTime")
+                )
+                if not complete:
+                    raise IncompleteLogEvidence(name)
+                if not worker_logged:
+                    raise TerminalJobError(
+                        f"No worker start by the placement deadline. Job {name}",
+                        infrastructure=False,
+                        worker_started=True,
+                        evidence={
+                            "placement_deadline": placement_deadline.isoformat(),
+                            "logs_complete": True,
+                        },
+                    )
+            if placement_deadline is not None:
+                return {
+                    "placement_deadline": placement_deadline.isoformat(),
+                    "worker_before_deadline": True,
+                }
+            return None
         if state in {
             "JOB_STATE_FAILED",
             "JOB_STATE_CANCELLED",
             "JOB_STATE_EXPIRED",
             "JOB_STATE_PARTIALLY_SUCCEEDED",
         }:
-            if reached_cap(job, seconds):
-                raise TerminalJobError(
-                    f"Training cap of {seconds} seconds reached. Job {name}", infrastructure=False
-                )
             error = job.get("error", {})
+            evidence = {
+                "state": state,
+                "start_time": job.get("startTime"),
+                "end_time": job.get("endTime"),
+                "error_code": error.get("code"),
+                "error_message": " ".join(error.get("message", "").split())[:400],
+            }
             capacity = error.get("code") in (8, 14) or "resources are insufficient" in (
                 error.get("message", "").casefold()
             )
-            unstarted = not job.get("startTime") and state in {
-                "JOB_STATE_CANCELLED",
-                "JOB_STATE_EXPIRED",
-            }
-            provisioning = (
-                student
-                and state == "JOB_STATE_CANCELLED"
-                and not unstarted
-                and cancelled_during_provisioning(session, name)
-            )
+            queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
+            unstarted = not job.get("startTime") and (queue_ended or capacity)
+            retryable = capacity or unstarted
+            if student:
+                retryable, unstarted = student_failure(
+                    session, name, state, job, worker_observed, evidence, output_names
+                )
+                if past_cutoff and unstarted:
+                    evidence["placement_deadline"] = placement_deadline.isoformat()
+            if not unstarted and reached_cap(job, seconds):
+                raise TerminalJobError(
+                    f"Training cap of {seconds} seconds reached. Job {name}",
+                    infrastructure=False,
+                    worker_started=True,
+                    evidence=evidence,
+                )
             raise TerminalJobError(
                 f"Agent Platform job ended in {state}. Job {name}",
-                infrastructure=capacity or unstarted or provisioning,
+                infrastructure=retryable,
+                worker_started=not unstarted,
+                evidence=evidence,
             )
+        if past_cutoff and not worker_observed:
+            if cutoff_reconcile_until is None:
+                cutoff_reconcile_until = time.monotonic() + CUTOFF_RECONCILE_SECONDS
+            if time.monotonic() >= cutoff_reconcile_until:
+                raise TrainingError(
+                    f"Placement deadline reached. Job {name} remains attached for reconciliation"
+                )
+            if not cutoff_cancel_requested and state in {"JOB_STATE_QUEUED", "JOB_STATE_PENDING"}:
+                if (
+                    provisioning_logs(session, name, state, since=job.get("createTime"))
+                    and not output_names()
+                ):
+                    try:
+                        request(session, "POST", f"{url}:cancel")
+                    except RequestException:
+                        raise TrainingError(
+                            f"Placement deadline reached. Reconcile the cancellation of {name}"
+                        ) from None
+                    cutoff_cancel_requested = True
+                    print(
+                        f"Placement deadline reached. Awaiting cancellation of {name}.", flush=True
+                    )
         time.sleep(10)
     try:
         request(session, "POST", f"{url}:cancel")
@@ -338,32 +461,95 @@ def wait_for_job(
 
 
 def cancelled_during_provisioning(session, name):
+    return bool(provisioning_logs(session, name, "JOB_STATE_CANCELLED"))
+
+
+def student_failure(session, name, state, job, worker_observed, evidence, output_names):
+    """Free a placement slot only with pre-worker evidence and no training output."""
+    outputs = output_names()
+    evidence["training_outputs"] = outputs
+    error = job.get("error", {})
+    if worker_observed:
+        evidence["worker_observed"] = True
+    if not worker_observed and not outputs and state in PROVISIONING_FAILURE_STATES:
+        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+        evidence["logs_complete"] = True
+        if logs:
+            outputs = evidence["training_outputs"] = output_names()
+            if not outputs:
+                evidence["provisioning_logs"] = logs
+                return True, True
+    # The generic google.rpc.Status codes do not distinguish a worker failure.
+    if "training.json" not in outputs:
+        for detail in error.get("details", []):
+            if vertex_interruption(detail):
+                evidence["vertex_error_info"] = detail
+                return True, False
+    return False, False
+
+
+def job_logs(session, name, *, since=None, running_before=None):
     # Vertex can set startTime while the service is still provisioning the worker.
     log_name = f"projects/{PROJECT}/logs/ml.googleapis.com%2F{name.rsplit('/', 1)[-1]}"
+    filters = [f'logName="{log_name}"']
+    if since:
+        filters.append(f"timestamp >= {json.dumps(since)}")
+    if running_before:
+        filters.extend(
+            (
+                'textPayload="Job is running."',
+                f"timestamp <= {json.dumps(running_before.isoformat())}",
+            )
+        )
+    parameters = {
+        "resourceNames": [f"projects/{PROJECT}"],
+        "filter": " AND ".join(filters),
+        "orderBy": "timestamp desc",
+        "pageSize": 1000,
+    }
+    entries = []
     try:
-        page = request(
-            session,
-            "POST",
-            "https://logging.googleapis.com/v2/entries:list",
-            json={
-                "resourceNames": [f"projects/{PROJECT}"],
-                "filter": f'logName="{log_name}"',
-                "pageSize": 1000,
-            },
-        )
+        for _ in range(MAX_JOB_LOG_PAGES):
+            page = request(
+                session, "POST", "https://logging.googleapis.com/v2/entries:list", json=parameters
+            )
+            entries.extend(page.get("entries", []))
+            if not (token := page.get("nextPageToken")):
+                return entries, True
+            parameters = {**parameters, "pageToken": token}
     except (RequestException, ValueError):
-        return False
-    messages = [entry.get("textPayload", "") for entry in page.get("entries", [])]
-    return (
-        not page.get("nextPageToken")
-        and "Job cancelled." in messages
-        and any(message.startswith("Vertex AI is provisioning") for message in messages)
-        and all(
-            message.startswith("Vertex AI is provisioning")
-            or message in {"Waiting for job to be provisioned.", "Job cancelled."}
-            for message in messages
-        )
-    )
+        pass
+    return entries, False
+
+
+def logged_worker_before_cutoff(session, name, cutoff, *, since=None):
+    entries, complete = job_logs(session, name, since=since, running_before=cutoff)
+    if not complete:
+        return False, complete
+    for entry in entries:
+        if entry.get("textPayload") == "Job is running." and entry.get("timestamp"):
+            if datetime.fromisoformat(entry["timestamp"]) <= cutoff:
+                return True, complete
+    return False, complete
+
+
+def provisioning_logs(session, name, state, *, since=None):
+    entries, complete = job_logs(session, name, since=since)
+    messages = [entry.get("textPayload", "") for entry in entries]
+    return messages if complete and provisioning_only(state, messages) else None
+
+
+def terminal_provisioning_logs(session, name, state, *, since=None):
+    deadline = time.monotonic() + CANCEL_LOG_WAIT_SECONDS
+    while True:
+        entries, complete = job_logs(session, name, since=since)
+        messages = [entry.get("textPayload", "") for entry in entries]
+        if complete and (state != "JOB_STATE_CANCELLED" or "Job cancelled." in messages):
+            return messages if provisioning_only(state, messages) else None
+        remaining = deadline - time.monotonic()
+        if not complete or remaining <= 0:
+            raise IncompleteLogEvidence(name)
+        time.sleep(min(10, remaining))
 
 
 def reached_cap(job: dict, seconds: int) -> bool:
@@ -448,7 +634,10 @@ def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def stage_inputs(bucket, prefix: str, paths: dict[str, Path]) -> None:
+def stage_inputs(bucket, prefix: str, paths: dict[str, Path], *, expected=None) -> None:
+    if expected is not None:
+        stage_verified_inputs(bucket, prefix, paths, expected)
+        return
     for name, path in paths.items():
         blob = bucket.blob(f"{prefix}/{name}")
         digest = file_sha256(path)
@@ -459,6 +648,57 @@ def stage_inputs(bucket, prefix: str, paths: dict[str, Path]) -> None:
             blob.reload(timeout=25)
             if (blob.metadata or {}).get("sha256") != digest or blob.size != path.stat().st_size:
                 raise TrainingError(f"Staged input {name} differs from the verified file") from None
+
+
+def stage_verified_inputs(bucket, prefix, paths, digests):
+    """Check the exact remote prefix and hash the uploaded object generations."""
+    prefix += "/"
+    sizes = {name: path.stat().st_size for name, path in paths.items()}
+
+    def inventory():
+        objects = {
+            blob.name.removeprefix(prefix): blob
+            for blob in bucket.list_blobs(prefix=prefix, timeout=25)
+        }
+        for name, blob in objects.items():
+            if name not in digests:
+                raise TrainingError(f"Unexpected staged input {name}")
+            if (
+                blob.generation is None
+                or getattr(blob, "content_encoding", None) not in (None, "identity")
+                or blob.size != sizes[name]
+                or (blob.metadata or {}).get("sha256") != digests[name]
+            ):
+                raise TrainingError(f"Staged input {name} differs from the verified file")
+        return objects
+
+    existing = inventory()
+    for name, path in paths.items():
+        if name in existing:
+            continue
+        blob = bucket.blob(prefix + name)
+        blob.metadata = {"sha256": digests[name]}
+        try:
+            blob.upload_from_filename(path, if_generation_match=0, timeout=300)
+        except PreconditionFailed:
+            # Another upload won. Its bytes must pass the same check.
+            pass
+    verified = inventory()
+    if verified.keys() != digests.keys():
+        raise TrainingError(
+            f"Missing staged inputs: {', '.join(sorted(digests.keys() - verified))}"
+        )
+    for name, blob in verified.items():
+        with blob.open("rb", if_generation_match=blob.generation, raw_download=True) as handle:
+            content = hashlib.sha256()
+            while chunk := handle.read(8 * 1024 * 1024):
+                content.update(chunk)
+        if content.hexdigest() != digests[name]:
+            raise TrainingError(f"Staged input {name} has a different content SHA-256")
+    if {name: blob.generation for name, blob in inventory().items()} != {
+        name: blob.generation for name, blob in verified.items()
+    }:
+        raise TrainingError("Staged input generations changed during verification")
 
 
 def download_outputs(
@@ -521,19 +761,35 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--screens", action="store_const", const="screens", dest="mode")
     parser.add_argument("--id", help="a name for a laptop run, reused on a retry")
     parser.add_argument("--run", help="a teacher or student run profile from params.yaml")
-    parser.add_argument("--attempt", type=int, choices=(1, 2, 3), help="student attempt number")
+    parser.add_argument(
+        "--attempt",
+        type=int,
+        choices=range(1, MAX_SUBMISSIONS + 1),
+        help="student submission number",
+    )
     parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
     parser.add_argument("--student-selection", type=Path, help="frozen screen selection JSON")
     parser.add_argument(
         "--placement",
         action="append",
         metavar="REGION:MODE",
-        help="grid placement, repeat to supply alternatives",
+        help="student placement, repeat to supply ordered alternatives",
     )
     parser.add_argument("--per-region", type=int, help="maximum simultaneous grid jobs per region")
     parser.add_argument("--carry-attempts", type=Path, help="verified prior placement failures")
     parser.add_argument(
         "--plan", action="store_true", help="verify the grid plan without launching"
+    )
+    parser.add_argument("--continue-experiment", type=Path, help="existing frozen W4 directory")
+    parser.add_argument("--continuation-receipt", type=Path, help="verified Round 3 input receipt")
+    parser.add_argument(
+        "--plan-after-cancel", help="assume this submitted job ends before starting"
+    )
+    parser.add_argument("--placement-deadline", type=utc_deadline, metavar="UTC")
+    parser.add_argument(
+        "--reconcile-log-failure",
+        metavar="PROFILE",
+        help="recheck only this profile's latest terminal attempt for incomplete log evidence",
     )
     parser.add_argument("--target-cache", type=Path, help="verified full teacher cache")
     parser.add_argument("--cache-sha256", help="expected SHA-256 of the frozen teacher cache")
@@ -552,20 +808,56 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.set_defaults(mode="ci")
     args = parser.parse_args(argv)
-    if args.mode == "screens":
-        if any((args.id, args.run, args.attempt, args.student_selection, args.flex_start)):
-            parser.error("--screens sets each profile, attempt and scheduling mode itself")
-        if args.region != DEFAULT_REGION or args.machine != DEFAULT_MACHINE:
-            parser.error("--screens uses --placement and always selects L4")
-        if not args.student_init or not args.cache_sha256:
-            parser.error("--screens requires --student-init and --cache-sha256")
+    driver = uses_driver(args)
+    if bool(args.continue_experiment) != bool(args.continuation_receipt):
+        parser.error("--continue-experiment and --continuation-receipt must be used together")
+    if args.plan_after_cancel and not (
+        args.plan and args.continue_experiment and args.mode == "screens"
+    ):
+        parser.error("--plan-after-cancel requires --screens --plan --continue-experiment")
+    if args.carry_attempts and (args.mode != "screens" or args.continue_experiment):
+        parser.error("--carry-attempts applies only when starting a new screen grid")
+    if args.reconcile_log_failure is not None and (
+        args.mode != "screens"
+        or not args.continue_experiment
+        or args.reconcile_log_failure != DEADLINE_PROFILE
+        or args.plan
+    ):
+        parser.error(
+            f"--reconcile-log-failure requires --screens --continue-experiment "
+            f"and profile {DEADLINE_PROFILE}"
+        )
+    if driver:
+        if args.mode == "screens":
+            if any((args.id, args.run, args.student_selection)):
+                parser.error("--screens sets each profile itself")
+            if not args.cache_sha256:
+                parser.error("--screens requires --cache-sha256")
+        elif args.run not in {"student-distilled", "student-control"} or not args.id:
+            parser.error(
+                "Use --run student-distilled or student-control and --id for full placement"
+            )
+        elif not args.student_selection and not (args.plan and args.continue_experiment):
+            parser.error("Full runs require --student-selection")
+        if args.attempt or args.flex_start or args.region != DEFAULT_REGION:
+            parser.error("The placement driver sets the region, attempt and scheduling mode")
+        if not args.student_init:
+            parser.error("The placement driver requires --student-init")
         if args.per_region is not None and args.per_region < 1:
             parser.error("--per-region must be positive")
         if args.max_wait_seconds is not None and args.max_wait_seconds < 0:
             parser.error("--max-wait-seconds must be non-negative")
         return args
-    if any((args.placement, args.per_region is not None, args.carry_attempts, args.plan)):
-        parser.error("--placement, --per-region, --carry-attempts and --plan require --screens")
+    if any(
+        (
+            args.placement,
+            args.per_region is not None,
+            args.continue_experiment,
+            args.plan,
+            args.placement_deadline,
+        )
+    ):
+        parser.error("Placement and plan options require --screens or a student --full run")
     if (args.mode == "ci") == bool(args.id):
         parser.error("--trial, --full and --screen need --id. CI takes no --id")
     if args.mode == "screen" and not args.run:
@@ -582,6 +874,33 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     elif args.flex_start:
         args.max_wait_seconds = FLEX_DEFAULT_WAIT_SECONDS
     return args
+
+
+def uses_driver(args):
+    return args.mode == "screens" or (
+        args.mode == "full"
+        and bool(
+            args.placement
+            or args.per_region is not None
+            or args.plan
+            or args.continue_experiment
+            or args.placement_deadline
+        )
+    )
+
+
+def utc_deadline(value):
+    try:
+        deadline = datetime.fromisoformat(value)
+    except ValueError:
+        deadline = None
+    if deadline is None or deadline.utcoffset() != UTC.utcoffset(None):
+        raise argparse.ArgumentTypeError("Use a UTC timestamp such as 2026-12-03T15:00:00Z")
+    return deadline
+
+
+def cutoff_reached(at):
+    return at is not None and datetime.now(UTC) >= at
 
 
 def stage_student(
@@ -658,17 +977,26 @@ def student_attempt_location(output, revision, params_sha256, profile, number):
     return output / "student" / experiment / profile / f"attempt-{number}", identifier
 
 
-def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
+def student_attempt(folder, number, identifier, fingerprint, *, placement=None, continuation=None):
     path = folder / "attempt.json"
-    if number > 1:
-        previous = folder.parent / f"attempt-{number - 1}" / path.name
-        if not previous.is_file():
-            raise TrainingError("The previous student attempt must be recorded")
-        record = json.loads(previous.read_bytes())
-        if record["status"] != "job_failed" or record["input_fingerprint"] != fingerprint:
-            raise TrainingError("A new attempt requires a failed job and unchanged inputs")
-    with attempt_lock(path):
+    # Serialize history validation and creation across all attempts in this cell.
+    with attempt_lock(folder.parent / "history.json"):
+        history = read_attempts(folder.parent, folder.parent.name)
         if not path.is_file():
+            if (
+                number != len(history) + 1
+                or not budget_available(history)
+                or (
+                    history
+                    and (
+                        history[-1]["status"] != "job_failed"
+                        or history[-1]["input_fingerprint"] != fingerprint
+                    )
+                )
+            ):
+                raise TrainingError(
+                    "A new attempt requires a failed job and unchanged inputs, with budget left"
+                )
             record = {
                 "number": number,
                 "submission_id": identifier,
@@ -677,6 +1005,10 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
             }
             if placement is not None:
                 record["placement"] = placement
+            if continuation is not None:
+                record["continuation"] = continuation
+            if folder.parent.parent.name == FROZEN_EXPERIMENT:
+                validate_frozen_attempt(folder.parent.name, record)
             write_attempt(path, record)
             return record
         record = json.loads(path.read_bytes())
@@ -686,6 +1018,13 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None):
             or record["submission_id"] != identifier
         ):
             raise TrainingError("The student attempt is already bound to different inputs")
+        if recorded_proof := record.get("continuation"):
+            if not continuation or any(
+                continuation[key] != value
+                for key, value in recorded_proof.items()
+                if key != "launcher_revision"
+            ):
+                raise TrainingError("Reattach with the same verified worker and input receipt")
         if record.get("placement") != placement:
             raise TrainingError("Reattach using the recorded placement for this attempt")
     return record
@@ -714,6 +1053,83 @@ def save_attempt(folder, record, **updates):
         record.update(latest)
 
 
+# Canonical hash of the original erroneous attempt-3 record, including its
+# submission ID, Vertex job resource, placement and terminal evidence.
+PINNED_LOG_FAILURE = "6bcb067d4c4fb44143993ada64a421cf5204573af94f5607b477fa0bf0c7935e"
+
+
+def training_output_names(bucket, submission, folder):
+    remote = {
+        blob.name.rsplit("/", 1)[-1]
+        for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{submission}/")
+    }
+    local = {path.name for path in folder.glob("*.tar.gz*")}
+    if (folder / "training.json").exists():
+        local.add("training.json")
+    return sorted(remote | local)
+
+
+def reconcile_pinned_cancellation(cell):
+    if cell.parent.name != FROZEN_EXPERIMENT or cell.name != DEADLINE_PROFILE or not cell.is_dir():
+        raise TrainingError("Cancellation reconciliation requires the original frozen screen cell")
+    try:
+        with attempt_lock(cell / "launcher.json").acquire(timeout=0):
+            history = read_attempts(cell, DEADLINE_PROFILE)
+            if len(history) != 3 or canonical_hash(history[-1]) != PINNED_LOG_FAILURE:
+                raise TrainingError("Latest attempt does not match the pinned cancellation failure")
+            record = history[-1]
+            folder = cell / "attempt-3"
+            evidence = verify_pinned_cancellation(record, folder)
+            path = folder / "attempt.json"
+            with attempt_lock(path):
+                if read_attempts(cell, DEADLINE_PROFILE) != history:
+                    raise TrainingError(
+                        "Attempt history changed during cancellation reconciliation"
+                    )
+                previous = {
+                    key: record[key] for key in ("status", "failure", "worker_started", "evidence")
+                }
+                write_attempt(
+                    path,
+                    {
+                        **record,
+                        "status": "job_failed",
+                        "worker_started": False,
+                        "evidence": evidence,
+                        "prior_log_failure": previous,
+                    },
+                )
+    except LockTimeout:
+        raise TrainingError(f"{DEADLINE_PROFILE} already has an active launcher") from None
+    except (GoogleAPICallError, RequestException) as error:
+        raise TrainingError(
+            f"Could not verify cancellation evidence: {type(error).__name__}"
+        ) from None
+    print(f"Reconciled job {record['job']} as a placement failure.", flush=True)
+
+
+def verify_pinned_cancellation(record, folder):
+    name = record["job"]
+    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
+    url = f"https://{record['placement']['region']}-aiplatform.googleapis.com/v1/{name}"
+    state = "JOB_STATE_CANCELLED"
+    with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
+        job = request(session, "GET", url)
+        if job["state"] != state:
+            raise TrainingError(f"Expected {state} for job {name}, found {job['state']}")
+        logs = terminal_provisioning_logs(session, name, state, since=job.get("createTime"))
+    if not logs:
+        raise TrainingError(f"Job {name} lacks complete provisioning-only cancellation logs")
+    if training_output_names(bucket, record["submission_id"], folder):
+        raise TrainingError(f"Job {name} has training outputs")
+    evidence = {**record["evidence"], "provisioning_logs": logs, "logs_complete": True}
+    deadline = utc_deadline(FROZEN_DEADLINE)
+    if cutoff_reached(deadline):
+        evidence["placement_deadline"] = deadline.isoformat()
+    return evidence
+
+
 def student_input_fingerprint(job, identifier, profile, digests):
     logical_job = json.loads(json.dumps(job).replace(identifier, "STUDENT_SUBMISSION"))
     logical_job["displayName"] = profile
@@ -728,9 +1144,16 @@ def student_input_fingerprint(job, identifier, profile, digests):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+def bind_student_job(job, identifier, profile, binding):
+    job["displayName"] = f"{profile}-{identifier[:8]}"
+    job["labels"]["model"] = "student"
+    args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
+    args.append(json.dumps({**binding, "staged_directory": args[0]}, sort_keys=True))
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    if args.mode == "screens":
+    if uses_driver(args):
         from pii_anonymizer.student_screens import run_grid
 
         run_grid(args)
@@ -745,7 +1168,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
     # Allow the configured Flex Start wait in addition to the existing provisioning reserve.
     max_wait = args.max_wait_seconds
     queue_wait_seconds = None if max_wait == 0 else QUEUE_WAIT_SECONDS + (max_wait or 0)
-    if not plan:
+    continuation = getattr(args, "verified_continuation", None)
+    if not plan and not continuation:
         OUTPUT.mkdir(exist_ok=True)
     status = OUTPUT / "training-status.txt"
     identifier = "unassigned"
@@ -783,6 +1207,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
             folder, identifier = student_attempt_location(
                 OUTPUT, revision, params_sha256, args.run, number
             )
+            if continuation:
+                folder = continuation.root / args.run / folder.name
             if not plan:
                 folder.mkdir(parents=True, exist_ok=True)
             status = folder / "status.txt"
@@ -795,6 +1221,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
             else (os.environ["MLFLOW_TRACKING_URI"])
         )
         validate_tracking_uri(uri)
+        if continuation and not plan and uri == "https://plan.invalid":
+            raise TrainingError("Continuation requires the original tracking URI")
         job = build_job(
             identifier,
             args.mode,
@@ -811,11 +1239,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
         if student:
             student_paths, binding = stage_student(args, student, revision, params_sha256)
             paths.update(student_paths)
-            job["displayName"] = f"{args.run}-{identifier[:8]}"
-            job["labels"]["model"] = "student"
-            container_args = job["jobSpec"]["workerPoolSpecs"][0]["containerSpec"]["args"]
-            binding["staged_directory"] = container_args[0]
-            container_args.append(json.dumps(binding, sort_keys=True))
+            bind_student_job(job, identifier, args.run, binding)
         elif any(
             (
                 args.student_init,
@@ -828,7 +1252,40 @@ def launch(args, *, revision=None, carried=None, plan=False):
             raise TrainingError("Student inputs require a student run profile")
         if student:
             digests = {name: file_sha256(path) for name, path in paths.items()}
+            if digests.get("student-selection.json") != binding["selection_sha256"]:
+                raise TrainingError("Screen selection changed during verification")
             inputs = student_input_fingerprint(job, identifier, args.run, digests)
+            proof = None
+            if continuation:
+                profile = args.run
+                full = args.mode == "full"
+                if full:
+                    raw = paths["student-selection.json"].read_bytes()
+                    if hashlib.sha256(raw).hexdigest() != binding["selection_sha256"]:
+                        raise TrainingError("Screen selection changed during verification")
+                    profile = continuation.verify_winner(json.loads(raw)["choice"])
+                proof = continuation.verify_inputs(
+                    profile, paths, digests, full=full, control=student.get("role") == "control"
+                )
+                proof["effective_job_sha256"] = continuation.verify_job(
+                    job, identifier, settings, digests
+                )
+                proof["profile"] = args.run
+                if plan and number > len(FROZEN_HISTORY.get(args.run, ())):
+                    validate_frozen_attempt(
+                        args.run, {"number": number, "status": "staging", "continuation": proof}
+                    )
+            if plan and continuation and (previous := getattr(args, "previous_attempt", None)):
+                if "MLFLOW_TRACKING_URI" in os.environ and previous["input_fingerprint"] != inputs:
+                    raise TrainingError(
+                        "Recorded attempt fingerprint differs from the planned inputs"
+                    )
+                if "MLFLOW_TRACKING_URI" not in os.environ:
+                    print(
+                        "Plan deferred the historical job fingerprint check "
+                        "until MLFLOW_TRACKING_URI is set.",
+                        flush=True,
+                    )
             if carried:
                 from pii_anonymizer.student_screens import carry_placement_failure
 
@@ -836,10 +1293,14 @@ def launch(args, *, revision=None, carried=None, plan=False):
             if plan:
                 print(f"{args.run} attempt {number} in {args.region} ({mode})", flush=True)
                 return
-            attempt = student_attempt(folder, number, identifier, inputs, placement=placement)
+            attempt = student_attempt(
+                folder, number, identifier, inputs, placement=placement, continuation=proof
+            )
             print(f"Attempt record in {folder}", flush=True)
-            if attempt["status"] == "job_failed" and not attempt.get("job"):
+            if attempt["status"] in {"job_failed", "training_failed"} | CUTOFF_STATUSES:
                 raise TrainingError(attempt["failure"])
+            if attempt["status"] == "succeeded":
+                return
             fingerprint = hashlib.sha256(
                 json.dumps(
                     {"job": job, "region": args.region, "sources": digests}, sort_keys=True
@@ -852,30 +1313,39 @@ def launch(args, *, revision=None, carried=None, plan=False):
         )
         bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
 
+        def output_names():
+            return training_output_names(bucket, identifier, folder)
+
         def stage_and_check_budget(bucket, prefix):
-            stage_inputs(bucket, prefix, paths)
+            if student:
+                stage_inputs(bucket, prefix, paths, expected=digests)
+            else:
+                stage_inputs(bucket, prefix, paths)
             cap_seconds(hours, **budget)
             if attempt and attempt["status"] == "staging":
                 save_attempt(folder, attempt, status="pending")
 
         # Disallow automatic replays of the non-idempotent create request, even on 401.
         with AuthorizedSession(credentials, max_refresh_attempts=0) as session:
-            name = submit_once(
-                session,
-                bucket,
-                identifier,
-                fingerprint,
-                job,
-                stage_and_check_budget,
-                jobs_url=jobs_url,
-            )
+            name = attempt.get("job") if attempt else None
+            if not name:
+                name = submit_once(
+                    session,
+                    bucket,
+                    identifier,
+                    fingerprint,
+                    job,
+                    stage_and_check_budget,
+                    jobs_url=jobs_url,
+                    placement_deadline=args.placement_deadline if student else None,
+                )
             status.write_text(f"Agent Platform job {name}\n")
             if attempt:
                 if attempt["status"] in {"staging", "pending", "submitted"}:
                     save_attempt(folder, attempt, job=name, status="submitted")
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
-            wait_for_job(
+            cutoff_evidence = wait_for_job(
                 session,
                 name,
                 seconds,
@@ -883,10 +1353,23 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 runner_deadline=runner_deadline,
                 queue_wait_seconds=queue_wait_seconds,
                 student=bool(student),
+                output_names=output_names,
+                placement_deadline=args.placement_deadline,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
+            if continuation:
+                record = json.loads((folder / "training.json").read_bytes())
+                try:
+                    continuation.verify_runtime(record)
+                except ValueError as error:
+                    record.update(status="failed", failure=str(error))
+                    (folder / "training.json").write_text(json.dumps(record, indent=2) + "\n")
+                    raise TerminalJobError(
+                        str(error), infrastructure=False, worker_started=True
+                    ) from None
             if attempt:
-                save_attempt(folder, attempt, status="succeeded")
+                details = {"evidence": cutoff_evidence} if cutoff_evidence else {}
+                save_attempt(folder, attempt, status="succeeded", **details)
     except (
         GoogleAPICallError,
         TrainingError,
@@ -897,14 +1380,55 @@ def launch(args, *, revision=None, carried=None, plan=False):
     ) as exc:
         message = str(exc) if isinstance(exc, (TrainingError, ValueError)) else type(exc).__name__
         if attempt:
-            if isinstance(exc, TerminalJobError):
+            if isinstance(exc, PlacementCutoff):
+                claim_evidence = (
+                    {"create_claim_acquired": True, "create_request_withheld": True}
+                    if exc.claim_acquired
+                    else {"create_claim_absent": True}
+                )
+                save_attempt(
+                    folder,
+                    attempt,
+                    status="placement_cutoff_claimed" if exc.claim_acquired else "placement_cutoff",
+                    failure=message,
+                    worker_started=False,
+                    evidence={
+                        "placement_deadline": args.placement_deadline.isoformat(),
+                        **claim_evidence,
+                    },
+                )
+            elif isinstance(exc, TerminalJobError):
                 terminal = "job_failed" if exc.infrastructure else "training_failed"
-                save_attempt(folder, attempt, status=terminal, failure=message)
-            elif (folder / "training.json").is_file():
+                if "create_http_status" in exc.evidence:
+                    try:
+                        exc.evidence["training_outputs"] = output_names()
+                    except (GoogleAPICallError, RequestException):
+                        raise SystemExit(
+                            "Could not verify the rejected submission output prefix"
+                        ) from None
+                    if exc.evidence["training_outputs"]:
+                        terminal = "training_failed"
+                save_attempt(
+                    folder,
+                    attempt,
+                    status=terminal,
+                    failure=message,
+                    worker_started=exc.worker_started,
+                    evidence=exc.evidence,
+                )
+            elif (
+                not isinstance(exc, IncompleteLogEvidence) and (folder / "training.json").is_file()
+            ):
                 training = json.loads((folder / "training.json").read_bytes())
                 if training.get("status") == "failed":
-                    save_attempt(folder, attempt, status="training_failed", failure=message)
-        if not plan:
+                    save_attempt(
+                        folder,
+                        attempt,
+                        status="training_failed",
+                        failure=message,
+                        worker_started=True,
+                    )
+        if not plan and status.parent.is_dir():
             status.write_text(f"{message} (submission {identifier})\n")
         raise SystemExit(f"{message} (submission {identifier})") from None
 

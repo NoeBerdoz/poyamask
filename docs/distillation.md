@@ -129,11 +129,18 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   Token coverage is reported independently of selection.
 - Use seed 1, the same row order, optimizer, learning rates, batch of 4, accumulation
   of 2, five-hour cap and L4 machine as v2 run 2. Record the target cache digest and
-  code and configuration revisions. A confirmed infrastructure failure may be rerun
-  with identical inputs, up to three attempts total, all recorded. Non-finite loss
-  or weights or more than 1% skipped batches fails the run and makes it ineligible.
-  Report missing grid cells. A shared defect invalidates all affected comparisons
-  and requires a common fix and rerun.
+  code and configuration revisions. Report missing grid cells. A shared defect
+  invalidates all affected comparisons and requires a common fix and rerun.
+- **Amendment 1, adopted 3 December 2026 at 11:35 UTC.** An infrastructure
+  failure before a worker starts is a placement failure. Verify the refusal or
+  provisioning-only logs and absence of training outputs. Record the failure
+  and rerun with identical inputs. Every submission counts toward the cap of
+  12 per run, including earlier submissions. Up to three attempts may start a
+  worker. After a worker starts, only confirmed infrastructure failures, such
+  as preemption or host loss, are retryable. Non-finite loss or weights, more
+  than 1% skipped batches, reaching the training cap, or a worker error stops
+  the run as `training_failed`. Keep pending and ambiguous submissions attached
+  to their recorded attempt. Only one submission can be live for a run.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
@@ -264,12 +271,14 @@ can look up the original submission. Retries check the prior record and input
 fingerprint.
 
 To run the whole grid, use `--screens` with the parent directory of the four
-initial checkpoints. The driver rotates infrastructure failures to a different
-allowed region and permits up to three attempts per cell. It defaults to Flex
-Start in `europe-west4` and `us-central1`, with one active job per region. Set
-`--per-region` to change the concurrency or repeat `--placement REGION:MODE`
-to choose placements. Modes are `flex` and `on-demand`. `--plan` verifies the
-inputs and prints the next placements without submitting jobs.
+initial checkpoints. For confirmed infrastructure failures, the driver advances
+through the supplied placements in order and wraps at the end. Two modes in the
+same region are distinct placements. It defaults to Flex Start in
+`europe-west4` and `us-central1`, with one active job per region. Set
+`--per-region` to change concurrency or repeat `--placement REGION:MODE` to
+choose placements. Modes are `flex` and `on-demand`. A retry first reattaches to
+any outstanding attempt in its recorded placement. `--plan` reads existing
+records and verifies local inputs without submitting jobs.
 
 ```sh
 uv run python -m pii_anonymizer.cloud_training --screens --plan \
@@ -278,8 +287,47 @@ uv run python -m pii_anonymizer.cloud_training --screens --plan \
 
 For the initial placements that failed at `6d0724a`, use the verified receipt
 in the round 3 report with `--carry-attempts`. The driver checks the staged
-training files against the receipt before it carries attempt 1 to the new
+training files against the receipt before it carries submission 1 to the new
 revision, with the original submission ID and fingerprint in the history.
+
+To continue the frozen `4d8a525` experiment from a launcher-only revision,
+pass `--continue-experiment "$EXPERIMENT"` and
+`--continuation-receipt .review/round3-placement-recovery.json` to the grid and
+both full runs. Point to the original experiment directory and run one launcher
+per profile. The launcher pins the earlier history by submission ID and input
+fingerprint and requires a complete continuation receipt for new submissions.
+Before claiming creation it checks the exact remote input inventory and hashes
+the uploaded object generations. It records both revisions, the inventory and
+the effective job. The frozen jobs resolve dependencies at startup, so transitive
+wheel hashes are unavailable for comparison. Use the original
+`MLFLOW_TRACKING_URI` so the recorded retry fingerprint also matches.
+`--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
+the next placement if that outstanding job ends before a worker starts.
+The eighth cell persists and enforces `2026-12-03T15:00:00Z` on every launch and
+reattachment. The launcher checks the cutoff immediately before creating the
+Vertex job. It records whether the create claim was absent or was acquired
+and the request withheld. An ambiguous claim and a submitted job stay attached
+for reconciliation. The driver requests cancellation only while logs show
+provisioning without training outputs.
+The eighth cell is disclosed as missing if no worker starts by the cutoff or
+it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
+
+An incomplete terminal log lookup leaves the attempt attached. When a
+cancelled job has no outputs and the launcher has not observed a worker, it
+polls for the `Job cancelled.` entry for up to three minutes. If the entry is
+still unavailable, rerun the original launcher command to reconcile the job.
+
+To repair the frozen grid's attempt 3 for `student-every-other-min10-a7`,
+rerun the continued grid command with
+`--reconcile-log-failure student-every-other-min10-a7`. The launcher requires
+the exact original `training_failed` record for Vertex job `679441629836214272`
+as the latest attempt. It verifies that Vertex reports the job cancelled,
+that complete logs contain the cancellation entry and only provisioning or
+teardown messages, and that local and remote training outputs are absent.
+The correction preserves the earlier classification and evidence in
+`prior_log_failure`.
+After a placement correction, rerun the original command without the recovery
+flag to continue within the existing placement deadline and attempt limits.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
@@ -290,7 +338,8 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
 Pass an experiment's cell directory to score its recorded grid. The scorer finds
 the other cells in that experiment and includes their complete attempt histories.
 The JSON includes every measured threshold and its exact counts, plus the status
-of each cell. The verdict stays incomplete while a recorded attempt is outstanding.
+of each cell. Only attempts with a terminal success record are eligible for scoring.
+The verdict stays incomplete while a recorded attempt is outstanding.
 A locked winner records its trainer revision and configuration digest. Both full
 launches require that identity along with the selected initial weights.
 
@@ -299,10 +348,12 @@ SELECTION=.pipeline/student-screen.json
 INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "$SELECTION")"
 CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
 uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
-  --id student-distilled --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-distilled --student-init "$INITIAL" \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
 uv run python -m pii_anonymizer.cloud_training --full --run student-control \
-  --id student-control --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-control --student-init "$INITIAL" \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION"
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
