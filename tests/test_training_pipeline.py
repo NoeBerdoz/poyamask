@@ -86,6 +86,51 @@ def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, buc
     stage_inputs.assert_called_once_with(bucket, "pipeline/inputs/abc")
 
 
+def test_placement_cutoff_during_staging_records_terminal_without_create(
+    tmp_path, monkeypatch, bucket
+):
+    inputs = tmp_path / "input"
+    inputs.write_text("frozen inputs")
+    monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cloud_training, "check_data", lambda pointer: (inputs, inputs))
+    monkeypatch.setattr(cloud_training, "staged_paths", lambda pointer: ())
+    monkeypatch.setattr(
+        cloud_training, "stage_student", lambda *args: ({}, {"selection_sha256": None})
+    )
+    stage = Mock()
+    monkeypatch.setattr(cloud_training, "stage_inputs", stage)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
+    monkeypatch.setattr(
+        cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
+    )
+    request = Mock()
+    monkeypatch.setattr(cloud_training, "request", request)
+    monkeypatch.setattr(cloud_training, "AuthorizedSession", Mock(return_value=nullcontext(Mock())))
+    monkeypatch.setattr(cloud_training, "cutoff_reached", Mock(side_effect=[False, True]))
+    args = cloud_training.parse_args(
+        [
+            "--screen",
+            "--run",
+            "student-every-other-full-a5",
+            "--id",
+            "fixture",
+            "--machine",
+            "l4",
+        ]
+    )
+    args.placement_deadline = cloud_training.utc_deadline("2026-12-03T15:00:00Z")
+    with pytest.raises(SystemExit, match="Placement deadline reached before job creation"):
+        cloud_training.launch(args, revision=SHA)
+    stage.assert_called_once()
+    request.assert_not_called()
+    (path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
+    record = json.loads(path.read_bytes())
+    assert record["status"] == "placement_cutoff"
+    assert record["evidence"]["create_claim_absent"] is True
+    bucket.blob(f"pipeline/{record['submission_id']}/claim").upload_from_string.assert_not_called()
+
+
 @pytest.mark.parametrize("status", [400, 403, 429])
 def test_create_rejection_reports_http_status_without_lookup(bucket, capsys, status):
     response = Response()
@@ -167,7 +212,9 @@ def test_student_launcher_advances_only_after_definitive_failure(
         calls.append((method, url))
         response = Response()
         response.status_code = 200
-        if method == "POST":
+        if url == "https://logging.googleapis.com/v2/entries:list":
+            result = {"entries": [{"textPayload": "Waiting for job to be provisioned."}]}
+        elif method == "POST":
             submitted_ids.append(kwargs["json"]["labels"]["submission_id"])
             if len(submitted_ids) == 1 and failure == "ambiguous_create":
                 raise Timeout()

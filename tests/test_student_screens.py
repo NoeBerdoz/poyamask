@@ -3,16 +3,20 @@ import threading
 import time
 from collections import Counter
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from pii_anonymizer import cloud_training as cloud
+from pii_anonymizer import student_attempts, student_continuation
 from pii_anonymizer import student_screens as screens
-from pii_anonymizer.student import experiment_id, student_submission_id
-from pii_anonymizer.student_attempts import MAX_SUBMISSIONS
+from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student_attempts import FROZEN_EXPERIMENT, MAX_SUBMISSIONS, canonical_hash
 from pii_anonymizer.student_continuation import (
+    DEPENDENCY_LIMITATION,
     EFFECTIVE_JOBS,
     PLAN_URI,
     RECEIPT_SHA256,
@@ -161,6 +165,8 @@ def test_grid_limits_concurrency_and_rotates_only_infrastructure_failures(tmp_pa
             "submission_id": identifier,
             "input_fingerprint": "same training inputs",
             "placement": {"region": args.region, "mode": "flex", "max_wait_seconds": 86_400},
+            "worker_started": status != "job_failed",
+            "evidence": {"create_http_status": 429, "training_outputs": []},
         }
         (folder / "attempt.json").write_text(json.dumps(record))
         if status != "succeeded":
@@ -204,7 +210,13 @@ def test_full_driver_uses_ordered_mode_fallback_and_three_worker_attempts(tmp_pa
         record = cloud.student_attempt(
             folder, args.attempt, identifier, "unchanged", placement=placement
         )
-        cloud.save_attempt(folder, record, status="job_failed", worker_started=args.attempt >= 4)
+        cloud.save_attempt(
+            folder,
+            record,
+            status="job_failed",
+            worker_started=args.attempt >= 4,
+            evidence={"create_http_status": 429, "training_outputs": []},
+        )
         raise SystemExit("retryable")
 
     monkeypatch.setattr(cloud, "launch", fake_launch)
@@ -247,35 +259,45 @@ def test_continuation_refuses_staged_byte_changes(name):
 
 
 def test_continuation_refuses_worker_source_revision_change(monkeypatch, tmp_path):
-    from pii_anonymizer import student_continuation
-
     monkeypatch.setattr(
         student_continuation,
         "git_bytes",
         lambda *args: b"src/pii_anonymizer/student.py\x00",
     )
     with pytest.raises(ValueError, match="outside the host launcher"):
-        Continuation("launcher", tmp_path, tmp_path / "receipt", None, None, [])
+        Continuation("a" * 40, tmp_path, tmp_path / "receipt", None, None, [])
 
 
 @pytest.mark.parametrize(
-    ("message", "outputs", "retryable"),
+    ("message", "reason", "outputs", "retryable"),
     [
-        ("Worker was preempted by Vertex AI.", [], True),
-        ("Worker was preempted by Vertex AI.", ["training.json"], False),
-        ("Internal worker error.", [], False),
-        ("Resource exhausted in worker.", [], False),
+        ("Worker was preempted by Vertex AI.", "PREEMPTED", [], True),
+        ("Host lost.", "HOST_LOST", [], True),
+        ("Worker was preempted by Vertex AI.", "PREEMPTED", ["training.json"], False),
+        ("Worker was preempted by Vertex AI.", None, [], False),
+        ("Worker error unrelated to preemption.", None, [], False),
+        ("Resource exhausted in worker.", "RESOURCE_EXHAUSTED", [], False),
     ],
 )
-def test_only_confirmed_midrun_infrastructure_can_retry(monkeypatch, message, outputs, retryable):
+def test_only_confirmed_midrun_infrastructure_can_retry(
+    monkeypatch, message, reason, outputs, retryable
+):
     monkeypatch.setattr(cloud.time, "sleep", lambda _: None)
+    detail = {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "domain": "aiplatform.googleapis.com",
+        "reason": reason,
+    }
     monkeypatch.setattr(
         cloud,
         "request",
         Mock(
             side_effect=[
                 {"state": "JOB_STATE_RUNNING"},
-                {"state": "JOB_STATE_FAILED", "error": {"code": 8, "message": message}},
+                {
+                    "state": "JOB_STATE_FAILED",
+                    "error": {"code": 8, "message": message, "details": [detail]},
+                },
             ]
         ),
     )
@@ -337,37 +359,132 @@ def test_cutoff_leaves_an_unresolved_job_attached(monkeypatch):
     request.assert_called_once()
 
 
-def test_scorer_accepts_fourth_attempt_only_in_its_verified_experiment(tmp_path):
+@pytest.mark.parametrize("defect", [None, "missing", "incomplete", "wrong launcher", "other root"])
+def test_scorer_requires_a_complete_continuation_receipt(tmp_path, monkeypatch, defect):
     profile = "student-every-other-min10-a7"
-    params_digest = "a" * 64
-    experiment = experiment_id(WORKER_REVISION, params_digest)
+    root = "1" * 32 if defect == "other root" else FROZEN_EXPERIMENT
+    cell = tmp_path / root / profile
+    evidence = {"create_http_status": 429, "training_outputs": []}
+    staged = {"params.yaml": "a" * 64, "student-init/model.safetensors": "b" * 64}
+    specs = {"params.yaml": "a" * 64, "scripts/training/job.yaml": "c" * 64}
+    launcher = "d" * 40
     receipt = {
-        "experiment": experiment,
+        "experiment": FROZEN_EXPERIMENT,
+        "profile": profile,
+        "screen_profile": profile,
         "worker_revision": WORKER_REVISION,
+        "launcher_revision": launcher,
         "receipt_sha256": RECEIPT_SHA256,
         "effective_job_sha256": EFFECTIVE_JOBS[profile],
-        "repository_files_sha256": {"params.yaml": params_digest},
-        "staged_sha256": {"params.yaml": params_digest},
+        "repository_files_sha256": specs,
+        "staged_sha256": staged,
+        "dependency_limitation": DEPENDENCY_LIMITATION,
     }
-    for root in (experiment, experiment_id("different trainer", params_digest)):
-        cell = tmp_path / root / profile
-        for number in range(1, 5):
-            folder = cell / f"attempt-{number}"
-            folder.mkdir(parents=True)
-            record = {
-                "number": number,
-                "submission_id": student_submission_id(root, profile, number),
-                "input_fingerprint": "unchanged",
-                "status": "job_failed" if number < 4 else "succeeded",
-            }
-            if number == 4:
-                record["continuation"] = receipt
-            cloud.write_attempt(folder / "attempt.json", record)
-        if root == experiment:
-            assert len(run_attempts(cell, profile)) == 4
+    if defect == "incomplete":
+        receipt["staged_sha256"] = {"params.yaml": "a" * 64}
+    if defect == "wrong launcher":
+        receipt["launcher_revision"] = WORKER_REVISION
+    legacy = []
+    for number in range(1, 5):
+        folder = cell / f"attempt-{number}"
+        folder.mkdir(parents=True)
+        record = {
+            "number": number,
+            "submission_id": student_submission_id(root, profile, number),
+            "input_fingerprint": "unchanged",
+        }
+        if number != 4:
+            record.update(status="job_failed", worker_started=False, evidence=evidence)
+            legacy.append((canonical_hash(record), "job_failed"))
         else:
-            with pytest.raises(ValueError, match="inconsistent attempt history"):
-                run_attempts(cell, profile)
+            record.update(status="submitted")
+            if defect != "missing":
+                record["continuation"] = receipt
+        cloud.write_attempt(folder / "attempt.json", record)
+    for module in (student_attempts, student_continuation):
+        monkeypatch.setattr(module, "FROZEN_HISTORY", {profile: legacy})
+    monkeypatch.setattr(student_continuation, "FROZEN_SPECS_SHA256", canonical_hash(specs))
+    monkeypatch.setattr(
+        student_continuation, "FROZEN_INVENTORIES", {profile: (canonical_hash(staged),)}
+    )
+    check_revision = Mock(side_effect=lambda value: value == launcher or pytest.fail("wrong SHA"))
+    if defect != "wrong launcher":
+        monkeypatch.setattr(student_continuation, "verify_launcher", check_revision)
+    if defect:
+        with pytest.raises(
+            ValueError, match="unverified continuation receipt|inconsistent attempt"
+        ):
+            run_attempts(cell, profile)
+    else:
+        assert len(run_attempts(cell, profile)) == 4
+        check_revision.assert_called_once_with(launcher)
+
+
+@pytest.mark.parametrize("outputs", [[], ["model.tar.gz"]])
+def test_capacity_without_start_time_still_checks_for_worker_logs(monkeypatch, outputs):
+    request = Mock(
+        side_effect=[
+            {"state": "JOB_STATE_FAILED", "error": {"code": 8}},
+            {"entries": [{"textPayload": "Worker ran and failed."}]},
+        ]
+    )
+    monkeypatch.setattr(cloud, "request", request)
+    with pytest.raises(cloud.TerminalJobError) as caught:
+        cloud.wait_for_job(
+            Mock(),
+            "job",
+            30,
+            job_endpoint="https://example.com",
+            student=True,
+            output_names=lambda: outputs,
+        )
+    assert not caught.value.infrastructure
+    assert request.call_count == (1 if outputs else 2)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("extra", "Unexpected staged input"),
+        ("size", "differs from the verified file"),
+        ("content", "different content SHA-256"),
+        ("missing", "Missing staged inputs"),
+    ],
+)
+def test_staged_prefix_refuses_unverified_objects(tmp_path, defect, message):
+    path = tmp_path / "params.yaml"
+    path.write_bytes(b"good")
+    digest = cloud.file_sha256(path)
+    blob = SimpleNamespace(
+        name="prefix/extra.py" if defect == "extra" else "prefix/params.yaml",
+        size=3 if defect == "size" else 4,
+        metadata={"sha256": digest},
+        generation=1,
+        open=Mock(return_value=BytesIO(b"evil" if defect == "content" else b"good")),
+    )
+    bucket = Mock(list_blobs=Mock(return_value=[] if defect == "missing" else [blob]))
+    with pytest.raises(cloud.TrainingError, match=message):
+        cloud.stage_inputs(
+            bucket, "prefix", {"params.yaml": path}, expected={"params.yaml": digest}
+        )
+    if defect == "content":
+        blob.open.assert_called_once_with("rb", if_generation_match=1, raw_download=True)
+
+
+def test_frozen_cutoff_is_persisted_and_reloaded(tmp_path):
+    profile = student_attempts.DEADLINE_PROFILE
+    options = SimpleNamespace(verified_continuation=object(), plan=True, placement_deadline=None)
+    path = tmp_path / "placement-deadline.json"
+    expected = datetime(2026, 12, 3, 15, tzinfo=UTC)
+    assert screens.bind_deadline(options, profile, tmp_path).placement_deadline == expected
+    assert not path.exists()
+    options.plan = False
+    assert screens.bind_deadline(options, profile, tmp_path).placement_deadline == expected
+    assert json.loads(path.read_bytes()) == {"placement_deadline": student_attempts.FROZEN_DEADLINE}
+    assert screens.bind_deadline(options, profile, tmp_path).placement_deadline == expected
+    options.placement_deadline = datetime(2026, 12, 4, 15, tzinfo=UTC)
+    with pytest.raises(ValueError, match="requires placement deadline"):
+        screens.bind_deadline(options, profile, tmp_path)
 
 
 def test_effective_job_allows_placement_but_refuses_a_different_worker():

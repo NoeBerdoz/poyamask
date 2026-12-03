@@ -2,13 +2,26 @@
 
 import hashlib
 import json
+import re
 import subprocess
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 
 from pii_anonymizer.candidate_report import is_holdout_path
 from pii_anonymizer.student import experiment_id, file_sha256
-from pii_anonymizer.student_attempts import OUTSTANDING, read_attempts
+from pii_anonymizer.student_attempts import (
+    ATTACHED_FIELDS,
+    DEADLINE_PROFILE,
+    FROZEN_DEADLINE,
+    FROZEN_EXPERIMENT,
+    FROZEN_HISTORY,
+    OUTSTANDING,
+    canonical_hash,
+    placement_failure,
+    read_attempts,
+    vertex_interruption,
+)
 
 WORKER_REVISION = "4d8a525901ba62af40b66b43083591917200f8b7"
 RECEIPT_SHA256 = "1106c41f255b331862bcc6b50b0b0a45fe41558f28a061c3596a57998ebefaa2"
@@ -36,6 +49,46 @@ EFFECTIVE_JOBS = {
     "student-control": "f2dc059cd96014160c7d5186b70cc155f2916d61293833c0f14bdd69e6a5dc0d",
 }
 WORKER_RUNTIME = {"torch": "2.6.0+cu124", "gliner2": "2.1.0", "transformers": "5.22.2"}
+DEPENDENCY_LIMITATION = (
+    "The frozen jobs resolve dependencies at startup, so transitive wheel hashes "
+    "are unavailable for comparison."
+)
+# Receipt inventory digests, with and without the cache, for the four initial checkpoints.
+FROZEN_INVENTORIES = {
+    "student-every-other-full-a5": (
+        "59a0a25be366178617f6980999e0681089ffe24cd7a6b21a918570ab7882badb",
+        "d48cf61fcf9f3587b592b7709bf59c3a72c73ddebd589036be1cbe839ad75f46",
+    ),
+    "student-every-other-full-a7": (
+        "59a0a25be366178617f6980999e0681089ffe24cd7a6b21a918570ab7882badb",
+        "d48cf61fcf9f3587b592b7709bf59c3a72c73ddebd589036be1cbe839ad75f46",
+    ),
+    "student-every-other-min10-a5": (
+        "ebf933eb3c16c93e061fff8840bc67204a9ff344afbd2d3040b7cfd928eec098",
+        "7045383773ea06d1961a0eb580b535229267cf7abe8b9e93e209831d6e448d5f",
+    ),
+    "student-every-other-min10-a7": (
+        "ebf933eb3c16c93e061fff8840bc67204a9ff344afbd2d3040b7cfd928eec098",
+        "7045383773ea06d1961a0eb580b535229267cf7abe8b9e93e209831d6e448d5f",
+    ),
+    "student-first-full-a5": (
+        "c1246a3222fc1c49147ee33fac58a9c180e240674d64375e46eab822b2c694da",
+        "352cc9f215137d51240d5c8478487a10f281e4b0e56e443ea67046098261b510",
+    ),
+    "student-first-full-a7": (
+        "c1246a3222fc1c49147ee33fac58a9c180e240674d64375e46eab822b2c694da",
+        "352cc9f215137d51240d5c8478487a10f281e4b0e56e443ea67046098261b510",
+    ),
+    "student-first-min10-a5": (
+        "0efb2b8bed96908c707d35a409221a986f7b2537390c00f153fb6807529d16a7",
+        "0076011f070d1cfa878f361480d12c49ff82dc6ada4891c77c381df177c9a892",
+    ),
+    "student-first-min10-a7": (
+        "0efb2b8bed96908c707d35a409221a986f7b2537390c00f153fb6807529d16a7",
+        "0076011f070d1cfa878f361480d12c49ff82dc6ada4891c77c381df177c9a892",
+    ),
+}
+FROZEN_SPECS_SHA256 = "70743b551d9223661349f095318b65298ac32ffa7c46120211bd5bceab53adb6"
 # These host-side modules never appear in staged_paths() or stage_student().
 HOST_FILES = {
     "src/pii_anonymizer/cloud_training.py",
@@ -53,6 +106,103 @@ def git_bytes(*args):
 def guard(*paths):
     if any(is_holdout_path(path) or is_holdout_path(path.resolve()) for path in paths):
         raise ValueError("Continuation cannot use a holdout path")
+
+
+@lru_cache(maxsize=16)
+def verify_launcher(revision):
+    if not re.fullmatch("[0-9a-f]{40}", revision) or revision == WORKER_REVISION:
+        raise ValueError("Invalid launcher revision")
+    try:
+        git_bytes("merge-base", "--is-ancestor", WORKER_REVISION, revision)
+        changed = (
+            git_bytes("diff", "--name-only", "--no-renames", "-z", WORKER_REVISION, revision)
+            .decode()
+            .split("\0")
+        )
+        implementation = git_bytes("show", f"{revision}:src/pii_anonymizer/student_continuation.py")
+    except subprocess.CalledProcessError:
+        raise ValueError(f"Unverifiable launcher revision {revision}") from None
+    for name in filter(None, changed):
+        if name not in HOST_FILES and not name.startswith(("docs/", "tests/")):
+            raise ValueError(f"Continuation refuses a change outside the host launcher: {name}")
+    if b"def validate_frozen_attempt(" not in implementation:
+        raise ValueError(f"Launcher revision {revision} predates the complete continuation receipt")
+
+
+def original_experiment():
+    output = git_bytes("worktree", "list", "--porcelain", "-z").decode()
+    for record in output.split("\0\0"):
+        fields = record.split("\0")
+        if "branch refs/heads/70-student" in fields:
+            return (
+                Path(fields[0].removeprefix("worktree ")) / ".pipeline/student" / FROZEN_EXPERIMENT
+            ).resolve()
+    raise ValueError("The original 70-student worktree is required for continuation")
+
+
+def validate_frozen_attempt(profile, attempt):
+    history = FROZEN_HISTORY.get(profile, ())
+    number = attempt["number"]
+    evidence = attempt.get("evidence", {})
+    status = attempt["status"]
+    if profile == DEADLINE_PROFILE and status == "succeeded":
+        if evidence.get("worker_before_deadline") is not True or evidence.get(
+            "placement_deadline"
+        ) != FROZEN_DEADLINE.replace("Z", "+00:00"):
+            raise ValueError(f"{profile}: no verification that the worker started by the cutoff")
+    if (
+        profile == DEADLINE_PROFILE
+        and status == "placement_cutoff"
+        and (
+            attempt.get("job")
+            or evidence.get("create_claim_absent") is not True
+            or evidence.get("placement_deadline") != FROZEN_DEADLINE.replace("Z", "+00:00")
+        )
+    ):
+        raise ValueError(f"{profile}: cutoff lacks evidence that the create claim was absent")
+    if status == "job_failed" and not placement_failure(attempt):
+        detail = evidence.get("vertex_error_info", {})
+        if attempt.get("worker_started") is not True or not vertex_interruption(detail):
+            raise ValueError(f"{profile}: retryable job lacks confirmed failure evidence")
+    if number <= len(history):
+        digest, status = history[number - 1]
+        record = attempt
+        if status == "attached":
+            if attempt["status"] not in {"submitted", "job_failed", "training_failed", "succeeded"}:
+                raise ValueError(f"{profile}: invalid status for the original attached job")
+            record = {key: attempt.get(key) for key in ATTACHED_FIELDS}
+        if canonical_hash(record) != digest:
+            raise ValueError(
+                f"{profile}: pre-amendment submission {number} differs from frozen history"
+            )
+        return
+    proof = attempt.get("continuation")
+    try:
+        if proof is None:
+            raise ValueError("missing continuation receipt")
+        screen = proof["screen_profile"]
+        full = profile in {"student-distilled", "student-control"}
+        if not full and screen != profile:
+            raise ValueError("incorrect screen profile")
+        staged = proof["staged_sha256"].copy()
+        if full and not re.fullmatch(r"[0-9a-f]{64}", staged.pop("student-selection.json")):
+            raise ValueError("invalid locked selection digest")
+        if (
+            proof["profile"] != profile
+            or proof["experiment"] != FROZEN_EXPERIMENT
+            or proof["worker_revision"] != WORKER_REVISION
+            or proof["receipt_sha256"] != RECEIPT_SHA256
+            or proof["effective_job_sha256"] != EFFECTIVE_JOBS[profile]
+            or proof["dependency_limitation"] != DEPENDENCY_LIMITATION
+            or canonical_hash(proof["repository_files_sha256"]) != FROZEN_SPECS_SHA256
+            or canonical_hash(staged) != FROZEN_INVENTORIES[screen][profile == "student-control"]
+        ):
+            raise ValueError("receipt differs from frozen evidence")
+        verify_launcher(proof["launcher_revision"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"{profile} submission {number}: unverified continuation receipt ({error})"
+        ) from None
 
 
 def effective_job_sha256(job, identifier, settings, digests):
@@ -104,16 +254,7 @@ class Continuation:
         guard(root, receipt_path)
         self.root = root.resolve()
         self.launcher_revision = launcher_revision
-        changed = (
-            git_bytes(
-                "diff", "--name-only", "--no-renames", "-z", WORKER_REVISION, launcher_revision
-            )
-            .decode()
-            .split("\0")
-        )
-        for name in filter(None, changed):
-            if name not in HOST_FILES and not name.startswith(("docs/", "tests/")):
-                raise ValueError(f"Continuation refuses a change outside the host launcher: {name}")
+        verify_launcher(launcher_revision)
         raw = receipt_path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != RECEIPT_SHA256:
             raise ValueError("Round 3 staged-input receipt SHA-256 mismatch")
@@ -132,8 +273,10 @@ class Continuation:
                 raise ValueError(f"Worker file differs from {WORKER_REVISION}: {path}")
             self.specs[path.as_posix()] = original
         self.experiment = experiment_id(WORKER_REVISION, self.specs[params.as_posix()])
-        if self.root.name != self.experiment or not self.root.is_dir():
-            raise ValueError(f"Continuation requires existing experiment {self.experiment}")
+        if self.root != original_experiment() or not self.root.is_dir():
+            raise ValueError(
+                f"Continuation requires the original 70-student experiment {self.experiment}"
+            )
         for profile in profiles:
             history = read_attempts(self.root / profile, profile, guard)
             if (
@@ -173,6 +316,7 @@ class Continuation:
             "launcher_revision": self.launcher_revision,
             "screen_profile": screen_profile,
             "receipt_sha256": RECEIPT_SHA256,
+            "dependency_limitation": DEPENDENCY_LIMITATION,
             "repository_files_sha256": self.specs,
             "staged_sha256": digests,
         }
@@ -184,7 +328,7 @@ class Continuation:
         return digest
 
     def verify_runtime(self, record):
-        if record["runtime"] != WORKER_RUNTIME:
+        if record.get("runtime") != WORKER_RUNTIME:
             raise ValueError("Worker runtime versions differ from the seven frozen screens")
 
     def verify_winner(self, choice):

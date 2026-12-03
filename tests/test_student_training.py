@@ -343,6 +343,17 @@ def test_pending_cells_block_selection_and_keep_the_complete_history(tmp_path, m
     with pytest.raises(ValueError, match="no verified selection"):
         student_configuration(profile, report | {"choice": {"init": "every-other"}})
 
+    downloaded = pending_folder / "training.json"
+    downloaded.touch()
+    with pytest.raises(ValueError, match="outstanding attempt already has a training record"):
+        scorer.score_runs(args, None, report)
+    downloaded.unlink()
+
+    pending_record["status"] = "placement_cutoff"
+    (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
+    scorer.score_runs(args, None, report)
+    assert report["runs"][pending]["status"] == "missing"
+
     pending_record["status"] = "job_failed"
     (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
     scorer.score_runs(args, None, report)

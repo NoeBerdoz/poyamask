@@ -35,7 +35,6 @@ from pii_anonymizer.student import (
     verify_screen_identity,
 )
 from pii_anonymizer.student_attempts import OUTSTANDING, read_attempts
-from pii_anonymizer.student_continuation import EFFECTIVE_JOBS, RECEIPT_SHA256, WORKER_REVISION
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
@@ -323,16 +322,7 @@ def lock(points, phase):
 
 
 def run_attempts(folder, profile):
-    attempts = read_attempts(folder, profile, guard)
-    for attempt in attempts:
-        if proof := attempt.get("continuation"):
-            if (
-                proof["worker_revision"] != WORKER_REVISION
-                or proof["receipt_sha256"] != RECEIPT_SHA256
-                or proof["effective_job_sha256"] != EFFECTIVE_JOBS.get(profile)
-            ):
-                raise ValueError(f"{profile}: unverified launcher continuation receipt")
-    return attempts
+    return read_attempts(folder, profile, guard)
 
 
 def score_runs(args, validation, report):
@@ -374,11 +364,30 @@ def score_runs(args, validation, report):
             report["runs"][name] = {"status": "missing"}
             continue
         latest = attempts[-1]
+        status = latest["status"]
+        if selection:
+            for attempt in attempts:
+                if proof := attempt.get("continuation"):
+                    if (
+                        proof["screen_profile"] != selection["choice"]["name"]
+                        or proof["staged_sha256"]["student-selection.json"] != selection_digest
+                    ):
+                        raise ValueError(f"{name}: continuation differs from the locked screen")
         folder = cell / f"attempt-{latest['number']}"
         path = folder / "training.json"
         guard(path)
+        if status in OUTSTANDING and path.exists():
+            raise ValueError(f"{name}: outstanding attempt already has a training record")
+        if status == "placement_cutoff" or (
+            status != "succeeded" and latest.get("evidence", {}).get("placement_deadline")
+        ):
+            report["runs"][name] = {
+                "status": "missing",
+                "reason": "placement deadline",
+                "attempts": attempts,
+            }
+            continue
         if not path.is_file():
-            status = latest["status"]
             if status in OUTSTANDING:
                 outstanding = True
             elif status == "succeeded":

@@ -8,10 +8,17 @@ from threading import BoundedSemaphore
 from types import SimpleNamespace
 
 import yaml
+from filelock import Timeout
 
 from pii_anonymizer import cloud_training as cloud
 from pii_anonymizer.student import file_sha256, student_submission_id
-from pii_anonymizer.student_attempts import OUTSTANDING, budget_available, read_attempts
+from pii_anonymizer.student_attempts import (
+    DEADLINE_PROFILE,
+    FROZEN_DEADLINE,
+    OUTSTANDING,
+    budget_available,
+    read_attempts,
+)
 from pii_anonymizer.student_continuation import PLAN_URI, WORKER_REVISION, Continuation
 
 
@@ -86,6 +93,41 @@ def next_placement(placements, latest):
 
 
 def run_cell(args, revision, profile, settings, cell, carried, placements, slots):
+    if args.verified_continuation and not args.plan:
+        history = read_attempts(cell, profile)
+        if history and history[-1]["status"] == "succeeded":
+            return True
+        cell.mkdir(parents=True, exist_ok=True)
+        try:
+            with cloud.attempt_lock(cell / "launcher.json").acquire(timeout=0):
+                return drive_cell(
+                    args, revision, profile, settings, cell, carried, placements, slots
+                )
+        except Timeout:
+            print(f"{profile} already has an active launcher.", flush=True)
+            return False
+    return drive_cell(args, revision, profile, settings, cell, carried, placements, slots)
+
+
+def bind_deadline(args, profile, cell):
+    if not args.verified_continuation or profile != DEADLINE_PROFILE:
+        return args
+    deadline = cloud.utc_deadline(FROZEN_DEADLINE)
+    if args.placement_deadline and args.placement_deadline != deadline:
+        raise ValueError(f"{profile} requires placement deadline {FROZEN_DEADLINE}")
+    path = cell / "placement-deadline.json"
+    binding = {"placement_deadline": FROZEN_DEADLINE}
+    if path.is_file():
+        if json.loads(path.read_bytes()) != binding:
+            raise ValueError(f"{profile}: persisted placement deadline differs from the amendment")
+    elif not args.plan:
+        with cloud.attempt_lock(cell / "history.json"):
+            cloud.write_attempt(path, binding)
+    return SimpleNamespace(**{**vars(args), "placement_deadline": deadline})
+
+
+def drive_cell(args, revision, profile, settings, cell, carried, placements, slots):
+    args = bind_deadline(args, profile, cell)
     history = read_attempts(cell, profile)
     if not history and carried:
         history = [carried["record"]]
@@ -99,7 +141,7 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
         if latest and latest.get("evidence", {}).get("placement_deadline"):
             print(f"{profile} is missing at the placement deadline.", flush=True)
             return False
-        if status == "training_failed":
+        if status in {"training_failed", "placement_cutoff"}:
             return False
         if latest and "placement" not in latest:
             print(f"{profile} requires a verified recovery receipt on the new revision", flush=True)
@@ -119,7 +161,16 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
         else:
             counted = history
             if assumed_cancel:
-                ended = {**latest, "status": "job_failed", "worker_started": False}
+                ended = {
+                    **latest,
+                    "status": "job_failed",
+                    "worker_started": False,
+                    "evidence": {
+                        "state": "JOB_STATE_CANCELLED",
+                        "provisioning_logs": ["Job cancelled."],
+                        "training_outputs": [],
+                    },
+                }
                 counted = [*history[:-1], ended]
                 print(
                     f"{profile} assumes attempt {latest['number']} ends before a worker starts.",
@@ -128,7 +179,7 @@ def run_cell(args, revision, profile, settings, cell, carried, placements, slots
             if not budget_available(counted):
                 print(f"{profile} exhausted its student attempt budget.", flush=True)
                 return False
-            if cloud.cutoff_reached(args.placement_deadline):
+            if args.plan and cloud.cutoff_reached(args.placement_deadline):
                 print(f"{profile} is missing at the placement deadline.", flush=True)
                 return False
             number = latest["number"] + 1 if latest else 1
@@ -234,6 +285,13 @@ def run_grid(args):
             )
             revision = WORKER_REVISION
             root = args.verified_continuation.root
+            if args.mode == "screens":
+                deadline = cloud.utc_deadline(FROZEN_DEADLINE)
+                if args.placement_deadline and args.placement_deadline != deadline:
+                    raise ValueError(
+                        f"The frozen grid requires placement deadline {FROZEN_DEADLINE}"
+                    )
+                args.placement_deadline = deadline
             print(f"Verified worker revision {revision} for experiment {root.name}.", flush=True)
         else:
             root = cloud.OUTPUT / "student" / cloud.experiment_id(revision, params_sha256)

@@ -292,16 +292,20 @@ revision, with the original submission ID and fingerprint in the history.
 To continue the frozen `4d8a525` experiment from a launcher-only revision,
 pass `--continue-experiment "$EXPERIMENT"` and
 `--continuation-receipt .review/round3-placement-recovery.json` to the grid and
-both full runs. The launcher checks the pinned worker files and every staged
-byte against the original receipt. It records the launcher revision and
-digests on new attempts, including the effective job, and uses the original
-worker revision for the experiment ID and full-run selection checks. Use the original
+both full runs. Point to the original experiment directory and run one launcher
+per profile. The launcher pins the earlier history by submission ID and input
+fingerprint and requires a complete continuation receipt for new submissions.
+Before claiming creation it checks the exact remote input inventory and hashes
+the uploaded object generations. It records both revisions, the inventory and
+the effective job. The frozen jobs resolve dependencies at startup, so transitive
+wheel hashes are unavailable for comparison. Use the original
 `MLFLOW_TRACKING_URI` so the recorded retry fingerprint also matches.
 `--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
 the next placement if that outstanding job ends before a worker starts.
-Use `--placement-deadline 2026-12-03T15:00:00Z` for the eighth cell. The
-driver stops new submissions at that cutoff and requests cancellation only
-when observable evidence still shows provisioning without training outputs.
+The eighth cell persists and enforces `2026-12-03T15:00:00Z` on every launch and
+reattachment. If the cutoff passes before the create claim, the launcher
+records a terminal cutoff. A job already submitted stays attached. The driver
+requests cancellation only while logs show provisioning without training outputs.
 The eighth cell is disclosed as missing if no worker starts by the cutoff or
 it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
 
@@ -314,7 +318,8 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
 Pass an experiment's cell directory to score its recorded grid. The scorer finds
 the other cells in that experiment and includes their complete attempt histories.
 The JSON includes every measured threshold and its exact counts, plus the status
-of each cell. The verdict stays incomplete while a recorded attempt is outstanding.
+of each cell. Only attempts with a terminal success record are eligible for scoring.
+The verdict stays incomplete while a recorded attempt is outstanding.
 A locked winner records its trainer revision and configuration digest. Both full
 launches require that identity along with the selected initial weights.
 

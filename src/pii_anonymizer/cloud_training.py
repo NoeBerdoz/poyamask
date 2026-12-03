@@ -43,7 +43,16 @@ from pii_anonymizer.student import (
     verify_initial_checkpoint,
     verify_screen_identity,
 )
-from pii_anonymizer.student_attempts import MAX_SUBMISSIONS, budget_available, read_attempts
+from pii_anonymizer.student_attempts import (
+    FROZEN_EXPERIMENT,
+    FROZEN_HISTORY,
+    MAX_SUBMISSIONS,
+    budget_available,
+    provisioning_only,
+    read_attempts,
+    vertex_interruption,
+)
+from pii_anonymizer.student_continuation import validate_frozen_attempt
 from pii_anonymizer.t2_holdout import paths_alias
 from pii_anonymizer.tracking import validate_tracking_uri
 from pii_anonymizer.training_pipeline import validate_dataset, validate_gate_inputs
@@ -89,6 +98,10 @@ CUTOFF_RECONCILE_SECONDS = 120
 
 class TrainingError(RuntimeError):
     pass
+
+
+class PlacementCutoff(TrainingError):
+    """The creation claim is absent and the placement deadline has passed."""
 
 
 class TerminalJobError(TrainingError):
@@ -234,18 +247,30 @@ def find_job(session, submission: str, *, jobs_url: str) -> str | None:
 
 
 def submit_once(
-    session, bucket, submission: str, fingerprint: str, job: dict, stage_inputs, *, jobs_url: str
+    session,
+    bucket,
+    submission: str,
+    fingerprint: str,
+    job: dict,
+    stage_inputs,
+    *,
+    jobs_url: str,
+    placement_deadline=None,
 ) -> str:
     marker = bucket.blob(f"pipeline/{submission}/claim")
     try:
         existing = marker.download_as_text(timeout=25)
     except NotFound:
+        if cutoff_reached(placement_deadline):
+            raise PlacementCutoff("Placement deadline reached before job creation") from None
         # Binding inputs does not consume the one permitted create request.
         # Staging can be replayed until the separate create claim is acquired.
         staging = bucket.blob(f"pipeline/{submission}/staging")
         if not claim(staging, fingerprint) and staging.download_as_text(timeout=25) != fingerprint:
             raise TrainingError(f"Submission {submission} belongs to different inputs") from None
         stage_inputs(bucket, f"pipeline/inputs/{submission}")
+        if cutoff_reached(placement_deadline):
+            raise PlacementCutoff("Placement deadline reached before job creation") from None
         acquired = claim(marker, fingerprint)
         existing = fingerprint if acquired else marker.download_as_text(timeout=25)
     else:
@@ -294,7 +319,7 @@ def wait_for_job(
     student: bool = False,
     output_names=lambda: [],
     placement_deadline: datetime | None = None,
-) -> None:
+) -> dict | None:
     url = f"{job_endpoint}/{name}"
     deadline = math.inf
     if queue_wait_seconds is not None:
@@ -328,7 +353,12 @@ def wait_for_job(
                         worker_started=True,
                         evidence={"placement_deadline": placement_deadline.isoformat()},
                     )
-            return
+            if placement_deadline is not None:
+                return {
+                    "placement_deadline": placement_deadline.isoformat(),
+                    "worker_before_deadline": True,
+                }
+            return None
         if state in {
             "JOB_STATE_FAILED",
             "JOB_STATE_CANCELLED",
@@ -404,23 +434,26 @@ def student_failure(session, name, state, job, worker_observed, evidence, output
     outputs = output_names()
     evidence["training_outputs"] = outputs
     error = job.get("error", {})
-    message = error.get("message", "")
-    capacity = error.get("code") == 8 or "resources are insufficient" in message.casefold()
-    queue_ended = state in {"JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
-    if not worker_observed and not outputs and (queue_ended or capacity):
-        if capacity and not job.get("startTime"):
-            return True, True
+    if (
+        not worker_observed
+        and not outputs
+        and state
+        in {
+            "JOB_STATE_CANCELLED",
+            "JOB_STATE_EXPIRED",
+            "JOB_STATE_FAILED",
+        }
+    ):
         if logs := provisioning_logs(session, name, state):
             evidence["provisioning_logs"] = logs
             return True, True
-    # Generic worker errors and capacity/availability codes do not establish
-    # a mid-run infrastructure failure.
-    interruption = re.search(
-        r"\b(?:preempted|preemption|host (?:was )?lost|host (?:loss|failure))\b",
-        message,
-        re.IGNORECASE,
-    )
-    return bool(interruption and "training.json" not in outputs), False
+    # The generic google.rpc.Status codes do not distinguish a worker failure.
+    if "training.json" not in outputs:
+        for detail in error.get("details", []):
+            if vertex_interruption(detail):
+                evidence["vertex_error_info"] = detail
+                return True, False
+    return False, False
 
 
 def job_log_page(session, name):
@@ -453,25 +486,7 @@ def logged_worker_before_cutoff(session, name, cutoff):
 def provisioning_logs(session, name, state):
     page = job_log_page(session, name) or {}
     messages = [entry.get("textPayload", "") for entry in page.get("entries", [])]
-    allowed = {
-        "Waiting for job to be provisioned.",
-        "Tearing down training program.",
-        "Finished tearing down training program.",
-    }
-    if state == "JOB_STATE_EXPIRED":
-        allowed.add("Job expired.")
-    if state == "JOB_STATE_CANCELLED":
-        if "Job cancelled." not in messages:
-            return None
-        allowed.add("Job cancelled.")
-    if (
-        not page.get("nextPageToken")
-        and messages
-        and all(
-            message.startswith("Vertex AI is provisioning") or message in allowed
-            for message in messages
-        )
-    ):
+    if not page.get("nextPageToken") and provisioning_only(state, messages):
         return messages
     return None
 
@@ -559,11 +574,12 @@ def submission_fingerprint(job: dict, paths: tuple[Path, ...]) -> str:
 
 
 def stage_inputs(bucket, prefix: str, paths: dict[str, Path], *, expected=None) -> None:
+    if expected is not None:
+        stage_verified_inputs(bucket, prefix, paths, expected)
+        return
     for name, path in paths.items():
         blob = bucket.blob(f"{prefix}/{name}")
         digest = file_sha256(path)
-        if expected is not None and digest != expected[name]:
-            raise TrainingError(f"Staged input {name} changed after verification")
         blob.metadata = {"sha256": digest}
         try:
             blob.upload_from_filename(path, if_generation_match=0, timeout=300)
@@ -571,6 +587,57 @@ def stage_inputs(bucket, prefix: str, paths: dict[str, Path], *, expected=None) 
             blob.reload(timeout=25)
             if (blob.metadata or {}).get("sha256") != digest or blob.size != path.stat().st_size:
                 raise TrainingError(f"Staged input {name} differs from the verified file") from None
+
+
+def stage_verified_inputs(bucket, prefix, paths, digests):
+    """Check the exact remote prefix and hash the uploaded object generations."""
+    prefix += "/"
+    sizes = {name: path.stat().st_size for name, path in paths.items()}
+
+    def inventory():
+        objects = {
+            blob.name.removeprefix(prefix): blob
+            for blob in bucket.list_blobs(prefix=prefix, timeout=25)
+        }
+        for name, blob in objects.items():
+            if name not in digests:
+                raise TrainingError(f"Unexpected staged input {name}")
+            if (
+                blob.generation is None
+                or getattr(blob, "content_encoding", None) not in (None, "identity")
+                or blob.size != sizes[name]
+                or (blob.metadata or {}).get("sha256") != digests[name]
+            ):
+                raise TrainingError(f"Staged input {name} differs from the verified file")
+        return objects
+
+    existing = inventory()
+    for name, path in paths.items():
+        if name in existing:
+            continue
+        blob = bucket.blob(prefix + name)
+        blob.metadata = {"sha256": digests[name]}
+        try:
+            blob.upload_from_filename(path, if_generation_match=0, timeout=300)
+        except PreconditionFailed:
+            # Another upload won. Its bytes must pass the same check.
+            pass
+    verified = inventory()
+    if verified.keys() != digests.keys():
+        raise TrainingError(
+            f"Missing staged inputs: {', '.join(sorted(digests.keys() - verified))}"
+        )
+    for name, blob in verified.items():
+        with blob.open("rb", if_generation_match=blob.generation, raw_download=True) as handle:
+            content = hashlib.sha256()
+            while chunk := handle.read(8 * 1024 * 1024):
+                content.update(chunk)
+        if content.hexdigest() != digests[name]:
+            raise TrainingError(f"Staged input {name} has a different content SHA-256")
+    if {name: blob.generation for name, blob in inventory().items()} != {
+        name: blob.generation for name, blob in verified.items()
+    }:
+        raise TrainingError("Staged input generations changed during verification")
 
 
 def download_outputs(
@@ -864,6 +931,8 @@ def student_attempt(folder, number, identifier, fingerprint, *, placement=None, 
                 record["placement"] = placement
             if continuation is not None:
                 record["continuation"] = continuation
+            if folder.parent.parent.name == FROZEN_EXPERIMENT:
+                validate_frozen_attempt(folder.parent.name, record)
             write_attempt(path, record)
             return record
         record = json.loads(path.read_bytes())
@@ -1048,6 +1117,11 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 proof["effective_job_sha256"] = continuation.verify_job(
                     job, identifier, settings, digests
                 )
+                proof["profile"] = args.run
+                if plan and number > len(FROZEN_HISTORY.get(args.run, ())):
+                    validate_frozen_attempt(
+                        args.run, {"number": number, "status": "staging", "continuation": proof}
+                    )
             if plan and continuation and (previous := getattr(args, "previous_attempt", None)):
                 if "MLFLOW_TRACKING_URI" in os.environ and previous["input_fingerprint"] != inputs:
                     raise TrainingError(
@@ -1070,7 +1144,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 folder, number, identifier, inputs, placement=placement, continuation=proof
             )
             print(f"Attempt record in {folder}", flush=True)
-            if attempt["status"] in {"job_failed", "training_failed"}:
+            if attempt["status"] in {"job_failed", "training_failed", "placement_cutoff"}:
                 raise TrainingError(attempt["failure"])
             if attempt["status"] == "succeeded":
                 return
@@ -1086,14 +1160,22 @@ def launch(args, *, revision=None, carried=None, plan=False):
         )
         bucket = storage.Client(project=PROJECT, credentials=credentials).bucket(BUCKET)
 
+        def output_names():
+            remote = {
+                blob.name.rsplit("/", 1)[-1]
+                for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{identifier}/")
+            }
+            local = {path.name for path in folder.glob("*.tar.gz")}
+            if (folder / "training.json").is_file():
+                local.add("training.json")
+            return sorted(remote | local)
+
         def stage_and_check_budget(bucket, prefix):
             if student:
                 stage_inputs(bucket, prefix, paths, expected=digests)
             else:
                 stage_inputs(bucket, prefix, paths)
             cap_seconds(hours, **budget)
-            if student and cutoff_reached(args.placement_deadline):
-                raise TrainingError("Placement deadline reached before job creation")
             if attempt and attempt["status"] == "staging":
                 save_attempt(folder, attempt, status="pending")
 
@@ -1109,6 +1191,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     job,
                     stage_and_check_budget,
                     jobs_url=jobs_url,
+                    placement_deadline=args.placement_deadline if student else None,
                 )
             status.write_text(f"Agent Platform job {name}\n")
             if attempt:
@@ -1116,7 +1199,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     save_attempt(folder, attempt, job=name, status="submitted")
             print(f"Agent Platform job {name} (submission {identifier}, cap {seconds} s)")
             print("Waiting for the job. Ctrl+C stops waiting, not the job.", flush=True)
-            wait_for_job(
+            cutoff_evidence = wait_for_job(
                 session,
                 name,
                 seconds,
@@ -1124,10 +1207,7 @@ def launch(args, *, revision=None, carried=None, plan=False):
                 runner_deadline=runner_deadline,
                 queue_wait_seconds=queue_wait_seconds,
                 student=bool(student),
-                output_names=lambda: sorted(
-                    blob.name.rsplit("/", 1)[-1]
-                    for blob in bucket.list_blobs(prefix=f"pipeline/outputs/{identifier}/")
-                ),
+                output_names=output_names,
                 placement_deadline=args.placement_deadline,
             )
             download_outputs(bucket, identifier, revision, name, folder, all_checkpoints=not ci)
@@ -1142,7 +1222,8 @@ def launch(args, *, revision=None, carried=None, plan=False):
                         str(error), infrastructure=False, worker_started=True
                     ) from None
             if attempt:
-                save_attempt(folder, attempt, status="succeeded")
+                details = {"evidence": cutoff_evidence} if cutoff_evidence else {}
+                save_attempt(folder, attempt, status="succeeded", **details)
     except (
         GoogleAPICallError,
         TrainingError,
@@ -1153,8 +1234,29 @@ def launch(args, *, revision=None, carried=None, plan=False):
     ) as exc:
         message = str(exc) if isinstance(exc, (TrainingError, ValueError)) else type(exc).__name__
         if attempt:
-            if isinstance(exc, TerminalJobError):
+            if isinstance(exc, PlacementCutoff):
+                save_attempt(
+                    folder,
+                    attempt,
+                    status="placement_cutoff",
+                    failure=message,
+                    worker_started=False,
+                    evidence={
+                        "placement_deadline": args.placement_deadline.isoformat(),
+                        "create_claim_absent": True,
+                    },
+                )
+            elif isinstance(exc, TerminalJobError):
                 terminal = "job_failed" if exc.infrastructure else "training_failed"
+                if "create_http_status" in exc.evidence:
+                    try:
+                        exc.evidence["training_outputs"] = output_names()
+                    except (GoogleAPICallError, RequestException):
+                        raise SystemExit(
+                            "Could not verify the rejected submission output prefix"
+                        ) from None
+                    if exc.evidence["training_outputs"]:
+                        terminal = "training_failed"
                 save_attempt(
                     folder,
                     attempt,
