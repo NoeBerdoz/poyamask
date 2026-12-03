@@ -13,7 +13,7 @@ from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
 from pii_anonymizer.model_identity import files_digest
 from pii_anonymizer.results import sha256_file
-from pii_anonymizer.spans import Span
+from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 
@@ -235,7 +235,8 @@ def test_verify_locks_requires_no_development_inputs(locked_runs, capsys):
     assert "Both full choices and int8 operating points verified" in capsys.readouterr().out
 
 
-def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):
+@pytest.mark.parametrize("precision_floor", ["1/1", "9/10"])
+def test_locked_development_chain(locked_runs, tmp_path, monkeypatch, precision_floor):
     row = {
         "id": "sample",
         "text": "a b c",
@@ -249,7 +250,12 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):
         write_json(path, row)
     monkeypatch.setattr(w5, "T1_SHA256", sha256_file(w5.T1))
     monkeypatch.setattr(w5, "SWISS_SHA256", sha256_file(w5.SWISS))
-    w5.PARAMS.write_text(f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}")
+    w5.PARAMS.write_text(
+        f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}\n"
+        '  release:\n    min_published_recall: "1/2"\n'
+        f'    min_char_precision: "{precision_floor}"\n'
+        '    min_swiss_recall: "99/100"\n'
+    )
     ids = tmp_path / "ids.txt"
     ids.write_text("sample\n")
     monkeypatch.setattr(w5, "LATENCY_IDS", ids)
@@ -259,6 +265,7 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):
     mask = [Span(0, 1, "PERSON")]
 
     def load_fp32(folder, *, threshold=0.5, **kwargs):
+        assert precision_floor == "1/1", "Candidate loaded before baseline verification"
         labels = json.loads((folder / "labels.json").read_bytes())
         return Detector(labels, threshold, mask)
 
@@ -279,17 +286,76 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(w5.o3_curve, "load_point", lambda *args: Detector(POLICY31, 0.4, mask))
 
+    if precision_floor != "1/1":
+        with pytest.raises(ValueError, match="T2-dev char_precision did not reproduce"):
+            w5.development(locked_runs)
+        return
+
     report = w5.development(locked_runs)
     assert report["o1"]["qat_trigger"]
     assert report["models"]["teacher-v1"]["point"]["prompts"] == TARGETS
     assert report["models"]["student-control-int8"]["point"]["threshold"] == 0.65
     swiss = report["models"]["student-distilled-int8"]["scores"][w5.SWISS.stem]
     assert swiss["model_only"]["n_protected"] == 0
-    assert swiss["regex_plus_model"]["swiss_identifiers"] == {"n_protected": 1, "n_entities": 1}
     assert swiss["regex_plus_model"]["per_type"]["PERSON"] == {"n_protected": 0, "n_entities": 1}
+    t2 = report["models"]["student-distilled-int8"]["scores"][w5.T2_DEV.stem]
+    for scores in (swiss, t2):
+        assert scores["regex_plus_model"]["swiss_identifiers"] == {
+            "n_protected": 1,
+            "n_entities": 1,
+            "recall": Fraction(1),
+            "minimum_recall": Fraction(99, 100),
+            "passed": True,
+        }
+        assert scores["regex_plus_model"]["per_type"]["AVS"] == {"n_protected": 1, "n_entities": 1}
+        assert scores["regex_plus_model"]["per_type"]["IBAN"] == {"n_protected": 0, "n_entities": 0}
+        assert scores["regex_plus_model"]["per_type"]["PHONE"] == {
+            "n_protected": 0,
+            "n_entities": 0,
+        }
+    assert report["o2"] == {
+        "dataset": w5.T2_DEV.stem,
+        "min_char_precision": Fraction(1),
+        "students": {
+            f"{profile}-{mode}": {
+                "correct_chars": masked,
+                "predicted_chars": masked,
+                "char_precision": Fraction(1) if masked else None,
+                "passed": bool(masked),
+            }
+            for profile in selection.FULL_PROFILES
+            for mode, masked in (("fp32", 1), ("int8", 0))
+        },
+    }
     assert set(report["o3"]["points"]) == {"v2-fp32", "v2-pruned", "v2-pruned-int8", "student-int8"}
     assert report["o3"]["latency_context"] == "local CPU, not the reference laptop"
     assert all(point["latency"]["calls"] == 10 for point in report["o3"]["points"].values())
+
+
+def test_t2_dev_swiss_recall_pools_all_three_types():
+    avs, iban, phone = Span(0, 1, "AVS"), Span(2, 3, "IBAN"), Span(4, 5, "PHONE")
+    example = Example("fixture", "a b c", (avs, iban, phone), "fr")
+    model = Detector(POLICY31, 0.5, [iban])
+    result = w5.score_development(
+        model,
+        {w5.T1.stem: [example], w5.T2_DEV.stem: [example]},
+        {w5.T2_DEV.stem: [[avs, iban]]},
+        Fraction(99, 100),
+    )
+    assert set(result[w5.T1.stem]) == {"model_only"}
+    combined = result[w5.T2_DEV.stem]["regex_plus_model"]
+    assert combined["per_type"] == {
+        "AVS": {"n_protected": 1, "n_entities": 1},
+        "IBAN": {"n_protected": 1, "n_entities": 1},
+        "PHONE": {"n_protected": 0, "n_entities": 1},
+    }
+    assert combined["swiss_identifiers"] == {
+        "n_protected": 2,
+        "n_entities": 3,
+        "recall": Fraction(2, 3),
+        "minimum_recall": Fraction(99, 100),
+        "passed": False,
+    }
 
 
 @pytest.mark.parametrize(
@@ -318,7 +384,7 @@ def test_o1_and_qat_use_exact_frozen_inequalities(student, teacher, size_pass, t
             ("published-gliner2", Fraction(959, 1080)),
         )
     }
-    result = w5.o1_verdict(models, size_pass)
+    result = w5.o1_verdict(models, size_pass, Fraction(959, 1080))
     assert result["qat_trigger"] is trigger
     assert result["datasets"][w5.T2_DEV.stem]["teacher_v2_retention"] == student
 

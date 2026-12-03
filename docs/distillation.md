@@ -200,8 +200,9 @@ export's deployable bytes against 155,555,553 B. An oversize export fails O3.
 Choose each int8 threshold by the same validation procedure and fallbacks before
 reading any development set.
 
-Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and Swiss with regex
-plus model, with exact counts beside teacher v1 and v2 run 2. Run QAT only if the
+Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and use regex plus
+model for Swiss identifiers on both T1-Swiss and T2-dev. Report exact counts
+beside teacher v1 and v2 run 2. Run QAT only if the
 size-eligible int8 student on T1 or T2-dev falls below 95% of the fine-tuned
 teacher v1's recall or below published GLiNER2's recall. Report retention against
 v2 run 2 beside it. An fp32 miss alone does not trigger QAT. Select any QAT threshold
@@ -416,8 +417,19 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation ve
 
 After `verify-locks` succeeds, materialize `models/teacher-v1/model.tar.gz`,
 `data/train/teacher-v1-kept-tokens.json` and `data/test/t2-dev.jsonl` from their
-DVC pointers. Prepare the frozen `data/test/t1-openpii-1m.jsonl` and
+DVC pointers.
+
+```sh
+uv run --offline dvc pull models/teacher-v1/model.tar.gz.dvc \
+  data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc
+```
+
+Prepare the frozen `data/test/t1-openpii-1m.jsonl` and
 `data/test/t1-swiss.jsonl` with the documented commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
+
+The development command checks the published GLiNER2 model on T2-dev against
+the frozen release floors in `params.yaml` before scoring teachers and students.
+It stops if either exact ratio differs from the pre-tuning record. [T2-dev baselines](baselines.md#t2-dev)
 
 ```sh
 HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
@@ -434,7 +446,11 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation de
 The int8 command exits nonzero on an O3 size failure and still records the
 validation result. Development scoring requires both locked int8 cutoffs and
 verifies each artifact against its report. The development report includes
-overall counts, recall per type and pooled Swiss identifier counts. It records
+overall counts and recall per type. On T1-Swiss and T2-dev, it gives exact AVS,
+IBAN and PHONE counts and compares pooled regex-plus-model recall against 99%.
+The `o2` section compares each fp32 and int8 student's T2-dev model-only
+character precision against the frozen development floor of 12,064/13,072 and
+records both character counts. The report also records
 the exact O1 comparisons to teacher v1 and published GLiNER2, retention against
 v2 run 2, and the QAT trigger for the size-eligible int8 distilled student.
 

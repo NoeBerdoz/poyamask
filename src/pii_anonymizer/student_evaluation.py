@@ -57,7 +57,7 @@ T2_DEV = Path("data/test/t2-dev.jsonl")
 DEVELOPMENT = (T1, SWISS, T2_DEV)
 T1_SHA256 = "435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca"
 SWISS_SHA256 = "1b644b1f5518fd79d852710751e06e7cd9bc6bafd49e32811d9b2767d991cb9e"
-PUBLISHED_RECALL = {T1.stem: Fraction(5867, 7275), T2_DEV.stem: Fraction(959, 1080)}
+T1_PUBLISHED_RECALL = Fraction(5867, 7275)
 LATENCY_CONTEXT = "local CPU, not the reference laptop"
 TEACHER_V1_SHA256 = next(
     sha for sha, point in operating_points.MAPPING.items() if point.name == "teacher-v1"
@@ -186,12 +186,8 @@ def final_path(path):
     )
 
 
-def load_development():
-    hashes = (
-        T1_SHA256,
-        SWISS_SHA256,
-        yaml.safe_load(PARAMS.read_bytes())["quality_gate"]["t2_dev_sha256"],
-    )
+def load_development(t2_dev_sha256):
+    hashes = (T1_SHA256, SWISS_SHA256, t2_dev_sha256)
     final_paths = [path for path in T2_DEV.parent.iterdir() if final_path(path)]
     datasets = {}
     # Validate all inputs before loading any examples.
@@ -204,30 +200,41 @@ def load_development():
     return datasets, {path.stem: load_dataset(path) for path in DEVELOPMENT}
 
 
-def score_development(detector, datasets, swiss_regex):
+def score_development(detector, datasets, swiss_regex, swiss_floor):
     result = {}
     for name, examples in datasets.items():
         model = predictions(detector, examples)
         result[name] = {"model_only": score_predictions(examples, model)}
-        if name == SWISS.stem and swiss_regex is not None:
-            combined = [mask + regex for mask, regex in zip(model, swiss_regex, strict=True)]
+        if name in swiss_regex:
+            combined = [mask + regex for mask, regex in zip(model, swiss_regex[name], strict=True)]
             result[name]["regex_plus_model"] = score_predictions(examples, combined)
             for mode in result[name].values():
-                per_type = [mode["per_type"].get(label, {}) for label in SWISS_LABELS]
+                per_type = [
+                    mode["per_type"].setdefault(label, {"n_protected": 0, "n_entities": 0})
+                    for label in SWISS_LABELS
+                ]
                 mode["swiss_identifiers"] = {
-                    field: sum(counts.get(field, 0) for counts in per_type)
+                    field: sum(counts[field] for counts in per_type)
                     for field in ("n_protected", "n_entities")
                 }
+            pooled = result[name]["regex_plus_model"]["swiss_identifiers"]
+            total = pooled["n_entities"]
+            recall = Fraction(pooled["n_protected"], total) if total else None
+            pooled.update(
+                recall=recall,
+                minimum_recall=swiss_floor,
+                passed=recall is not None and recall >= swiss_floor,
+            )
     return result
 
 
-def o1_verdict(models, size_pass):
+def o1_verdict(models, size_pass, t2_dev_floor):
     student = models["student-distilled-int8"]["scores"]
     v1 = models["teacher-v1"]["scores"]
     v2 = models["v2-aug-run2-e1"]["scores"]
     published = models["published-gliner2"]["scores"]
     comparisons = {}
-    for dataset, floor in PUBLISHED_RECALL.items():
+    for dataset, floor in ((T1.stem, T1_PUBLISHED_RECALL), (T2_DEV.stem, t2_dev_floor)):
         recall = student[dataset]["model_only"]["strict_recall"]
         v1_recall = v1[dataset]["model_only"]["strict_recall"]
         v2_recall = v2[dataset]["model_only"]["strict_recall"]
@@ -257,6 +264,22 @@ def o1_verdict(models, size_pass):
         "o3_size_pass": size_pass,
         "qat_trigger": size_pass and bool(failures),
     }
+
+
+def o2_verdict(models, floor):
+    students = {}
+    for profile in FULL_PROFILES:
+        for mode in ("fp32", "int8"):
+            name = f"{profile}-{mode}"
+            scores = models[name]["scores"][T2_DEV.stem]["model_only"]
+            precision = scores["char_precision"]
+            students[name] = {
+                "correct_chars": scores["correct_chars"],
+                "predicted_chars": scores["predicted_chars"],
+                "char_precision": precision,
+                "passed": precision is not None and precision >= floor,
+            }
+    return {"dataset": T2_DEV.stem, "min_char_precision": floor, "students": students}
 
 
 def verify_locks(args):
@@ -293,6 +316,11 @@ def development(args):
     full_digest, choices, int8_reports = verify_locks(args)
     if sha256_file(o3_curve.TOKENS) != TOKEN_SHA256["full"]:
         raise ValueError("The O3 teacher points require the frozen full vocabulary")
+    gate = yaml.safe_load(PARAMS.read_bytes())["quality_gate"]
+    release = gate["release"]
+    recall_floor = Fraction(release["min_published_recall"])
+    precision_floor = Fraction(release["min_char_precision"])
+    swiss_floor = Fraction(release["min_swiss_recall"])
 
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -310,13 +338,14 @@ def development(args):
             if json.loads((root / profile / "labels.json").read_bytes()) != POLICY31:
                 raise ValueError(f"{profile}: checkpoint must use ordered POLICY31")
 
-        curve = o3_curve.build(root / "v2-aug-run2-e1", root / "o3", archive_sha256=TEACHER_SHA256)
-        dataset_records, datasets = load_development()
+        dataset_records, datasets = load_development(gate["t2_dev_sha256"])
         ids = read_ids(LATENCY_IDS)
         if len(ids) != LATENCY_TEXTS or ids != latency_ids(read_jsonl(T2_DEV)):
             raise ValueError("The O3 latency IDs differ from the frozen T2-dev sample")
         regex = load_regex()
-        swiss_regex = predictions(regex, datasets[SWISS.stem])
+        swiss_regex = {
+            path.stem: predictions(regex, datasets[path.stem]) for path in (SWISS, T2_DEV)
+        }
         models = {}
         curve_points = {}
 
@@ -326,11 +355,11 @@ def development(args):
             if curve_name and evidence["point"]["prompts"] != POLICY31:
                 raise ValueError(f"{name}: O3 requires ordered POLICY31")
             if not curve_only:
-                scores = score_development(detector, datasets, swiss_regex)
+                scores = score_development(detector, datasets, swiss_regex, swiss_floor)
                 models[name] = {**evidence, "scores": scores}
             else:
                 scores = score_development(
-                    detector, {p.stem: datasets[p.stem] for p in (T1, T2_DEV)}, None
+                    detector, {p.stem: datasets[p.stem] for p in (T1, T2_DEV)}, {}, swiss_floor
                 )
             if curve_name:
                 curve_points[curve_name] = {
@@ -347,10 +376,19 @@ def development(args):
                 }
 
         measure("published-gliner2", Gliner2Detector())
+        published = models["published-gliner2"]["scores"][T2_DEV.stem]["model_only"]
+        for metric, floor in (("strict_recall", recall_floor), ("char_precision", precision_floor)):
+            if published[metric] != floor:
+                raise ValueError(
+                    f"Published GLiNER2 T2-dev {metric} did not reproduce the frozen baseline "
+                    f"(measured {published[metric]}, expected {floor})"
+                )
+
         measure(
             "teacher-v1",
             load_gliner2_checkpoint(root / "teacher-v1", archive_sha256=TEACHER_V1_SHA256),
         )
+        curve = o3_curve.build(root / "v2-aug-run2-e1", root / "o3", archive_sha256=TEACHER_SHA256)
         for point in o3_curve.POINTS:
             measure(
                 "v2-aug-run2-e1" if point == "fp32" else f"v2-aug-run2-e1-{point}",
@@ -407,7 +445,8 @@ def development(args):
             }
             for mode in ("fp32", "int8")
         },
-        "o1": o1_verdict(models, student_report["o3_size_pass"]),
+        "o1": o1_verdict(models, student_report["o3_size_pass"], recall_floor),
+        "o2": o2_verdict(models, precision_floor),
         "o3": {
             "latency_context": LATENCY_CONTEXT,
             "cpu": cpu_name(),

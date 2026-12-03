@@ -142,10 +142,9 @@ quality_gate:
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
   release:
     min_teacher_recall_ratio: "95/100"
-    # TODO: Fill in the GLiNER2-PII ratios from T2-dev (NoeBerdoz/tsm-machledata-anonymizer#56).
-    # Use "n_protected/n_entities" and "correct_chars/predicted_chars".
-    min_published_recall: null
-    min_char_precision: null
+    # Published GLiNER2-PII model-only counts from the pre-tuning T2-dev baseline in docs/baselines.md.
+    min_published_recall: "959/1080"
+    min_char_precision: "12064/13072"
     min_swiss_recall: "99/100"
     teacher_size_bytes: 1244444426
     max_size_ratio: "1/8"
