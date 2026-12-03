@@ -357,39 +357,46 @@ official verdict is on the i5-1130G7.
 ### Operations and costs
 
 Amendment 1 was adopted before screen scoring after repeated capacity
-failures. An evidenced failure before a worker starts counts toward a
-separate limit of 12 placement failures and is excluded from the three
-worker attempts. This let the same training configuration move between
-regions and scheduling modes while preserving the original worker inputs
-and revision.
+failures. It describes a limit of 12 placement failures and excludes
+verified failures before a worker starts from the three worker attempts.
+For screens and full runs, `student_attempts.py` enforces 12 total
+submissions, including up to three worker attempts. A placement failure
+uses one submission. Only QAT counts up to 12 placement failures and up
+to three worker attempts separately. Retries can change the region or
+scheduling mode while preserving the original worker inputs and revision.
 
 - Attempt 2 of `student-first-min10-a7`, `student-every-other-full-a7`
-  and `student-every-other-min10-a7` was corrected by hand before scoring.
-  The operator had cancelled each job during provisioning. The original
-  launcher treated the teardown log as a training failure. The corrected
-  records kept the cancelled job references and added the provisioning and
-  teardown evidence and the absence of training output.
+  and `student-every-other-min10-a7` was still `submitted` when the
+  operator cancelled the jobs during provisioning. Before scoring, the
+  operator checked the logs and verified the absence of training outputs,
+  then changed each record by hand from `submitted` to `job_failed`
+  with an `operator_note`. The original classifier would have recorded a
+  training failure on reattachment.
 - The pinned launcher recovery reconciled attempt 3 of
   `student-every-other-min10-a7` as a Flex Start cancellation during
-  provisioning. It preserved the prior failure classification, Vertex
-  cancellation evidence and empty training output list.
+  provisioning. It preserved the earlier `training_failed` classification
+  in `prior_log_failure`, the Vertex cancellation evidence and the empty
+  training output list.
 - The pinned launcher recovery reconciled attempt 4 of the same cell as
-  an on-demand capacity refusal. It preserved the prior failure
-  classification, Vertex capacity error and empty training output list.
-  Both recoveries recorded that no worker started. The continuation
-  receipts retained the frozen worker revision and input digests across
-  launcher revisions. Dependencies resolved at startup, so transitive
-  wheel hashes were unavailable for comparison.
+  an on-demand capacity refusal. It preserved the earlier `training_failed`
+  classification in `prior_log_failure`, the Vertex capacity error and the
+  empty training output list. Both recoveries recorded that no worker
+  started. The continuation receipts retained the frozen worker revision
+  and input digests across launcher revisions. Dependencies resolved at
+  startup, so transitive wheel hashes were unavailable for comparison.
 
 From 23 November to 13:30 UTC on 3 December, the Vertex GPU wait log
 recorded 35.9 h of waiting, 22.2 h of computing and 27.6 h of waiting
 with no GPU job computing. These are elapsed totals with overlapping
 intervals counted once and probe jobs excluded.
 
-The billing snapshot through 13:00 UTC on 3 December covered the cache
-and seven screens. Later costs use on-demand rates and have status
-“estimate, billing export pending.” The project owner raised the shared
-QAT ceiling from USD 15 to USD 20 before launch.
+The Cloud Billing export queried on 3 December at 23:31 UTC covers usage
+from 2 December at 20:00 UTC through 3 December at 17:00 UTC. It reports
+USD 7.36 gross and USD 0 net after education credits. The displayed service
+amounts were USD 5.13 for Compute Engine, USD 2.15 for Vertex AI and
+USD 0.07 for networking and storage. Billing for the evening QAT run is
+pending. The project owner raised the shared QAT ceiling from USD 15 to
+USD 20 before launch.
 
 ## Build, launch and score
 
@@ -802,8 +809,9 @@ operating-point selection ends QAT eligibility before QAT development scoring.
 
 The development report records `delivery` with the artifact digest and
 threshold. It nominates QAT only if the export fits, has a locked cutoff, and
-passes every frozen floor on exact counts. Model-only recall must reach 95%
-of v1 and the published result on each of T1 and T2-dev. On T2-dev, character
+passes every frozen floor on exact counts. On each of T1 and T2-dev,
+model-only recall must reach at least 95% of teacher v1 recall and at least
+100% of published GLiNER2 recall. On T2-dev, character
 precision must reach 12,064/13,072 and pooled Swiss regex-plus-model recall
 must reach 99/100. Otherwise, the locked distilled PTQ int8 at 0.40 remains
 the experimental deliverable, with its O1 miss recorded. The report records
