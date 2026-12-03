@@ -84,7 +84,17 @@ def test_cancellation_is_retryable_during_provisioning(monkeypatch, started, mes
     job = {"state": "JOB_STATE_CANCELLED"}
     if started:
         job["startTime"] = "2026-12-02T23:36:08Z"
-    responses = [job, {"entries": [{"textPayload": message} for message in messages]}]
+    responses = [
+        job,
+        {
+            "entries": [
+                vertex_entry(
+                    message, "workerpool0-0" if message.startswith("Worker") else "service"
+                )
+                for message in messages
+            ]
+        },
+    ]
     request = Mock(side_effect=responses)
     monkeypatch.setattr(cloud, "request", request)
     with pytest.raises(cloud.TerminalJobError) as error:
@@ -102,12 +112,19 @@ def test_cancellation_is_retryable_during_provisioning(monkeypatch, started, mes
     assert request.call_count == 2
 
 
+def vertex_entry(message, task="service"):
+    return {
+        "textPayload": message,
+        "resource": {"type": "ml_job", "labels": {"task_name": task}},
+    }
+
+
 def test_provisioning_logs_follow_empty_pages_and_veto_worker_output(monkeypatch):
     request = Mock(
         side_effect=[
             {"entries": [], "nextPageToken": "first-page-token"},
-            {"entries": [{"textPayload": "Job cancelled."}], "nextPageToken": "older"},
-            {"entries": [{"textPayload": "Worker failed."}]},
+            {"entries": [vertex_entry("Job cancelled.")], "nextPageToken": "older"},
+            {"entries": [vertex_entry("Worker failed.", "workerpool0-0")]},
         ]
     )
     monkeypatch.setattr(cloud, "request", request)
@@ -127,16 +144,16 @@ def test_cancelled_job_waits_for_terminal_log(monkeypatch, cancel_log_arrives):
     monkeypatch.setattr(cloud.time, "monotonic", lambda: now)
     monkeypatch.setattr(cloud.time, "sleep", sleep)
     logs = [
-        {"textPayload": "Waiting for job to be provisioned."},
-        {"textPayload": "Vertex AI is provisioning job running framework…"},
-        {"textPayload": "Finished tearing down training program."},
+        vertex_entry("Waiting for job to be provisioned."),
+        vertex_entry("Vertex AI is provisioning job running framework…"),
+        vertex_entry("Finished tearing down training program."),
     ]
 
     def request(_session, method, _url, **kwargs):
         if method == "GET":
             return {"state": "JOB_STATE_CANCELLED", "startTime": "2026-12-03T04:01:15Z"}
         if cancel_log_arrives and now >= 40:
-            return {"entries": [*logs, {"textPayload": "Job cancelled."}]}
+            return {"entries": [*logs, vertex_entry("Job cancelled.")]}
         return {"entries": logs}
 
     monkeypatch.setattr(cloud, "request", request)
@@ -366,14 +383,14 @@ def test_only_confirmed_midrun_infrastructure_can_retry(
 def test_cutoff_cancels_provisioning_and_waits_for_confirmed_terminal_state(monkeypatch):
     monkeypatch.setattr(cloud.time, "sleep", lambda _: None)
     start = "2026-12-03T04:01:15Z"
-    logs = [{"textPayload": "Waiting for job to be provisioned."}]
+    logs = [vertex_entry("Waiting for job to be provisioned.")]
     request = Mock(
         side_effect=[
             {"state": "JOB_STATE_PENDING", "startTime": start},
             {"entries": logs},
             {},
             {"state": "JOB_STATE_CANCELLED", "startTime": start},
-            {"entries": [*logs, {"textPayload": "Job cancelled."}]},
+            {"entries": [*logs, vertex_entry("Job cancelled.")]},
         ]
     )
     monkeypatch.setattr(cloud, "request", request)
@@ -474,7 +491,7 @@ def test_capacity_without_start_time_still_checks_for_worker_logs(monkeypatch, o
     request = Mock(
         side_effect=[
             {"state": "JOB_STATE_FAILED", "error": {"code": 8}},
-            {"entries": [{"textPayload": "Worker ran and failed."}]},
+            {"entries": [vertex_entry("Worker ran and failed.", "workerpool0-0")]},
         ]
     )
     monkeypatch.setattr(cloud, "request", request)
@@ -489,6 +506,70 @@ def test_capacity_without_start_time_still_checks_for_worker_logs(monkeypatch, o
         )
     assert not caught.value.infrastructure
     assert request.call_count == (1 if outputs else 2)
+
+
+@pytest.mark.parametrize("worker_started", [False, True])
+def test_capacity_refusal_distinguishes_vertex_service_and_worker_logs(monkeypatch, worker_started):
+    error_message = (
+        "Resources are insufficient in region: us-central1. Try a different region. Some VMs let "
+        "you schedule jobs to start when GPU resources become available. For details, see: "
+        "https://cloud.google.com/vertex-ai/docs/training/schedule-jobs-dws."
+    )
+    messages = [
+        "Waiting for job to be provisioned.",
+        "Vertex AI is setting up this job.",
+        "Waiting for training program to start.",
+        "Job is preparing.",
+        "Vertex AI is provisioning job running framework. First time usage might take couple of "
+        "minutes, and subsequent runs can be much faster.",
+        error_message,
+        "Finished tearing down training program.",
+        "Job failed.",
+    ]
+    entries = [vertex_entry(message) for message in messages]
+    if worker_started:
+        project, job_id, task = cloud.PROJECT, "6011775340366528512", "workerpool0-0"
+        entries.append(
+            {
+                "logName": f"projects/{project}/logs/{task}",
+                "resource": {
+                    "type": "ml_job",
+                    "labels": {"job_id": job_id, "project_id": project, "task_name": task},
+                },
+                "labels": {"ml.googleapis.com/job_id": job_id, "ml.googleapis.com/task_name": task},
+                "textPayload": "Waiting for training program to start.",
+            }
+        )
+    request = Mock(
+        side_effect=[
+            {
+                "state": "JOB_STATE_FAILED",
+                "startTime": "2026-12-03T12:21:15Z",
+                "error": {"code": 14, "message": error_message},
+            },
+            {"entries": entries},
+        ]
+    )
+    monkeypatch.setattr(cloud, "request", request)
+    name = "projects/517094606847/locations/us-central1/customJobs/6011775340366528512"
+    with pytest.raises(cloud.TerminalJobError) as caught:
+        cloud.wait_for_job(Mock(), name, 30, job_endpoint="endpoint", student=True)
+    result = caught.value
+    assert result.worker_started is worker_started
+    assert result.infrastructure is not worker_started
+    assert request.call_args.kwargs["json"]["filter"] == (
+        'resource.type="ml_job" AND resource.labels.job_id="6011775340366528512"'
+    )
+    if not worker_started:
+        assert result.evidence["provisioning_logs"] == messages
+        assert student_attempts.placement_failure(
+            {
+                "status": "job_failed",
+                "job": name,
+                "worker_started": False,
+                "evidence": result.evidence,
+            }
+        )
 
 
 @pytest.mark.parametrize(

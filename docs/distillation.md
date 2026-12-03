@@ -316,13 +316,19 @@ cancelled job has no outputs and the launcher has not observed a worker, it
 polls for the `Job cancelled.` entry for up to three minutes. If the entry is
 still unavailable, rerun the original launcher command to reconcile the job.
 
-To repair the frozen grid's attempt 3 for `student-every-other-min10-a7`,
+The launcher reads all Vertex log streams for the job. A running event,
+training-container logs, or training outputs establish that a worker started.
+Vertex service messages about setup, provisioning, or teardown do not. A
+confirmed capacity refusal with service-only logs and no outputs is a
+placement failure.
+
+To repair frozen grid attempts 3 or 4 for `student-every-other-min10-a7`,
 rerun the continued grid command with
 `--reconcile-log-failure student-every-other-min10-a7`. The launcher requires
-the exact original `training_failed` record for Vertex job `679441629836214272`
-as the latest attempt. It verifies that Vertex reports the job cancelled,
-that complete logs contain the cancellation entry and only provisioning or
-teardown messages, and that local and remote training outputs are absent.
+the exact original `training_failed` record as the latest attempt. It verifies
+that Vertex reports job `679441629836214272` cancelled with a cancellation
+entry, or job `6011775340366528512` failed with a capacity refusal. Both checks
+require complete service-only logs and empty local and remote training output.
 The correction preserves the earlier classification and evidence in
 `prior_log_failure`.
 After a placement correction, rerun the original command without the recovery

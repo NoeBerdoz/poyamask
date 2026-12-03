@@ -297,7 +297,7 @@ def run_grid(args):
         else:
             root = cloud.OUTPUT / "student" / cloud.experiment_id(revision, params_sha256)
         if args.reconcile_log_failure:
-            return cloud.reconcile_pinned_cancellation(root / args.reconcile_log_failure)
+            return cloud.reconcile_pinned_log_failure(root / args.reconcile_log_failure)
         placements, slots = screen_placements(args.placement, args.per_region)
         if args.plan:
             print(
