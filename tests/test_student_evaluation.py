@@ -432,3 +432,57 @@ def test_control_export_binds_its_epoch_and_checks_deployable_bytes(
     assert report["artifact_bytes"] == sum(p.stat().st_size for p in args.int8_output.iterdir())
     assert report["o3_size_pass"] is (report["artifact_bytes"] <= limit)
     assert report["choice"]["threshold"] == 0.65
+
+
+@pytest.mark.parametrize(
+    ("protected", "precision", "swiss", "size_pass", "nominate"),
+    [
+        (959, Fraction(12064, 13072), Fraction(99, 100), True, True),
+        (958, Fraction(12064, 13072), Fraction(99, 100), True, False),
+        (959, Fraction(12063, 13072), Fraction(99, 100), True, False),
+        (959, Fraction(12064, 13072), Fraction(98, 100), True, False),
+        (959, Fraction(12064, 13072), Fraction(99, 100), False, False),
+    ],
+)
+def test_qat_delivery_uses_exact_floors(protected, precision, swiss, size_pass, nominate):
+    def model(t1, t2, char_precision, swiss_recall):
+        return {
+            "scores": {
+                w5.T1.stem: {
+                    "model_only": {
+                        "strict_recall": Fraction(t1, 7275),
+                        "char_precision": Fraction(1),
+                    }
+                },
+                w5.T2_DEV.stem: {
+                    "model_only": {
+                        "strict_recall": Fraction(t2, 1080),
+                        "char_precision": char_precision,
+                    },
+                    "regex_plus_model": {
+                        "strict_recall": Fraction(t2, 1080),
+                        "char_precision": char_precision,
+                        "swiss_identifiers": {"recall": swiss_recall},
+                    },
+                },
+            }
+        }
+
+    models = {
+        "teacher-v1": model(7211, 865, precision, swiss),
+        "v2-aug-run2-e1": model(7100, 970, precision, swiss),
+        "published-gliner2": model(5867, 959, precision, swiss),
+        "student-distilled-int8": model(7000, 954, Fraction(1), Fraction(1)),
+        "student-qat-int8": model(6851, protected, precision, swiss),
+    }
+    report = {
+        "artifact_sha256": "a" * 64,
+        "o3_size_pass": size_pass,
+        "choice": {"threshold": 0.45},
+    }
+    delivery = w5.qat_delivery(models, report)
+    expected = "student-qat-int8" if nominate else "student-distilled-int8"
+    assert delivery["experimental_deliverable"] == expected
+    assert delivery["threshold"] == (0.45 if nominate else 0.40)
+    assert delivery["qat_regressions"]
+    assert delivery["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]

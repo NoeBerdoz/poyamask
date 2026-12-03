@@ -100,7 +100,7 @@ def placement_wait_seconds(mode, requested):
 
 
 def run_cell(args, revision, profile, settings, cell, carried, placements, slots):
-    if args.verified_continuation and not args.plan:
+    if (args.verified_continuation or profile == cloud.QAT_PROFILE) and not args.plan:
         history = read_attempts(cell, profile)
         if history and history[-1]["status"] == "succeeded":
             return True
@@ -190,6 +190,23 @@ def drive_cell(args, revision, profile, settings, cell, carried, placements, slo
                 print(f"{profile} is missing at the placement deadline.", flush=True)
                 return False
             number = latest["number"] + 1 if latest else 1
+            if profile == cloud.QAT_PROFILE and args.qat_attempt_usd is not None:
+                workers = sum(not cloud.placement_failure(attempt) for attempt in counted)
+                if args.qat_accrued_usd + (workers + 1) * args.qat_attempt_usd > 15:
+                    print(f"{profile} would exceed the shared USD 15 ceiling.", flush=True)
+                    return False
+                if not args.plan:
+                    folder = cell / f"attempt-{number}"
+                    folder.mkdir(exist_ok=True)
+                    cloud.write_attempt(
+                        folder / "cost-reservation.json",
+                        {
+                            "ceiling_usd": "15",
+                            "accrued_usd": str(args.qat_accrued_usd),
+                            "per_worker_ceiling_usd": str(args.qat_attempt_usd),
+                            "worker_attempts_reserved": workers + 1,
+                        },
+                    )
             region, mode = next_placement(
                 placements, latest, restart_after=args.restart_placement_after
             )
@@ -302,7 +319,8 @@ def run_grid(args):
                 args.placement_deadline = deadline
             print(f"Verified worker revision {revision} for experiment {root.name}.", flush=True)
         else:
-            root = cloud.OUTPUT / "student" / cloud.experiment_id(revision, params_sha256)
+            experiment = cloud.student_experiment_id(revision, params_sha256, args.run)
+            root = cloud.OUTPUT / "student" / experiment
         if args.reconcile_log_failure:
             return cloud.reconcile_pinned_log_failure(root / args.reconcile_log_failure)
         placements, slots = screen_placements(args.placement, args.per_region)
@@ -313,13 +331,16 @@ def run_grid(args):
             if args.placement_deadline:
                 print(f"Placement deadline: {args.placement_deadline.isoformat()}")
         if args.mode == "full":
-            if not args.student_selection:
+            if not args.student_selection and args.run != cloud.QAT_PROFILE:
                 return plan_full_before_selection(args, config, screens, placements)
             profiles = {args.run: profiles[args.run]}
         else:
             profiles = screens
         carried = read_recovery(args.carry_attempts, profiles)
         histories = {name: read_attempts(root / name, name) for name in profiles}
+        if args.run == cloud.QAT_PROFILE and not histories[cloud.QAT_PROFILE]:
+            if placements[0] != ("us-central1", "spot"):
+                raise ValueError("The first QAT placement must be us-central1:spot")
         if args.restart_placement_after and not any(
             attempt["submission_id"] == args.restart_placement_after
             for history in histories.values()

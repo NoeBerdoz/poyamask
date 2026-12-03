@@ -490,3 +490,89 @@ HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation dr
 If the initial checkpoint yields no valid operating point, the dry run records
 the selection failure and exercises fixed-point scoring at the lowest grid
 threshold. That probe leaves the checkpoint without a locked threshold.
+
+### Quantization-aware continuation
+
+NoeBerdoz/tsm-machledata-anonymizer#74 continues the locked distilled epoch-2
+archive with SHA-256
+`a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a`.
+It keeps the first six layers, 82,857-token vocabulary, ordered `POLICY31`,
+50,000 augmented rows, and alpha 0.5 loss. The frozen target cache SHA-256 is
+`d23d2d2f78badd253259c6aa50e084dae14f695e18dd05b55f250a6ead9ddc5f`.
+The fresh AdamW optimizer uses encoder LR 1e-6, task LR 5e-5 and weight decay
+0.01. Train for one epoch with 10% linear warmup and linear decay, seed 1, batch
+4, accumulation 2 and fp16. The worker uses the same finite-loss, finite-weight
+and at-most-1%-skipped-batch gates as the distilled run.
+
+Fake quantization uses float32 arithmetic and straight-through gradients.
+The converted linear weights use symmetric per-tensor signed int8, and their
+input activations use dynamic full-range per-tensor affine unsigned int8. The
+six encoder output projections keep float32 activations. The word embedding
+uses unsigned int8 with independent affine scales and floating zero points
+along row axis 0. Biases, norms and relative-position weights stay in floating
+point. The span scorer uses the same projections as the int8 CPU loader, with
+fake-quantized weights also visible on direct reads. Export the final master
+weights in the original fp32 checkpoint format and convert them with
+`write_int8_model()`. A zero-update forward must reproduce the dequantized CPU
+weights. CPU kernel rounding and integer accumulation can change raw logits.
+
+Run the zero-update and gradient fixtures before scheduling. `student-qat` has
+its own experiment and uses the same placement driver and amendment 1
+evidence rules. The initial placement is an L4 in `us-central1:spot` with a
+five-hour worker cap. Subsequent placements can use Spot, on-demand or Flex
+Start. Supply accrued shared spend and a conservative upper bound for a capped
+worker across the selected placements. Include the prior runs, probes and
+ancillary costs in the shared spend. Each new submission reserves that bound
+for each worker attempt already used and the next worker. The driver records
+the reservation and enforces the USD 15 ceiling. Reconcile the final billed
+cost alongside the attempt records.
+
+```sh
+uv run --offline pytest -q tests/test_student_qat.py
+
+uv run --offline python -m pii_anonymizer.cloud_training --full \
+  --run student-qat --id student-qat --qat-source "$DISTILLED_ARCHIVE" \
+  --target-cache "$TARGET_CACHE" \
+  --cache-sha256 d23d2d2f78badd253259c6aa50e084dae14f695e18dd05b55f250a6ead9ddc5f \
+  --qat-accrued-usd "$ACCRUED_USD" --qat-attempt-usd "$MAX_WORKER_USD" --plan
+```
+
+For the approved launch, run the same command without `--plan` from the
+published worker revision. The launcher downloads and verifies the final
+archive in the successful attempt directory. Use that directory for
+`QAT_ATTEMPT`.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+  --profile student-qat --full-selection "$FULL_SELECTION" \
+  --teacher-archive "$TEACHER_V2" --checkpoint "$QAT_ATTEMPT/model.tar.gz" \
+  --int8-output .pipeline/student-qat-int8 --output .pipeline/student-qat-int8.json
+```
+
+The selector checks all deployable bytes against 155,555,553 B and uses the
+revision-2 single-checkpoint selection and fallbacks on T2-val and public
+validation. Add the following flags to both `student_evaluation verify-locks`
+and `student_evaluation development` above. Use a new output path such as
+`.pipeline/student-qat-development.json` for development. Run lock verification
+before opening any development data.
+
+```text
+--qat-int8 .pipeline/student-qat-int8
+--qat-int8-selection .pipeline/student-qat-int8.json
+--qat-training "$QAT_ATTEMPT/training.json"
+```
+
+If training ends as `training_failed`, pass
+`--qat-failed-attempt "$QAT_ATTEMPT/attempt.json"` in place of those three flags
+to record the delivery decision. An oversized export or an incomplete
+operating-point selection ends QAT eligibility before QAT development scoring.
+
+The development report records `delivery` with the artifact digest and
+threshold. It nominates QAT only if the export fits, has a locked cutoff, and
+passes every frozen floor on exact counts. Model-only recall must reach 95%
+of v1 and the published result on each of T1 and T2-dev. On T2-dev, character
+precision must reach 12,064/13,072 and pooled Swiss regex-plus-model recall
+must reach 99/100. Otherwise, the locked distilled PTQ int8 at 0.40 remains
+the experimental deliverable, with its O1 miss recorded. The report records
+regressions beside the gate results. Release still requires the release
+gates, including the reference-laptop O3 check, before T2-final.

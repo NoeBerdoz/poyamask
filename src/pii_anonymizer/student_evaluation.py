@@ -30,11 +30,15 @@ from pii_anonymizer.model_identity import model_files
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import load_dataset
 from pii_anonymizer.student import (
+    QAT_PROFILE,
+    QAT_PTQ_SHA256,
+    QAT_SOURCE_SHA256,
     TEACHER_SHA256,
     TOKEN_SHA256,
     extract_checkpoint,
     verify_initial_checkpoint,
 )
+from pii_anonymizer.student_attempts import read_attempts
 from pii_anonymizer.student_selection import (
     FULL_PROFILES,
     GRID,
@@ -45,6 +49,7 @@ from pii_anonymizer.student_selection import (
     export_int8,
     full_choices,
     guard,
+    read_record,
     reference_gold,
 )
 from pii_anonymizer.subset import read_jsonl
@@ -158,7 +163,9 @@ def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
         "o3_limit": SIZE_LIMIT,
         "prompts": POLICY31,
     }
-    if any(report.get(key) != value for key, value in expected.items()) or not report.get("choice"):
+    if any(report.get(key) != value for key, value in expected.items()) or (
+        profile != QAT_PROFILE and not report.get("choice")
+    ):
         raise ValueError(f"{profile}: int8 threshold is missing or belongs to a different lock")
     check_choice(report, "int8", "int8", reference_gold(report))
     files = model_files(folder)
@@ -173,7 +180,7 @@ def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
         report["artifact_sha256"] != artifact.artifact_sha256
         or report["artifact_bytes"] != size
         or report["o3_size_pass"] is not (size <= SIZE_LIMIT)
-        or report["choice"]["int8_bytes"] != size
+        or any(point["int8_bytes"] != size for point in report["points"])
         or json.loads((folder / "labels.json").read_bytes()) != POLICY31
     ):
         raise ValueError(f"{profile}: int8 artifact differs from its selection report")
@@ -228,8 +235,8 @@ def score_development(detector, datasets, swiss_regex, swiss_floor):
     return result
 
 
-def o1_verdict(models, size_pass, t2_dev_floor):
-    student = models["student-distilled-int8"]["scores"]
+def o1_verdict(models, size_pass, t2_dev_floor, *, name="student-distilled-int8"):
+    student = models[name]["scores"]
     v1 = models["teacher-v1"]["scores"]
     v2 = models["v2-aug-run2-e1"]["scores"]
     published = models["published-gliner2"]["scores"]
@@ -282,6 +289,123 @@ def o2_verdict(models, floor):
     return {"dataset": T2_DEV.stem, "min_char_precision": floor, "students": students}
 
 
+def regression_metrics(scores):
+    return {
+        "strict_recall": scores["strict_recall"],
+        "char_precision": scores["char_precision"],
+        "swiss_recall": scores.get("swiss_identifiers", {}).get("recall"),
+        **{
+            f"strict_recall.{label}": Fraction(counts["n_protected"], counts["n_entities"])
+            for label, counts in scores.get("per_type", {}).items()
+            if counts["n_entities"]
+        },
+    }
+
+
+def qat_delivery(models, int8_report):
+    """Apply the frozen delivery rule on exact counts."""
+    ptq_name, qat_name = "student-distilled-int8", "student-qat-int8"
+    ptq = models[ptq_name]["scores"]
+    qat = models.get(qat_name, {}).get("scores")
+    checks = {"size": int8_report["o3_size_pass"], "validation_cutoff": bool(int8_report["choice"])}
+    regressions = []
+    o1 = None
+    if qat is not None:
+        o1 = o1_verdict(models, checks["size"], Fraction(959, 1080), name=qat_name)
+        for dataset, result in o1["datasets"].items():
+            checks[f"{dataset}_v1_retention"] = result["teacher_v1_pass"]
+            checks[f"{dataset}_published_recall"] = result["published_pass"]
+        precision = qat[T2_DEV.stem]["model_only"]["char_precision"]
+        checks["t2_dev_char_precision"] = precision is not None and precision >= Fraction(
+            12064, 13072
+        )
+        pooled = qat[T2_DEV.stem]["regex_plus_model"]["swiss_identifiers"]["recall"]
+        checks["t2_dev_pooled_swiss_recall"] = pooled is not None and pooled >= Fraction(99, 100)
+        for dataset, modes in ptq.items():
+            for mode, scores in modes.items():
+                after_scores = regression_metrics(qat[dataset][mode])
+                for metric, before in regression_metrics(scores).items():
+                    after = after_scores.get(metric)
+                    if before is not None and (after is None or after < before):
+                        regressions.append(
+                            {
+                                "dataset": dataset,
+                                "mode": mode,
+                                "metric": metric,
+                                "ptq": before,
+                                "qat": after,
+                            }
+                        )
+    nominate_qat = qat is not None and all(checks.values())
+    return {
+        "experimental_deliverable": qat_name if nominate_qat else ptq_name,
+        "artifact_sha256": int8_report["artifact_sha256"] if nominate_qat else QAT_PTQ_SHA256,
+        "threshold": int8_report["choice"]["threshold"] if nominate_qat else 0.40,
+        "qat_checks": checks,
+        "qat_o1": o1,
+        "ptq_o1": o1_verdict(models, True, Fraction(959, 1080)),
+        "qat_regressions": regressions,
+    }
+
+
+def verify_qat_lock(args, full, full_digest, choices, int8_reports):
+    report_path = getattr(args, "qat_int8_selection", None)
+    failed_attempt = getattr(args, "qat_failed_attempt", None)
+    if report_path is None and failed_attempt is None:
+        return
+    if (
+        choices["student-distilled"]["checkpoint_sha256"] != QAT_SOURCE_SHA256
+        or choices["student-distilled"]["epoch"] != 2
+        or int8_reports["student-distilled"]["choice"]["threshold"] != 0.40
+        or int8_reports["student-distilled"]["artifact_sha256"] != QAT_PTQ_SHA256
+        or not int8_reports["student-distilled"]["o3_size_pass"]
+    ):
+        raise ValueError("QAT requires the frozen distilled epoch-2 and PTQ locks")
+    if failed_attempt is not None:
+        guard(failed_attempt)
+        cell = failed_attempt.parent.parent
+        history = read_attempts(cell, QAT_PROFILE, guard)
+        if (
+            not history
+            or history[-1]["status"] != "training_failed"
+            or failed_attempt != cell / f"attempt-{history[-1]['number']}" / "attempt.json"
+        ):
+            raise ValueError("QAT failure must name the terminal training_failed attempt")
+        int8_reports[QAT_PROFILE] = {
+            "verdict": "training_failed",
+            "failure": history[-1]["failure"],
+            "attempt_sha256": sha256_file(failed_attempt),
+            "choice": None,
+            "o3_size_pass": None,
+        }
+        return
+    training = args.qat_training
+    guard(training, report_path, args.qat_int8)
+    if training.name != "training.json":
+        raise ValueError("QAT training metadata must be training.json")
+    record = read_record(training.parent, QAT_PROFILE, {"mode": "full", "role": "qat"}, None, None)
+    final = record["checkpoints"]["model.tar.gz"]
+    if (
+        record["status"] != "succeeded"
+        or final["epoch"] != 1
+        or final["sha256"] != record["model_sha256"]
+    ):
+        raise ValueError("QAT requires a successful end-of-epoch checkpoint")
+    report = locked_int8(
+        report_path,
+        args.qat_int8,
+        QAT_PROFILE,
+        {"epoch": 1, "checkpoint_sha256": final["sha256"]},
+        full_digest,
+        full["datasets"],
+    )
+    if report.get("qat_start_sha256") != QAT_SOURCE_SHA256 or report.get(
+        "qat_training_sha256"
+    ) != sha256_file(training):
+        raise ValueError("QAT validation lock differs from its training record")
+    int8_reports[QAT_PROFILE] = report
+
+
 def verify_locks(args):
     """Verify both full choices and int8 reports without opening development data."""
     guard(
@@ -306,6 +430,7 @@ def verify_locks(args):
             strict=True,
         )
     }
+    verify_qat_lock(args, full, full_digest, choices, int8_reports)
     return full_digest, choices, int8_reports
 
 
@@ -338,6 +463,15 @@ def development(args):
             if json.loads((root / profile / "labels.json").read_bytes()) != POLICY31:
                 raise ValueError(f"{profile}: checkpoint must use ordered POLICY31")
 
+        qat_report = int8_reports.get(QAT_PROFILE)
+        qat_detector = None
+        if qat_report and qat_report["o3_size_pass"] and qat_report["choice"]:
+            qat_detector = Gliner2Detector(
+                int8_dir=args.qat_int8, threshold=qat_report["choice"]["threshold"]
+            )
+            runtime = qat_detector.model.quantization_runtime
+            if runtime.activation_range != "full" or runtime.float_activation_layers != 6:
+                raise ValueError("QAT development requires full-range int8 and six float layers")
         dataset_records, datasets = load_development(gate["t2_dev_sha256"])
         ids = read_ids(LATENCY_IDS)
         if len(ids) != LATENCY_TEXTS or ids != latency_ids(read_jsonl(T2_DEV)):
@@ -412,12 +546,45 @@ def development(args):
                     "sha256": report["artifact_sha256"],
                 },
             )
+        if qat_detector is not None:
+            measure(
+                "student-qat-int8",
+                qat_detector,
+                curve_name="student-qat-int8",
+                curve_record={
+                    "size_bytes": qat_report["artifact_bytes"],
+                    "sha256": qat_report["artifact_sha256"],
+                },
+            )
 
     student_report = int8_reports[FULL_PROFILES[0]]
     return {
         "phase": "development",
         "rule_revision": 2,
         "full_selection_sha256": full_digest,
+        **(
+            {
+                "qat_lock": {
+                    key: qat_report[key]
+                    for key in (
+                        "source_checkpoint_sha256",
+                        "qat_start_sha256",
+                        "qat_training_sha256",
+                        "artifact_sha256",
+                        "artifact_bytes",
+                        "o3_size_pass",
+                        "choice",
+                        "verdict",
+                        "failure",
+                        "attempt_sha256",
+                    )
+                    if key in qat_report
+                },
+                "delivery": qat_delivery(models, qat_report),
+            }
+            if qat_report
+            else {}
+        ),
         "locks": {
             profile: {
                 "epoch": choice["epoch"],
@@ -488,9 +655,19 @@ def main(argv=None):
     ):
         for command in (dev, verify):
             command.add_argument(f"--{name}", type=Path, required=True)
+    for command in (dev, verify):
+        for name in ("qat-int8", "qat-int8-selection", "qat-training"):
+            command.add_argument(f"--{name}", type=Path)
+        command.add_argument("--qat-failed-attempt", type=Path)
     for command in (dry, dev):
         command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.phase != "dry-run":
+        qat = (args.qat_int8, args.qat_int8_selection, args.qat_training)
+        if any(qat) and not all(qat):
+            parser.error("Provide --qat-int8, --qat-int8-selection and --qat-training together")
+        if any(qat) and args.qat_failed_attempt:
+            parser.error("Use either a QAT int8 export or a terminal QAT training failure")
     try:
         set_thread_variables()
         if args.phase == "verify-locks":

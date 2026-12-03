@@ -28,6 +28,9 @@ from pii_anonymizer.metrics import score
 from pii_anonymizer.spans import load_dataset
 from pii_anonymizer.student import (
     INT8_BYTES,
+    QAT_CACHE_SHA256,
+    QAT_PROFILE,
+    QAT_SOURCE_SHA256,
     TEACHER_SHA256,
     TOKEN_SHA256,
     experiment_id,
@@ -242,18 +245,19 @@ def read_record(folder, name, profile, selection, selection_digest):
     student = student_configuration(profile, selection)
     if selection:
         verify_screen_identity(selection, record["git_sha"], settings["params_sha256"])
+    qat = name == QAT_PROFILE
     expected = {
         "run_profile": name,
         "student": student,
         "machine": "l4",
         "rows": 50_000,
-        "epochs": 1 if profile["mode"] == "screen" else 2,
+        "epochs": 1 if qat or profile["mode"] == "screen" else 2,
         "data_md5": SUBSET_MD5,
         "seed": 1,
         "batch_size": 4,
         "gradient_accumulation_steps": 2,
-        "encoder_lr": 1e-5,
-        "task_lr": 5e-4,
+        "encoder_lr": 1e-6 if qat else 1e-5,
+        "task_lr": 5e-5 if qat else 5e-4,
         "max_hours": 5,
         "recipe": "full",
         "holdout_rows": 0,
@@ -262,6 +266,32 @@ def read_record(folder, name, profile, selection, selection_digest):
         "vocabulary_tokens_sha256": TOKEN_SHA256[student["vocabulary"]],
         "selection_sha256": selection_digest,
     }
+    if qat:
+        from pii_anonymizer.student_qat import SCHEME
+
+        expected.update(
+            source_checkpoint_sha256=QAT_SOURCE_SHA256,
+            target_cache_sha256=QAT_CACHE_SHA256,
+            quantization_scheme=SCHEME,
+        )
+        config = record["training_config"]
+        required = {
+            "fp16": True,
+            "warmup_ratio": 0.1,
+            "warmup_steps": 0,
+            "scheduler_type": "linear",
+            "weight_decay": 0.01,
+            "num_epochs": 1,
+            "encoder_lr": 1e-6,
+            "task_lr": 5e-5,
+            "use_lora": False,
+        }
+        if (
+            not record.get("run_id")
+            or not record.get("git_sha")
+            or any(config.get(key) != value for key, value in required.items())
+        ):
+            raise ValueError("QAT training configuration differs from the frozen recipe")
     if any(settings.get(key) != value for key, value in expected.items()):
         raise ValueError(f"{name}: training metadata differs from the frozen recipe")
     if selection and (
@@ -565,7 +595,7 @@ def check_choice(report, phase, name, gold):
         raise ValueError(f"{name}: stored operating point differs from the frozen rule")
 
 
-def export_int8(directory, destination, validation, report):
+def export_int8(directory, destination, validation, report, *, qat=False):
     from pii_anonymizer.benchmark import size_on_disk
     from pii_anonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
 
@@ -582,6 +612,10 @@ def export_int8(directory, destination, validation, report):
         prompts=POLICY31,
     )
     detector = Gliner2Detector(int8_dir=destination, labels=POLICY31)
+    if qat:
+        runtime = detector.model.quantization_runtime
+        if runtime.activation_range != "full" or runtime.float_activation_layers != 6:
+            raise ValueError("QAT cutoff requires full-range int8 and six float-activation layers")
     points = validation.measure(detector, POLICY31, GRID, "int8", int8_bytes=size)
     report.update(
         runtime=detector.runtime,
@@ -593,7 +627,29 @@ def export_int8(directory, destination, validation, report):
 def score_int8(args, validation, report):
     guard(args.full_selection, args.checkpoint, args.int8_output)
     raw = args.full_selection.read_bytes()
-    choice = full_choices(json.loads(raw))[args.profile]
+    choices = full_choices(json.loads(raw))
+    if args.profile == QAT_PROFILE:
+        distilled = choices["student-distilled"]
+        if distilled["epoch"] != 2 or distilled["checkpoint_sha256"] != QAT_SOURCE_SHA256:
+            raise ValueError("QAT requires the locked distilled epoch-2 checkpoint")
+        checkpoint = args.checkpoint
+        if checkpoint.name != "model.tar.gz":
+            raise ValueError("QAT selection requires the final model.tar.gz")
+        record = read_record(
+            checkpoint.parent, QAT_PROFILE, {"mode": "full", "role": "qat"}, None, None
+        )
+        if record["status"] != "succeeded":
+            raise ValueError("QAT training failed")
+        final = record["checkpoints"][checkpoint.name]
+        if final["epoch"] != 1 or final["sha256"] != record["model_sha256"]:
+            raise ValueError("QAT end-of-epoch checkpoint does not match training metadata")
+        choice = {"epoch": 1, "checkpoint_sha256": final["sha256"]}
+        report.update(
+            qat_start_sha256=QAT_SOURCE_SHA256,
+            qat_training_sha256=file_sha256(checkpoint.with_name("training.json")),
+        )
+    else:
+        choice = choices[args.profile]
     report.update(
         profile=args.profile,
         source_epoch=choice["epoch"],
@@ -603,7 +659,10 @@ def score_int8(args, validation, report):
     with TemporaryDirectory() as temp:
         directory = Path(temp) / args.profile
         extract_checkpoint(args.checkpoint, directory, choice["checkpoint_sha256"])
-        export_int8(directory, args.int8_output, validation, report)
+        if args.profile == QAT_PROFILE:
+            export_int8(directory, args.int8_output, validation, report, qat=True)
+        else:
+            export_int8(directory, args.int8_output, validation, report)
 
 
 def main():
@@ -616,7 +675,9 @@ def main():
     parser.add_argument("--full-selection", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--int8-output", type=Path)
-    parser.add_argument("--profile", choices=FULL_PROFILES, help="int8 source profile")
+    parser.add_argument(
+        "--profile", choices=(*FULL_PROFILES, QAT_PROFILE), help="int8 source profile"
+    )
     args = parser.parse_args()
     int8_args = (args.full_selection, args.checkpoint, args.int8_output)
     if (args.phase == "int8" and not all(int8_args)) or (args.phase != "int8" and any(int8_args)):

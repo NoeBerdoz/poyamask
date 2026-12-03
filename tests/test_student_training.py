@@ -34,11 +34,20 @@ def test_profiles_preserve_the_frozen_teacher_budget():
             "max_hours",
             "rows",
             "holdout_rows",
-            "encoder_lr",
-            "task_lr",
             "supervision",
             "recipe",
         ):
+            assert settings[key] == teacher[key]
+        if profile.get("role") == "qat":
+            assert settings["epochs"] == 1
+            assert (settings["encoder_lr"], settings["task_lr"]) == (1e-6, 5e-5)
+            assert student_configuration(profile, None) == {
+                "init": "first",
+                "vocabulary": "full",
+                "alpha": 0.5,
+            }
+            continue
+        for key in ("encoder_lr", "task_lr"):
             assert settings[key] == teacher[key]
         if profile["mode"] == "screen":
             student = student_configuration(profile, None)

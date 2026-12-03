@@ -22,6 +22,7 @@ import re
 import subprocess
 import time
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import google.auth
@@ -37,9 +38,13 @@ from pii_anonymizer.candidate_report import is_holdout_path
 from pii_anonymizer.model_identity import model_files
 from pii_anonymizer.student import (
     INITIAL_MANIFEST,
-    experiment_id,
+    QAT_CACHE_SHA256,
+    QAT_PROFILE,
+    QAT_SOURCE_NAME,
+    QAT_SOURCE_SHA256,
     file_sha256,
     student_configuration,
+    student_experiment_id,
     student_submission_id,
     verify_initial_checkpoint,
     verify_screen_identity,
@@ -785,6 +790,16 @@ def download_outputs(
     print(f"Outputs in {folder}", flush=True)
 
 
+def usd_amount(value):
+    try:
+        amount = Decimal(value)
+    except InvalidOperation as error:
+        raise argparse.ArgumentTypeError("Expected a non-negative dollar amount") from error
+    if not amount.is_finite() or amount < 0:
+        raise argparse.ArgumentTypeError("Expected a non-negative dollar amount")
+    return amount
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train the teacher on Agent Platform.")
     mode = parser.add_mutually_exclusive_group()
@@ -801,6 +816,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="student submission number",
     )
     parser.add_argument("--student-init", type=Path, help="pruned starting checkpoint folder")
+    parser.add_argument("--qat-source", type=Path, help="locked distilled epoch-2 archive")
+    parser.add_argument("--qat-accrued-usd", type=usd_amount)
+    parser.add_argument(
+        "--qat-attempt-usd", type=usd_amount, help="upper bound for a capped worker"
+    )
     parser.add_argument("--student-selection", type=Path, help="frozen screen selection JSON")
     parser.add_argument(
         "--placement",
@@ -847,6 +867,29 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.set_defaults(mode="ci")
     args = parser.parse_args(argv)
     driver = uses_driver(args)
+    qat = args.run == QAT_PROFILE
+    if qat:
+        if args.mode != "full" or args.id != QAT_PROFILE or not args.qat_source:
+            parser.error("QAT requires --full --id student-qat and --qat-source")
+        if args.cache_sha256 != QAT_CACHE_SHA256:
+            parser.error("QAT requires the frozen --cache-sha256")
+        if args.student_init or args.student_selection or args.continue_experiment:
+            parser.error("QAT uses its own frozen source and experiment identity")
+        if not args.plan and (args.qat_accrued_usd is None or not args.qat_attempt_usd):
+            parser.error("QAT requires shared accrued spend and a positive capped-worker bound")
+        if args.qat_attempt_usd is not None and args.qat_accrued_usd is None:
+            parser.error("--qat-attempt-usd requires --qat-accrued-usd")
+        if not args.placement:
+            args.placement = [
+                "us-central1:spot",
+                "europe-west4:spot",
+                "europe-west4:on-demand",
+                "us-central1:on-demand",
+                "europe-west4:flex",
+                "us-central1:flex",
+            ]
+    elif any(v is not None for v in (args.qat_source, args.qat_accrued_usd, args.qat_attempt_usd)):
+        parser.error("QAT options require --run student-qat")
     if bool(args.continue_experiment) != bool(args.continuation_receipt):
         parser.error("--continue-experiment and --continuation-receipt must be used together")
     if args.plan_after_cancel and not (
@@ -875,15 +918,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                 parser.error("--screens sets each profile itself")
             if not args.cache_sha256:
                 parser.error("--screens requires --cache-sha256")
-        elif args.run not in {"student-distilled", "student-control"} or not args.id:
+        elif not qat and (args.run not in {"student-distilled", "student-control"} or not args.id):
             parser.error(
                 "Use --run student-distilled or student-control and --id for full placement"
             )
-        elif not args.student_selection and not (args.plan and args.continue_experiment):
+        elif (
+            not qat and not args.student_selection and not (args.plan and args.continue_experiment)
+        ):
             parser.error("Full runs require --student-selection")
         if args.attempt or args.flex_start or args.region != DEFAULT_REGION:
             parser.error("The placement driver sets the region, attempt and scheduling mode")
-        if not args.student_init:
+        if not args.student_init and not qat:
             parser.error("The placement driver requires --student-init")
         if args.per_region is not None and args.per_region < 1:
             parser.error("--per-region must be positive")
@@ -922,7 +967,8 @@ def uses_driver(args):
     return args.mode == "screens" or (
         args.mode == "full"
         and bool(
-            args.placement
+            args.run == QAT_PROFILE
+            or args.placement
             or args.per_region is not None
             or args.plan
             or args.continue_experiment
@@ -951,7 +997,8 @@ def stage_student(
     """Resolve student inputs and bind the exact staged bytes into the job request."""
     from pii_anonymizer.teacher_targets import CACHE, open_training_cache
 
-    if args.machine != "l4" or not args.student_init:
+    qat = profile.get("role") == "qat"
+    if args.machine != "l4" or not (args.qat_source if qat else args.student_init):
         raise TrainingError("Student jobs require --machine l4 and --student-init")
     paths = {}
     binding = {"selection_sha256": None, "cache_sha256": None}
@@ -967,15 +1014,26 @@ def stage_student(
     student = student_configuration(profile, selection)
     if selection:
         verify_screen_identity(selection, revision, params_sha256)
-    model = args.student_init
-    inputs = model_files(model)
-    if any(is_holdout_path(path) or is_holdout_path(path.resolve()) for path in inputs):
-        raise TrainingError("Student model cannot use a holdout path")
-    initial = verify_initial_checkpoint(model, student)
-    if selection and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]:
-        raise TrainingError("Full runs must start from the selected screen's initial weights")
-    binding["initial_sha256"] = file_sha256(model / INITIAL_MANIFEST)
-    paths.update({f"student-init/{path.relative_to(model).as_posix()}": path for path in inputs})
+    if qat:
+        path = args.qat_source
+        if is_holdout_path(path) or is_holdout_path(path.resolve()):
+            raise TrainingError("QAT source cannot use a holdout path")
+        if file_sha256(path) != QAT_SOURCE_SHA256:
+            raise TrainingError("QAT source checkpoint SHA-256 mismatch")
+        binding["source_checkpoint_sha256"] = QAT_SOURCE_SHA256
+        paths[QAT_SOURCE_NAME] = path
+    else:
+        model = args.student_init
+        inputs = model_files(model)
+        if any(is_holdout_path(path) or is_holdout_path(path.resolve()) for path in inputs):
+            raise TrainingError("Student model cannot use a holdout path")
+        initial = verify_initial_checkpoint(model, student)
+        if selection and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]:
+            raise TrainingError("Full runs must start from the selected screen's initial weights")
+        binding["initial_sha256"] = file_sha256(model / INITIAL_MANIFEST)
+        paths.update(
+            {f"student-init/{path.relative_to(model).as_posix()}": path for path in inputs}
+        )
     if student["alpha"]:
         path = args.target_cache or CACHE
         digest = args.cache_sha256
@@ -1009,12 +1067,14 @@ def stage_student(
         "union_scores",
         "union_targets",
     )
+    if qat:
+        modules += ("student_qat", "quantization", "quantize_gliner2")
     paths.update({f"pii_anonymizer/{module}.py": package / f"{module}.py" for module in modules})
     return paths, binding
 
 
 def student_attempt_location(output, revision, params_sha256, profile, number):
-    experiment = experiment_id(revision, params_sha256)
+    experiment = student_experiment_id(revision, params_sha256, profile)
     identifier = student_submission_id(experiment, profile, number)
     return output / "student" / experiment / profile / f"attempt-{number}", identifier
 
@@ -1311,6 +1371,11 @@ def launch(args, *, revision=None, carried=None, plan=False):
             digests = {name: file_sha256(path) for name, path in paths.items()}
             if digests.get("student-selection.json") != binding["selection_sha256"]:
                 raise TrainingError("Screen selection changed during verification")
+            if args.run == QAT_PROFILE and (
+                digests[QAT_SOURCE_NAME] != QAT_SOURCE_SHA256
+                or digests["teacher-v2-targets.sqlite"] != QAT_CACHE_SHA256
+            ):
+                raise TrainingError("QAT archive or cache changed during verification")
             inputs = student_input_fingerprint(job, identifier, args.run, digests)
             proof = None
             if continuation:
@@ -1332,7 +1397,11 @@ def launch(args, *, revision=None, carried=None, plan=False):
                     validate_frozen_attempt(
                         args.run, {"number": number, "status": "staging", "continuation": proof}
                     )
-            if plan and continuation and (previous := getattr(args, "previous_attempt", None)):
+            if (
+                plan
+                and (continuation or args.run == QAT_PROFILE)
+                and (previous := getattr(args, "previous_attempt", None))
+            ):
                 if "MLFLOW_TRACKING_URI" in os.environ and previous["input_fingerprint"] != inputs:
                     raise TrainingError(
                         "Recorded attempt fingerprint differs from the planned inputs"
