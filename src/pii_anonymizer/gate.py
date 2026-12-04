@@ -19,6 +19,7 @@ import yaml
 from pii_anonymizer import operating_points
 from pii_anonymizer.benchmark import RUNS_PER_INPUT
 from pii_anonymizer.delivery import verify_delivery
+from pii_anonymizer.demo_students import BY_ARCHIVE
 from pii_anonymizer.model_identity import (
     ModelArchiveError,
     ModelIdentity,
@@ -403,6 +404,18 @@ def main(argv: list[str] | None = None) -> None:
                 rows, row, dataset_hash, config, identity, point = _gate_evidence(
                     args, model_hash, run.data.tags, delivered
                 )
+                if student := BY_ARCHIVE.get(model_hash):
+                    if (
+                        args.thresholds != "demonstration"
+                        or args.proof
+                        or tags.get("training_run_id") != student.training_run_id
+                        or point["prompts"] != POLICY31
+                        or point["threshold"] != student.threshold
+                    ):
+                        raise GateInputError(
+                            "Use the locked demonstration student settings and training run"
+                        )
+                    tags.update(student.export_tags())
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
                 checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity, point)
             except GateInputError as exc:

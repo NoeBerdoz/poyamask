@@ -11,8 +11,8 @@ on:
         options:
           - degraded-epoch-1
           - missing-evaluation
-          - publish-teacher-v2-run2
-          - publish-teacher-v1-final
+          - publish-delivered-student
+          - publish-control-student
 
 permissions: {}
 
@@ -97,7 +97,7 @@ jobs:
           persist-credentials: false
       - name: Select the archive and verify the policy
         id: select
-        run: python3 ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" select
+        run: PYTHONPATH=../workflow/src python3 -m pii_anonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -112,14 +112,14 @@ jobs:
           service_account: ${{ vars[env.GATE_ACCOUNT_VAR] }}
       - name: Fetch T2-dev and the selected archive
         run: |
-          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py \
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
             "$SCENARIO" fetch --with-dataset
           df -h
       - name: Stage the archive and reproduce the selected DVC stage
         env:
           TARGET: ${{ steps.select.outputs.target }}
         run: |
-          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" stage
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" stage
           uv run --locked --no-sync dvc repro "$TARGET" >/dev/null 2>&1 ||
             { echo "::error::The selected DVC stage failed."; exit 1; }
           df -h
@@ -129,7 +129,7 @@ jobs:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
           MLFLOW_TRACKING_USERNAME: ${{ env.GATE_LOGIN }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
-        run: uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" record
+        run: uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" record
       - name: Upload sanitized gate evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -142,7 +142,7 @@ jobs:
     needs: gate
     if: >-
       github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
-      (inputs.scenario == 'publish-teacher-v2-run2' || inputs.scenario == 'publish-teacher-v1-final')
+      (inputs.scenario == 'publish-delivered-student' || inputs.scenario == 'publish-control-student')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: demo-publish
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
       - name: Select the archive and verify the policy
         id: select
-        run: python3 ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" select
+        run: PYTHONPATH=../workflow/src python3 -m pii_anonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -184,11 +184,11 @@ jobs:
         env:
           EXPECTED_SHA256: ${{ needs.gate.outputs.archive_sha256 }}
         run: |
-          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" fetch
-          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py \
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" fetch
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
             "$SCENARIO" verify-archive "$EXPECTED_SHA256"
           df -h
-      - name: Publish the approved teacher to demo
+      - name: Publish the approved student to demo
         env:
           ARCHIVE: ${{ steps.select.outputs.archive }}
           GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
@@ -197,7 +197,7 @@ jobs:
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
         run: |
           uv run --locked --no-sync python -m pii_anonymizer.registry \
-            --archive "$ARCHIVE" --gate-run-id "$GATE_RUN_ID" --model teacher --target demo \
+            --archive "$ARCHIVE" --gate-run-id "$GATE_RUN_ID" --model student --target demo \
             > "$RUNNER_TEMP/demo-publication.txt" 2> "$RUNNER_TEMP/demo-publication-error.txt" ||
             { echo "::error::Demo registry publication failed. Inspect the registry for this gate run."; exit 1; }
           df -h
@@ -210,5 +210,5 @@ jobs:
           DEMO_BACKEND_URL: ${{ vars[env.BACKEND_URL_VAR] }}
           DEMO_BACKEND_TOKEN: ${{ secrets[env.BACKEND_TOKEN_SECRET] }}
         run: |
-          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py \
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
             "$SCENARIO" verify-publication "$RUNNER_TEMP/demo-publication.txt" "$GATE_RUN_ID"

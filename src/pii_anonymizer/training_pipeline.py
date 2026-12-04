@@ -24,7 +24,8 @@ from pii_anonymizer.baselines import (
     load_regex,
 )
 from pii_anonymizer.benchmark import set_thread_variables
-from pii_anonymizer.delivery import verify_delivery
+from pii_anonymizer.delivery import verify_delivery, verify_demo_export
+from pii_anonymizer.demo_students import BY_ARCHIVE
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 from pii_anonymizer.tracking import _data_provenance, tracked_run
@@ -145,6 +146,14 @@ def run_evaluation(*, labels: list[str] | None = None, threshold: float | None =
     with TemporaryDirectory() as temp:
         checkpoint = Path(temp)
         unpack_checkpoint(ARCHIVE, checkpoint)
+        if student := BY_ARCHIVE.get(archive_sha256):
+            if labels is not None or threshold is not None:
+                raise ValueError("Demonstration students use their locked operating point")
+            config = yaml.safe_load(PARAMS.read_bytes())
+            if config["quality_gate"].get("synthetic_proof"):
+                raise ValueError("Demonstration students require frozen T2-dev")
+            validate_dataset(validate_gate_inputs(config))
+            verify_demo_export(student, checkpoint, params=PARAMS)
         detector = load_gliner2_checkpoint(
             checkpoint,
             fallback_labels=TARGETS,
@@ -267,6 +276,10 @@ def run_gate() -> None:
         benchmark_id(),
         "--git-sha",
         git_sha(),
+        "--params",
+        str(PARAMS),
+        "--data-pointer",
+        str(POINTER),
         "--results-dir",
         str(RESULTS),
         "--report",

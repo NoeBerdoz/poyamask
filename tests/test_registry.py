@@ -601,3 +601,61 @@ def test_unmapped_publication_retains_explicit_overrides(publication):
     ).provenance()
     run_id = p.record_gate(extra_tags={"operating_point": json.dumps(point)})
     assert json.loads(p.publish(run_id).tags["gate.operating_point"]) == point
+
+
+def test_int8_publication_binds_archive_gate_selection_and_parent_run(publication, monkeypatch):
+    from dataclasses import replace
+
+    from pii_anonymizer.demo_students import CONTROL
+
+    p = publication
+    parent = p.client.create_run(p.training.info.experiment_id, tags=TRAINING_TAGS)
+    parent_id = parent.info.run_id
+    p.client.log_param(parent_id, "model_sha256", CONTROL.source_checkpoint_sha256)
+    p.client.set_terminated(parent_id, "FINISHED")
+    identity = verify_archive(p.archive)
+    student = replace(
+        CONTROL,
+        training_run_id=parent_id,
+        archive_sha256=DIGEST,
+        files_sha256=identity.files_sha256,
+    )
+    monkeypatch.setitem(registry.BY_ARCHIVE, DIGEST, student)
+    point = operating_points.resolve(
+        DIGEST, ["person"], files_sha256=identity.files_sha256
+    ).provenance()
+    for altered in (
+        {"export.selection_sha256": "0" * 64},
+        {"export.artifact_sha256": "0" * 64},
+        {"training_run_id": p.training.info.run_id},
+    ):
+        wrong_gate = p.record_gate(
+            "demonstration",
+            extra_tags=student.export_tags() | {"training_run_id": parent_id} | altered,
+        )
+        with pytest.raises(registry.PublicationError, match="locked export and training run"):
+            p.publish(wrong_gate, "demo")
+    tags = student.export_tags() | {
+        "training_run_id": parent_id,
+        "operating_point": json.dumps(point),
+    }
+    gate_id = p.record_gate("demonstration", extra_tags=tags)
+    version = p.publish(gate_id, "demo")
+    policy = registry._approved_policy(p.params, "demonstration")
+    assert version.run_id == parent_id
+    assert version.tags["model_sha256"] == DIGEST
+    assert version.tags["export.source_checkpoint_sha256"] != DIGEST
+    assert version.tags["export.selection_sha256"] == student.selection_sha256
+    assert registry._verify_published_version(p.client, version, policy) == (
+        "test-bucket",
+        student.object_name,
+        123,
+    )
+    assert p.publish(gate_id, "demo").version == version.version
+    assert p.bucket.uploads == [student.object_name]
+
+    with pytest.raises(registry.PublicationError, match="student demo registry"):
+        p.publish(gate_id, "release")
+    p.client.set_tag(gate_id, "export.selection_sha256", "0" * 64)
+    with pytest.raises(registry.PublicationError, match="locked export and training run"):
+        registry._verify_published_version(p.client, version, policy)

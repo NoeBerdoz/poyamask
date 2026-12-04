@@ -34,11 +34,13 @@ from pii_anonymizer import (
     registry,
 )
 from pii_anonymizer.app import create_app
+from pii_anonymizer.demo_students import CONTROL, DELIVERED
 from pii_anonymizer.feedback import FEEDBACK_FILE
 from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
 from pii_anonymizer.model_identity import verify_archive
 from pii_anonymizer.spans import Span
+from pii_anonymizer.student_archive import write_archive
 from pii_anonymizer.teacher_labels import POLICY31
 
 AUTH = {"Authorization": "Bearer delivery-test"}
@@ -110,7 +112,7 @@ def delivery(monkeypatch):
             data=SimpleNamespace(tags=tags, params=params),
         )
 
-    def publish(channel, version, archive=None):
+    def publish(channel, version, archive=None, *, student=None):
         if archive is None:
             archive = checkpoint(version)
         policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
@@ -121,7 +123,8 @@ def delivery(monkeypatch):
         point = operating_points.resolve(
             digest, ["person"], files_sha256=settings.files_sha256 if settings else "f" * 64
         )
-        gate_id, train_id = f"{generation:032x}", f"{generation + 100:032x}"
+        gate_id = f"{generation:032x}"
+        train_id = student.training_run_id if student else f"{generation + 100:032x}"
         runs[train_id] = run(
             policy.experiments["training"],
             TRAINING_URI,
@@ -132,7 +135,7 @@ def delivery(monkeypatch):
                 "source.revision": "c" * 40,
                 "source.split": "train",
             },
-            {"model_sha256": digest},
+            {"model_sha256": student.source_checkpoint_sha256 if student else digest},
         )
         runs[gate_id] = run(
             policy.experiments["gate"],
@@ -145,6 +148,7 @@ def delivery(monkeypatch):
                 "data.0.dvc_hash_algorithm": "md5",
                 "data.0.dvc_hash": "e" * 32,
                 "operating_point": json.dumps(point.provenance()),
+                **(student.export_tags() if student else {}),
             },
             {
                 "gate_status": "PASS",
@@ -156,8 +160,11 @@ def delivery(monkeypatch):
             },
         )
         _, _, tags = registry._evidence(mlflow, policy, gate_id, digest)
-        source = f"{TRAINING_URI}/models/{digest}"
-        uri = f"{source}/model.tar.gz"
+        bucket_name, object_name = registry._archive_location(
+            TRAINING_URI, runs[gate_id].info.artifact_uri, digest
+        )
+        uri = f"gs://{bucket_name}/{object_name}"
+        source = uri.removesuffix("/model.tar.gz")
         tags.update(archive_uri=uri, archive_generation=str(generation))
         versions.setdefault(name, []).append(
             SimpleNamespace(
@@ -319,7 +326,7 @@ def test_route_requires_the_token_and_uses_only_the_configured_channel(delivery,
     monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
     assert delivery.api.get("/models/release/latest", headers=AUTH).status_code == 404
     reply = delivery.api.get("/models/demo/latest", headers=AUTH)
-    assert (reply.json()["model"], reply.json()["version"]) == ("pii-teacher-demo", 20)
+    assert (reply.json()["model"], reply.json()["version"]) == ("pii-student-demo", 20)
 
 
 def test_route_authenticates_before_rejecting_unknown_channels(delivery, monkeypatch):
@@ -386,7 +393,7 @@ def test_demo_and_release_have_separate_folders_and_histories(delivery, tmp_path
     delivery.publish("demo", 1)
     demo = ModelStore("demo", tmp_path)
     assert demo.update(read_config)
-    assert demo.path(demo.installed()[0]).parent.parent == tmp_path / "demo"
+    assert demo.path(demo.installed()[0]).parent.parent == tmp_path / "pii-student-demo"
     assert release.path(release.installed()[0]).parent.parent == tmp_path / "release"
     response = delivery.api.get("/models/demo/latest", headers=AUTH).json()
     for spoofed in (response, {**response, "channel": "release"}):
@@ -562,6 +569,70 @@ def test_demo_install_uses_the_teacher_v2_operating_point(delivery, tmp_path, mo
     )
 
 
+@pytest.mark.parametrize("student", [DELIVERED, CONTROL])
+def test_demo_install_runs_the_locked_int8_operating_point(
+    delivery, tmp_path, monkeypatch, student
+):
+    from pii_anonymizer import quantize_gliner2
+
+    root = tmp_path / "store"
+    root.mkdir()
+    old_store = root / "demo"
+    old_store.mkdir()
+    (old_store / "installed.sqlite3").write_bytes(b"previous demo registry history")
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    monkeypatch.setenv("PII_MODEL_STORE", str(root))
+    folder = tmp_path / "int8"
+    folder.mkdir()
+    (folder / "config.json").write_text("{}")
+    (folder / "model-int8.pt").write_bytes(b"fixture")
+    archive = tmp_path / "int8.tar.gz"
+    write_archive(folder, archive)
+    identity = verify_archive(archive)
+    lock = replace(
+        student, archive_sha256=identity.archive_sha256, files_sha256=identity.files_sha256
+    )
+    digest = lock.archive_sha256
+    settings = operating_points.Settings(
+        lock.name, tuple(POLICY31), lock.threshold, lock.files_sha256
+    )
+    monkeypatch.setitem(registry.BY_ARCHIVE, digest, lock)
+    monkeypatch.setitem(operating_points.DEMO_STUDENT_MAPPING, digest, settings)
+    monkeypatch.setattr(
+        operating_points, "MAPPING", dict(operating_points.MAPPING) | {digest: settings}
+    )
+    extractor = Mock()
+    extractor.quantization_runtime.engine = "test"
+    extractor.extract_entities_long.return_value = {"entities": {}}
+    monkeypatch.setattr(quantize_gliner2, "load_int8_model", Mock(return_value=extractor))
+
+    publication = delivery.publish("demo", 1, archive.read_bytes(), student=lock)
+    assert publication.tags["archive_uri"] == f"gs://{BUCKET}/{lock.object_name}"
+    offer = delivery.api.get("/models/demo/latest", headers=AUTH).json()
+    assert offer["model"] == "pii-student-demo"
+    page = app_client("demo")
+    status = page.post("/api/model/install").json()
+    assert status["can_send"] and status["sha256"] == digest
+    model = page.app.state.model.detector()
+    assert model.detect("Bonjour") == []
+    extractor.extract_entities_long.assert_called_once_with(
+        "Bonjour", list(POLICY31), threshold=student.threshold, include_spans=True
+    )
+
+    # The next offer is valid, but its download fails before the store is activated.
+    update = delivery.publish("demo", 2, archive.read_bytes(), student=lock)
+    delivery.downloads[update.url] = TimeoutError()
+    status = page.post("/api/model/install").json()
+    assert status["can_send"] and status["sha256"] == digest
+    assert len(status["history"]) == 1
+
+    installed = ModelStore("demo", root)
+    (installed.path(installed.installed()[0]) / "model-int8.pt").write_bytes(b"changed")
+    status = page.app.state.model.status()
+    assert not status["can_send"]
+    assert (old_store / "installed.sqlite3").read_bytes() == b"previous demo registry history"
+
+
 def test_one_active_record_pins_detection_and_feedback_during_an_update(
     delivery, tmp_path, monkeypatch
 ):
@@ -590,17 +661,17 @@ def test_one_active_record_pins_detection_and_feedback_during_an_update(
     assert code == 200
     sent.assert_called_once_with("<PERSON_1>arie")
     installed.assert_called_once_with()
-    assert events["answer"]["model"] == "pii-teacher-demo v1"
+    assert events["answer"]["model"] == "pii-student-demo v1"
 
     status = page.get("/api/status").json()
-    assert (status["version"], status["sha256"]) == ("pii-teacher-demo v2", latest.sha256)
+    assert (status["version"], status["sha256"]) == ("pii-student-demo v2", latest.sha256)
     response_id = events["answer"]["response_id"]
     assert page.post("/api/feedback", json={"response_id": response_id, "rating": "up"}).json()[
         "saved"
     ]
     saved = json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))
     assert (saved["model"], saved["model_sha256"], saved["model_gate_run_id"]) == (
-        "pii-teacher-demo v1",
+        "pii-student-demo v1",
         earlier.sha256,
         earlier.gate_run_id,
     )
@@ -642,21 +713,21 @@ def test_app_uses_the_installed_model_and_shows_a_single_failure(delivery, tmp_p
     installed = delivery.publish("demo", 1)
     status = page.post("/api/model/install").json()
     assert not warnings_of(status)
-    assert "pii-teacher-demo v1" in status["caption"]
+    assert "pii-student-demo v1" in status["caption"]
     assert installed.tags["model_sha256"] in [row["sha256"] for row in status["history"]]
     assert status["action"] == "Install any available model update"
     assert status["can_send"]
     broken = delivery.publish("demo", 2)
     delivery.downloads[broken.url] = TimeoutError("signed URL must not appear")
     status = page.post("/api/model/install").json()
-    failure = "The download for v2 could not start, so the app is still using pii-teacher-demo v1."
+    failure = "The download for v2 could not start, so the app is still using pii-student-demo v1."
     assert warnings_of(status) == [failure]
     assert "signed URL" not in json.dumps(status)
     _, events = send(page, "Marie")
     assert warnings_of(page.get("/api/status").json()) == [failure]
     sent.assert_called_once_with("<PERSON_1>")
     assert "".join(part["text"] for part in events["answer"]["parts"]) == "Hi Marie"
-    assert events["answer"]["model"] == "pii-teacher-demo v1"
+    assert events["answer"]["model"] == "pii-student-demo v1"
     store = ModelStore("demo")
     assert loaded[-1] == store.path(store.installed()[0])
 
@@ -767,7 +838,7 @@ def test_demo_proxy_blocks_only_the_archive_and_keeps_the_installed_model(tmp_pa
             monkeypatch.setattr(client, "_delivery_opener", build_opener(client._NoRedirect()))
             page = app_client("demo")
             before = page.post("/api/model/install").json()
-            assert before["version"] == "pii-teacher-demo v1"
+            assert before["version"] == "pii-student-demo v1"
             store = page.app.state.model.store
             db_path = store.directory / "installed.sqlite3"
             original_db = db_path.read_bytes()
@@ -802,7 +873,7 @@ def test_demo_proxy_blocks_only_the_archive_and_keeps_the_installed_model(tmp_pa
             assert connections == [(backend_host, server.server_port), ("127.0.0.1", proxy_port)]
             assert after["message"] == (
                 "The download for v2 could not start, so the app is still using "
-                "pii-teacher-demo v1."
+                "pii-student-demo v1."
             )
             assert (after["version"], after["sha256"], after["history"]) == (
                 before["version"],
@@ -811,7 +882,7 @@ def test_demo_proxy_blocks_only_the_archive_and_keeps_the_installed_model(tmp_pa
             )
             assert db_path.read_bytes() == original_db
             code, events = send(page, "Marie")
-            assert code == 200 and events["answer"]["model"] == "pii-teacher-demo v1"
+            assert code == 200 and events["answer"]["model"] == "pii-student-demo v1"
         finally:
             server.shutdown()
             worker.join()

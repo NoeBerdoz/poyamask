@@ -30,7 +30,7 @@ def installation(tmp_path, monkeypatch):
     blob = data.getvalue()
     offer = {
         "channel": "demo",
-        "model": "pii-teacher-demo",
+        "model": "pii-student-demo",
         "version": 1,
         "sha256": hashlib.sha256(blob).hexdigest(),
         "size_bytes": len(blob),

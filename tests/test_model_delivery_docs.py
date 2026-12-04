@@ -18,7 +18,7 @@ ADMIN_HELPER = re.search(r"<<'PY'\n(.*?)\nPY\n", DELIVERY, re.S)[1]
 
 
 def run_admin_helper(monkeypatch, uri):
-    monkeypatch.setattr(sys, "argv", ["-", uri, "delivery-demo", "pii-teacher-demo"])
+    monkeypatch.setattr(sys, "argv", ["-", uri, "delivery-demo", "pii-student-demo"])
     exec(compile(ADMIN_HELPER, str(GUIDE), "exec"), {})
 
 
@@ -90,3 +90,40 @@ def test_documented_bucket_grant_is_limited_to_one_archive(channel):
     result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
     assert result.returncode == 1
     assert not result.stdout
+
+
+def test_demo_grant_and_removal_use_the_locked_archive_and_dvc_objects():
+    import yaml
+
+    from pii_anonymizer.demo_students import CONTROL, DELIVERED
+
+    guide = GUIDE.read_text().split("### Demo publication from GitHub Actions\n", 1)[1]
+    block = next(
+        block
+        for block in re.findall(r"```bash\n(.*?)\n```", guide, re.S)
+        if "demo_student_bindings add" in block
+    )
+    script = block.replace(
+        'gc() { gcloud --configuration=tsm-machledata "$@"; }',
+        'gc() { printf "%s\\n" "$*"; }',
+    )
+    added = subprocess.check_output(["bash", "-e", "-c", script], text=True, cwd=GUIDE.parents[1])
+    removed = subprocess.check_output(
+        [
+            "bash",
+            "-e",
+            "-c",
+            script.replace("demo_student_bindings add", "demo_student_bindings remove"),
+        ],
+        text=True,
+        cwd=GUIDE.parents[1],
+    )
+    assert added.replace("add-iam-policy-binding", "remove-iam-policy-binding") == removed
+    assert len(added.splitlines()) == 11
+    for student in (DELIVERED, CONTROL):
+        pointer = GUIDE.parents[1] / f"{student.archive}.dvc"
+        digest = yaml.safe_load(pointer.read_text())["outs"][0]["md5"]
+        assert added.count(f"objects/dvcstore/files/md5/{digest[:2]}/{digest[2:]}'") == 2
+        assert added.count(f"objects/{student.object_name}'") == 3
+    assert added.count("resource.name.startsWith(") == 1
+    assert "registry-publications/pii-student-demo/" in added
