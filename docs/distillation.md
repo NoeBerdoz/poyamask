@@ -144,6 +144,27 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   than 1% skipped batches, reaching the training cap, or a worker error stops
   the run as `training_failed`. Keep pending and ambiguous submissions attached
   to their recorded attempt. Only one submission can be live for a run.
+- **4 December 2026. App release decision.** After development scoring and
+  before T2-final, the project owner decided to amend app release eligibility
+  for the locked distilled PTQ int8 student. The original release gate in
+  NoeBerdoz/tsm-machledata-anonymizer#149 refused it. It protected 954/1,080
+  entities on T2-dev against 959/1,080 for published GLiNER2-PII, a shortfall
+  of five entities (0.463 percentage points). The shortfall triggered QAT,
+  which scored 936/1,080. The original refusal and the SMART O1 development
+  miss remain part of the project results.
+- **5 December 2026. Champion rule.** The project owner designated the
+  locked distilled PTQ int8 student with ordered `POLICY31` at 0.40 as the
+  founding release champion. Its model-only T2-dev scores set the initial
+  release floors at 954/1,080 for strict recall and 12,052/12,724 for character
+  precision. The previous character-precision floor was 12,064/13,072.
+  Every release candidate, teacher or student, must match or exceed both
+  exact ratios on the same frozen T2-dev set and clear the teacher retention,
+  Swiss recall, size and paired p95 checks. Release requires a fresh passing
+  gate for the approved artifact and configuration. At promotion, record
+  the new champion's artifact digest, operating point, dataset hash, exact
+  counts, gate run and policy revision. Its scores become the next floors.
+  The final SMART evaluation applies the frozen seminar rules. The release
+  policy was implemented in commit `8c58fb7f870f5ff5577906103c6ddc461a3291bf`.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
@@ -353,7 +374,8 @@ It protected 7,108/7,275 (97.7%) entities on T1 and 936/1,080 (86.7%)
 on T2-dev. It passed the T2-dev character-precision and pooled Swiss guards
 and still missed the published T2-dev recall floor. The recorded delivery
 decision kept distilled PTQ int8 at 0.40 as the experimental deliverable
-and recorded its O1 miss.
+and recorded its O1 miss. The [4 and 5 December amendments](#inputs-and-failures)
+cover its later app release eligibility.
 
 ### O3 development timings
 
@@ -630,9 +652,9 @@ uv run --offline dvc pull models/teacher-v1/model.tar.gz.dvc \
 Prepare the frozen `data/test/t1-openpii-1m.jsonl` and
 `data/test/t1-swiss.jsonl` with the documented commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
 
-The development command checks the published GLiNER2 model on T2-dev against
-the frozen release floors in `params.yaml` before scoring teachers and students.
-It stops if either exact ratio differs from the pre-tuning record. [T2-dev baselines](baselines.md#t2-dev)
+Before scoring teachers and students, the development command checks that
+published GLiNER2 reproduces W5's frozen T2-dev baseline of 959/1,080 strict
+recall and 12,064/13,072 character precision. [T2-dev baselines](baselines.md#t2-dev)
 
 ```sh
 HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
@@ -837,5 +859,5 @@ model-only recall must reach at least 95% of teacher v1 recall and at least
 precision must reach 12,064/13,072 and pooled Swiss regex-plus-model recall
 must reach 99/100. Otherwise, the locked distilled PTQ int8 at 0.40 remains
 the experimental deliverable, with its O1 miss recorded. The report records
-regressions beside the gate results. Release still requires the release
-gates, including the reference-laptop O3 check, before T2-final.
+regressions beside the gate results. The [app release amendments](#inputs-and-failures)
+require a fresh T2-dev release gate. Official O3 timing uses the reference laptop.

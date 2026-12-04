@@ -11,6 +11,14 @@ evaluation and O4, and `regex+delivered-student` for evaluation with regex. The
 paired O2 run verifies the delivered student by default. The DVC pointer and
 selection report are under `models/student/`. [Evaluation commands](evaluation.md)
 
+The original T2-dev release gate in NoeBerdoz/tsm-machledata-anonymizer#149
+refused the student against published GLiNER2-PII's 959/1,080 recall. The
+student is expected to pass the amended O5 app release gate. Its recorded
+scores tie the champion floors at 954/1,080 recall and 12,052/12,724 character
+precision. Release requires a fresh passing run under the amended policy.
+The pipeline reports its paired timing as CI p95 on the hosted runner.
+Official O3 timing uses the reference laptop. [App release amendments](distillation.md#inputs-and-failures)
+
 ## O3 compression curve
 
 Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73). Only GLiNER2-PII as published (`1cb4166`) is measured so far. The fine-tuned teacher (NoeBerdoz/tsm-machledata-anonymizer#46) and the student (NoeBerdoz/tsm-machledata-anonymizer#70) go through the same two commands.

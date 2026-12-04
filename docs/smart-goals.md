@@ -93,6 +93,13 @@ The kickoff requires three things: model training or fine-tuning, deployment in 
 - We monitor them without collecting content.
 
 - **S.** A merge to main runs the tests. The full training run on Agent Platform starts by hand, or when the training code, the data or `params.yaml` change. A model is published to the MLflow model registry, with a version, only if it meets the gate thresholds on T2-dev. The 20 test prompts of O2 are measured separately, not in the gate. MLflow also tracks each run, and each model records its code, data and config versions. The backend runs in the cloud. On-device inference stays the main mode: the app gets the latest approved version through the backend and shows which version it uses. Sentry monitors response times and errors in the app and the backend, without any prompt or response content. Development gates use T2-dev. The demonstration thresholds and the release thresholds are two separate, versioned configurations: an approval in the demonstration does not release a model to users.
+
+  **App release amendment, 4 and 5 December 2026.** For O5, app eligibility
+  uses the champion's exact T2-dev model-only recall and character precision.
+  The delivered student missed O1's published-parity development check by
+  five entities. The final O1 result is judged on T1 and T2-final under the
+  frozen seminar rules. [Release decision and champion rule](distillation.md#inputs-and-failures)
+
 - **M.** The 0 is a count. Every model version the app installs must have a passing gate record in MLflow for the same file hash. We count the installed versions without one, over the whole project: the target is 0. The final student does not exist on 7 December: v2 and v3 come around 10 December. So the demonstration uses demonstration thresholds, written in `params.yaml` before the demonstration. On 7 December, five scenarios must all pass:
   1. A degraded model fails the frozen recall threshold, and its recall on T2-dev is at least 3 points below the good model's (for example an earlier checkpoint).
   2. A model without evaluation results is refused.
