@@ -1,0 +1,1549 @@
+{
+  "labels": {
+    "date": {
+      "both": 867,
+      "neither": 96,
+      "v2 only": 16,
+      "first only": 6
+    },
+    "title": {
+      "both": 378,
+      "first only": 1,
+      "neither": 1
+    },
+    "first_name": {
+      "both": 628,
+      "first only": 24,
+      "v2 only": 10,
+      "neither": 4
+    },
+    "last_name": {
+      "both": 580,
+      "first only": 6,
+      "neither": 2,
+      "v2 only": 1
+    },
+    "email": {
+      "both": 471,
+      "neither": 3
+    },
+    "phone_number": {
+      "both": 329,
+      "neither": 1
+    },
+    "government_id": {
+      "both": 175,
+      "v2 only": 2,
+      "first only": 1,
+      "neither": 1
+    },
+    "drivers_license_number": {
+      "both": 170,
+      "neither": 2,
+      "v2 only": 1
+    },
+    "national_id_number": {
+      "both": 112,
+      "neither": 12,
+      "first only": 1
+    },
+    "city": {
+      "both": 413,
+      "neither": 5,
+      "first only": 1
+    },
+    "postal_code": {
+      "both": 251,
+      "v2 only": 1,
+      "neither": 2
+    },
+    "building_number": {
+      "both": 250,
+      "neither": 4
+    },
+    "street_address": {
+      "both": 313,
+      "neither": 70,
+      "first only": 20,
+      "v2 only": 2
+    },
+    "age": {
+      "both": 272,
+      "neither": 14,
+      "v2 only": 1,
+      "first only": 2
+    },
+    "sex": {
+      "both": 132,
+      "neither": 1
+    },
+    "gender": {
+      "both": 140
+    },
+    "tax_number": {
+      "both": 122,
+      "neither": 1
+    },
+    "card_number": {
+      "both": 171
+    },
+    "passport_number": {
+      "both": 107,
+      "neither": 1
+    },
+    "full_name": {
+      "neither": 90,
+      "both": 258,
+      "v2 only": 2,
+      "first only": 7
+    },
+    "routing_number": {
+      "both": 1,
+      "first only": 1,
+      "neither": 1
+    },
+    "pin": {
+      "neither": 1,
+      "both": 4
+    },
+    "company": {
+      "neither": 206,
+      "both": 1,
+      "v2 only": 1
+    },
+    "bank_account": {
+      "both": 5
+    },
+    "time": {
+      "neither": 54,
+      "both": 2,
+      "v2 only": 1
+    },
+    "username": {
+      "v2 only": 1
+    },
+    "iban": {
+      "both": 9
+    },
+    "coordinates": {
+      "both": 2,
+      "neither": 2
+    },
+    "card_cvv": {
+      "neither": 1,
+      "both": 1
+    },
+    "employee_id": {
+      "both": 2,
+      "first only": 1
+    },
+    "password": {
+      "neither": 2
+    },
+    "swift_bic_code": {
+      "both": 4,
+      "v2 only": 1,
+      "neither": 4
+    },
+    "account_id": {
+      "both": 2,
+      "first only": 1,
+      "neither": 2
+    },
+    "ip_address": {
+      "neither": 1,
+      "both": 1
+    },
+    "api_key": {
+      "both": 1
+    }
+  },
+  "raw": {
+    "DATE": {
+      "both": 680,
+      "neither": 1
+    },
+    "TITLE": {
+      "both": 378,
+      "first only": 1,
+      "neither": 1
+    },
+    "GIVENNAME": {
+      "both": 618,
+      "first only": 23,
+      "v2 only": 10,
+      "neither": 3
+    },
+    "SURNAME": {
+      "both": 578,
+      "first only": 6,
+      "neither": 2,
+      "v2 only": 1
+    },
+    "EMAIL": {
+      "both": 429
+    },
+    "TELEPHONENUM": {
+      "both": 301
+    },
+    "IDCARDNUM": {
+      "both": 175,
+      "v2 only": 2,
+      "first only": 1,
+      "neither": 1
+    },
+    "DRIVERLICENSENUM": {
+      "both": 167,
+      "neither": 2,
+      "v2 only": 1
+    },
+    "SOCIALNUM": {
+      "both": 110,
+      "neither": 11,
+      "first only": 1
+    },
+    "CITY": {
+      "both": 413,
+      "neither": 5,
+      "first only": 1
+    },
+    "ZIPCODE": {
+      "both": 251,
+      "v2 only": 1,
+      "neither": 2
+    },
+    "BUILDINGNUM": {
+      "both": 250,
+      "neither": 4
+    },
+    "STREET": {
+      "both": 251,
+      "neither": 2,
+      "first only": 1,
+      "v2 only": 1
+    },
+    "AGE": {
+      "both": 272,
+      "neither": 14,
+      "v2 only": 1,
+      "first only": 2
+    },
+    "SEX": {
+      "both": 132,
+      "neither": 1
+    },
+    "GENDER": {
+      "both": 140
+    },
+    "TAXNUM": {
+      "both": 122,
+      "neither": 1
+    },
+    "CREDITCARDNUMBER": {
+      "both": 169
+    },
+    "PASSPORTNUM": {
+      "both": 99
+    },
+    "driver_license_number": {
+      "both": 3
+    },
+    "name": {
+      "neither": 90,
+      "both": 258,
+      "v2 only": 2,
+      "first only": 7
+    },
+    "bank_routing_number": {
+      "both": 1,
+      "first only": 1,
+      "neither": 1
+    },
+    "date": {
+      "v2 only": 16,
+      "neither": 95,
+      "both": 179,
+      "first only": 6
+    },
+    "street_address": {
+      "neither": 68,
+      "both": 62,
+      "first only": 19,
+      "v2 only": 1
+    },
+    "account_pin": {
+      "neither": 1,
+      "both": 4
+    },
+    "first_name": {
+      "both": 10,
+      "first only": 1,
+      "neither": 1
+    },
+    "company": {
+      "neither": 206,
+      "both": 1,
+      "v2 only": 1
+    },
+    "bban": {
+      "both": 5
+    },
+    "email": {
+      "both": 42,
+      "neither": 3
+    },
+    "time": {
+      "neither": 54,
+      "both": 2,
+      "v2 only": 1
+    },
+    "phone_number": {
+      "both": 28,
+      "neither": 1
+    },
+    "user_name": {
+      "v2 only": 1
+    },
+    "date_of_birth": {
+      "both": 8
+    },
+    "iban": {
+      "both": 9
+    },
+    "local_latlng": {
+      "both": 2,
+      "neither": 2
+    },
+    "passport_number": {
+      "both": 8,
+      "neither": 1
+    },
+    "credit_card_security_code": {
+      "neither": 1,
+      "both": 1
+    },
+    "credit_card_number": {
+      "both": 2
+    },
+    "last_name": {
+      "both": 2
+    },
+    "ssn": {
+      "both": 2,
+      "neither": 1
+    },
+    "employee_id": {
+      "both": 2,
+      "first only": 1
+    },
+    "password": {
+      "neither": 2
+    },
+    "swift_bic_code": {
+      "both": 4,
+      "v2 only": 1,
+      "neither": 4
+    },
+    "customer_id": {
+      "both": 2,
+      "first only": 1,
+      "neither": 2
+    },
+    "ipv6": {
+      "neither": 1
+    },
+    "api_key": {
+      "both": 1
+    },
+    "ipv4": {
+      "both": 1
+    }
+  },
+  "lang": {
+    "fr": {
+      "both": 1553,
+      "neither": 99,
+      "first only": 14,
+      "v2 only": 7
+    },
+    "de": {
+      "both": 1404,
+      "neither": 175,
+      "v2 only": 15,
+      "first only": 27
+    },
+    "it": {
+      "both": 1519,
+      "first only": 17,
+      "neither": 141,
+      "v2 only": 8
+    },
+    "en": {
+      "both": 1698,
+      "v2 only": 10,
+      "neither": 169,
+      "first only": 14
+    }
+  },
+  "cross": {
+    "date": {
+      "fr": {
+        "both": 196,
+        "v2 only": 1,
+        "neither": 17,
+        "first only": 5
+      },
+      "de": {
+        "both": 213,
+        "v2 only": 9,
+        "neither": 13,
+        "first only": 1
+      },
+      "it": {
+        "both": 196,
+        "neither": 18,
+        "v2 only": 3
+      },
+      "en": {
+        "both": 262,
+        "neither": 48,
+        "v2 only": 3
+      }
+    },
+    "title": {
+      "fr": {
+        "both": 83
+      },
+      "de": {
+        "both": 79
+      },
+      "it": {
+        "both": 102,
+        "first only": 1,
+        "neither": 1
+      },
+      "en": {
+        "both": 114
+      }
+    },
+    "first_name": {
+      "fr": {
+        "both": 157,
+        "first only": 3,
+        "v2 only": 1,
+        "neither": 1
+      },
+      "de": {
+        "both": 130,
+        "v2 only": 1,
+        "first only": 8,
+        "neither": 2
+      },
+      "it": {
+        "both": 154,
+        "v2 only": 4,
+        "first only": 5,
+        "neither": 1
+      },
+      "en": {
+        "both": 187,
+        "v2 only": 4,
+        "first only": 8
+      }
+    },
+    "last_name": {
+      "fr": {
+        "both": 132,
+        "first only": 1,
+        "neither": 1
+      },
+      "de": {
+        "both": 134,
+        "first only": 1,
+        "neither": 1
+      },
+      "it": {
+        "both": 142,
+        "first only": 3
+      },
+      "en": {
+        "both": 172,
+        "first only": 1,
+        "v2 only": 1
+      }
+    },
+    "email": {
+      "fr": {
+        "both": 124,
+        "neither": 2
+      },
+      "de": {
+        "both": 100,
+        "neither": 1
+      },
+      "it": {
+        "both": 120
+      },
+      "en": {
+        "both": 127
+      }
+    },
+    "phone_number": {
+      "fr": {
+        "both": 84
+      },
+      "de": {
+        "both": 71,
+        "neither": 1
+      },
+      "it": {
+        "both": 83
+      },
+      "en": {
+        "both": 91
+      }
+    },
+    "government_id": {
+      "fr": {
+        "both": 53,
+        "v2 only": 1
+      },
+      "de": {
+        "both": 30,
+        "first only": 1
+      },
+      "it": {
+        "both": 52,
+        "neither": 1
+      },
+      "en": {
+        "both": 40,
+        "v2 only": 1
+      }
+    },
+    "drivers_license_number": {
+      "fr": {
+        "both": 51,
+        "neither": 1,
+        "v2 only": 1
+      },
+      "de": {
+        "both": 35
+      },
+      "it": {
+        "both": 42
+      },
+      "en": {
+        "both": 42,
+        "neither": 1
+      }
+    },
+    "national_id_number": {
+      "fr": {
+        "both": 36,
+        "neither": 2
+      },
+      "de": {
+        "both": 28,
+        "neither": 4
+      },
+      "it": {
+        "both": 25,
+        "neither": 6
+      },
+      "en": {
+        "both": 23,
+        "first only": 1
+      }
+    },
+    "city": {
+      "fr": {
+        "both": 98,
+        "neither": 1
+      },
+      "de": {
+        "neither": 1,
+        "both": 101
+      },
+      "it": {
+        "both": 110,
+        "neither": 1
+      },
+      "en": {
+        "both": 104,
+        "neither": 2,
+        "first only": 1
+      }
+    },
+    "postal_code": {
+      "fr": {
+        "both": 71
+      },
+      "de": {
+        "both": 52,
+        "v2 only": 1
+      },
+      "it": {
+        "both": 59,
+        "neither": 1
+      },
+      "en": {
+        "both": 69,
+        "neither": 1
+      }
+    },
+    "building_number": {
+      "fr": {
+        "both": 58
+      },
+      "de": {
+        "both": 58,
+        "neither": 1
+      },
+      "it": {
+        "both": 61,
+        "neither": 1
+      },
+      "en": {
+        "both": 73,
+        "neither": 2
+      }
+    },
+    "street_address": {
+      "fr": {
+        "both": 81,
+        "neither": 18,
+        "first only": 3
+      },
+      "de": {
+        "both": 69,
+        "neither": 12,
+        "v2 only": 1,
+        "first only": 9
+      },
+      "it": {
+        "both": 75,
+        "neither": 22,
+        "first only": 5
+      },
+      "en": {
+        "both": 88,
+        "v2 only": 1,
+        "first only": 3,
+        "neither": 18
+      }
+    },
+    "age": {
+      "fr": {
+        "both": 75,
+        "neither": 1
+      },
+      "de": {
+        "both": 60,
+        "neither": 6,
+        "v2 only": 1
+      },
+      "it": {
+        "both": 68,
+        "neither": 3,
+        "first only": 2
+      },
+      "en": {
+        "both": 69,
+        "neither": 4
+      }
+    },
+    "sex": {
+      "fr": {
+        "both": 45
+      },
+      "de": {
+        "both": 27
+      },
+      "it": {
+        "both": 32
+      },
+      "en": {
+        "both": 28,
+        "neither": 1
+      }
+    },
+    "gender": {
+      "fr": {
+        "both": 36
+      },
+      "de": {
+        "both": 41
+      },
+      "it": {
+        "both": 29
+      },
+      "en": {
+        "both": 34
+      }
+    },
+    "tax_number": {
+      "fr": {
+        "both": 18,
+        "neither": 1
+      },
+      "de": {
+        "both": 36
+      },
+      "it": {
+        "both": 30
+      },
+      "en": {
+        "both": 38
+      }
+    },
+    "card_number": {
+      "fr": {
+        "both": 41
+      },
+      "de": {
+        "both": 42
+      },
+      "it": {
+        "both": 43
+      },
+      "en": {
+        "both": 45
+      }
+    },
+    "passport_number": {
+      "fr": {
+        "both": 32
+      },
+      "de": {
+        "both": 26,
+        "neither": 1
+      },
+      "it": {
+        "both": 19
+      },
+      "en": {
+        "both": 30
+      }
+    },
+    "full_name": {
+      "fr": {
+        "neither": 9,
+        "both": 75,
+        "v2 only": 1,
+        "first only": 2
+      },
+      "de": {
+        "both": 63,
+        "neither": 46,
+        "first only": 5
+      },
+      "it": {
+        "both": 66,
+        "neither": 29,
+        "v2 only": 1
+      },
+      "en": {
+        "both": 54,
+        "neither": 6
+      }
+    },
+    "routing_number": {
+      "fr": {
+        "both": 1
+      },
+      "de": {
+        "first only": 1
+      },
+      "it": {
+        "neither": 1
+      }
+    },
+    "pin": {
+      "fr": {
+        "neither": 1
+      },
+      "de": {
+        "both": 2
+      },
+      "it": {
+        "both": 2
+      }
+    },
+    "company": {
+      "fr": {
+        "neither": 25,
+        "both": 1,
+        "v2 only": 1
+      },
+      "de": {
+        "neither": 71
+      },
+      "it": {
+        "neither": 40
+      },
+      "en": {
+        "neither": 70
+      }
+    },
+    "bank_account": {
+      "fr": {
+        "both": 2
+      },
+      "it": {
+        "both": 1
+      },
+      "en": {
+        "both": 2
+      }
+    },
+    "time": {
+      "fr": {
+        "neither": 17
+      },
+      "de": {
+        "neither": 13,
+        "both": 1,
+        "v2 only": 1
+      },
+      "it": {
+        "neither": 9,
+        "both": 1
+      },
+      "en": {
+        "neither": 15
+      }
+    },
+    "username": {
+      "fr": {
+        "v2 only": 1
+      }
+    },
+    "iban": {
+      "fr": {
+        "both": 2
+      },
+      "de": {
+        "both": 1
+      },
+      "it": {
+        "both": 5
+      },
+      "en": {
+        "both": 1
+      }
+    },
+    "coordinates": {
+      "fr": {
+        "both": 1,
+        "neither": 1
+      },
+      "en": {
+        "both": 1,
+        "neither": 1
+      }
+    },
+    "card_cvv": {
+      "fr": {
+        "neither": 1
+      },
+      "de": {
+        "both": 1
+      }
+    },
+    "employee_id": {
+      "de": {
+        "both": 2,
+        "first only": 1
+      }
+    },
+    "password": {
+      "de": {
+        "neither": 2
+      }
+    },
+    "swift_bic_code": {
+      "de": {
+        "both": 1,
+        "v2 only": 1
+      },
+      "it": {
+        "both": 2,
+        "neither": 4
+      },
+      "en": {
+        "both": 1
+      }
+    },
+    "account_id": {
+      "de": {
+        "both": 1
+      },
+      "it": {
+        "first only": 1,
+        "neither": 2
+      },
+      "en": {
+        "both": 1
+      }
+    },
+    "ip_address": {
+      "it": {
+        "neither": 1
+      },
+      "en": {
+        "both": 1
+      }
+    },
+    "api_key": {
+      "en": {
+        "both": 1
+      }
+    }
+  },
+  "sources": {
+    "openpii-1m-train": {
+      "both": 5535,
+      "neither": 50,
+      "first only": 36,
+      "v2 only": 17
+    },
+    "gretel-train": {
+      "both": 639,
+      "neither": 534,
+      "v2 only": 23,
+      "first only": 36
+    }
+  },
+  "miss_shapes": {
+    "first_name": {
+      "no mask": 19,
+      "partial mask": 5
+    },
+    "last_name": {
+      "partial mask": 3,
+      "no mask": 3
+    },
+    "government_id": {
+      "no mask": 1
+    },
+    "title": {
+      "no mask": 1
+    },
+    "age": {
+      "no mask": 2
+    },
+    "street_address": {
+      "partial mask": 13,
+      "no mask": 7
+    },
+    "national_id_number": {
+      "no mask": 1
+    },
+    "city": {
+      "no mask": 1
+    },
+    "date": {
+      "no mask": 4,
+      "has letters": 6,
+      "partial mask": 2
+    },
+    "full_name": {
+      "partial mask": 1,
+      "no mask": 6
+    },
+    "employee_id": {
+      "no mask": 1
+    },
+    "routing_number": {
+      "no mask": 1
+    },
+    "account_id": {
+      "no mask": 1
+    }
+  },
+  "screen_only_offsets": [
+    [
+      89,
+      8,
+      "GIVENNAME",
+      "fr",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      131,
+      1,
+      "GIVENNAME",
+      "fr",
+      "partial mask",
+      "AAAAA AAAAAA"
+    ],
+    [
+      137,
+      1,
+      "GIVENNAME",
+      "fr",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      137,
+      2,
+      "SURNAME",
+      "fr",
+      "partial mask",
+      "AAAAAAAA AAAAAAA"
+    ],
+    [
+      212,
+      0,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAA-AAAAAAAAA"
+    ],
+    [
+      215,
+      1,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      257,
+      0,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAAAA AAAAA"
+    ],
+    [
+      316,
+      0,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      327,
+      1,
+      "GIVENNAME",
+      "de",
+      "partial mask",
+      "AAAAAAAA AAAAAAAAAAAAAAA"
+    ],
+    [
+      332,
+      0,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      340,
+      2,
+      "SURNAME",
+      "de",
+      "partial mask",
+      "AAAAAAAAA AAAAAAA AAAAAAAAA"
+    ],
+    [
+      388,
+      0,
+      "IDCARDNUM",
+      "de",
+      "no mask",
+      "########"
+    ],
+    [
+      395,
+      1,
+      "GIVENNAME",
+      "de",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      404,
+      2,
+      "TITLE",
+      "it",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      422,
+      1,
+      "AGE",
+      "it",
+      "no mask",
+      "##"
+    ],
+    [
+      447,
+      0,
+      "GIVENNAME",
+      "it",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      472,
+      1,
+      "GIVENNAME",
+      "it",
+      "no mask",
+      "AAAAAAAAAAAA AAAAAA"
+    ],
+    [
+      472,
+      2,
+      "SURNAME",
+      "it",
+      "no mask",
+      "AAAAAAAAA"
+    ],
+    [
+      476,
+      2,
+      "GIVENNAME",
+      "it",
+      "partial mask",
+      "AAAAAAA AAAAAAAAA"
+    ],
+    [
+      498,
+      1,
+      "GIVENNAME",
+      "it",
+      "no mask",
+      "AAAAAA AAAAAA"
+    ],
+    [
+      498,
+      2,
+      "SURNAME",
+      "it",
+      "no mask",
+      "AAAAAAAA AAAAAAAAAAA"
+    ],
+    [
+      531,
+      6,
+      "AGE",
+      "it",
+      "no mask",
+      "##"
+    ],
+    [
+      541,
+      8,
+      "STREET",
+      "it",
+      "partial mask",
+      "AAA AAAA AAAAAAAAA"
+    ],
+    [
+      546,
+      5,
+      "GIVENNAME",
+      "it",
+      "partial mask",
+      "AAAAAAAA AAAAAAAAA"
+    ],
+    [
+      560,
+      1,
+      "SURNAME",
+      "it",
+      "no mask",
+      "AAAAAAAAAA AAAAAAAA"
+    ],
+    [
+      640,
+      7,
+      "SOCIALNUM",
+      "en",
+      "no mask",
+      "##########"
+    ],
+    [
+      642,
+      16,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAAAA"
+    ],
+    [
+      642,
+      26,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      679,
+      1,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAA"
+    ],
+    [
+      679,
+      2,
+      "SURNAME",
+      "en",
+      "partial mask",
+      "AAAAAAA AAAAAAAA"
+    ],
+    [
+      700,
+      2,
+      "GIVENNAME",
+      "en",
+      "partial mask",
+      "AAAAAA AAAAAAAAAAAA"
+    ],
+    [
+      714,
+      6,
+      "CITY",
+      "en",
+      "no mask",
+      "AAAAAAAAA"
+    ],
+    [
+      715,
+      2,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAAAA-AAAAAAA"
+    ],
+    [
+      736,
+      12,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAA"
+    ],
+    [
+      748,
+      24,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      777,
+      15,
+      "GIVENNAME",
+      "en",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      825,
+      4,
+      "street_address",
+      "fr",
+      "partial mask",
+      "##, AAAAAA AAAAAAA"
+    ],
+    [
+      828,
+      8,
+      "date",
+      "fr",
+      "no mask",
+      "AAAAAAA"
+    ],
+    [
+      828,
+      9,
+      "date",
+      "fr",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      828,
+      10,
+      "date",
+      "fr",
+      "no mask",
+      "AAAAA"
+    ],
+    [
+      832,
+      0,
+      "name",
+      "fr",
+      "partial mask",
+      "AAA. AAAAAAAAA AAAAAA"
+    ],
+    [
+      834,
+      2,
+      "street_address",
+      "fr",
+      "no mask",
+      "## AAA AA AAAAAAAAAA AAAAAAA, AAAA #"
+    ],
+    [
+      836,
+      10,
+      "date",
+      "fr",
+      "no mask",
+      "AAAAAAAA ####"
+    ],
+    [
+      838,
+      6,
+      "street_address",
+      "fr",
+      "no mask",
+      "## AAAAAAAAA AAAAAAAAA, ##### AAAAA, AAAAAA"
+    ],
+    [
+      844,
+      5,
+      "date",
+      "fr",
+      "partial mask",
+      "AA ## AAAA ####"
+    ],
+    [
+      846,
+      5,
+      "name",
+      "fr",
+      "no mask",
+      "AAAAAAAA"
+    ],
+    [
+      857,
+      1,
+      "first_name",
+      "de",
+      "no mask",
+      "AAAAAAA"
+    ],
+    [
+      859,
+      1,
+      "street_address",
+      "de",
+      "partial mask",
+      "### AAAAAAAAA, AAAAAAAAAA"
+    ],
+    [
+      859,
+      10,
+      "street_address",
+      "de",
+      "partial mask",
+      "### AAAAAAAAA, AAAAAAAAAA"
+    ],
+    [
+      860,
+      9,
+      "name",
+      "de",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      863,
+      1,
+      "employee_id",
+      "de",
+      "no mask",
+      "AA-#####"
+    ],
+    [
+      863,
+      2,
+      "street_address",
+      "de",
+      "no mask",
+      "# AAAAAAAAAAAA"
+    ],
+    [
+      864,
+      9,
+      "name",
+      "de",
+      "no mask",
+      "AAAA AAAAAAA"
+    ],
+    [
+      867,
+      4,
+      "bank_routing_number",
+      "de",
+      "no mask",
+      "#########"
+    ],
+    [
+      874,
+      2,
+      "street_address",
+      "de",
+      "no mask",
+      "AAAAAAAAAAAAA ##, ##### AAAAAA, AAAAAAA"
+    ],
+    [
+      874,
+      4,
+      "street_address",
+      "de",
+      "no mask",
+      "AAAAAAAAAAAAA ##, ##### AAAAAA, AAAAAAA"
+    ],
+    [
+      874,
+      5,
+      "street_address",
+      "de",
+      "partial mask",
+      "AAAAAAAAAAAAA ##, ##### AAAAAA, AAAAAAA"
+    ],
+    [
+      877,
+      1,
+      "name",
+      "de",
+      "no mask",
+      "AAAAAAA-AAAAA"
+    ],
+    [
+      881,
+      1,
+      "street_address",
+      "de",
+      "partial mask",
+      "# AAAAAAAAAAA, AAAA"
+    ],
+    [
+      883,
+      10,
+      "name",
+      "de",
+      "no mask",
+      "AAA AAAAAAAAA"
+    ],
+    [
+      885,
+      1,
+      "street_address",
+      "de",
+      "no mask",
+      "## AAAAAA-AAAA-AAAAAA"
+    ],
+    [
+      887,
+      2,
+      "name",
+      "de",
+      "no mask",
+      "AAAAAA"
+    ],
+    [
+      895,
+      3,
+      "street_address",
+      "de",
+      "partial mask",
+      "# AAAAAA AAAAAA, AAAAA"
+    ],
+    [
+      896,
+      2,
+      "date",
+      "de",
+      "partial mask",
+      "AAAAAAAAAAAAA ####"
+    ],
+    [
+      909,
+      2,
+      "street_address",
+      "it",
+      "partial mask",
+      "## AAA AAAAAAA, #####, AAAAAA"
+    ],
+    [
+      910,
+      0,
+      "customer_id",
+      "it",
+      "no mask",
+      "A####A###"
+    ],
+    [
+      924,
+      1,
+      "street_address",
+      "it",
+      "partial mask",
+      "# AAAAA AAAAAAAAA AAAAAAA, AAAAAAA"
+    ],
+    [
+      934,
+      2,
+      "street_address",
+      "it",
+      "no mask",
+      "### AAAAAAA AAAA"
+    ],
+    [
+      935,
+      3,
+      "street_address",
+      "it",
+      "partial mask",
+      "AAAAAA AAAAA, ###"
+    ],
+    [
+      950,
+      1,
+      "street_address",
+      "en",
+      "partial mask",
+      "#### AAAAAAA AAAAAA, #####, AAAAAAAAAAAAA"
+    ],
+    [
+      971,
+      2,
+      "street_address",
+      "en",
+      "partial mask",
+      "### AAAAA AAAAAA, AAAAAAA, AAA"
+    ],
+    [
+      971,
+      7,
+      "street_address",
+      "en",
+      "partial mask",
+      "### AAA AAAAAA, AAAAAAA, AAA"
+    ]
+  ],
+  "omitted_labels": [
+    "company",
+    "coordinates",
+    "swift_bic_code",
+    "time"
+  ]
+}

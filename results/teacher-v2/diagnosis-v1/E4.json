@@ -1,0 +1,5216 @@
+{
+  "rows": [
+    {
+      "model": "lambda=0",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0,
+      "seconds": 11.662745665991679,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 980,
+      "predicted_chars": 14063,
+      "correct_chars": 12293,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          70
+        ],
+        "account_id": [
+          28,
+          19
+        ],
+        "title": [
+          43,
+          12
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          84
+        ],
+        "username": [
+          21,
+          21
+        ],
+        "employee_id": [
+          39,
+          39
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          55
+        ],
+        "IBAN": [
+          72,
+          70
+        ],
+        "age": [
+          3,
+          2
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0,
+      "seconds": 13.382145875017159,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 978,
+      "predicted_chars": 14009,
+      "correct_chars": 12215,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          57
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          23
+        ],
+        "title": [
+          43,
+          8
+        ],
+        "last_name": [
+          45,
+          40
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          86
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          38
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          46
+        ],
+        "IBAN": [
+          72,
+          71
+        ],
+        "age": [
+          3,
+          2
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          4
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0,
+      "seconds": 103.183634874993,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6407,
+      "predicted_chars": 70308,
+      "correct_chars": 65637,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          822
+        ],
+        "SURNAME": [
+          764,
+          727
+        ],
+        "AGE": [
+          379,
+          319
+        ],
+        "SEX": [
+          174,
+          151
+        ],
+        "EMAIL": [
+          511,
+          508
+        ],
+        "TELEPHONENUM": [
+          376,
+          375
+        ],
+        "DATE": [
+          871,
+          859
+        ],
+        "TITLE": [
+          461,
+          97
+        ],
+        "CITY": [
+          506,
+          451
+        ],
+        "ZIPCODE": [
+          294,
+          278
+        ],
+        "IDCARDNUM": [
+          241,
+          214
+        ],
+        "STREET": [
+          339,
+          325
+        ],
+        "BUILDINGNUM": [
+          330,
+          316
+        ],
+        "SOCIALNUM": [
+          168,
+          108
+        ],
+        "TAXNUM": [
+          203,
+          189
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          206
+        ],
+        "GENDER": [
+          192,
+          126
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          200
+        ],
+        "PASSPORTNUM": [
+          148,
+          136
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0,
+      "seconds": 120.61464883299777,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6436,
+      "predicted_chars": 70337,
+      "correct_chars": 65971,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          823
+        ],
+        "SURNAME": [
+          764,
+          726
+        ],
+        "AGE": [
+          379,
+          313
+        ],
+        "SEX": [
+          174,
+          152
+        ],
+        "EMAIL": [
+          511,
+          508
+        ],
+        "TELEPHONENUM": [
+          376,
+          374
+        ],
+        "DATE": [
+          871,
+          852
+        ],
+        "TITLE": [
+          461,
+          106
+        ],
+        "CITY": [
+          506,
+          455
+        ],
+        "ZIPCODE": [
+          294,
+          278
+        ],
+        "IDCARDNUM": [
+          241,
+          221
+        ],
+        "STREET": [
+          339,
+          324
+        ],
+        "BUILDINGNUM": [
+          330,
+          315
+        ],
+        "SOCIALNUM": [
+          168,
+          115
+        ],
+        "TAXNUM": [
+          203,
+          189
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          211
+        ],
+        "GENDER": [
+          192,
+          133
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          207
+        ],
+        "PASSPORTNUM": [
+          148,
+          134
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0,
+      "seconds": 83.63160675001564,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2085,
+      "predicted_chars": 22183,
+      "correct_chars": 20412,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          715
+        ],
+        "SURNAME": [
+          307,
+          283
+        ],
+        "CITY": [
+          158,
+          127
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          96
+        ],
+        "TITLE": [
+          85,
+          33
+        ],
+        "AGE": [
+          50,
+          48
+        ],
+        "TELEPHONENUM": [
+          147,
+          145
+        ],
+        "DATE": [
+          106,
+          105
+        ],
+        "TAXNUM": [
+          25,
+          24
+        ],
+        "GENDER": [
+          23,
+          16
+        ],
+        "IDCARDNUM": [
+          89,
+          72
+        ],
+        "TIME": [
+          98,
+          92
+        ],
+        "BUILDINGNUM": [
+          93,
+          85
+        ],
+        "ZIPCODE": [
+          43,
+          36
+        ],
+        "SEX": [
+          19,
+          15
+        ],
+        "PASSPORTNUM": [
+          41,
+          31
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          15
+        ],
+        "SOCIALNUM": [
+          17,
+          16
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          8
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0,
+      "seconds": 102.83299254102167,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2073,
+      "predicted_chars": 21876,
+      "correct_chars": 20381,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          701
+        ],
+        "SURNAME": [
+          307,
+          285
+        ],
+        "CITY": [
+          158,
+          128
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          95
+        ],
+        "TITLE": [
+          85,
+          33
+        ],
+        "AGE": [
+          50,
+          48
+        ],
+        "TELEPHONENUM": [
+          147,
+          143
+        ],
+        "DATE": [
+          106,
+          105
+        ],
+        "TAXNUM": [
+          25,
+          22
+        ],
+        "GENDER": [
+          23,
+          17
+        ],
+        "IDCARDNUM": [
+          89,
+          70
+        ],
+        "TIME": [
+          98,
+          92
+        ],
+        "BUILDINGNUM": [
+          93,
+          84
+        ],
+        "ZIPCODE": [
+          43,
+          35
+        ],
+        "SEX": [
+          19,
+          15
+        ],
+        "PASSPORTNUM": [
+          41,
+          37
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          15
+        ],
+        "SOCIALNUM": [
+          17,
+          16
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          9
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0,
+      "seconds": 83.60122979199514,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 4831,
+      "predicted_chars": 67403,
+      "correct_chars": 57823,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          432
+        ],
+        "SURNAME": [
+          415,
+          390
+        ],
+        "AGE": [
+          196,
+          162
+        ],
+        "SEX": [
+          111,
+          99
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          481
+        ],
+        "CITY": [
+          268,
+          241
+        ],
+        "TITLE": [
+          241,
+          55
+        ],
+        "IDCARDNUM": [
+          139,
+          130
+        ],
+        "STREET": [
+          192,
+          185
+        ],
+        "BUILDINGNUM": [
+          188,
+          181
+        ],
+        "ZIPCODE": [
+          175,
+          168
+        ],
+        "AVS": [
+          168,
+          124
+        ],
+        "TAXNUM": [
+          130,
+          120
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          105
+        ],
+        "GENDER": [
+          123,
+          86
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          123
+        ],
+        "PASSPORTNUM": [
+          81,
+          78
+        ],
+        "name": [
+          346,
+          284
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          162
+        ],
+        "company": [
+          146,
+          128
+        ],
+        "street_address": [
+          177,
+          100
+        ],
+        "IBAN": [
+          214,
+          174
+        ],
+        "email": [
+          34,
+          32
+        ],
+        "bank_routing_number": [
+          7,
+          7
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          12
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          2
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          1
+        ],
+        "date_of_birth": [
+          6,
+          3
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0,
+      "seconds": 95.41174420900643,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 4860,
+      "predicted_chars": 68305,
+      "correct_chars": 57953,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          427
+        ],
+        "SURNAME": [
+          415,
+          391
+        ],
+        "AGE": [
+          196,
+          157
+        ],
+        "SEX": [
+          111,
+          100
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          476
+        ],
+        "CITY": [
+          268,
+          246
+        ],
+        "TITLE": [
+          241,
+          60
+        ],
+        "IDCARDNUM": [
+          139,
+          130
+        ],
+        "STREET": [
+          192,
+          185
+        ],
+        "BUILDINGNUM": [
+          188,
+          182
+        ],
+        "ZIPCODE": [
+          175,
+          170
+        ],
+        "AVS": [
+          168,
+          122
+        ],
+        "TAXNUM": [
+          130,
+          120
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          108
+        ],
+        "GENDER": [
+          123,
+          92
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          126
+        ],
+        "PASSPORTNUM": [
+          81,
+          78
+        ],
+        "name": [
+          346,
+          284
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          163
+        ],
+        "company": [
+          146,
+          129
+        ],
+        "street_address": [
+          177,
+          122
+        ],
+        "IBAN": [
+          214,
+          167
+        ],
+        "email": [
+          34,
+          32
+        ],
+        "bank_routing_number": [
+          7,
+          7
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          11
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          2
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.3,
+      "seconds": 11.479315207980108,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 847,
+      "predicted_chars": 12295,
+      "correct_chars": 10964,
+      "per_type": {
+        "full_name": [
+          210,
+          203
+        ],
+        "street_address": [
+          57,
+          51
+        ],
+        "postal_code": [
+          58,
+          39
+        ],
+        "city": [
+          76,
+          59
+        ],
+        "account_id": [
+          28,
+          3
+        ],
+        "title": [
+          43,
+          3
+        ],
+        "last_name": [
+          45,
+          27
+        ],
+        "PHONE": [
+          104,
+          91
+        ],
+        "date": [
+          86,
+          86
+        ],
+        "username": [
+          21,
+          16
+        ],
+        "employee_id": [
+          39,
+          23
+        ],
+        "first_name": [
+          44,
+          41
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          49
+        ],
+        "IBAN": [
+          72,
+          47
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.3,
+      "seconds": 13.486238792014774,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 848,
+      "predicted_chars": 12292,
+      "correct_chars": 10924,
+      "per_type": {
+        "full_name": [
+          210,
+          208
+        ],
+        "street_address": [
+          57,
+          51
+        ],
+        "postal_code": [
+          58,
+          37
+        ],
+        "city": [
+          76,
+          59
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          2
+        ],
+        "last_name": [
+          45,
+          18
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          86
+        ],
+        "username": [
+          21,
+          17
+        ],
+        "employee_id": [
+          39,
+          20
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          46
+        ],
+        "IBAN": [
+          72,
+          43
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.3,
+      "seconds": 103.07545391598251,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6171,
+      "predicted_chars": 63652,
+      "correct_chars": 62565,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          674
+        ],
+        "SURNAME": [
+          764,
+          507
+        ],
+        "AGE": [
+          379,
+          302
+        ],
+        "SEX": [
+          174,
+          150
+        ],
+        "EMAIL": [
+          511,
+          509
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          867
+        ],
+        "TITLE": [
+          461,
+          382
+        ],
+        "CITY": [
+          506,
+          475
+        ],
+        "ZIPCODE": [
+          294,
+          275
+        ],
+        "IDCARDNUM": [
+          241,
+          211
+        ],
+        "STREET": [
+          339,
+          252
+        ],
+        "BUILDINGNUM": [
+          330,
+          213
+        ],
+        "SOCIALNUM": [
+          168,
+          123
+        ],
+        "TAXNUM": [
+          203,
+          181
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          212
+        ],
+        "GENDER": [
+          192,
+          155
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          177
+        ],
+        "PASSPORTNUM": [
+          148,
+          130
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.3,
+      "seconds": 119.47341762500582,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6164,
+      "predicted_chars": 63194,
+      "correct_chars": 62209,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          701
+        ],
+        "SURNAME": [
+          764,
+          558
+        ],
+        "AGE": [
+          379,
+          302
+        ],
+        "SEX": [
+          174,
+          152
+        ],
+        "EMAIL": [
+          511,
+          509
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          856
+        ],
+        "TITLE": [
+          461,
+          365
+        ],
+        "CITY": [
+          506,
+          474
+        ],
+        "ZIPCODE": [
+          294,
+          268
+        ],
+        "IDCARDNUM": [
+          241,
+          215
+        ],
+        "STREET": [
+          339,
+          229
+        ],
+        "BUILDINGNUM": [
+          330,
+          198
+        ],
+        "SOCIALNUM": [
+          168,
+          112
+        ],
+        "TAXNUM": [
+          203,
+          173
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          211
+        ],
+        "GENDER": [
+          192,
+          156
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          174
+        ],
+        "PASSPORTNUM": [
+          148,
+          135
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.3,
+      "seconds": 83.09675495803822,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 1881,
+      "predicted_chars": 18879,
+      "correct_chars": 18462,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          672
+        ],
+        "SURNAME": [
+          307,
+          215
+        ],
+        "CITY": [
+          158,
+          130
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          64
+        ],
+        "TITLE": [
+          85,
+          55
+        ],
+        "AGE": [
+          50,
+          44
+        ],
+        "TELEPHONENUM": [
+          147,
+          146
+        ],
+        "DATE": [
+          106,
+          105
+        ],
+        "TAXNUM": [
+          25,
+          18
+        ],
+        "GENDER": [
+          23,
+          14
+        ],
+        "IDCARDNUM": [
+          89,
+          60
+        ],
+        "TIME": [
+          98,
+          83
+        ],
+        "BUILDINGNUM": [
+          93,
+          42
+        ],
+        "ZIPCODE": [
+          43,
+          34
+        ],
+        "SEX": [
+          19,
+          11
+        ],
+        "PASSPORTNUM": [
+          41,
+          30
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          15
+        ],
+        "SOCIALNUM": [
+          17,
+          12
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          8
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.3,
+      "seconds": 101.92262416699668,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 1945,
+      "predicted_chars": 19379,
+      "correct_chars": 18973,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          711
+        ],
+        "SURNAME": [
+          307,
+          243
+        ],
+        "CITY": [
+          158,
+          132
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          65
+        ],
+        "TITLE": [
+          85,
+          48
+        ],
+        "AGE": [
+          50,
+          44
+        ],
+        "TELEPHONENUM": [
+          147,
+          146
+        ],
+        "DATE": [
+          106,
+          105
+        ],
+        "TAXNUM": [
+          25,
+          16
+        ],
+        "GENDER": [
+          23,
+          14
+        ],
+        "IDCARDNUM": [
+          89,
+          68
+        ],
+        "TIME": [
+          98,
+          83
+        ],
+        "BUILDINGNUM": [
+          93,
+          41
+        ],
+        "ZIPCODE": [
+          43,
+          32
+        ],
+        "SEX": [
+          19,
+          11
+        ],
+        "PASSPORTNUM": [
+          41,
+          33
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          15
+        ],
+        "SOCIALNUM": [
+          17,
+          9
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          6
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.3,
+      "seconds": 83.92452649999177,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 4655,
+      "predicted_chars": 58481,
+      "correct_chars": 54439,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          337
+        ],
+        "SURNAME": [
+          415,
+          265
+        ],
+        "AGE": [
+          196,
+          154
+        ],
+        "SEX": [
+          111,
+          102
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          488
+        ],
+        "CITY": [
+          268,
+          250
+        ],
+        "TITLE": [
+          241,
+          193
+        ],
+        "IDCARDNUM": [
+          139,
+          125
+        ],
+        "STREET": [
+          192,
+          146
+        ],
+        "BUILDINGNUM": [
+          188,
+          129
+        ],
+        "ZIPCODE": [
+          175,
+          167
+        ],
+        "AVS": [
+          168,
+          152
+        ],
+        "TAXNUM": [
+          130,
+          118
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          106
+        ],
+        "GENDER": [
+          123,
+          105
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          113
+        ],
+        "PASSPORTNUM": [
+          81,
+          75
+        ],
+        "name": [
+          346,
+          281
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          167
+        ],
+        "company": [
+          146,
+          132
+        ],
+        "street_address": [
+          177,
+          119
+        ],
+        "IBAN": [
+          214,
+          114
+        ],
+        "email": [
+          34,
+          31
+        ],
+        "bank_routing_number": [
+          7,
+          4
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          8
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.3",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.3,
+      "seconds": 96.81748699996388,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 4644,
+      "predicted_chars": 57886,
+      "correct_chars": 54063,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          357
+        ],
+        "SURNAME": [
+          415,
+          291
+        ],
+        "AGE": [
+          196,
+          155
+        ],
+        "SEX": [
+          111,
+          104
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          483
+        ],
+        "CITY": [
+          268,
+          249
+        ],
+        "TITLE": [
+          241,
+          185
+        ],
+        "IDCARDNUM": [
+          139,
+          126
+        ],
+        "STREET": [
+          192,
+          131
+        ],
+        "BUILDINGNUM": [
+          188,
+          117
+        ],
+        "ZIPCODE": [
+          175,
+          161
+        ],
+        "AVS": [
+          168,
+          150
+        ],
+        "TAXNUM": [
+          130,
+          113
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          104
+        ],
+        "GENDER": [
+          123,
+          107
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          111
+        ],
+        "PASSPORTNUM": [
+          81,
+          74
+        ],
+        "name": [
+          346,
+          282
+        ],
+        "last_name": [
+          4,
+          3
+        ],
+        "date": [
+          233,
+          163
+        ],
+        "company": [
+          146,
+          130
+        ],
+        "street_address": [
+          177,
+          126
+        ],
+        "IBAN": [
+          214,
+          107
+        ],
+        "email": [
+          34,
+          31
+        ],
+        "bank_routing_number": [
+          7,
+          4
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          10
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.5,
+      "seconds": 11.839735790970735,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 891,
+      "predicted_chars": 12968,
+      "correct_chars": 11527,
+      "per_type": {
+        "full_name": [
+          210,
+          193
+        ],
+        "street_address": [
+          57,
+          44
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          65
+        ],
+        "account_id": [
+          28,
+          8
+        ],
+        "title": [
+          43,
+          16
+        ],
+        "last_name": [
+          45,
+          25
+        ],
+        "PHONE": [
+          104,
+          91
+        ],
+        "date": [
+          86,
+          86
+        ],
+        "username": [
+          21,
+          14
+        ],
+        "employee_id": [
+          39,
+          22
+        ],
+        "first_name": [
+          44,
+          43
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          69
+        ],
+        "IBAN": [
+          72,
+          52
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.5,
+      "seconds": 13.665620582993142,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 891,
+      "predicted_chars": 12679,
+      "correct_chars": 11239,
+      "per_type": {
+        "full_name": [
+          210,
+          208
+        ],
+        "street_address": [
+          57,
+          38
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          67
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          13
+        ],
+        "last_name": [
+          45,
+          33
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          86
+        ],
+        "username": [
+          21,
+          13
+        ],
+        "employee_id": [
+          39,
+          20
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          62
+        ],
+        "IBAN": [
+          72,
+          39
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.5,
+      "seconds": 104.01074825000251,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6941,
+      "predicted_chars": 70993,
+      "correct_chars": 70134,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          829
+        ],
+        "SURNAME": [
+          764,
+          739
+        ],
+        "AGE": [
+          379,
+          330
+        ],
+        "SEX": [
+          174,
+          168
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          457
+        ],
+        "CITY": [
+          506,
+          494
+        ],
+        "ZIPCODE": [
+          294,
+          288
+        ],
+        "IDCARDNUM": [
+          241,
+          240
+        ],
+        "STREET": [
+          339,
+          309
+        ],
+        "BUILDINGNUM": [
+          330,
+          223
+        ],
+        "SOCIALNUM": [
+          168,
+          150
+        ],
+        "TAXNUM": [
+          203,
+          194
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          182
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          207
+        ],
+        "PASSPORTNUM": [
+          148,
+          142
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.5,
+      "seconds": 120.96917487500468,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 6838,
+      "predicted_chars": 70113,
+      "correct_chars": 69295,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          827
+        ],
+        "SURNAME": [
+          764,
+          739
+        ],
+        "AGE": [
+          379,
+          322
+        ],
+        "SEX": [
+          174,
+          168
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          457
+        ],
+        "CITY": [
+          506,
+          494
+        ],
+        "ZIPCODE": [
+          294,
+          285
+        ],
+        "IDCARDNUM": [
+          241,
+          239
+        ],
+        "STREET": [
+          339,
+          260
+        ],
+        "BUILDINGNUM": [
+          330,
+          186
+        ],
+        "SOCIALNUM": [
+          168,
+          145
+        ],
+        "TAXNUM": [
+          203,
+          192
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          182
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          209
+        ],
+        "PASSPORTNUM": [
+          148,
+          144
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.5,
+      "seconds": 83.71911779104266,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2171,
+      "predicted_chars": 21533,
+      "correct_chars": 21098,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          751
+        ],
+        "SURNAME": [
+          307,
+          282
+        ],
+        "CITY": [
+          158,
+          148
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          95
+        ],
+        "TITLE": [
+          85,
+          76
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          24
+        ],
+        "GENDER": [
+          23,
+          17
+        ],
+        "IDCARDNUM": [
+          89,
+          84
+        ],
+        "TIME": [
+          98,
+          87
+        ],
+        "BUILDINGNUM": [
+          93,
+          55
+        ],
+        "ZIPCODE": [
+          43,
+          36
+        ],
+        "SEX": [
+          19,
+          15
+        ],
+        "PASSPORTNUM": [
+          41,
+          38
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          17
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          8
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.5,
+      "seconds": 103.58667766698636,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2163,
+      "predicted_chars": 21488,
+      "correct_chars": 21078,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          758
+        ],
+        "SURNAME": [
+          307,
+          292
+        ],
+        "CITY": [
+          158,
+          145
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          87
+        ],
+        "TITLE": [
+          85,
+          75
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          22
+        ],
+        "GENDER": [
+          23,
+          17
+        ],
+        "IDCARDNUM": [
+          89,
+          84
+        ],
+        "TIME": [
+          98,
+          88
+        ],
+        "BUILDINGNUM": [
+          93,
+          44
+        ],
+        "ZIPCODE": [
+          43,
+          37
+        ],
+        "SEX": [
+          19,
+          15
+        ],
+        "PASSPORTNUM": [
+          41,
+          39
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          14
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          8
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.5,
+      "seconds": 84.28791070799343,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5166,
+      "predicted_chars": 64177,
+      "correct_chars": 59896,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          437
+        ],
+        "SURNAME": [
+          415,
+          400
+        ],
+        "AGE": [
+          196,
+          169
+        ],
+        "SEX": [
+          111,
+          107
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          262
+        ],
+        "TITLE": [
+          241,
+          239
+        ],
+        "IDCARDNUM": [
+          139,
+          138
+        ],
+        "STREET": [
+          192,
+          174
+        ],
+        "BUILDINGNUM": [
+          188,
+          124
+        ],
+        "ZIPCODE": [
+          175,
+          173
+        ],
+        "AVS": [
+          168,
+          163
+        ],
+        "TAXNUM": [
+          130,
+          124
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          116
+        ],
+        "GENDER": [
+          123,
+          120
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          128
+        ],
+        "PASSPORTNUM": [
+          81,
+          79
+        ],
+        "name": [
+          346,
+          292
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          186
+        ],
+        "company": [
+          146,
+          137
+        ],
+        "street_address": [
+          177,
+          150
+        ],
+        "IBAN": [
+          214,
+          137
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          6
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          8
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.5",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.5,
+      "seconds": 96.51125074998708,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5114,
+      "predicted_chars": 63333,
+      "correct_chars": 59331,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          434
+        ],
+        "SURNAME": [
+          415,
+          399
+        ],
+        "AGE": [
+          196,
+          168
+        ],
+        "SEX": [
+          111,
+          108
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          260
+        ],
+        "TITLE": [
+          241,
+          239
+        ],
+        "IDCARDNUM": [
+          139,
+          138
+        ],
+        "STREET": [
+          192,
+          150
+        ],
+        "BUILDINGNUM": [
+          188,
+          107
+        ],
+        "ZIPCODE": [
+          175,
+          173
+        ],
+        "AVS": [
+          168,
+          162
+        ],
+        "TAXNUM": [
+          130,
+          122
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          115
+        ],
+        "GENDER": [
+          123,
+          120
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          126
+        ],
+        "PASSPORTNUM": [
+          81,
+          80
+        ],
+        "name": [
+          346,
+          294
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          186
+        ],
+        "company": [
+          146,
+          137
+        ],
+        "street_address": [
+          177,
+          153
+        ],
+        "IBAN": [
+          214,
+          131
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          7
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          8
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.7,
+      "seconds": 11.688487917010207,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 898,
+      "predicted_chars": 12813,
+      "correct_chars": 11574,
+      "per_type": {
+        "full_name": [
+          210,
+          195
+        ],
+        "street_address": [
+          57,
+          51
+        ],
+        "postal_code": [
+          58,
+          53
+        ],
+        "city": [
+          76,
+          60
+        ],
+        "account_id": [
+          28,
+          10
+        ],
+        "title": [
+          43,
+          21
+        ],
+        "last_name": [
+          45,
+          24
+        ],
+        "PHONE": [
+          104,
+          91
+        ],
+        "date": [
+          86,
+          79
+        ],
+        "username": [
+          21,
+          10
+        ],
+        "employee_id": [
+          39,
+          24
+        ],
+        "first_name": [
+          44,
+          36
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          79
+        ],
+        "IBAN": [
+          72,
+          54
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0.7,
+      "seconds": 13.356146292004269,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 937,
+      "predicted_chars": 12969,
+      "correct_chars": 11639,
+      "per_type": {
+        "full_name": [
+          210,
+          209
+        ],
+        "street_address": [
+          57,
+          53
+        ],
+        "postal_code": [
+          58,
+          52
+        ],
+        "city": [
+          76,
+          62
+        ],
+        "account_id": [
+          28,
+          14
+        ],
+        "title": [
+          43,
+          21
+        ],
+        "last_name": [
+          45,
+          41
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          81
+        ],
+        "username": [
+          21,
+          12
+        ],
+        "employee_id": [
+          39,
+          26
+        ],
+        "first_name": [
+          44,
+          42
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          77
+        ],
+        "IBAN": [
+          72,
+          43
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.7,
+      "seconds": 104.1588885000092,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 7177,
+      "predicted_chars": 72076,
+      "correct_chars": 71567,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          842
+        ],
+        "SURNAME": [
+          764,
+          759
+        ],
+        "AGE": [
+          379,
+          348
+        ],
+        "SEX": [
+          174,
+          170
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          459
+        ],
+        "CITY": [
+          506,
+          500
+        ],
+        "ZIPCODE": [
+          294,
+          291
+        ],
+        "IDCARDNUM": [
+          241,
+          241
+        ],
+        "STREET": [
+          339,
+          337
+        ],
+        "BUILDINGNUM": [
+          330,
+          324
+        ],
+        "SOCIALNUM": [
+          168,
+          157
+        ],
+        "TAXNUM": [
+          203,
+          200
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          191
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          221
+        ],
+        "PASSPORTNUM": [
+          148,
+          148
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 0.7,
+      "seconds": 121.87946212501265,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 7161,
+      "predicted_chars": 71956,
+      "correct_chars": 71458,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          842
+        ],
+        "SURNAME": [
+          764,
+          756
+        ],
+        "AGE": [
+          379,
+          346
+        ],
+        "SEX": [
+          174,
+          169
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          458
+        ],
+        "CITY": [
+          506,
+          500
+        ],
+        "ZIPCODE": [
+          294,
+          290
+        ],
+        "IDCARDNUM": [
+          241,
+          241
+        ],
+        "STREET": [
+          339,
+          335
+        ],
+        "BUILDINGNUM": [
+          330,
+          322
+        ],
+        "SOCIALNUM": [
+          168,
+          156
+        ],
+        "TAXNUM": [
+          203,
+          199
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          190
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          220
+        ],
+        "PASSPORTNUM": [
+          148,
+          148
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.7,
+      "seconds": 85.94850837503327,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2249,
+      "predicted_chars": 21833,
+      "correct_chars": 21591,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          759
+        ],
+        "SURNAME": [
+          307,
+          297
+        ],
+        "CITY": [
+          158,
+          152
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          102
+        ],
+        "TITLE": [
+          85,
+          78
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          23
+        ],
+        "GENDER": [
+          23,
+          20
+        ],
+        "IDCARDNUM": [
+          89,
+          87
+        ],
+        "TIME": [
+          98,
+          81
+        ],
+        "BUILDINGNUM": [
+          93,
+          89
+        ],
+        "ZIPCODE": [
+          43,
+          41
+        ],
+        "SEX": [
+          19,
+          17
+        ],
+        "PASSPORTNUM": [
+          41,
+          40
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          17
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          8
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 0.7,
+      "seconds": 104.77489366696682,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2262,
+      "predicted_chars": 21909,
+      "correct_chars": 21673,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          764
+        ],
+        "SURNAME": [
+          307,
+          300
+        ],
+        "CITY": [
+          158,
+          151
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          102
+        ],
+        "TITLE": [
+          85,
+          79
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          23
+        ],
+        "GENDER": [
+          23,
+          20
+        ],
+        "IDCARDNUM": [
+          89,
+          88
+        ],
+        "TIME": [
+          98,
+          85
+        ],
+        "BUILDINGNUM": [
+          93,
+          88
+        ],
+        "ZIPCODE": [
+          43,
+          40
+        ],
+        "SEX": [
+          19,
+          18
+        ],
+        "PASSPORTNUM": [
+          41,
+          40
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          17
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          9
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.7,
+      "seconds": 84.54869345802581,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5362,
+      "predicted_chars": 65480,
+      "correct_chars": 61566,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          445
+        ],
+        "SURNAME": [
+          415,
+          410
+        ],
+        "AGE": [
+          196,
+          182
+        ],
+        "SEX": [
+          111,
+          108
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          265
+        ],
+        "TITLE": [
+          241,
+          239
+        ],
+        "IDCARDNUM": [
+          139,
+          139
+        ],
+        "STREET": [
+          192,
+          191
+        ],
+        "BUILDINGNUM": [
+          188,
+          184
+        ],
+        "ZIPCODE": [
+          175,
+          174
+        ],
+        "AVS": [
+          168,
+          168
+        ],
+        "TAXNUM": [
+          130,
+          127
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          116
+        ],
+        "GENDER": [
+          123,
+          123
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          132
+        ],
+        "PASSPORTNUM": [
+          81,
+          81
+        ],
+        "name": [
+          346,
+          301
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          201
+        ],
+        "company": [
+          146,
+          138
+        ],
+        "street_address": [
+          177,
+          163
+        ],
+        "IBAN": [
+          214,
+          163
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          6
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          9
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=0.7",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 0.7,
+      "seconds": 97.84204687504098,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5352,
+      "predicted_chars": 64849,
+      "correct_chars": 61369,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          443
+        ],
+        "SURNAME": [
+          415,
+          407
+        ],
+        "AGE": [
+          196,
+          181
+        ],
+        "SEX": [
+          111,
+          107
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          265
+        ],
+        "TITLE": [
+          241,
+          239
+        ],
+        "IDCARDNUM": [
+          139,
+          139
+        ],
+        "STREET": [
+          192,
+          190
+        ],
+        "BUILDINGNUM": [
+          188,
+          183
+        ],
+        "ZIPCODE": [
+          175,
+          174
+        ],
+        "AVS": [
+          168,
+          167
+        ],
+        "TAXNUM": [
+          130,
+          127
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          116
+        ],
+        "GENDER": [
+          123,
+          123
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          132
+        ],
+        "PASSPORTNUM": [
+          81,
+          81
+        ],
+        "name": [
+          346,
+          302
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          205
+        ],
+        "company": [
+          146,
+          138
+        ],
+        "street_address": [
+          177,
+          163
+        ],
+        "IBAN": [
+          214,
+          156
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          7
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          41
+        ],
+        "swift_bic_code": [
+          12,
+          9
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 1,
+      "seconds": 11.819677499996033,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 865,
+      "predicted_chars": 11964,
+      "correct_chars": 11304,
+      "per_type": {
+        "full_name": [
+          210,
+          197
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          57
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          26
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          8
+        ],
+        "employee_id": [
+          39,
+          20
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          83
+        ],
+        "IBAN": [
+          72,
+          53
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          8
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 1,
+      "seconds": 13.469431000004988,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 884,
+      "predicted_chars": 12094,
+      "correct_chars": 11293,
+      "per_type": {
+        "full_name": [
+          210,
+          206
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          50
+        ],
+        "city": [
+          76,
+          55
+        ],
+        "account_id": [
+          28,
+          9
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          37
+        ],
+        "PHONE": [
+          104,
+          92
+        ],
+        "date": [
+          86,
+          60
+        ],
+        "username": [
+          21,
+          7
+        ],
+        "employee_id": [
+          39,
+          22
+        ],
+        "first_name": [
+          44,
+          37
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          82
+        ],
+        "IBAN": [
+          72,
+          48
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          9
+        ],
+        "gender": [
+          3,
+          2
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 1,
+      "seconds": 104.73270016600145,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 7211,
+      "predicted_chars": 71954,
+      "correct_chars": 71673,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          846
+        ],
+        "SURNAME": [
+          764,
+          762
+        ],
+        "AGE": [
+          379,
+          364
+        ],
+        "SEX": [
+          174,
+          174
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          460
+        ],
+        "CITY": [
+          506,
+          502
+        ],
+        "ZIPCODE": [
+          294,
+          292
+        ],
+        "IDCARDNUM": [
+          241,
+          239
+        ],
+        "STREET": [
+          339,
+          338
+        ],
+        "BUILDINGNUM": [
+          330,
+          328
+        ],
+        "SOCIALNUM": [
+          168,
+          158
+        ],
+        "TAXNUM": [
+          203,
+          200
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          190
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          222
+        ],
+        "PASSPORTNUM": [
+          148,
+          147
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-openpii-1m",
+      "fraction": 1,
+      "seconds": 121.6139427080052,
+      "n_texts": 1000,
+      "n_entities": 7275,
+      "n_protected": 7209,
+      "predicted_chars": 72003,
+      "correct_chars": 71692,
+      "per_type": {
+        "GIVENNAME": [
+          858,
+          846
+        ],
+        "SURNAME": [
+          764,
+          761
+        ],
+        "AGE": [
+          379,
+          359
+        ],
+        "SEX": [
+          174,
+          174
+        ],
+        "EMAIL": [
+          511,
+          510
+        ],
+        "TELEPHONENUM": [
+          376,
+          376
+        ],
+        "DATE": [
+          871,
+          871
+        ],
+        "TITLE": [
+          461,
+          460
+        ],
+        "CITY": [
+          506,
+          503
+        ],
+        "ZIPCODE": [
+          294,
+          292
+        ],
+        "IDCARDNUM": [
+          241,
+          240
+        ],
+        "STREET": [
+          339,
+          338
+        ],
+        "BUILDINGNUM": [
+          330,
+          328
+        ],
+        "SOCIALNUM": [
+          168,
+          159
+        ],
+        "TAXNUM": [
+          203,
+          200
+        ],
+        "CREDITCARDNUMBER": [
+          232,
+          232
+        ],
+        "GENDER": [
+          192,
+          190
+        ],
+        "DRIVERLICENSENUM": [
+          228,
+          223
+        ],
+        "PASSPORTNUM": [
+          148,
+          147
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 1,
+      "seconds": 84.89667049999116,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2216,
+      "predicted_chars": 21619,
+      "correct_chars": 21402,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          769
+        ],
+        "SURNAME": [
+          307,
+          299
+        ],
+        "CITY": [
+          158,
+          155
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          101
+        ],
+        "TITLE": [
+          85,
+          80
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          24
+        ],
+        "GENDER": [
+          23,
+          21
+        ],
+        "IDCARDNUM": [
+          89,
+          88
+        ],
+        "TIME": [
+          98,
+          23
+        ],
+        "BUILDINGNUM": [
+          93,
+          92
+        ],
+        "ZIPCODE": [
+          43,
+          42
+        ],
+        "SEX": [
+          19,
+          18
+        ],
+        "PASSPORTNUM": [
+          41,
+          40
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          17
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          9
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-open-pii-500k",
+      "fraction": 1,
+      "seconds": 105.26789495901903,
+      "n_texts": 1000,
+      "n_entities": 2324,
+      "n_protected": 2220,
+      "predicted_chars": 21664,
+      "correct_chars": 21430,
+      "per_type": {
+        "GIVENNAME": [
+          771,
+          768
+        ],
+        "SURNAME": [
+          307,
+          298
+        ],
+        "CITY": [
+          158,
+          156
+        ],
+        "EMAIL": [
+          123,
+          123
+        ],
+        "STREET": [
+          103,
+          101
+        ],
+        "TITLE": [
+          85,
+          80
+        ],
+        "AGE": [
+          50,
+          46
+        ],
+        "TELEPHONENUM": [
+          147,
+          147
+        ],
+        "DATE": [
+          106,
+          106
+        ],
+        "TAXNUM": [
+          25,
+          24
+        ],
+        "GENDER": [
+          23,
+          21
+        ],
+        "IDCARDNUM": [
+          89,
+          88
+        ],
+        "TIME": [
+          98,
+          30
+        ],
+        "BUILDINGNUM": [
+          93,
+          91
+        ],
+        "ZIPCODE": [
+          43,
+          42
+        ],
+        "SEX": [
+          19,
+          18
+        ],
+        "PASSPORTNUM": [
+          41,
+          41
+        ],
+        "CREDITCARDNUMBER": [
+          16,
+          16
+        ],
+        "SOCIALNUM": [
+          17,
+          15
+        ],
+        "DRIVERLICENSENUM": [
+          10,
+          9
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 1,
+      "seconds": 85.44781325000804,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5403,
+      "predicted_chars": 64889,
+      "correct_chars": 61822,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          445
+        ],
+        "SURNAME": [
+          415,
+          414
+        ],
+        "AGE": [
+          196,
+          192
+        ],
+        "SEX": [
+          111,
+          111
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          266
+        ],
+        "TITLE": [
+          241,
+          240
+        ],
+        "IDCARDNUM": [
+          139,
+          137
+        ],
+        "STREET": [
+          192,
+          191
+        ],
+        "BUILDINGNUM": [
+          188,
+          187
+        ],
+        "ZIPCODE": [
+          175,
+          174
+        ],
+        "AVS": [
+          168,
+          168
+        ],
+        "TAXNUM": [
+          130,
+          127
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          116
+        ],
+        "GENDER": [
+          123,
+          123
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          134
+        ],
+        "PASSPORTNUM": [
+          81,
+          80
+        ],
+        "name": [
+          346,
+          306
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          208
+        ],
+        "company": [
+          146,
+          135
+        ],
+        "street_address": [
+          177,
+          164
+        ],
+        "IBAN": [
+          214,
+          172
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          6
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          41
+        ],
+        "swift_bic_code": [
+          12,
+          9
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "union",
+      "threshold": 0.5,
+      "dataset": "t1-swiss",
+      "fraction": 1,
+      "seconds": 96.49291912501212,
+      "n_texts": 634,
+      "n_entities": 5614,
+      "n_protected": 5393,
+      "predicted_chars": 64414,
+      "correct_chars": 61676,
+      "per_type": {
+        "GIVENNAME": [
+          452,
+          445
+        ],
+        "SURNAME": [
+          415,
+          414
+        ],
+        "AGE": [
+          196,
+          190
+        ],
+        "SEX": [
+          111,
+          111
+        ],
+        "EMAIL": [
+          324,
+          324
+        ],
+        "PHONE": [
+          399,
+          364
+        ],
+        "DATE": [
+          490,
+          490
+        ],
+        "CITY": [
+          268,
+          266
+        ],
+        "TITLE": [
+          241,
+          240
+        ],
+        "IDCARDNUM": [
+          139,
+          138
+        ],
+        "STREET": [
+          192,
+          191
+        ],
+        "BUILDINGNUM": [
+          188,
+          187
+        ],
+        "ZIPCODE": [
+          175,
+          174
+        ],
+        "AVS": [
+          168,
+          168
+        ],
+        "TAXNUM": [
+          130,
+          127
+        ],
+        "CREDITCARDNUMBER": [
+          116,
+          116
+        ],
+        "GENDER": [
+          123,
+          123
+        ],
+        "DRIVERLICENSENUM": [
+          138,
+          134
+        ],
+        "PASSPORTNUM": [
+          81,
+          81
+        ],
+        "name": [
+          346,
+          307
+        ],
+        "last_name": [
+          4,
+          4
+        ],
+        "date": [
+          233,
+          205
+        ],
+        "company": [
+          146,
+          134
+        ],
+        "street_address": [
+          177,
+          164
+        ],
+        "IBAN": [
+          214,
+          167
+        ],
+        "email": [
+          34,
+          33
+        ],
+        "bank_routing_number": [
+          7,
+          5
+        ],
+        "password": [
+          3,
+          2
+        ],
+        "ipv4": [
+          4,
+          4
+        ],
+        "time": [
+          43,
+          40
+        ],
+        "swift_bic_code": [
+          12,
+          9
+        ],
+        "driver_license_number": [
+          5,
+          5
+        ],
+        "local_latlng": [
+          2,
+          0
+        ],
+        "first_name": [
+          4,
+          4
+        ],
+        "passport_number": [
+          2,
+          1
+        ],
+        "customer_id": [
+          5,
+          5
+        ],
+        "employee_id": [
+          4,
+          4
+        ],
+        "ipv6": [
+          4,
+          0
+        ],
+        "ssn": [
+          2,
+          2
+        ],
+        "account_pin": [
+          3,
+          3
+        ],
+        "user_name": [
+          3,
+          2
+        ],
+        "date_of_birth": [
+          6,
+          5
+        ],
+        "credit_card_security_code": [
+          2,
+          2
+        ],
+        "iban": [
+          2,
+          2
+        ],
+        "date_time": [
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "sanity": [
+    {
+      "model": "lambda=0",
+      "prompt": "card",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 0,
+      "seconds": 11.523458249983378,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 959,
+      "predicted_chars": 13072,
+      "correct_chars": 12064,
+      "per_type": {
+        "full_name": [
+          210,
+          210
+        ],
+        "street_address": [
+          57,
+          57
+        ],
+        "postal_code": [
+          58,
+          58
+        ],
+        "city": [
+          76,
+          73
+        ],
+        "account_id": [
+          28,
+          23
+        ],
+        "title": [
+          43,
+          6
+        ],
+        "last_name": [
+          45,
+          42
+        ],
+        "PHONE": [
+          104,
+          94
+        ],
+        "date": [
+          86,
+          76
+        ],
+        "username": [
+          21,
+          20
+        ],
+        "employee_id": [
+          39,
+          34
+        ],
+        "first_name": [
+          44,
+          44
+        ],
+        "email": [
+          79,
+          79
+        ],
+        "AVS": [
+          84,
+          47
+        ],
+        "IBAN": [
+          72,
+          72
+        ],
+        "age": [
+          3,
+          0
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          10
+        ],
+        "gender": [
+          3,
+          1
+        ],
+        "government_id": [
+          1,
+          1
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          0
+        ],
+        "api_key": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "model": "lambda=1",
+      "prompt": "targets",
+      "threshold": 0.5,
+      "dataset": "t2-dev",
+      "fraction": 1,
+      "seconds": 10.60988024994731,
+      "n_texts": 100,
+      "n_entities": 1080,
+      "n_protected": 865,
+      "predicted_chars": 11964,
+      "correct_chars": 11304,
+      "per_type": {
+        "full_name": [
+          210,
+          197
+        ],
+        "street_address": [
+          57,
+          54
+        ],
+        "postal_code": [
+          58,
+          51
+        ],
+        "city": [
+          76,
+          57
+        ],
+        "account_id": [
+          28,
+          13
+        ],
+        "title": [
+          43,
+          17
+        ],
+        "last_name": [
+          45,
+          26
+        ],
+        "PHONE": [
+          104,
+          93
+        ],
+        "date": [
+          86,
+          62
+        ],
+        "username": [
+          21,
+          8
+        ],
+        "employee_id": [
+          39,
+          20
+        ],
+        "first_name": [
+          44,
+          25
+        ],
+        "email": [
+          79,
+          78
+        ],
+        "AVS": [
+          84,
+          83
+        ],
+        "IBAN": [
+          72,
+          53
+        ],
+        "age": [
+          3,
+          1
+        ],
+        "tax_number": [
+          1,
+          1
+        ],
+        "password": [
+          6,
+          6
+        ],
+        "ip_address": [
+          10,
+          8
+        ],
+        "gender": [
+          3,
+          3
+        ],
+        "government_id": [
+          1,
+          0
+        ],
+        "pin": [
+          2,
+          2
+        ],
+        "passport_number": [
+          1,
+          1
+        ],
+        "sex": [
+          5,
+          5
+        ],
+        "api_key": [
+          2,
+          1
+        ]
+      }
+    }
+  ],
+  "failures": [],
+  "state_dicts": {
+    "published_tensors": 227,
+    "teacher_tensors": 227,
+    "loaded_tensors": 227,
+    "published_dtypes": {
+      "F32": 227
+    },
+    "teacher_dtypes": {
+      "F32": 227
+    },
+    "differences": {
+      "left_only": [],
+      "right_only": [],
+      "shape": [],
+      "dtype": []
+    },
+    "file_only_vs_loaded": [],
+    "loaded_only_vs_file": []
+  }
+}

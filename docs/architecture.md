@@ -21,7 +21,7 @@ The idea is simple: the personal data that the engine detects never leaves the u
 1. **User interface.** A chat in the browser, served by the app itself on `127.0.0.1` ([ui.md](ui.md)). The user writes a message and can attach files (PDF, TXT, DOCX, CSV). While the message is sent, the page shows what was found, what replaces it, and the exact text that leaves the device; the answer comes back with the user's values. The user can give each answer a thumbs up or down; a thumbs down can add one of five reasons and a comment, which the engine pseudonymizes before it is saved. Each record keeps the model version, the masking time and the response time, never the prompt or the answer. It goes to a local file for now.
 2. **Local pseudonymization engine.** The engine finds personal data in the prompt and in the files. It has two parts that work together:
    - **Regex rules** for structured identifiers, which follow a fixed format.
-   - **Our ML model** for contextual entities, such as names or addresses, which need context to be found. This is the model we train ourselves: a student distilled from a larger teacher and quantized, produced by the pipeline in part 2.
+   - **Our ML model** for contextual entities, such as names or addresses, which need context to be found. The pipeline in part 2 trains and quantizes the student.
 
    The engine masks identifiers and leaves health facts in clear text so the LLM can use them in its answer. A rare condition together with other clues such as a small village, a job or a date can still identify a person.
 
@@ -64,7 +64,7 @@ The pipeline runs on Agent Platform, Google Cloud's platform for training and ma
 
 1. **Data preparation.** Collect the training datasets, clean them and format them for training. The pipeline does not create the test sets: T1 and the split of T2 into T2-dev and T2-final are fixed in advance (see [smart-goals.md](smart-goals.md)) and versioned with DVC.
 2. **Teacher fine-tuning.** Fine-tune a large PII detection model on our data. This large model is the "teacher".
-3. **Distillation.** Train a smaller "student" model to copy the teacher.
+3. **Distillation.** Train a smaller student on the gold labels and targets from teacher v2 run 2. [Distillation design](distillation.md)
 4. **Quantization.** Store the student's numbers with fewer bits, so that it is smaller and can be faster on a laptop.
 5. **Evaluation and quality gates.** Measure the student on T2-dev, then compare the results with thresholds fixed in advance. The metrics cover detection quality (how much personal data is found, and how much is masked by mistake) and performance (size and speed). The gates use T2-dev only: T2-final is kept for the final report.
 
@@ -132,9 +132,8 @@ The x86 timing in NoeBerdoz/tsm-machledata-anonymizer#73 can reopen the runtime 
 
 ## Still to decide
 
-Since 2026-11-02, we decided the datasets and T1 ([test-set-decision.md](test-set-decision.md)), the teacher GLiNER2-PII and the goals ([smart-goals.md](smart-goals.md)), the metrics ([evaluation.md](evaluation.md)) and the model registry, MLflow ([smart-goals.md](smart-goals.md), O5). These points are still open:
+Since 2026-11-02, we decided the datasets and T1 ([test-set-decision.md](test-set-decision.md)), the teacher GLiNER2-PII and the goals ([smart-goals.md](smart-goals.md)), the metrics ([evaluation.md](evaluation.md)) and the model registry, MLflow ([smart-goals.md](smart-goals.md), O5). The student has 6 layers, and its candidate starting weights, vocabularies and loss weights are in [distillation.md](distillation.md). These points are still open:
 
-- How we build the student: how many layers it has, and how its weights start. The size estimates assume 6 layers.
 - The values of the thresholds that depend on T2-dev.
 - The tools marked "to decide" in the table above.
 - How and when the local application checks for a new model.

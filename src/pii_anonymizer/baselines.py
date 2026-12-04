@@ -14,6 +14,9 @@ from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 
+from pii_anonymizer import operating_points
+from pii_anonymizer.model_identity import ModelArchiveError, model_files
+from pii_anonymizer.operating_points import DEFAULT_THRESHOLD
 from pii_anonymizer.spans import Span
 
 # Presidio: one spaCy large model per language of our test sets.
@@ -84,10 +87,10 @@ GLINER2_LABELS = [
     "expiration_date",
     "transaction_date",
 ]
-# The model card's default threshold.
-GLINER2_THRESHOLD = 0.5
 # The files the model needs to run: weights, configs and tokenizer (not the card or images).
 GLINER2_FILES = ["*.json", "*.safetensors"]
+# The published model's default threshold.
+GLINER2_THRESHOLD = DEFAULT_THRESHOLD
 
 PRIVACY_FILTER_MODEL = "openai/privacy-filter"
 # The commit of the model repo we score, pinned for the same reason as GLINER2_REVISION.
@@ -192,8 +195,27 @@ class Gliner2Detector:
         *,
         checkpoint_dir: Path | None = None,
         labels: list[str] | None = None,
+        threshold: float | None = None,
+        archive_sha256: str | None = None,
+        _operating_point: operating_points.OperatingPoint | None = None,
     ) -> None:
-        self.labels = GLINER2_LABELS if labels is None else labels
+        if _operating_point is not None:
+            self.operating_point = _operating_point
+        elif (folder := checkpoint_dir or int8_dir) is not None:
+            self.operating_point = checkpoint_operating_point(
+                folder,
+                fallback_labels=GLINER2_LABELS,
+                archive_sha256=archive_sha256,
+                labels=labels,
+                threshold=threshold,
+            )
+        else:
+            if archive_sha256 is not None:
+                raise ModelArchiveError("An archive SHA-256 requires a local model folder")
+            self.operating_point = operating_points.resolve(
+                None, GLINER2_LABELS, prompts=labels, threshold=threshold
+            )
+        self.labels = list(self.operating_point.prompts)
         disable_hf_telemetry()
         import torch
 
@@ -215,11 +237,7 @@ class Gliner2Detector:
             source = "local checkpoint" if checkpoint_dir else f"model@{GLINER2_REVISION[:7]}"
             self.runtime = f"torch {torch.__version__} {source}"
             # `hf download --local-dir` keeps its own records in .cache, next to the model.
-            self.files = sorted(
-                p
-                for p in local_dir.rglob("*")
-                if p.is_file() and ".cache" not in p.relative_to(local_dir).parts
-            )
+            self.files = model_files(local_dir)
         else:
             from pii_anonymizer.quantize_gliner2 import load_int8_model, read_int8_artifact
 
@@ -236,19 +254,25 @@ class Gliner2Detector:
         self._no_grad = torch.inference_mode
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
+        return self.detect_at(text, self.labels, self.operating_point.threshold)
+
+    def detect_at(self, text: str, labels: list[str], threshold: float) -> list[Span]:
         with self._no_grad():
             result = self.model.extract_entities_long(
-                text, self.labels, threshold=GLINER2_THRESHOLD, include_spans=True
+                text, labels, threshold=threshold, include_spans=True
             )
-        spans = []
-        for label, found in result["entities"].items():
-            for entity in found:
-                # On a long text, the last word can come back with an end one past the
-                # text (seen on a Gretel document ending in "P"). We clip it to the text.
-                end = min(entity["end"], len(text))
-                if entity["start"] < end:
-                    spans.append(Span(entity["start"], end, label))
-        return sorted(spans, key=lambda s: (s.start, s.end))
+        return gliner2_spans(result, text)
+
+
+def gliner2_spans(result: dict, text: str) -> list[Span]:
+    spans = []
+    for label, found in result["entities"].items():
+        for entity in found:
+            # The last word of a long text can have an end one past the text.
+            end = min(entity["end"], len(text))
+            if entity["start"] < end:
+                spans.append(Span(entity["start"], end, label))
+    return sorted(spans, key=lambda span: (span.start, span.end))
 
 
 def load_gliner2():
@@ -289,9 +313,73 @@ def resolve_gliner2_labels(
     return labels
 
 
-def load_gliner2_checkpoint(model_dir: Path, *, fallback_labels: list[str] | None = None):
-    labels = resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
-    return Gliner2Detector(checkpoint_dir=model_dir, labels=labels)
+def checkpoint_operating_point(
+    model_dir: Path,
+    *,
+    fallback_labels: list[str] | None = None,
+    archive_sha256: str | None = None,
+    model_file: Path | None = None,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+) -> operating_points.OperatingPoint:
+    identity = operating_points.identify_folder(
+        model_dir, archive_sha256=archive_sha256, model_file=model_file
+    )
+    fallback = (
+        []
+        if identity.archive_sha256 in operating_points.MAPPING or labels is not None
+        else resolve_gliner2_labels(model_dir, fallback_labels=fallback_labels)
+    )
+    return operating_points.resolve(
+        identity.archive_sha256,
+        fallback,
+        files_sha256=identity.files_sha256,
+        prompts=labels,
+        threshold=threshold,
+    )
+
+
+def load_gliner2_checkpoint(
+    model_dir: Path,
+    *,
+    fallback_labels: list[str] | None = None,
+    archive_sha256: str | None = None,
+    model_file: Path | None = None,
+    labels: list[str] | None = None,
+    threshold: float | None = None,
+):
+    point = checkpoint_operating_point(
+        model_dir,
+        fallback_labels=fallback_labels,
+        archive_sha256=archive_sha256,
+        model_file=model_file,
+        labels=labels,
+        threshold=threshold,
+    )
+    return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
+
+
+def load_teacher(variable: str, *, archive_sha256: str | None = None):
+    """The fine-tuned teacher v1 (#46), from the unpacked checkpoint folder in `variable`."""
+    model_dir = os.environ.get(variable)
+    if not model_dir:
+        raise ValueError(f"Set {variable} to the unpacked teacher checkpoint folder")
+    from pii_anonymizer.teacher_labels import TARGETS
+
+    digest_variable = f"{variable.removesuffix('_DIR')}_ARCHIVE_SHA256"
+    return load_gliner2_checkpoint(
+        Path(model_dir),
+        fallback_labels=TARGETS,
+        archive_sha256=archive_sha256 or os.getenv(digest_variable),
+    )
+
+
+def load_teacher_v1(*, archive_sha256: str | None = None):
+    return load_teacher("TEACHER_V1_DIR", archive_sha256=archive_sha256)
+
+
+def load_teacher_v1_epoch_1(*, archive_sha256: str | None = None):
+    return load_teacher("TEACHER_V1_EPOCH_1_DIR", archive_sha256=archive_sha256)
 
 
 def load_gliner2_int8():
@@ -387,6 +475,7 @@ class UnionDetector:
         self.detectors = list(detectors)
         self.runtime = " + ".join(d.runtime for d in self.detectors)
         self.files = list(files_from.files)
+        self.operating_point = getattr(files_from, "operating_point", None)
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
         spans = set()
@@ -419,6 +508,7 @@ class EngineDetector:
         self._detect = engine.detect
         self.runtime = f"engine {model.runtime}"
         self.files = model.files
+        self.operating_point = getattr(model, "operating_point", None)
 
     def detect(self, text: str, lang: str | None = None) -> list[Span]:
         return self._detect(text)

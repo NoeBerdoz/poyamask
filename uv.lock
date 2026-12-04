@@ -3047,6 +3047,9 @@ engine = [
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
+figures = [
+    { name = "matplotlib" },
+]
 gliner2-tests = [
     { name = "gliner2", extra = ["local"] },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
@@ -3104,6 +3107,7 @@ engine = [
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.9.0,<2.16" },
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.9.0,<2.16", index = "https://download.pytorch.org/whl/cpu" },
 ]
+figures = [{ name = "matplotlib", specifier = ">=3.11.2" }]
 gliner2-tests = [
     { name = "gliner2", extras = ["local"], specifier = ">=2.1.0" },
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.9.0,<2.16" },

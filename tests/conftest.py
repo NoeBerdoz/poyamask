@@ -119,3 +119,64 @@ def sentry_sent(monkeypatch):
     yield sent
     sentry_sdk.get_client().close()
     sentry_sdk.init(dsn=None)
+
+
+@pytest.fixture
+def map_model_folder(monkeypatch):
+    from pii_anonymizer import operating_points
+    from pii_anonymizer.model_identity import folder_digest
+
+    def register(folder, archive_sha256, *, name="fixture-v2", threshold=0.40):
+        entry = operating_points.Settings(
+            name, tuple(operating_points.POLICY31), threshold, folder_digest(folder)
+        )
+        monkeypatch.setattr(
+            operating_points, "MAPPING", dict(operating_points.MAPPING) | {archive_sha256: entry}
+        )
+        return entry
+
+    return register
+
+
+@pytest.fixture
+def qat_history(tmp_path):
+    from pii_anonymizer.student import QAT_PROFILE, student_experiment_id, student_submission_id
+
+    experiment = student_experiment_id("revision", "params", QAT_PROFILE)
+    cell = tmp_path / experiment / QAT_PROFILE
+
+    def write(number, status):
+        attempt = {
+            "number": number,
+            "input_fingerprint": "frozen",
+            "submission_id": student_submission_id(experiment, QAT_PROFILE, number),
+            "placement": {"region": "us-central1", "mode": "spot", "max_wait_seconds": None},
+            "status": status if status == "succeeded" else "job_failed",
+            "worker_started": status != "placement",
+        }
+        if status == "placement":
+            attempt.update(
+                failure="Capacity refused",
+                evidence={"create_http_status": 429, "training_outputs": []},
+            )
+        else:
+            attempt["job"] = f"job-{number}"
+        if status == "interruption":
+            attempt.update(
+                failure="Worker preempted",
+                evidence={
+                    "state": "JOB_STATE_FAILED",
+                    "training_outputs": [],
+                    "vertex_error_info": {
+                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                        "domain": "aiplatform.googleapis.com",
+                        "reason": "PREEMPTED",
+                    },
+                },
+            )
+        folder = cell / f"attempt-{number}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "attempt.json").write_text(json.dumps(attempt))
+        return folder, attempt
+
+    return cell, write

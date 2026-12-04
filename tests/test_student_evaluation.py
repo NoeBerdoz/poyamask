@@ -1,0 +1,834 @@
+import io
+import json
+import tarfile
+from fractions import Fraction
+from hashlib import sha256
+from types import SimpleNamespace
+
+import pytest
+
+from pii_anonymizer import operating_points
+from pii_anonymizer import student_evaluation as w5
+from pii_anonymizer import student_selection as selection
+from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
+from pii_anonymizer.model_identity import files_digest
+from pii_anonymizer.results import sha256_file
+from pii_anonymizer.spans import Example, Span
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+
+
+def write_json(path, content):
+    path.write_text(json.dumps(content, default=str), encoding="utf-8")
+    return path
+
+
+REFERENCES = [
+    {"name": name, "weighted": {"gold": "933"}, "public": {"gold": "6870"}}
+    for name in ("published", "v2-aug-run2-e1")
+]
+
+
+def validation_report(name, phase, epochs, *, changed_denominator=None, **metadata):
+    points = [
+        selection.Point(
+            name,
+            cutoff,
+            Counts(Fraction(900), Fraction(933), Fraction(9), Fraction(10)),
+            Counts(Fraction(6214), Fraction(6870)),
+            epoch=epoch,
+            **metadata,
+        )
+        for epoch in epochs
+        for cutoff in selection.GRID
+    ]
+    if changed_denominator:
+        getattr(points[0], changed_denominator).gold -= 1
+    return {
+        "points": [selection.point_payload(point) for point in points],
+        **selection.lock(points, phase),
+    }
+
+
+def create_archive(path, labels):
+    raw = json.dumps(labels).encode()
+    with tarfile.open(path, "w:gz") as archive:
+        member = tarfile.TarInfo("labels.json")
+        member.size = len(raw)
+        archive.addfile(member, io.BytesIO(raw))
+    return path, sha256_file(path)
+
+
+def create_int8(folder):
+    folder.mkdir()
+    write_json(folder / "labels.json", POLICY31)
+    (folder / "model-int8.pt").write_bytes(b"weights")
+    digests = {p.name: sha256(p.read_bytes()).digest() for p in folder.iterdir()}
+    digest = files_digest(digests)
+    write_json(
+        folder / "quantization.json",
+        {
+            "source_model": folder.name,
+            "artifact_sha256": digest,
+            "weights_sha256": digests["model-int8.pt"].hex(),
+            "files": [*digests, "quantization.json"],
+        },
+    )
+    return folder, digest, sum(p.stat().st_size for p in folder.iterdir())
+
+
+class Detector:
+    runtime = "tiny fixture"
+
+    def __init__(self, labels, cutoff, spans=()):
+        self.operating_point = operating_points.resolve(None, labels, threshold=cutoff)
+        self.spans = list(spans)
+
+    def detect(self, text, lang=None):
+        assert text == "a b c"
+        assert lang == "fr"
+        return self.spans
+
+
+@pytest.fixture
+def locked_runs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for directory in ("data/test", "data/val", "data/train"):
+        (tmp_path / directory).mkdir(parents=True)
+    runs = {}
+    args = {}
+    for role, profile in zip(("distilled", "control"), selection.FULL_PROFILES, strict=True):
+        archive, digest = create_archive(tmp_path / f"{role}.tar.gz", POLICY31)
+        args[f"{role}_checkpoint"] = archive
+        runs[profile] = {
+            "status": "succeeded",
+            **validation_report(profile, "full", (1, 2), checkpoint_sha256=digest),
+        }
+    datasets = {str(path): digest for path, digest in VALIDATION_SHA256.items()}
+    full = write_json(
+        tmp_path / "full.json",
+        {
+            "phase": "full",
+            "rule_revision": 2,
+            "verdict": "both epochs locked",
+            "references": REFERENCES,
+            "reference_errors": [],
+            "datasets": datasets,
+            "runs": runs,
+        },
+    )
+    args["full_selection"] = full
+    for role, profile in zip(("distilled", "control"), selection.FULL_PROFILES, strict=True):
+        artifact, int8_digest, size = create_int8(tmp_path / f"{role}-int8")
+        report = write_json(
+            tmp_path / f"{role}-int8.json",
+            {
+                "phase": "int8",
+                "rule_revision": 2,
+                "profile": profile,
+                "source_epoch": 1,
+                "source_checkpoint_sha256": runs[profile]["choice"]["checkpoint_sha256"],
+                "full_selection_sha256": sha256_file(full),
+                "reference_errors": [],
+                "references": REFERENCES,
+                "datasets": datasets,
+                "o3_limit": selection.SIZE_LIMIT,
+                "prompts": POLICY31,
+                "artifact_sha256": int8_digest,
+                "artifact_bytes": size,
+                "o3_size_pass": True,
+                **validation_report("int8", "int8", (0,), int8_bytes=size),
+            },
+        )
+        args[f"{role}_int8"], args[f"{role}_int8_selection"] = artifact, report
+    for role, labels, field in (
+        ("v1", TARGETS, "TEACHER_V1_SHA256"),
+        ("v2", POLICY31, "TEACHER_SHA256"),
+    ):
+        args[f"teacher_{role}"], digest = create_archive(tmp_path / f"{role}.tar.gz", labels)
+        monkeypatch.setattr(w5, field, digest)
+    vocab = w5.o3_curve.TOKENS
+    vocab.write_text("fixture vocabulary", encoding="utf-8")
+    monkeypatch.setitem(w5.TOKEN_SHA256, "full", sha256_file(vocab))
+    return SimpleNamespace(**args)
+
+
+@pytest.mark.parametrize(
+    "changed", ["missing_epoch", "missing_int8", "changed_threshold", "changed_export"]
+)
+def test_refuses_unlocked_or_changed_inputs_before_development(locked_runs, monkeypatch, changed):
+    def fail():
+        pytest.fail("development was opened before both locks were verified")
+
+    monkeypatch.setattr(w5, "load_development", fail)
+    if changed == "missing_epoch":
+        raw = json.loads(locked_runs.full_selection.read_bytes())
+        raw["runs"]["student-control"].pop("choice")
+        write_json(locked_runs.full_selection, raw)
+    elif changed == "missing_int8":
+        locked_runs.control_int8_selection.unlink()
+    elif changed == "changed_threshold":
+        report = locked_runs.control_int8_selection
+        raw = json.loads(report.read_bytes())
+        raw["choice"]["threshold"] = 0.4
+        write_json(report, raw)
+    else:
+        (locked_runs.control_int8 / "model-int8.pt").write_text("changed", encoding="utf-8")
+    with pytest.raises((FileNotFoundError, ValueError)):
+        w5.development(locked_runs)
+
+
+@pytest.mark.parametrize("phase", ["full", "int8"])
+@pytest.mark.parametrize("denominator", ["weighted", "public"])
+def test_recomputed_lock_with_changed_gold_denominator_keeps_development_closed(
+    locked_runs, monkeypatch, phase, denominator
+):
+    def fail():
+        pytest.fail("development was opened with partial validation counts")
+
+    monkeypatch.setattr(w5, "load_development", fail)
+    profile = "student-control"
+    if phase == "full":
+        report = json.loads(locked_runs.full_selection.read_bytes())
+        run = report["runs"][profile]
+        run.update(
+            validation_report(
+                profile,
+                phase,
+                (1, 2),
+                changed_denominator=denominator,
+                checkpoint_sha256=run["choice"]["checkpoint_sha256"],
+            )
+        )
+        write_json(locked_runs.full_selection, report)
+        for path in (locked_runs.distilled_int8_selection, locked_runs.control_int8_selection):
+            int8 = json.loads(path.read_bytes())
+            int8["full_selection_sha256"] = sha256_file(locked_runs.full_selection)
+            write_json(path, int8)
+    else:
+        path = locked_runs.control_int8_selection
+        report = json.loads(path.read_bytes())
+        report.update(
+            validation_report(
+                "int8",
+                phase,
+                (0,),
+                changed_denominator=denominator,
+                int8_bytes=report["artifact_bytes"],
+            )
+        )
+        write_json(path, report)
+    with pytest.raises(ValueError, match="gold denominators differ"):
+        w5.development(locked_runs)
+
+
+def test_verify_locks_requires_no_development_inputs(locked_runs, capsys):
+    argv = ["verify-locks"]
+    for name in (
+        "full_selection",
+        "distilled_int8",
+        "control_int8",
+        "distilled_int8_selection",
+        "control_int8_selection",
+    ):
+        argv += ["--" + name.replace("_", "-"), str(getattr(locked_runs, name))]
+    assert w5.main(argv) == 0
+    assert "Both full choices and int8 operating points verified" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("precision_floor", ["1/1", "9/10"])
+def test_locked_development_chain(locked_runs, tmp_path, monkeypatch, precision_floor):
+    row = {
+        "id": "sample",
+        "text": "a b c",
+        "lang": "fr",
+        "entities": [
+            {"start": 0, "end": 1, "label": "PERSON"},
+            {"start": 2, "end": 3, "label": "AVS"},
+        ],
+    }
+    for path in w5.DEVELOPMENT:
+        write_json(path, row)
+    monkeypatch.setattr(w5, "T1_SHA256", sha256_file(w5.T1))
+    monkeypatch.setattr(w5, "SWISS_SHA256", sha256_file(w5.SWISS))
+    w5.PARAMS.write_text(
+        f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}\n"
+        '  release:\n    min_published_recall: "1/2"\n'
+        f'    min_char_precision: "{precision_floor}"\n'
+        '    min_swiss_recall: "99/100"\n'
+    )
+    ids = tmp_path / "ids.txt"
+    ids.write_text("sample\n")
+    monkeypatch.setattr(w5, "LATENCY_IDS", ids)
+    monkeypatch.setattr(w5, "LATENCY_TEXTS", 1)
+    monkeypatch.setattr(w5, "latency_ids", lambda rows: [rows[0]["id"]])
+    monkeypatch.setattr(w5, "load_regex", lambda: Detector(POLICY31, 0.5, [Span(2, 3, "AVS")]))
+    mask = [Span(0, 1, "PERSON")]
+
+    def load_fp32(folder, *, threshold=0.5, **kwargs):
+        assert precision_floor == "1/1", "Candidate loaded before baseline verification"
+        labels = json.loads((folder / "labels.json").read_bytes())
+        return Detector(labels, threshold, mask)
+
+    def load_int8(int8_dir=None, *, threshold=0.50):
+        return Detector(POLICY31, threshold, mask if int8_dir is None else [])
+
+    monkeypatch.setattr(w5, "load_gliner2_checkpoint", load_fp32)
+    monkeypatch.setattr(w5, "Gliner2Detector", load_int8)
+    monkeypatch.setattr(
+        w5.o3_curve,
+        "build",
+        lambda *args, **kwargs: {
+            "tokens_sha256": "fixture",
+            "points": {
+                point: {"size_bytes": 10, "sha256": "fixture"} for point in w5.o3_curve.POINTS
+            },
+        },
+    )
+    monkeypatch.setattr(w5.o3_curve, "load_point", lambda *args: Detector(POLICY31, 0.4, mask))
+
+    if precision_floor != "1/1":
+        with pytest.raises(ValueError, match="T2-dev char_precision did not reproduce"):
+            w5.development(locked_runs)
+        return
+
+    report = w5.development(locked_runs)
+    assert report["o1"]["qat_trigger"]
+    assert report["models"]["teacher-v1"]["point"]["prompts"] == TARGETS
+    assert report["models"]["student-control-int8"]["point"]["threshold"] == 0.65
+    swiss = report["models"]["student-distilled-int8"]["scores"][w5.SWISS.stem]
+    assert swiss["model_only"]["n_protected"] == 0
+    assert swiss["regex_plus_model"]["per_type"]["PERSON"] == {"n_protected": 0, "n_entities": 1}
+    t2 = report["models"]["student-distilled-int8"]["scores"][w5.T2_DEV.stem]
+    for scores in (swiss, t2):
+        assert scores["regex_plus_model"]["swiss_identifiers"] == {
+            "n_protected": 1,
+            "n_entities": 1,
+            "recall": Fraction(1),
+            "minimum_recall": Fraction(99, 100),
+            "passed": True,
+        }
+        assert scores["regex_plus_model"]["per_type"]["AVS"] == {"n_protected": 1, "n_entities": 1}
+        assert scores["regex_plus_model"]["per_type"]["IBAN"] == {"n_protected": 0, "n_entities": 0}
+        assert scores["regex_plus_model"]["per_type"]["PHONE"] == {
+            "n_protected": 0,
+            "n_entities": 0,
+        }
+    assert report["o2"] == {
+        "dataset": w5.T2_DEV.stem,
+        "min_char_precision": Fraction(1),
+        "students": {
+            f"{profile}-{mode}": {
+                "correct_chars": masked,
+                "predicted_chars": masked,
+                "char_precision": Fraction(1) if masked else None,
+                "passed": bool(masked),
+            }
+            for profile in selection.FULL_PROFILES
+            for mode, masked in (("fp32", 1), ("int8", 0))
+        },
+    }
+    assert set(report["o3"]["points"]) == {"v2-fp32", "v2-pruned", "v2-pruned-int8", "student-int8"}
+    assert report["o3"]["latency_context"] == "local CPU, not the reference laptop"
+    assert all(point["latency"]["calls"] == 10 for point in report["o3"]["points"].values())
+
+
+def test_t2_dev_swiss_recall_pools_all_three_types():
+    avs, iban, phone = Span(0, 1, "AVS"), Span(2, 3, "IBAN"), Span(4, 5, "PHONE")
+    example = Example("fixture", "a b c", (avs, iban, phone), "fr")
+    model = Detector(POLICY31, 0.5, [iban])
+    result = w5.score_development(
+        model,
+        {w5.T1.stem: [example], w5.T2_DEV.stem: [example]},
+        {w5.T2_DEV.stem: [[avs, iban]]},
+        Fraction(99, 100),
+    )
+    assert set(result[w5.T1.stem]) == {"model_only"}
+    combined = result[w5.T2_DEV.stem]["regex_plus_model"]
+    assert combined["per_type"] == {
+        "AVS": {"n_protected": 1, "n_entities": 1},
+        "IBAN": {"n_protected": 1, "n_entities": 1},
+        "PHONE": {"n_protected": 0, "n_entities": 1},
+    }
+    assert combined["swiss_identifiers"] == {
+        "n_protected": 2,
+        "n_entities": 3,
+        "recall": Fraction(2, 3),
+        "minimum_recall": Fraction(99, 100),
+        "passed": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("student", "teacher", "size_pass", "trigger"),
+    [
+        (Fraction(19, 20), Fraction(1), True, False),
+        (Fraction(949, 1000), Fraction(1), True, True),
+        (Fraction(95, 100), Fraction(1), False, False),
+        (Fraction(94, 100), Fraction(1), False, False),
+        (Fraction(958, 1080), Fraction(9, 10), True, True),
+        (Fraction(959, 1080), Fraction(9, 10), True, False),
+    ],
+)
+def test_o1_and_qat_use_exact_frozen_inequalities(student, teacher, size_pass, trigger):
+    models = {
+        name: {
+            "scores": {
+                w5.T1.stem: {"model_only": {"strict_recall": Fraction(1)}},
+                w5.T2_DEV.stem: {"model_only": {"strict_recall": recall}},
+            }
+        }
+        for name, recall in (
+            ("student-distilled-int8", student),
+            ("teacher-v1", teacher),
+            ("v2-aug-run2-e1", Fraction(1)),
+            ("published-gliner2", Fraction(959, 1080)),
+        )
+    }
+    result = w5.o1_verdict(models, size_pass, Fraction(959, 1080))
+    assert result["qat_trigger"] is trigger
+    assert result["datasets"][w5.T2_DEV.stem]["teacher_v2_retention"] == student
+
+
+@pytest.mark.parametrize("limit", [100, 10_000])
+def test_control_export_binds_its_epoch_and_checks_deployable_bytes(
+    locked_runs, monkeypatch, tmp_path, limit
+):
+    from pii_anonymizer import quantize_gliner2
+
+    def export(source, destination):
+        assert json.loads((source / "labels.json").read_bytes()) == POLICY31
+        create_int8(destination)
+
+    def measure(detector, labels, thresholds, name, *, int8_bytes):
+        assert labels == POLICY31
+        assert thresholds == selection.GRID
+        return [
+            selection.Point(
+                name,
+                cutoff,
+                Counts(Fraction(9), Fraction(10), Fraction(9), Fraction(10)),
+                Counts(Fraction(9), Fraction(10)),
+                int8_bytes=int8_bytes,
+            )
+            for cutoff in thresholds
+        ]
+
+    monkeypatch.setattr(quantize_gliner2, "write_int8_model", export)
+    monkeypatch.setattr(
+        selection, "Gliner2Detector", lambda **kwargs: SimpleNamespace(runtime="test")
+    )
+    monkeypatch.setattr(selection, "SIZE_LIMIT", limit)
+    args = SimpleNamespace(
+        full_selection=locked_runs.full_selection,
+        checkpoint=locked_runs.control_checkpoint,
+        profile="student-control",
+        int8_output=tmp_path / "new-int8",
+    )
+    report = {}
+    selection.score_int8(args, SimpleNamespace(measure=measure), report)
+    assert report["profile"] == "student-control"
+    assert report["source_epoch"] == 1
+    assert report["source_checkpoint_sha256"] == sha256_file(locked_runs.control_checkpoint)
+    assert report["artifact_bytes"] == sum(p.stat().st_size for p in args.int8_output.iterdir())
+    assert report["o3_size_pass"] is (report["artifact_bytes"] <= limit)
+    assert report["choice"]["threshold"] == 0.65
+
+
+@pytest.mark.parametrize(
+    ("protected", "precision", "swiss", "size_pass", "nominate"),
+    [
+        (959, Fraction(12064, 13072), Fraction(99, 100), True, True),
+        (958, Fraction(12064, 13072), Fraction(99, 100), True, False),
+        (959, Fraction(12063, 13072), Fraction(99, 100), True, False),
+        (959, Fraction(12064, 13072), Fraction(98, 100), True, False),
+        (959, Fraction(12064, 13072), Fraction(99, 100), False, False),
+    ],
+)
+def test_qat_delivery_uses_exact_floors(protected, precision, swiss, size_pass, nominate):
+    def model(t1, t2, char_precision, swiss_recall):
+        return {
+            "scores": {
+                w5.T1.stem: {
+                    "model_only": {
+                        "strict_recall": Fraction(t1, 7275),
+                        "char_precision": Fraction(1),
+                    }
+                },
+                w5.T2_DEV.stem: {
+                    "model_only": {
+                        "strict_recall": Fraction(t2, 1080),
+                        "char_precision": char_precision,
+                    },
+                    "regex_plus_model": {
+                        "strict_recall": Fraction(t2, 1080),
+                        "char_precision": char_precision,
+                        "swiss_identifiers": {"recall": swiss_recall},
+                    },
+                },
+            }
+        }
+
+    models = {
+        "teacher-v1": model(7211, 865, precision, swiss),
+        "v2-aug-run2-e1": model(7100, 970, precision, swiss),
+        "published-gliner2": model(5867, 959, precision, swiss),
+        "student-distilled-int8": model(7000, 954, Fraction(1), Fraction(1)),
+        "student-qat-int8": model(6851, protected, precision, swiss),
+    }
+    report = {
+        "artifact_sha256": "a" * 64,
+        "o3_size_pass": size_pass,
+        "choice": {"threshold": 0.45},
+    }
+    delivery = w5.qat_delivery(models, report)
+    expected = "student-qat-int8" if nominate else "student-distilled-int8"
+    assert delivery["experimental_deliverable"] == expected
+    assert delivery["threshold"] == (0.45 if nominate else 0.40)
+    assert delivery["qat_regressions"]
+    assert delivery["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]
+
+
+def test_original_full_cli_with_registered_qat(tmp_path, monkeypatch):
+    import sys
+
+    repo = selection.PARAMS.resolve()
+    monkeypatch.chdir(tmp_path)
+    for name in ("data/test", "data/val"):
+        (tmp_path / name).mkdir(parents=True)
+    monkeypatch.setattr(selection, "PARAMS", repo)
+    monkeypatch.setattr(selection, "Validation", lambda: SimpleNamespace(datasets={}))
+    monkeypatch.setattr(selection, "references", lambda *args: ([], []))
+    screen = write_json(
+        tmp_path / "screen.json",
+        {
+            "phase": "screen",
+            "rule_revision": 2,
+            "reference_errors": [],
+            "verdict": "eligible",
+            "choice": {"init": "first", "vocabulary": "full", "alpha": 0.5},
+        },
+    )
+    visited = []
+    job = {"status": "succeeded", "number": 1, "job": "job", "submission_id": "id"}
+    revision, params = "revision", "params"
+    root = tmp_path / selection.experiment_id(revision, params)
+    for profile in selection.FULL_PROFILES:
+        folder = root / profile / "attempt-1"
+        folder.mkdir(parents=True)
+        (folder / "training.json").touch()
+    monkeypatch.setattr(selection, "run_attempts", lambda *args: [job])
+    monkeypatch.setattr(
+        selection,
+        "read_record",
+        lambda *args: {
+            **job,
+            "git_sha": revision,
+            "settings": {
+                "student": screen_choice(),
+                "params_sha256": params,
+                "initial_files_sha256": "initial",
+                "target_cache_sha256": None,
+            },
+        },
+    )
+
+    def screen_choice():
+        return {"init": "first", "vocabulary": "full"}
+
+    def score_run(_validation, _folder, profile, _record):
+        visited.append(profile)
+        return [
+            selection.Point(
+                profile,
+                0.4,
+                Counts(Fraction(9), Fraction(10), Fraction(9), Fraction(10)),
+                Counts(Fraction(9), Fraction(10)),
+                epoch=2,
+            )
+        ]
+
+    output = tmp_path / "full-output.json"
+    monkeypatch.setattr(selection, "score_run", score_run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "student_selection",
+            "full",
+            "--teacher-archive",
+            "teacher.tar.gz",
+            "--output",
+            str(output),
+            "--screen-selection",
+            str(screen),
+            "--run",
+            f"student-distilled={root / 'student-distilled'}",
+            "--run",
+            f"student-control={root / 'student-control'}",
+        ],
+    )
+    selection.main()
+    assert set(visited) == set(selection.FULL_PROFILES)
+    assert json.loads(output.read_bytes())["verdict"] == "both epochs locked"
+
+
+@pytest.mark.parametrize(
+    "kind, count, eligible",
+    [
+        ("interruption", 3, True),
+        ("placement", 12, True),
+        ("interruption", 2, False),
+    ],
+)
+def test_qat_exhaustion_binds_ptq_delivery(locked_runs, qat_history, kind, count, eligible):
+    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+
+    _, write = qat_history
+    for number in range(1, count + 1):
+        folder, attempt = write(number, kind)
+    args = SimpleNamespace(qat_failed_attempt=folder / "attempt.json")
+    reports = {
+        "student-distilled": {
+            "choice": {"threshold": 0.4},
+            "artifact_sha256": QAT_PTQ_SHA256,
+            "o3_size_pass": True,
+        }
+    }
+    choices = {"student-distilled": {"checkpoint_sha256": QAT_SOURCE_SHA256, "epoch": 2}}
+    if not eligible:
+        with pytest.raises(ValueError, match="budget remaining"):
+            w5.verify_qat_lock(args, {}, "", choices, reports)
+        return
+    w5.verify_qat_lock(args, {}, "", choices, reports)
+    ptq = {
+        "scores": {
+            w5.T1.stem: {"model_only": {"strict_recall": Fraction(1)}},
+            w5.T2_DEV.stem: {"model_only": {"strict_recall": Fraction(954, 1080)}},
+        }
+    }
+    models = dict.fromkeys(
+        ("student-distilled-int8", "teacher-v1", "v2-aug-run2-e1", "published-gliner2"), ptq
+    )
+    outcome = w5.qat_delivery(models, reports[QAT_PROFILE])
+    assert outcome["experimental_deliverable"] == "student-distilled-int8"
+    assert outcome["artifact_sha256"] == QAT_PTQ_SHA256
+    assert outcome["threshold"] == 0.4
+    assert outcome["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]
+    assert outcome["qat_termination"]["failure"] == attempt["failure"]
+    assert ("worker" if kind == "interruption" else "placement") in outcome["qat_termination"][
+        "reason"
+    ]
+
+
+@pytest.mark.parametrize("defect", [None, "missing", "job", "submission_id", "experiment", "stale"])
+def test_qat_calibration_and_lock_require_latest_success(
+    locked_runs, qat_history, monkeypatch, tmp_path, defect
+):
+    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+
+    _, write = qat_history
+    folder, attempt = write(1, "succeeded")
+    if defect == "experiment":
+        target = tmp_path / "wrong" / QAT_PROFILE / folder.name
+        target.parent.mkdir(parents=True)
+        folder.rename(target)
+        folder = target
+    if defect == "stale":
+        folder, attempt = write(1, "interruption")
+        write(2, "succeeded")
+    if defect == "missing":
+        (folder / "attempt.json").unlink()
+    training = write_json(folder / "training.json", {})
+    record = {
+        "job": attempt["job"],
+        "submission_id": attempt["submission_id"],
+        "git_sha": "revision",
+        "settings": {"params_sha256": "params"},
+        "status": "succeeded",
+        "model_sha256": "final",
+        "checkpoints": {"model.tar.gz": {"epoch": 1, "sha256": "final"}},
+    }
+    if defect in ("job", "submission_id"):
+        record[defect] = "different"
+    monkeypatch.setattr(selection, "read_record", lambda *args: record)
+    monkeypatch.setattr(selection, "extract_checkpoint", lambda *args: None)
+    monkeypatch.setattr(selection, "export_int8", lambda *args, **kwargs: None)
+    choices = {"student-distilled": {"epoch": 2, "checkpoint_sha256": QAT_SOURCE_SHA256}}
+    monkeypatch.setattr(selection, "full_choices", lambda *args: choices)
+    args = SimpleNamespace(
+        full_selection=locked_runs.full_selection,
+        checkpoint=folder / "model.tar.gz",
+        profile=QAT_PROFILE,
+        int8_output=tmp_path / "int8",
+        qat_int8_selection=tmp_path / "qat-selection.json",
+        qat_int8=tmp_path / "int8",
+        qat_training=training,
+    )
+    reports = {
+        "student-distilled": {
+            "choice": {"threshold": 0.4},
+            "artifact_sha256": QAT_PTQ_SHA256,
+            "o3_size_pass": True,
+        }
+    }
+    calibrated = {}
+    monkeypatch.setattr(w5, "locked_int8", lambda *args: calibrated)
+    if defect:
+        with pytest.raises(ValueError, match="QAT.*attempt|QAT experiment"):
+            selection.score_int8(args, None, calibrated)
+        with pytest.raises(ValueError, match="QAT.*attempt|QAT experiment"):
+            w5.verify_qat_lock(args, {"datasets": {}}, "", choices, reports)
+    else:
+        selection.score_int8(args, None, calibrated)
+        w5.verify_qat_lock(args, {"datasets": {}}, "", choices, reports)
+        assert reports[QAT_PROFILE]["qat_training_sha256"] == sha256_file(training)
+        write_json(folder / "attempt.json", {**attempt, "input_fingerprint": "changed"})
+        with pytest.raises(ValueError, match="differs from its training or attempt record"):
+            w5.verify_qat_lock(args, {"datasets": {}}, "", choices, reports)
+
+
+@pytest.mark.parametrize("defect", [None, "history", "baseline", "reservation", "bound", "plan"])
+def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, monkeypatch, defect):
+    from decimal import Decimal
+
+    from pii_anonymizer import cloud_training as cloud
+    from pii_anonymizer import student_screens as screens
+    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
+
+    cell, write = qat_history
+    baseline = QAT_SPEND_CEILING - 3
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=False,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_accrued_usd=baseline,
+        qat_attempt_usd=Decimal(2),
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    launched = []
+
+    def preempt(options, **_kwargs):
+        launched.append(options.attempt)
+        write(options.attempt, "interruption")
+        if defect == "plan":
+            raise KeyboardInterrupt
+        raise SystemExit("preempted")
+
+    monkeypatch.setattr(cloud, "launch", preempt)
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    drive = (args, "revision", QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots)
+    refusal = cell / "cost-refusal.json"
+    latest = cell / "attempt-1" / "attempt.json"
+    reports = {
+        "student-distilled": {
+            "choice": {"threshold": 0.4},
+            "artifact_sha256": QAT_PTQ_SHA256,
+            "o3_size_pass": True,
+        },
+    }
+    choices = {"student-distilled": {"checkpoint_sha256": QAT_SOURCE_SHA256, "epoch": 2}}
+    failure_args = SimpleNamespace(qat_failed_attempt=latest)
+    if defect == "plan":
+        with pytest.raises(KeyboardInterrupt):
+            screens.run_cell(*drive)
+        args.plan = True
+        assert not screens.run_cell(*drive)
+        assert not refusal.exists()
+        with pytest.raises(ValueError, match="budget remaining"):
+            w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+        return
+    assert not screens.run_cell(*drive)
+    assert launched == [1]
+    assert not (cell / "attempt-2").exists()
+    history = [json.loads(latest.read_bytes())]
+    receipt = json.loads(refusal.read_bytes())
+    assert receipt["ceiling_usd"] == str(QAT_SPEND_CEILING)
+    assert receipt["pre_qat_usd"] == str(baseline)
+    assert receipt["reservations"] == [
+        {
+            "submission_id": history[0]["submission_id"],
+            "per_worker_ceiling_usd": "2",
+        }
+    ]
+    assert receipt["proposed_worker_ceiling_usd"] == "2"
+    assert receipt["projected_usd"] == str(QAT_SPEND_CEILING + 1)
+    assert receipt["history_sha256"] == canonical_hash(history)
+    if defect == "history":
+        write_json(latest, {**history[0], "failure": "Different interruption"})
+    elif defect == "baseline":
+        write_json(cell / "cost-baseline.json", {"pre_qat_usd": str(baseline + 1)})
+    elif defect == "reservation":
+        path = latest.with_name("cost-reservation.json")
+        original = json.loads(path.read_bytes())
+        write_json(path, {**original, "per_worker_ceiling_usd": "3"})
+    elif defect == "bound":
+        write_json(
+            refusal,
+            {
+                **receipt,
+                "proposed_worker_ceiling_usd": "1",
+                "projected_usd": str(QAT_SPEND_CEILING),
+            },
+        )
+    if defect:
+        with pytest.raises(ValueError, match="QAT spend refusal"):
+            w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+        return
+
+    w5.verify_qat_lock(failure_args, {}, "", choices, reports)
+    explicit_reports = {"student-distilled": reports["student-distilled"]}
+    w5.verify_qat_lock(
+        SimpleNamespace(qat_failed_attempt=refusal), {}, "", choices, explicit_reports
+    )
+    assert explicit_reports == reports
+    ptq = {
+        "scores": {
+            w5.T1.stem: {"model_only": {"strict_recall": Fraction(1)}},
+            w5.T2_DEV.stem: {"model_only": {"strict_recall": Fraction(954, 1080)}},
+        }
+    }
+    models = dict.fromkeys(
+        ("student-distilled-int8", "teacher-v1", "v2-aug-run2-e1", "published-gliner2"), ptq
+    )
+    delivery = w5.qat_delivery(models, reports[QAT_PROFILE])
+    assert delivery["experimental_deliverable"] == "student-distilled-int8"
+    assert delivery["artifact_sha256"] == QAT_PTQ_SHA256
+    assert delivery["threshold"] == 0.4
+    assert delivery["ptq_o1"]["failed_datasets"] == [w5.T2_DEV.stem]
+    assert delivery["qat_termination"]["reason"] == "spend_ceiling_exceeded"
+    assert f"USD {QAT_SPEND_CEILING}" in delivery["qat_termination"]["failure"]
+    assert delivery["qat_termination"]["evidence"] == receipt
+
+
+def test_qat_spend_refusal_before_first_worker(locked_runs, qat_history, monkeypatch):
+    from decimal import Decimal
+
+    from pii_anonymizer import cloud_training as cloud
+    from pii_anonymizer import student_screens as screens
+    from pii_anonymizer.student import QAT_PROFILE
+    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
+
+    cell, _ = qat_history
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=False,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_accrued_usd=QAT_SPEND_CEILING - 1,
+        qat_attempt_usd=Decimal(2),
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    monkeypatch.setattr(cloud, "launch", lambda *a, **kw: pytest.fail("Unexpected cloud launch"))
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    assert not screens.run_cell(
+        args, "revision", QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots
+    )
+    assert not list(cell.glob("attempt-*"))
+    termination = w5.qat_failure_termination(cell / "cost-refusal.json")
+    assert termination["reason"] == "spend_ceiling_exceeded"
+    assert termination["history_sha256"] == canonical_hash([])
+    assert termination["evidence"]["reservations"] == []

@@ -1,2 +1,11 @@
 /teacher-v1.jsonl
 /teacher-v1-kept-tokens.json
+/teacher-v1-kept-tokens-min10.json
+/teacher-v1-union-targets.sqlite
+/teacher-v1-union-targets.sqlite-journal
+/teacher-v2-aug.jsonl
+/teacher-v2-aug.donors.json
+/teacher-v2-targets.sqlite
+/teacher-v2-targets.sqlite-journal
+/teacher-v3-aug.jsonl
+/teacher-v3-aug.donors.json

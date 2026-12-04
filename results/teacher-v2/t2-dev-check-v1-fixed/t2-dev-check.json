@@ -1,0 +1,268 @@
+{
+  "verdict": "NO PROMOTION",
+  "candidate": {
+    "name": "v1-fixed",
+    "checkpoint": ".pipeline/screens/v1-fixed/final",
+    "training_record": "results/teacher-v2/round1/training-v1-fixed.json",
+    "archive_sha256": "6a6a0a9d20570ae04520c89959c5241b157859ae7ce0235b4d08672e8db476f7",
+    "prompts": [
+      "account_id",
+      "age",
+      "api_key",
+      "bank_account",
+      "building_number",
+      "card_cvv",
+      "card_number",
+      "city",
+      "date",
+      "drivers_license_number",
+      "email",
+      "employee_id",
+      "first_name",
+      "full_name",
+      "gender",
+      "government_id",
+      "iban",
+      "ip_address",
+      "last_name",
+      "national_id_number",
+      "passport_number",
+      "password",
+      "phone_number",
+      "pin",
+      "postal_code",
+      "routing_number",
+      "sex",
+      "street_address",
+      "tax_number",
+      "title",
+      "username"
+    ],
+    "threshold": 0.4,
+    "runtime": "torch 2.15.0 local checkpoint"
+  },
+  "datasets": {
+    "data/test/t2-dev.jsonl": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+    "data/test/t1-openpii-1m.jsonl": "435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca",
+    "data/test/t1-swiss.jsonl": "1b644b1f5518fd79d852710751e06e7cd9bc6bafd49e32811d9b2767d991cb9e"
+  },
+  "t2_dev_dvc_md5": "baa07967eb52eb423a38297fa5552fc6",
+  "gates": [
+    {
+      "name": "T2-dev strict recall",
+      "dataset": "t2-dev",
+      "metric": "recall",
+      "value": "157/180",
+      "floor": "980/1080",
+      "passed": false
+    },
+    {
+      "name": "T2-dev character precision",
+      "dataset": "t2-dev",
+      "metric": "precision",
+      "value": "11975/12637",
+      "floor": "12064/13072",
+      "passed": true
+    },
+    {
+      "name": "T1 OpenPII-1M strict recall",
+      "dataset": "t1-openpii-1m",
+      "metric": "recall",
+      "value": "7169/7275",
+      "floor": "95/100",
+      "passed": true
+    },
+    {
+      "name": "Swiss-set strict recall",
+      "dataset": "t1-swiss",
+      "metric": "recall",
+      "value": "5137/5614",
+      "floor": "94/100",
+      "passed": false
+    }
+  ],
+  "published_comparison": {
+    "protected_must_exceed": 959,
+    "precision_floor": "12064/13072",
+    "passed": false
+  },
+  "scores": {
+    "model": {
+      "t2-dev": {
+        "protected": "942",
+        "gold": "1080",
+        "correct_chars": "11975",
+        "predicted_chars": "12637",
+        "recall": "157/180",
+        "precision": "11975/12637"
+      },
+      "t1-openpii-1m": {
+        "protected": "7169",
+        "gold": "7275",
+        "correct_chars": "71348",
+        "predicted_chars": "71779",
+        "recall": "7169/7275",
+        "precision": "71348/71779"
+      },
+      "t1-swiss": {
+        "protected": "5137",
+        "gold": "5614",
+        "correct_chars": "58562",
+        "predicted_chars": "61105",
+        "recall": "5137/5614",
+        "precision": "58562/61105"
+      }
+    },
+    "regex+model": {
+      "t2-dev": {
+        "protected": "967",
+        "gold": "1080",
+        "correct_chars": "12316",
+        "predicted_chars": "12978",
+        "recall": "967/1080",
+        "precision": "6158/6489"
+      },
+      "t1-openpii-1m": {
+        "protected": "7170",
+        "gold": "7275",
+        "correct_chars": "71365",
+        "predicted_chars": "71797",
+        "recall": "478/485",
+        "precision": "71365/71797"
+      },
+      "t1-swiss": {
+        "protected": "5204",
+        "gold": "5614",
+        "correct_chars": "59736",
+        "predicted_chars": "62319",
+        "recall": "2602/2807",
+        "precision": "19912/20773"
+      }
+    }
+  },
+  "t2_dev_by_format": {
+    "model": {
+      "prompt": {
+        "protected": "180",
+        "gold": "194",
+        "correct_chars": "2003",
+        "predicted_chars": "2068",
+        "recall": "90/97",
+        "precision": "2003/2068"
+      },
+      "email": {
+        "protected": "219",
+        "gold": "237",
+        "correct_chars": "3364",
+        "predicted_chars": "3736",
+        "recall": "73/79",
+        "precision": "841/934"
+      },
+      "pdf": {
+        "protected": "192",
+        "gold": "222",
+        "correct_chars": "2289",
+        "predicted_chars": "2376",
+        "recall": "32/37",
+        "precision": "763/792"
+      },
+      "docx": {
+        "protected": "128",
+        "gold": "137",
+        "correct_chars": "1648",
+        "predicted_chars": "1736",
+        "recall": "128/137",
+        "precision": "206/217"
+      },
+      "csv": {
+        "protected": "158",
+        "gold": "216",
+        "correct_chars": "1930",
+        "predicted_chars": "1946",
+        "recall": "79/108",
+        "precision": "965/973"
+      },
+      "txt": {
+        "protected": "65",
+        "gold": "74",
+        "correct_chars": "741",
+        "predicted_chars": "775",
+        "recall": "65/74",
+        "precision": "741/775"
+      }
+    },
+    "regex+model": {
+      "prompt": {
+        "protected": "183",
+        "gold": "194",
+        "correct_chars": "2060",
+        "predicted_chars": "2125",
+        "recall": "183/194",
+        "precision": "412/425"
+      },
+      "email": {
+        "protected": "226",
+        "gold": "237",
+        "correct_chars": "3480",
+        "predicted_chars": "3852",
+        "recall": "226/237",
+        "precision": "290/321"
+      },
+      "pdf": {
+        "protected": "200",
+        "gold": "222",
+        "correct_chars": "2363",
+        "predicted_chars": "2450",
+        "recall": "100/111",
+        "precision": "2363/2450"
+      },
+      "docx": {
+        "protected": "133",
+        "gold": "137",
+        "correct_chars": "1719",
+        "predicted_chars": "1807",
+        "recall": "133/137",
+        "precision": "1719/1807"
+      },
+      "csv": {
+        "protected": "160",
+        "gold": "216",
+        "correct_chars": "1953",
+        "predicted_chars": "1969",
+        "recall": "20/27",
+        "precision": "1953/1969"
+      },
+      "txt": {
+        "protected": "65",
+        "gold": "74",
+        "correct_chars": "741",
+        "predicted_chars": "775",
+        "recall": "65/74",
+        "precision": "741/775"
+      }
+    }
+  },
+  "historical_references": [
+    {
+      "Detector at 0.50": "Teacher v1, 35 prompts",
+      "T2-dev strict recall": "865/1080",
+      "T2-dev character precision": "11304/11964",
+      "T1 OpenPII-1M strict recall": "7211/7275",
+      "Swiss-set strict recall": "5403/5614"
+    },
+    {
+      "Detector at 0.50": "Published GLiNER2-PII, 42 prompts",
+      "T2-dev strict recall": "959/1080",
+      "T2-dev character precision": "12064/13072",
+      "T1 OpenPII-1M strict recall": "5867/7275",
+      "Swiss-set strict recall": "4393/5614"
+    },
+    {
+      "Detector at 0.50": "Published GLiNER2-PII, 35 prompts",
+      "T2-dev strict recall": "980/1080",
+      "T2-dev character precision": "12293/14063",
+      "T1 OpenPII-1M strict recall": "\u2014",
+      "Swiss-set strict recall": "\u2014"
+    }
+  ]
+}

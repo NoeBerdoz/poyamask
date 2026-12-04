@@ -195,6 +195,119 @@ This is well within our USD 50 of credits. Delete the saved model when it is no 
 gcloud --configuration=tsm-machledata storage rm -r gs://tsm-machledata-anonymizer-training/smoke/output
 ```
 
+### The teacher v1 (#46)
+
+The jobs of the teacher ([teacher.md](teacher.md#the-training-job)). The real cost comes from the billing export of the project (BigQuery dataset `billing_export`, read on 2026-11-29), whose rows carry the `submission_id` label of each job. It is before credits. Three more attempts, on 2026-11-23 and 2026-11-28, got no T4 ("Resources are insufficient in region"), never started and cost nothing.
+
+| Job | Date | Running time | T4 | n1-standard-4 (cores, memory) | Disk | Real cost |
+|---|---|---|---|---|---|---|
+| `--trial` (batch 8) | 2026-11-22 | 16.1 min | 0.11 | 0.06 | 0.01 | USD 0.18 |
+| `--trial` (batch 4 × 2) | 2026-11-23 | 14.1 min | 0.09 | 0.06 | 0.01 | USD 0.16 |
+| `--full`, stopped by an out-of-memory error | 2026-11-28 | 56.8 min | 0.38 | 0.23 | 0.03 | USD 0.64 |
+| `--full`, the teacher v1 | 2026-11-28 | 165.4 min | 1.11 | 0.66 | 0.08 | USD 1.85 |
+| **Total** | | **252.4 min** | **1.69** | **1.01** | **0.13** | **USD 2.83** |
+
+The billed GPU time matches the running time (2.756 T4 hours for the teacher). The disk, about 5 % of the cost, is not in the list price of the smoke test above, so the real cost is a little higher than the USD 2.61 of the list price. The education credits covered USD 2.80 of it.
+
+```sql
+SELECT (SELECT value FROM UNNEST(labels) WHERE key = 'submission_id') AS submission,
+       sku.description, SUM(cost) AS cost
+FROM `tsmmachledata-projet.billing_export.gcp_billing_export_v1_01FE24_7664CE_7D86A8`
+WHERE DATE(_PARTITIONTIME) >= '2026-11-21' AND service.description LIKE '%Vertex%'
+GROUP BY 1, 2 ORDER BY 1, 2
+```
+
+The teacher took 2 h 39 of training for 50,000 rows and 2 epochs, 5,499 characters per second. Its two archives (1.1 GB each) are stored twice, in the training bucket and in the DVC remote, about USD 0.09 per month together.
+
+## Run a teacher screen
+
+From a clean, pushed checkout with the training subset and its DVC pointer, set up the Google login and MLflow URL as described in [the teacher guide](teacher.md#the-training-job). Start a named profile with `uv run python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>`. The default screen trains on all 50,000 rows of the frozen v1 subset for one epoch. Use `--full --run <profile> --id <name>` for the two-epoch run.
+
+On 2026-11-30, a screen waited 36 minutes and failed because T4 capacity was exhausted in `europe-west4`. Use `--machine l4` to select one L4 on `g2-standard-8`, or keep the default T4. Add `--flex-start` on L4 to queue for capacity through Dynamic Workload Scheduler. The queue limit is 24 hours by default and can be set with `--max-wait-seconds` (0 waits indefinitely). The five-hour screen cap begins when the job runs. In `europe-west4`, Flex Start uses the Vertex training quota `custom_model_training_preemptible_nvidia_l4_gpus`. On-demand L4 uses `custom_model_training_nvidia_l4_gpus`.
+
+Use `--region` with `europe-west1`, `europe-west3`, `us-central1`, `us-east4` or `us-west1` to submit in another region. Each region needs its own L4 training quota. The default is `europe-west4`, and switching regions requires a fresh `--id`.
+
+Re-run the same command to re-attach to the job. The submission includes the mode, profile, run name and machine. When the job succeeds, the launcher downloads the standalone checkpoints and `training.json` into `.pipeline/teacher/<submission>/` and verifies the archives against the recorded hashes. The default screen produces `rows-10000.tar.gz` and `model.tar.gz`.
+
+## Build the promoted teacher target cache
+
+The full NoeBerdoz/tsm-machledata-anonymizer#68 cache uses one L4 on
+`g2-standard-8`, under the same training service account and five-hour job
+cap as the teacher screens. Set up Google login and the MLflow HTTPS URL as
+for a teacher screen. From a clean committed checkout, recover the DVC inputs
+and submit the job when approved.
+
+```sh
+uv run dvc pull data/train/teacher-v2-aug.jsonl.dvc models/teacher-v2/model.tar.gz.dvc
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full
+```
+
+Add `--dry-run` to print the job without contacting cloud services. The job
+defaults to `europe-west4`. Add `--flex-start` to queue for L4 capacity. Reuse
+the same ID and arguments from the same commit to reattach.
+
+The worker publishes `teacher-v2-targets.sqlite` and its JSON summary under
+`gs://tsm-machledata-anonymizer-training/pipeline/outputs/<submission_id>/`.
+It publishes both before opening the MLflow run. The run in `tsm-training`
+logs the submission ID, output URI, verified provenance, row and sample counts,
+run time, size and SHA-256. A separate tracking receipt records the finished
+run ID. Without that receipt the recovered summary shows tracking as pending.
+The launcher verifies the download and places it at `data/train/teacher-v2-targets.sqlite`.
+
+If the job fails during tracking, use the same `--id` value to
+recover the verified cache. With an MLflow login that can write to
+`tsm-training`, retry tracking from the published output. Both commands use
+the existing Cloud Storage output and skip job submission.
+
+```sh
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --recover
+uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --retry-tracking
+```
+
+Use the submission ID to look up actual charges in the billing export after
+the run and record them here. Version the verified cache with DVC.
+
+```sh
+uv run dvc add data/train/teacher-v2-targets.sqlite
+uv run dvc push data/train/teacher-v2-targets.sqlite.dvc
+```
+
+### Full cache run on 2 December 2026
+
+| Region | Job ID | Outcome | Compute cost before credits |
+|---|---|---|---:|
+| `europe-west4` | `3133762689264779264` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-west1` | `3063581411819651072` | L4 capacity unavailable during provisioning | USD 0 |
+| `us-east4` | `6538781769049571328` | Published and verified all 50,000 rows | USD 0.71 estimated |
+
+The `us-east4` job used one NVIDIA L4 on `g2-standard-8` with standard
+scheduling. It ran from 22:43:06 to 23:26:21 UTC (43 min 15 s). Using the
+published `g2-standard-8` reference rate of USD 0.98181 per hour gives USD 0.71
+for the worker before credits and separate disk or storage charges. The billing
+export had no rows for these submissions when checked on 3 December. The paid
+submission ID for the next billing lookup is `819bf37e86ffeb6f4f74c1aa71159326`.
+[Google Cloud custom training pricing](https://cloud.google.com/products/gemini-enterprise-agent-platform/pricing?hl=en#custom_training)
+
+The worker exited with an MLflow artifact-upload error after publishing the
+cache. Retrying tracking from the durable output finished
+`tsm-training` run `051fac0f1fb34b6884ecebb9ec3fd413` and uploaded its summary
+artifact. The worker installation now pins the GCS client used by MLflow.
+
+For a local build, unpack the promoted archive into a fresh checkpoint
+directory and start the builder with the frozen training file in `data/train/`.
+
+```sh
+mkdir -p .pipeline/teacher-v2-targets-model
+tar -xzf models/teacher-v2/model.tar.gz -C .pipeline/teacher-v2-targets-model
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.teacher_targets \
+  --teacher-dir .pipeline/teacher-v2-targets-model
+```
+
+To measure a prefix, use `--limit 200 --cache .pipeline/teacher-v2-trial.sqlite`.
+The local builder requires clean tracked build sources. Re-running the command
+resumes a cache with matching provenance and validates the stored row digests.
+The training loader requires the complete 50,000-row cache.
+
 ## Run the DVC pipeline
 
 Complete the [training setup](gcp-setup.md#training-from-github-actions) first.

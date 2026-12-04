@@ -16,6 +16,15 @@ training:
   # 4 rows per step, 2 steps per update: the batch of 8 of the trial with less GPU memory.
   batch_size: 4
   gradient_accumulation_steps: 2
+  machines:
+    t4:
+      machineType: n1-standard-4
+      acceleratorType: NVIDIA_TESLA_T4
+      acceleratorCount: 1
+    l4:
+      machineType: g2-standard-8
+      acceleratorType: NVIDIA_L4
+      acceleratorCount: 1
   modes:
     # `dvc repro` in GitHub Actions: a pipeline check that fits in the 90-minute runner.
     ci:
@@ -32,6 +41,92 @@ training:
       max_hours: 5
       rows: null
       holdout_rows: 0
+    screen:
+      max_hours: 5
+      rows: 50000
+      epochs: 1
+      holdout_rows: 0
+      checkpoint_rows: 10000
+  runs:
+    v1-legacy:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: all_targets
+    v1-fixed:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+    # v1-fixed on the format-augmented subset (#128).
+    v2-aug:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      data: data/train/teacher-v2-aug.jsonl.dvc
+    # v2-aug with the diagnosis-driven data changes (#128).
+    v3-aug:
+      recipe: full
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      data: data/train/teacher-v3-aug.jsonl.dvc
+    lora:
+      recipe: lora
+      # The base encoder is frozen. Its adapters use lora.lr.
+      encoder_lr: 1.0e-5
+      task_lr: 5.0e-4
+      supervision: source
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        lr: 1.0e-4
+        target_modules: [encoder.query, encoder.key, encoder.value]
+    low-lr:
+      recipe: full
+      encoder_lr: 3.0e-6
+      task_lr: 3.0e-5
+      supervision: source
+
+  # Student profiles use the pinned v2 run 2 L4 recipe.
+  student_runs:
+    student-every-other-full-a5:
+      student: {mode: screen, init: every-other, vocabulary: full, alpha: 0.5}
+    student-every-other-full-a7:
+      student: {mode: screen, init: every-other, vocabulary: full, alpha: 0.7}
+    student-every-other-min10-a5:
+      student: {mode: screen, init: every-other, vocabulary: min10, alpha: 0.5}
+    student-every-other-min10-a7:
+      student: {mode: screen, init: every-other, vocabulary: min10, alpha: 0.7}
+    student-first-full-a5:
+      student: {mode: screen, init: first, vocabulary: full, alpha: 0.5}
+    student-first-full-a7:
+      student: {mode: screen, init: first, vocabulary: full, alpha: 0.7}
+    student-first-min10-a5:
+      student: {mode: screen, init: first, vocabulary: min10, alpha: 0.5}
+    student-first-min10-a7:
+      student: {mode: screen, init: first, vocabulary: min10, alpha: 0.7}
+    student-distilled:
+      student: {mode: full, role: distilled}
+    student-control:
+      student: {mode: full, role: control}
+    student-qat:
+      student: {mode: full, role: qat}
+
+# The student (#69, docs/distillation.md). #70 screens every candidate on T2-val and keeps one.
+distillation:
+  layers: 6
+  # every-other keeps the teacher's layers 0, 2, ..., 10; first keeps layers 0 to 5.
+  inits: [every-other, first]
+  vocabularies:
+    - data/train/teacher-v1-kept-tokens.json
+    - data/train/teacher-v1-kept-tokens-min10.json
+  # Mix v2 teacher character BCE with source-aware gold span BCE (docs/distillation.md).
+  alphas: [0.5, 0.7]
+  # The control student of O1 learns from the gold labels only.
+  control_alpha: 0
 
 o2:
   base_url: http://127.0.0.1:11434/v1
@@ -41,7 +136,7 @@ o2:
   settings:
     temperature: 0.6
     top_p: 0.95
-    max_tokens: 4096
+    max_tokens: 8192
     stream: false
 
 quality_gate:
@@ -49,10 +144,9 @@ quality_gate:
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
   release:
     min_teacher_recall_ratio: "95/100"
-    # TODO: Fill in the GLiNER2-PII ratios from T2-dev (NoeBerdoz/tsm-machledata-anonymizer#56).
-    # Use "n_protected/n_entities" and "correct_chars/predicted_chars".
-    min_published_recall: null
-    min_char_precision: null
+    # Published GLiNER2-PII model-only counts from the pre-tuning T2-dev baseline in docs/baselines.md.
+    min_published_recall: "959/1080"
+    min_char_precision: "12064/13072"
     min_swiss_recall: "99/100"
     teacher_size_bytes: 1244444426
     max_size_ratio: "1/8"

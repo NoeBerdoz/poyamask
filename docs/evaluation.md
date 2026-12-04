@@ -91,6 +91,8 @@ The runner calls the app's backend LLM code in the same process. Each run saves 
 
 For NoeBerdoz/tsm-machledata-anonymizer#61, review the full baseline candidate and, once approved, save it as `results/o2/baseline-<prompts-sha256>.json` and commit it with the manifest hash. Subsequent detector runs require that frozen file and check that its prompt hash, extracted input texts and LLM settings match.
 
+The frozen `prompts.jsonl` has SHA-256 `5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2`. Its baseline, [`results/o2/baseline-5725dc50….json`](../results/o2/baseline-5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2.json), solves 20 of the 20 test prompts and 5 of the 5 stress prompts with `qwen3:4b` and the settings in `params.yaml`. A first run with a maximum of 4,096 generated tokens solved 17 of 20: on 8 of its 60 answers the model returned an empty answer, most likely because its reasoning used up the limit, and `o2-it-03` returned the budget with its currency. So we raised the limit to 8,192 tokens and asked for the budget as a number only.
+
 ```sh
 uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl models/gliner2-pii results/o2/
 ```

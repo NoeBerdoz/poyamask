@@ -48,6 +48,10 @@ baselines = [
     "de-core-news-lg",
     "it-core-news-lg",
 ]
+# The plots of report/figures/ (python -m pii_anonymizer.o3_curve plot).
+figures = [
+    "matplotlib>=3.11.2",
+]
 mlflow-server = [
     "mlflow[auth]==3.18.0",
 ]

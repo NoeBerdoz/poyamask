@@ -18,7 +18,7 @@ from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from torch import nn  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer import tracking, training_pipeline  # noqa: E402
+from pii_anonymizer import o3_curve, prune_gliner2, tracking, training_pipeline  # noqa: E402
 from pii_anonymizer.evaluate import DETECTORS, evaluate  # noqa: E402
 from pii_anonymizer.quantize_gliner2 import (  # noqa: E402
     MANIFEST_FILE,
@@ -190,6 +190,42 @@ def test_int8_tokenizer_variants_keep_separate_evaluation_rows(tmp_path, monkeyp
             rows = list(csv.DictReader(f))
         assert len(rows) == 2
         assert len({row["runtime"] for row in rows}) == 2
+
+
+@pytest.mark.parametrize(
+    ("candidate_pool", "scorer"),
+    [("per_query", "SparseBoundaryPairScorer"), ("shared", "SharedPoolScorer")],
+)
+def test_o3_boundary_records_its_scorer_and_refuses_shared_mode(
+    tmp_path, monkeypatch, candidate_pool, scorer
+):
+    source = tmp_path / "checkpoint"
+    tiny_model("boundary", boundary_head={"candidate_pool": candidate_pool}).save_pretrained(source)
+    (source / "labels.json").write_text('["person"]')
+    dataset = tmp_path / "t2-dev.jsonl"
+    dataset.write_text('{"id":"1","text":"Alice writes","entities":[]}\n')
+    ids = tmp_path / "latency_ids.txt"
+    ids.write_text("1\n")
+    tokens = tmp_path / "tokens.json"
+    monkeypatch.setattr(prune_gliner2, "TRAINING_SUBSET", dataset)
+    prune_gliner2.freeze_tokens(source, tokens, "test")
+    points = tmp_path / "points"
+    o3_curve.build(source, points, tokens)
+
+    rows = o3_curve.score(points, [dataset], tmp_path / "results", latency_ids=ids)
+    assert len(rows) == len(o3_curve.POINTS)
+    for row in rows:
+        assert row["runtime"].endswith(f"span_scorer={scorer}")
+        assert row["latency_calls"] == "10"
+
+    def unexpected_evaluation(*args, **kwargs):
+        pytest.fail("shared mode must reject boundary checkpoints before evaluation")
+
+    monkeypatch.setattr("pii_anonymizer.evaluate.evaluate", unexpected_evaluation)
+    shared_out = tmp_path / "shared"
+    with pytest.raises(o3_curve.O3Error, match=r"--shared-scorer requires.*span.*boundary"):
+        o3_curve.score(points, [dataset], shared_out, shared_scorer=True)
+    assert not shared_out.exists()
 
 
 def test_int8_count_lstm_v2_extracts_entities(tmp_path):

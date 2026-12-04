@@ -344,7 +344,8 @@ def it_03(out, rng):
     ]
     write_docx(out / "verbale.docx", paragraphs)
     prompt = (
-        "Riassumi il verbale allegato in JSON con le chiavi responsabile, budget "
+        "Riassumi il verbale allegato in JSON con le chiavi responsabile, "
+        "budget (solo il numero, senza valuta) "
         "e scadenza_iscrizioni (formato GG.MM.AAAA)."
     )
     return dict(

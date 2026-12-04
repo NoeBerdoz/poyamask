@@ -5,8 +5,9 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from hashlib import file_digest, sha256
+from hashlib import file_digest
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 import torch
@@ -16,10 +17,12 @@ from gliner2.models.base import load_extractor_tokenizer
 from torch import nn
 from transformers import AutoConfig
 
+from pii_anonymizer.model_identity import files_digest as _artifact_sha256
 from pii_anonymizer.quantization import load_quantized_weights, quantize_weights
 
 WEIGHTS_FILE = "model-int8.pt"
 MANIFEST_FILE = "quantization.json"
+LABELS_FILE = "labels.json"
 FLOAT_ACTIVATION_PATTERN = re.compile(r"encoder\.encoder\.layer\.\d+\.output\.dense")
 # Files from converters that predate the manifest, including optional tokenizer assets.
 LEGACY_FILES = (
@@ -77,14 +80,6 @@ def _inference_file_digests(folder: Path, files: Sequence[Path]) -> dict[str, by
     return digests
 
 
-def _artifact_sha256(digests: dict[str, bytes]) -> str:
-    digest = sha256()
-    # Include relative names in a stable order so swapping two files changes the digest.
-    for name, file_sha256 in sorted(digests.items()):
-        digest.update(name.encode("utf-8") + b"\0" + file_sha256)
-    return digest.hexdigest()
-
-
 def read_int8_artifact(folder: Path) -> Int8Artifact:
     """Read the converter's provenance and emitted files for evaluation."""
     manifest = folder / MANIFEST_FILE
@@ -128,6 +123,9 @@ def write_int8_model(source: Path, destination: Path) -> None:
         model.config.save_pretrained(folder)
         model.encoder.config.save_pretrained(folder / "encoder_config")
         model.processor.tokenizer.save_pretrained(folder)
+        # Fine-tuned checkpoints name their own labels. Keep them with the int8 weights.
+        if (source / LABELS_FILE).is_file():
+            copyfile(source / LABELS_FILE, folder / LABELS_FILE)
         torch.save(model.state_dict(), folder / WEIGHTS_FILE)
         files = [path for path in folder.rglob("*") if path.is_file()]
         digests = _inference_file_digests(folder, files)

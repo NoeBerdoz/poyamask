@@ -102,27 +102,35 @@ class Latency:
     p95_ms_per_100_words: float | None
 
 
-def measure_latency(
-    detect: Callable[[str], object],
-    texts: Sequence[str],
+def measure_latency[T](
+    detect: Callable[[T], object],
+    texts: Sequence[T],
     warmup: int = WARMUP_CALLS,
     runs: int = RUNS_PER_INPUT,
     clock: Callable[[], float] = time.perf_counter,
+    *,
+    text_of: Callable[[T], str] = str,
+    warmup_per_input: bool = False,
 ) -> Latency:
     """Time `detect` on each text, one text per call (batch size 1).
 
     The detector must already be loaded. The first `warmup` calls go through the texts in
-    order and are not recorded. Then each text runs `runs` times. `clock` returns seconds.
+    order and are not recorded. With `warmup_per_input`, warm each text immediately before
+    its `runs` timed calls instead. `clock` returns seconds.
     """
     if not texts:
         raise ValueError("no texts to time")
-    for i in range(warmup):
-        detect(texts[i % len(texts)])
+    if not warmup_per_input:
+        for i in range(warmup):
+            detect(texts[i % len(texts)])
 
     times_ms = []
     times_per_100_words = []
     for text in texts:
-        words = count_words(text)
+        if warmup_per_input:
+            for _ in range(warmup):
+                detect(text)
+        words = count_words(text_of(text))
         for _ in range(runs):
             start = clock()
             detect(text)
