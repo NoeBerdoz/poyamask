@@ -220,7 +220,26 @@ with its status.
 
 ## Results, 2–3 December 2026
 
-### Screens
+### Screens using teacher v1
+
+Each screen trained on the same 50,000 rows for 1 epoch on a T4, in 48 to 52 minutes. It skipped 15 or 16 of about 12,500 batches that did not fit in the T4's memory. `student-first-min10-a07` did not run: `europe-west4` had no T4 on 2 and 3 December, and its job waited 30 minutes each time without starting. We skipped it. It combines the two weaker choices of the other screens, and its alpha 0.5 sibling scored last.
+
+Model only, 35 labels, threshold 0.50, scored with `candidate_report --report-only`:
+
+| Screen | Weighted T2-val recall | Weighted character precision | Public recall |
+|---|---|---|---|
+| every-other-a07 | 93.60 % [(2620/3) / 933] | 82.91 % [13412 / 16177] | 92.17 % [6332 / 6870] |
+| every-other-a05 | 93.07 % [(2605/3) / 933] | 83.11 % [(40118/3) / 16091] | 91.83 % [6309 / 6870] |
+| every-other-min10-a07 | 92.85 % [(2599/3) / 933] | 82.67 % [13362 / (48490/3)] | 91.19 % [6265 / 6870] |
+| every-other-min10-a05 | 92.57 % [(2591/3) / 933] | 82.30 % [13371 / (48739/3)] | 91.59 % [6292 / 6870] |
+| first-a05 | 91.39 % [(2558/3) / 933] | 83.75 % [(39676/3) / (47375/3)] | 92.10 % [6327 / 6870] |
+| first-a07 | 89.46 % [(2504/3) / 933] | 83.56 % [(39668/3) / (47470/3)] | 91.97 % [6318 / 6870] |
+| first-min10-a05 | 88.92 % [(2489/3) / 933] | 83.59 % [13143 / (47170/3)] | 90.06 % [6187 / 6870] |
+| Teacher v1 | 84.89 % [792 / 933] | 82.80 % [(36346/3) / (43898/3)] | 95.55 % [6564 / 6870] |
+
+`every-other-a07` leads by 5 weighted entities, more than the 2-entity tie margin, so it is chosen: every-other layers, the #71 vocabulary and alpha 0.7.
+
+### Screens using teacher v2
 
 All eight cells completed. The table lists their numbered placement records in
 order. × marks a failed placement and ✓ marks the completed training run.
