@@ -27,6 +27,12 @@ TOKEN_SHA256 = {
     "full": "55e447f82af7381b1e8ebaddac04424b39f61d846f10903f6b51f8f2a33bc350",
     "min10": "ca537fa29bf04e881ccff5d09b5041c6d0d58159c57d4cd9343568ebd2b63324",
 }
+QAT_PROFILE = "student-qat"
+QAT_SOURCE_SHA256 = "a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a"
+QAT_CACHE_SHA256 = "d23d2d2f78badd253259c6aa50e084dae14f695e18dd05b55f250a6ead9ddc5f"
+QAT_PTQ_SHA256 = "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
+QAT_SOURCE_NAME = "qat-source.tar.gz"
+QAT_EXPERIMENT = hashlib.sha256(f"{QAT_PROFILE}:{QAT_SOURCE_SHA256}".encode()).hexdigest()[:32]
 INITIAL_MANIFEST = "student_export.json"
 SCREEN_VERDICTS = frozenset(
     {"eligible", "fallback, public recall guard missed", "fallback, precision guard missed"}
@@ -41,6 +47,12 @@ def file_sha256(path: Path) -> str:
 def experiment_id(revision: str, params_sha256: str) -> str:
     identity = json.dumps(["w4-student-selection-v2", revision, params_sha256])
     return hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+def student_experiment_id(revision: str, params_sha256: str, profile: str | None) -> str:
+    if profile == QAT_PROFILE:
+        return QAT_EXPERIMENT
+    return experiment_id(revision, params_sha256)
 
 
 def student_submission_id(experiment: str, profile: str, number: int) -> str:
@@ -126,6 +138,10 @@ def verify_initial_checkpoint(folder: Path, config: dict) -> dict:
 
 
 def student_configuration(profile: dict, selection: dict | None) -> dict:
+    if profile.get("role") == "qat":
+        if selection is not None:
+            raise ValueError("QAT uses the locked distilled checkpoint")
+        return {"init": "first", "vocabulary": "full", "alpha": 0.5}
     if profile["mode"] == "screen":
         if selection is not None:
             raise ValueError("A screen uses its frozen profile without a selection report")

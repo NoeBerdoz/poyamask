@@ -718,3 +718,82 @@ def test_spot_rejects_non_l4_and_flex_queue_limit(machine, wait):
             max_wait_seconds=wait,
             spot=True,
         )
+
+
+def test_qat_driver_and_history_count_separate_limits(qat_history, monkeypatch):
+    cell, write = qat_history
+    for number in range(1, 13):
+        write(number, "interruption" if number in (1, 2) else "placement")
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=True,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_attempt_usd=None,
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    seen = []
+
+    def launch(options, **_kwargs):
+        seen.append(options.attempt)
+        write(options.attempt, "placement")
+        raise SystemExit("capacity")
+
+    monkeypatch.setattr(cloud, "launch", launch)
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    assert not screens.drive_cell(
+        args, "revision", cloud.QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots
+    )
+    assert seen == [13, 14]
+    assert len(student_attempts.read_attempts(cell, cloud.QAT_PROFILE)) == 14
+    write(15, "placement")
+    with pytest.raises(ValueError, match="inconsistent attempt"):
+        student_attempts.read_attempts(cell, cloud.QAT_PROFILE)
+
+
+def test_qat_restart_reserves_each_worker_once(qat_history, monkeypatch):
+    from decimal import Decimal
+
+    cell, write = qat_history
+    cell.mkdir(parents=True)
+    args = SimpleNamespace(
+        verified_continuation=None,
+        plan=False,
+        plan_after_cancel=None,
+        placement_deadline=None,
+        qat_accrued_usd=student_attempts.QAT_SPEND_CEILING - 4,
+        qat_attempt_usd=Decimal(2),
+        restart_placement_after=None,
+        max_wait_seconds=None,
+    )
+    visits = []
+
+    def launch(options, **_kwargs):
+        visits.append(options.attempt)
+        if options.attempt == 1:
+            # An operator exits before the original launcher can process the preemption.
+            raise KeyboardInterrupt
+        write(options.attempt, "succeeded")
+
+    monkeypatch.setattr(cloud, "launch", launch)
+    placements, slots = screens.screen_placements(["us-central1:spot"], None)
+    drive = (args, "revision", cloud.QAT_PROFILE, {"mode": "full"}, cell, None, placements, slots)
+    with pytest.raises(KeyboardInterrupt):
+        screens.run_cell(*drive)
+    write(1, "interruption")
+    args.qat_accrued_usd = student_attempts.QAT_SPEND_CEILING - 2
+    assert screens.run_cell(*drive)
+    assert visits == [1, 2]
+    reservation = json.loads((cell / "attempt-2" / "cost-reservation.json").read_bytes())
+    assert reservation["projected_usd"] == reservation["ceiling_usd"]
+    assert reservation["ceiling_usd"] == str(student_attempts.QAT_SPEND_CEILING)
+
+
+def test_qat_history_rejects_an_unconfirmed_worker_failure(qat_history):
+    cell, write = qat_history
+    folder, attempt = write(1, "interruption")
+    del attempt["evidence"]["vertex_error_info"]
+    cloud.write_attempt(folder / "attempt.json", attempt)
+    with pytest.raises(ValueError, match="inconsistent attempt history"):
+        student_attempts.read_attempts(cell, cloud.QAT_PROFILE)

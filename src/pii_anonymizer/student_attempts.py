@@ -3,11 +3,16 @@
 import hashlib
 import json
 import re
+from decimal import Decimal, InvalidOperation
 
-from pii_anonymizer.student import student_submission_id
+from pii_anonymizer.student import QAT_EXPERIMENT, QAT_PROFILE, student_submission_id
 
 MAX_WORKER_ATTEMPTS = 3
 MAX_SUBMISSIONS = 12
+QAT_SPEND_CEILING = Decimal(20)
+QAT_COST_BASELINE = "cost-baseline.json"
+QAT_COST_RESERVATION = "cost-reservation.json"
+QAT_COST_REFUSAL = "cost-refusal.json"
 FROZEN_EXPERIMENT = "c153b1e1d53f31ac7e6edc096a708486"
 DEADLINE_PROFILE = "student-every-other-min10-a7"
 FROZEN_DEADLINE = "2026-12-03T15:00:00Z"
@@ -124,9 +129,35 @@ def vertex_interruption(detail):
     )
 
 
-def budget_available(attempts):
+def budget_exhaustion(attempts, profile=None):
     worker_attempts = sum(not placement_failure(attempt) for attempt in attempts)
-    return len(attempts) < MAX_SUBMISSIONS and worker_attempts < MAX_WORKER_ATTEMPTS
+    if worker_attempts >= MAX_WORKER_ATTEMPTS:
+        return "worker_attempts_exhausted"
+    if profile == QAT_PROFILE:
+        if len(attempts) - worker_attempts >= MAX_SUBMISSIONS:
+            return "placement_failures_exhausted"
+    elif len(attempts) >= MAX_SUBMISSIONS:
+        return "submissions_exhausted"
+    return None
+
+
+def budget_available(attempts, profile=None):
+    return budget_exhaustion(attempts, profile) is None
+
+
+def qat_retryable_failure(attempt):
+    if not attempt.get("failure"):
+        return False
+    evidence = attempt.get("evidence", {})
+    if placement_failure(attempt):
+        return not attempt.get("job") or evidence.get("vertex_service_logs") is True
+    return (
+        attempt.get("worker_started") is True
+        and bool(attempt.get("job"))
+        and isinstance(evidence.get("training_outputs"), list)
+        and "training.json" not in evidence["training_outputs"]
+        and vertex_interruption(evidence.get("vertex_error_info", {}))
+    )
 
 
 def read_attempts(cell, profile, guard=lambda *paths: None):
@@ -150,7 +181,7 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
         proof = attempt.get("continuation")
         if (
             number != len(attempts) + 1
-            or not budget_available(attempts)
+            or not budget_available(attempts, profile)
             or attempt["number"] != number
             or attempt["status"] not in OUTSTANDING | TERMINAL
             or not isinstance(attempt["input_fingerprint"], str)
@@ -172,6 +203,13 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
                 )
             )
             or (proof is not None and experiment != FROZEN_EXPERIMENT)
+            or (
+                profile == QAT_PROFILE
+                and (
+                    origin != experiment
+                    or (attempt["status"] == "job_failed" and not qat_retryable_failure(attempt))
+                )
+            )
         ):
             raise ValueError(f"{profile}: inconsistent attempt history")
         if experiment == FROZEN_EXPERIMENT:
@@ -182,3 +220,80 @@ def read_attempts(cell, profile, guard=lambda *paths: None):
     if experiment == FROZEN_EXPERIMENT and len(attempts) < len(FROZEN_HISTORY.get(profile, ())):
         raise ValueError(f"{profile}: incomplete frozen attempt history")
     return attempts
+
+
+def read_qat_cell(cell, guard):
+    if cell.name != QAT_PROFILE or cell.parent.name != QAT_EXPERIMENT:
+        raise ValueError("Expected the frozen QAT experiment directory")
+    return read_attempts(cell, QAT_PROFILE, guard)
+
+
+def read_qat_history(folder, guard):
+    """Require an attempt directory in the frozen QAT experiment's current history."""
+    history = read_qat_cell(folder.parent, guard)
+    if not history or folder.name != f"attempt-{history[-1]['number']}":
+        raise ValueError("QAT input must name the latest recorded attempt")
+    return history
+
+
+def qat_amount(value):
+    try:
+        amount = Decimal(value)
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError("Invalid QAT spend amount") from error
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Invalid QAT spend amount")
+    return amount
+
+
+def qat_cost_projection(cell, history, baseline, proposed_bound, guard=lambda *paths: None):
+    """Price the next worker against the reservations belonging to the current history."""
+    baseline, proposed_bound = qat_amount(baseline), qat_amount(proposed_bound)
+    if proposed_bound == 0:
+        raise ValueError("The proposed QAT worker bound must be positive")
+    projected = baseline + proposed_bound
+    reservations = []
+    for attempt in history:
+        if placement_failure(attempt):
+            continue
+        path = cell / f"attempt-{attempt['number']}" / QAT_COST_RESERVATION
+        guard(path)
+        bound = qat_amount(json.loads(path.read_bytes())["per_worker_ceiling_usd"])
+        if bound == 0:
+            raise ValueError("A started QAT worker reservation must be positive")
+        projected += bound
+        reservations.append(
+            {"submission_id": attempt["submission_id"], "per_worker_ceiling_usd": str(bound)}
+        )
+    return {
+        "ceiling_usd": str(QAT_SPEND_CEILING),
+        "pre_qat_usd": str(baseline),
+        "reservations": reservations,
+        "proposed_worker_ceiling_usd": str(proposed_bound),
+        "projected_usd": str(projected),
+        "history_sha256": canonical_hash(history),
+    }
+
+
+def verify_qat_spend_refusal(path, history, guard):
+    """Verify a live refusal against the current history, baseline and worker receipts."""
+    if history and (
+        history[-1]["status"] != "job_failed"
+        or history[-1].get("evidence", {}).get("placement_deadline")
+        or not budget_available(history, QAT_PROFILE)
+    ):
+        raise ValueError("QAT spend refusal does not match a retryable history")
+    baseline_path = path.parent / QAT_COST_BASELINE
+    guard(path, baseline_path)
+    try:
+        raw = path.read_bytes()
+        receipt = json.loads(raw)
+        baseline = json.loads(baseline_path.read_bytes())["pre_qat_usd"]
+        expected = qat_cost_projection(
+            path.parent, history, baseline, receipt["proposed_worker_ceiling_usd"], guard
+        )
+        if receipt == expected and qat_amount(expected["projected_usd"]) > QAT_SPEND_CEILING:
+            return receipt, hashlib.sha256(raw).hexdigest()
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise ValueError("QAT spend refusal has incomplete or invalid cost evidence") from error
+    raise ValueError("QAT spend refusal differs from the current history or cost evidence")

@@ -38,6 +38,8 @@ Both sets carry gold character offsets (the exact position of each true entity).
 
 ### O1 Protection
 
+[See the student development recall and delivery decision](distillation.md#results-23-december-2026).
+
 The quantized student keeps at least 95 % of the fine-tuned teacher's recall on T1 and on T2-final, and never falls below GLiNER2-PII as published. With the regex, the app's detector reaches at least 99 % recall on Swiss structured identifiers.
 
 - **S.** We compare the delivered student (v3, distilled and quantized) with the fine-tuned teacher (v1) on T1 and on T2-final, each set separately. All comparisons use the same entity types. The 95 % ratio and the floor compare the models alone, without the regex rules, on each test set, so that they measure what compression costs. The Swiss line measures the app's detector: the regex and the model together. The Swiss structured identifiers are AVS numbers, IBANs and phone numbers. We also report the recall of the regex and the model together, as the app runs them, and: the student's absolute recall, overall and per type; GLiNER2-PII's recall per type; and a control student. The control has the same architecture, data and budget, but it learns from the gold labels only (alpha = 0). It answers the question "does distillation help?", whatever the answer is. If time allows, we also report recall and character precision on out-of-distribution sets: SPY, TAB, GraSCCo_PHI and BigCode PII (see [datasets.md](datasets.md) for their licences; BigCode PII is gated and is never redistributed). These sets are optional.
@@ -59,6 +61,8 @@ The runner reads the LLM settings from `o2` in `params.yaml`. The default is loc
 - **T.** The prompts are frozen with T2, by v1 (30 November). We evaluate it at the final talk, in week 14 of the course plan (mid-December 2026).
 
 ### O3 Compression
+
+[See the student export sizes and development CPU timings](distillation.md#results-23-december-2026).
 
 The delivered student is at least 8 times smaller and at least 1.5 times faster than the fp32 teacher on a laptop CPU.
 
