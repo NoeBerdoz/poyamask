@@ -536,6 +536,18 @@ Run once as an operator after deploying `pii-backend-demo` from the approved `DE
 Use uniform bucket-level access on both buckets. Set up the demo backend account and
 the `piiModelArchiveReader` role first. [Model delivery permissions](#model-delivery-permissions)
 
+**Resolve the two delivery archives first.** Before changing WIF, MLflow or storage,
+read `run_id` and `model_sha256` from `models/teacher-v2/training.json` and
+`models/teacher-v1/training.json`. Fetch each run with
+`GET /api/2.0/mlflow/runs/get?run_id=<run_id>` using an existing MLflow login with read
+access. Check that both runs finished in `tsm-training` with their recorded
+`model_sha256`. Trim the trailing slash from each run's `artifact_uri` and append
+`/models/<model_sha256>/model.tar.gz`. Check that the two resulting names are distinct,
+valid object names under `runs/` in the gate experiment bucket,
+`tsmmachledata-projet-mlflow`. Print them and save them in a local file outside the
+repository, one URI per line. Keep this file for grant removal.
+[Registry archive layout](model-registry.md)
+
 **Federate the two jobs.** Use the separate pool below. The provider matches immutable
 repository and owner IDs, `demo-publish.yml` on `main`, the dispatch event and the two
 environments. Bind each environment to its own service account.
@@ -570,18 +582,11 @@ bind_demo_wif add-iam-policy-binding "$GATE" training-gate
 bind_demo_wif add-iam-policy-binding "$PUBLISH" demo-publish
 ```
 
-**Resolve the two delivery archives.** Read `run_id` and `model_sha256` from
-`models/teacher-v2/training.json` and `models/teacher-v1/training.json`. As an MLflow
-administrator, fetch each run with `GET /api/2.0/mlflow/runs/get?run_id=<run_id>`. Check
-that it finished in `tsm-training` with the recorded `model_sha256`. Take its
-`artifact_uri`, trim a trailing slash, and append `/models/<model_sha256>/model.tar.gz`.
-Both archives must be in the gate experiment bucket, `tsmmachledata-projet-mlflow`.
-Save the two URIs for grant removal. [Registry archive layout](model-registry.md)
-
 **Grant object access.** Use the exact-object condition from the delivery setup for
 each named object. For a DVC pointer's committed MD5, the cache name is
 `dvcstore/files/md5/<first two>/<rest>` in `tsm-machledata-anonymizer-dvc`. The workflow
-pulls one pointer at a time, using exact cache lookups.
+downloads each named object directly and checks its size and MD5 before the gate or
+publication checks its SHA-256.
 
 | Account | Role | Object scope |
 | --- | --- | --- |
@@ -600,7 +605,10 @@ in the delivery setup to create the non-admin `actions-demo-publisher`. Grant `R
 on `tsm-gates` and `tsm-training` and `EDIT` on the pre-created `pii-teacher-demo`
 only. Keep the gate login `actions` and the backend reader `delivery-demo`.
 Restrict both GitHub environments to the `main` branch with no tag rules. Require a
-reviewer and prevent self-review on `demo-publish`. Set the following entries.
+deployment approval on `demo-publish`, set the repository owner as the required
+reviewer, and turn off **Prevent self-review** so the owner can explicitly approve
+their own dispatch. Reuse the existing repository `MLFLOW_TRACKING_URI` secret
+shared with `training.yml`. Set the demo-specific entries below.
 
 | Scope | Variables | Secrets |
 | --- | --- | --- |
@@ -608,16 +616,27 @@ reviewer and prevent self-review on `demo-publish`. Set the following entries.
 | `training-gate` | `DEMO_GATE_SERVICE_ACCOUNT` = `$GATE`, `DEMO_REV` = full deployed main SHA | Existing `MLFLOW_GATE_PASSWORD` for `actions` |
 | `demo-publish` | `DEMO_PUBLISH_SERVICE_ACCOUNT` = `$PUBLISH`, `DEMO_BACKEND_URL` = demo Cloud Run origin | `MLFLOW_DEMO_PUBLISH_PASSWORD`, `DEMO_BACKEND_TOKEN` from Secret Manager's `pii-backend-demo-token` |
 
-**Check effective access.** Expect HTTP 403 on `pii-student` as the publisher and on
-a known existing archive outside the two grants as the demo backend. Inspect the
-training identity bindings, then use an auth-only probe from the same demo workflow
-ref to test both demo jobs against the training provider and against the training
-service account through the demo provider. Expect all attempts to fail. Verify that
-each demo account rejects the other environment. [Demo rehearsal](demonstration.md)
+**Check effective access.** Expect HTTP 403 on `pii-student` as the publisher. From
+each environment run an auth-only probe at the same demo workflow ref. Before each
+denial check, require a successful access token acquisition for the environment's
+own service account through the demo provider. Then try the other environment's
+account through the demo provider, the training account through the demo provider,
+and the training account through the training provider. Require failure for each
+denial attempt.
 
-**Remove access.** Remove the exact storage grants and both WIF bindings using the
-same roles, members and conditions. Delete the demo pool, its two service accounts
-and the creator role. Delete the publishing login, the `demo-publish` environment,
+For the demo backend check, choose an existing object outside the two archive grants.
+Obtain the `pii-backend-demo` access token in a separate checked
+`gc auth print-access-token --impersonate-service-account=...` step. Confirm the
+object exists via `gc storage objects describe` as the operator. Use the backend
+token for a Cloud Storage JSON API `GET /storage/v1/b/<bucket>/o/<encoded object>`
+metadata request. Capture the HTTP status without `curl --fail` and require 403.
+Treat a failed token acquisition, missing object, transport error, or any other
+status as a failed check. [Demo rehearsal](demonstration.md)
+
+**Remove access.** Use the saved archive names to remove the exact storage grants.
+Remove both WIF bindings using the same roles, members and conditions. Delete the
+demo pool, its two service accounts and the creator role. Delete the publishing
+login, the `demo-publish` environment,
 the repository provider variable, and the two demo variables in `training-gate`.
 Keep the shared gate environment and credentials, and preserve the rehearsal evidence.
 
