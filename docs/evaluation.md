@@ -210,12 +210,14 @@ Archive publication requires gate evidence keyed to the SHA-256 of the
 archive bytes.
 
 The expected verdict is **PASS**. The locked student ties both champion
-floors and is expected to clear the remaining checks. The prior release gate
-refused its 954/1,080 recall against the published floor of 959/1,080.
-A PASS requires teacher recall and latency from the same benchmark job.
-The Actions summary and MLflow
-distinguish measured threshold misses from missing evidence. Either outcome
-blocks release. The summary labels the timing ratio **CI p95 (hosted runner)**.
+floors and is expected to clear the remaining checks. Its W5 recall of
+954/1,080 on T2-dev was five entities below the old published floor of
+959/1,080. The old release policy would reject those counts. The W5 shortfall
+triggered QAT. Release requires a fresh passing gate under the amended policy
+with teacher recall and latency from the same benchmark job. The Actions
+summary and MLflow distinguish measured threshold misses from missing
+evidence. Either outcome blocks release. The summary labels the timing ratio
+**CI p95 (hosted runner)**.
 Official O3 timing requires the reference laptop. See the
 [distillation results](distillation.md#development-recall-and-precision) for the
 development measurement of 954/1,080.

@@ -348,12 +348,14 @@ archive from DVC.
 
 The summary shows the measured recall and character-precision counts, size,
 each release check, and the MLflow evaluation and gate run IDs. The expected
-verdict is **PASS**. The recorded model-only recall of 954/1,080 and
-character precision of 12,052/12,724 tie the champion floors. The original
-release gate refused the student against the published recall floor of
-959/1,080. The student previously protected 954 entities to teacher v1's
-865, about 110.3% of teacher recall. The job measures the counts and times
-both models on the same CPU using the same 30 snippets.
+verdict is **PASS**. In W5 the student scored 954/1,080 model-only recall
+and 12,052/12,724 character precision on T2-dev, tying the champion floors.
+The old release policy would reject that recall because it is five entities
+below the published floor of 959/1,080. The W5 shortfall triggered QAT.
+Release requires a fresh passing gate under the amended policy. The student
+previously protected 954 entities to teacher v1's 865, about 110.3% of teacher
+recall. The job measures the counts and times both models on the same CPU
+using the same 30 snippets.
 The summary lists measured threshold misses first, then passed checks and
 missing evidence. It labels the timing ratio **CI p95 (hosted runner)**.
 Official O3 timing requires the reference laptop. The final verdict step

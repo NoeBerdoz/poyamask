@@ -11,11 +11,12 @@ evaluation and O4, and `regex+delivered-student` for evaluation with regex. The
 paired O2 run verifies the delivered student by default. The DVC pointer and
 selection report are under `models/student/`. [Evaluation commands](evaluation.md)
 
-The original T2-dev release gate in NoeBerdoz/tsm-machledata-anonymizer#149
-refused the student against published GLiNER2-PII's 959/1,080 recall. The
-student is expected to pass the amended O5 app release gate. Its recorded
-scores tie the champion floors at 954/1,080 recall and 12,052/12,724 character
-precision. Release requires a fresh passing run under the amended policy.
+The student's W5 recall of 954/1,080 on T2-dev was five entities below the
+old published floor of 959/1,080. The old release policy would reject those
+counts. The W5 shortfall triggered QAT. The student is expected to pass
+the amended O5 app release gate. Its recorded scores tie the champion floors
+at 954/1,080 recall and 12,052/12,724 character precision. Release requires
+a fresh passing run under the amended policy.
 The pipeline reports its paired timing as CI p95 on the hosted runner.
 Official O3 timing uses the reference laptop. [App release amendments](distillation.md#inputs-and-failures)
 

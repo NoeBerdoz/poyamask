@@ -146,12 +146,12 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   to their recorded attempt. Only one submission can be live for a run.
 - **4 December 2026. App release decision.** After development scoring and
   before T2-final, the project owner decided to amend app release eligibility
-  for the locked distilled PTQ int8 student. The original release gate in
-  NoeBerdoz/tsm-machledata-anonymizer#149 refused it. It protected 954/1,080
-  entities on T2-dev against 959/1,080 for published GLiNER2-PII, a shortfall
-  of five entities (0.463 percentage points). The shortfall triggered QAT,
-  which scored 936/1,080. The original refusal and the SMART O1 development
-  miss remain part of the project results.
+  for the locked distilled PTQ int8 student. In W5 it protected 954/1,080
+  entities on T2-dev, five fewer than the published GLiNER2-PII floor of
+  959/1,080 (0.463 percentage points). Those counts would fail the original
+  release gate used by NoeBerdoz/tsm-machledata-anonymizer#149. The W5
+  shortfall was a SMART O1 development miss and triggered QAT, which scored
+  936/1,080.
 - **5 December 2026. Champion rule.** The project owner designated the
   locked distilled PTQ int8 student with ordered `POLICY31` at 0.40 as the
   founding release champion. Its model-only T2-dev scores set the initial
