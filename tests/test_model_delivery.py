@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tarfile
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,12 +19,22 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import Forbidden, NotFound
 from mlflow.tracking import MlflowClient
 
-from pii_anonymizer import backend, client, delivery_service, engine, model_delivery, registry
+from pii_anonymizer import (
+    backend,
+    client,
+    delivery_service,
+    engine,
+    model_delivery,
+    operating_points,
+    registry,
+)
 from pii_anonymizer.app import create_app
 from pii_anonymizer.feedback import FEEDBACK_FILE
 from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
+from pii_anonymizer.model_identity import verify_archive
 from pii_anonymizer.spans import Span
+from pii_anonymizer.teacher_labels import POLICY31
 
 AUTH = {"Authorization": "Bearer delivery-test"}
 TRAINING_ID = "a" * 32
@@ -101,6 +112,10 @@ def delivery(monkeypatch):
         name = CHANNEL_MODELS[channel]
         generation = len(objects) + 1
         digest = hashlib.sha256(archive).hexdigest()
+        settings = operating_points.MAPPING.get(digest)
+        point = operating_points.resolve(
+            digest, ["person"], files_sha256=settings.files_sha256 if settings else "f" * 64
+        )
         gate_id, train_id = f"{generation:032x}", f"{generation + 100:032x}"
         runs[train_id] = run(
             policy.experiments["training"],
@@ -124,6 +139,7 @@ def delivery(monkeypatch):
                 "data.0.dvc_path": "t2-dev.jsonl",
                 "data.0.dvc_hash_algorithm": "md5",
                 "data.0.dvc_hash": "e" * 32,
+                "operating_point": json.dumps(point.provenance()),
             },
             {
                 "gate_status": "PASS",
@@ -262,7 +278,8 @@ def test_failed_update_keeps_the_previous_version(delivery, tmp_path, failure):
 
 
 @pytest.mark.parametrize(
-    "problem", ["FAIL", "wrong hash", "demo gate", "wrong generation", "missing"]
+    "problem",
+    ["FAIL", "wrong hash", "demo gate", "wrong generation", "missing", "wrong operating point"],
 )
 def test_route_refuses_an_unapproved_publication(delivery, problem):
     if problem != "missing":
@@ -273,6 +290,9 @@ def test_route_refuses_an_unapproved_publication(delivery, problem):
             offer.gate.data.params["model_sha256"] = "f" * 64
         elif problem == "demo gate":
             offer.gate.data.params["gate_profile"] = "demonstration"
+        elif problem == "wrong operating point":
+            point = json.loads(offer.gate.data.tags["operating_point"])
+            offer.gate.data.tags["operating_point"] = json.dumps({**point, "threshold": 0.99})
         else:
             offer.blob.generation += 1
     reply = delivery.api.get("/models/release/latest", headers=AUTH)
@@ -501,6 +521,40 @@ def send(page, prompt):
 
 def warnings_of(status):
     return [status["message"]] if status["tone"] == "warning" else []
+
+
+def test_demo_install_uses_the_teacher_v2_operating_point(delivery, tmp_path, monkeypatch):
+    from gliner2 import AutoExtractor
+
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path / "store"))
+    archive = tmp_path / "checkpoint.tar.gz"
+    archive.write_bytes(checkpoint(1))
+    identity = verify_archive(archive)
+    settings = next(
+        point for point in operating_points.MAPPING.values() if point.name == "v2-aug-run2-e1"
+    )
+    monkeypatch.setattr(
+        operating_points,
+        "MAPPING",
+        dict(operating_points.MAPPING)
+        | {identity.archive_sha256: replace(settings, files_sha256=identity.files_sha256)},
+    )
+    extractor = Mock()
+    extractor.extract_entities_long.return_value = {"entities": {}}
+    monkeypatch.setattr(AutoExtractor, "from_pretrained", Mock(return_value=extractor))
+
+    delivery.publish("demo", 1, archive=archive.read_bytes())
+    page = app_client("demo")
+    status = page.post("/api/model/install").json()
+    assert status["can_send"] and status["sha256"] == identity.archive_sha256
+
+    model = page.app.state.model.detector()
+    with engine.use_installed_model(model.detect):
+        assert engine.detect("Bonjour") == []
+    extractor.extract_entities_long.assert_called_once_with(
+        "Bonjour", list(POLICY31), threshold=0.40, include_spans=True
+    )
 
 
 def test_one_active_record_pins_detection_and_feedback_during_an_update(
