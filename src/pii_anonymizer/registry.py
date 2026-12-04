@@ -170,9 +170,14 @@ def _provenance(run: Run, kind: str) -> dict[str, str]:
 
 
 def _evidence(
-    client: MlflowClient, policy: _Policy, gate_run_id: str, identity: ModelIdentity
+    client: MlflowClient,
+    policy: _Policy,
+    gate_run_id: str,
+    digest: str,
+    *,
+    identity: ModelIdentity | None = None,
 ) -> tuple[str, str, dict[str, str]]:
-    digest = identity.archive_sha256
+    """Check the gate record, comparing it with the archive contents during publication."""
     gate = _finished_run(client, gate_run_id, policy.experiments["gate"], "gate")
     params = gate.data.params
     if params.get("gate_status") != "PASS":
@@ -373,7 +378,7 @@ def _publish(
         except ModelArchiveError as exc:
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
-        evidence = _evidence(client, policy, gate_run_id, identity)
+        evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -394,7 +399,7 @@ def _publish(
             else _stage_archive(bucket, object_name, snapshot)
         )
         _verify_archive(bucket, object_name, generation, verified, digest)
-        if _evidence(client, policy, gate_run_id, identity) != evidence:
+        if _evidence(client, policy, gate_run_id, digest, identity=identity) != evidence:
             raise PublicationError("Run provenance changed during publication")
         version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
 
