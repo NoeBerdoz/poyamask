@@ -648,16 +648,17 @@ i5-1130G7 run. Evaluate O2 and O4 on the delivered artifact after it is locked.
 #### Reference-laptop O3 protocol
 
 From the repository root on the build machine, use the promoted teacher
-archive, the full selection report and the distilled int8 export and selection
-report from above. Materialize `data/train/teacher-v1-kept-tokens.json` and
+archive, the full selection report and the delivered export and selection
+report under `models/student/`. Materialize `models/student/student-distilled-int8.dvc`,
+`data/train/teacher-v1-kept-tokens.json` and
 `data/test/t2-dev.jsonl` from their DVC pointers before preparing.
 
 ```sh
 uv run --offline --locked python -m pii_anonymizer.o3_reference prepare \
   --teacher-v2 models/teacher-v2/model.tar.gz \
   --full-selection .pipeline/student-full.json \
-  --distilled-int8 .pipeline/student-distilled-int8 \
-  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --distilled-int8 models/student/student-distilled-int8 \
+  --distilled-int8-selection models/student/student-distilled-int8.json \
   --bundle .pipeline/o3-reference-bundle
 ```
 
@@ -665,13 +666,14 @@ Preparation uses the development curve builder for the pruned fp32 and pruned
 int8 teacher. It bundles those two models with the original fp32 teacher and
 the locked distilled int8 student. The teacher points use 0.40 from the
 operating-point mapping and the student uses its locked int8 threshold. All
-four use ordered `POLICY31`. The bundle includes the 30 frozen T2-dev snippets
-from `src/pii_anonymizer/latency_ids.txt`, in file order, and a manifest with
-the operating points and a SHA-256 for each payload file. The command prints
-the total bundle size in bytes.
+four use ordered `POLICY31`. The bundle includes the delivered selection report,
+30 frozen T2-dev snippets from `src/pii_anonymizer/latency_ids.txt` in file order,
+and a manifest with the operating points and a SHA-256 for each payload file.
+The command prints the total bundle size in bytes.
 
 Copy the whole bundle to the target and put the repository's `src` directory
-on `PYTHONPATH`. The target needs Python 3.13 or newer, CPU PyTorch 2.15 and
+on `PYTHONPATH`. Keep `params.yaml` next to `src` so timing can check the delivered
+student. The target needs Python 3.13 or newer, PyYAML, CPU PyTorch 2.15 and
 GLiNER2 2.1 with its `local` dependencies. The timing code and its detector
 loaders import `torch`, `gliner2`, `transformers` and `huggingface_hub`.
 GLiNER2's local loading stack uses NumPy, Tokenizers and Safetensors and
@@ -684,9 +686,10 @@ PYTHONPATH=/path/to/repository/src python -m pii_anonymizer.o3_reference time \
   --bundle /path/to/o3-reference-bundle --output ./o3-reference-timing.json
 ```
 
-Timing checks the bundle inventory and every payload SHA-256 before loading
-any models. The int8 exporter saves quantized state dictionaries. The loader
-reconstructs the modules and repacks the weights using the target runtime's
+Timing checks the bundle inventory, every payload SHA-256 and the pinned student
+selection report before loading any models. The int8 exporter saves quantized
+state dictionaries. The loader reconstructs the modules and repacks the weights
+using the target runtime's
 engine policy, which prefers oneDNN on x86 and then tries the supported
 fallbacks. The wheel and CPU need a usable backend for the quantized embedding
 and dynamic linear kernels. QNNPACK must also pass the loader's full-range

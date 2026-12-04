@@ -42,7 +42,13 @@ uv run --no-sync python scripts/generate_o4_requests.py
 HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 gliner2 data/test/o4_requests/requests.jsonl
 ```
 
-For the delivered student, set `GLINER2_INT8_DIR` to its checkpoint folder and use `gliner2-int8` in place of `gliner2`.
+For the delivered student, materialize `models/student/student-distilled-int8.dvc` and run:
+
+```sh
+HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 delivered-student data/test/o4_requests/requests.jsonl
+```
+
+This command verifies the export and selection report in `params.yaml` and uses ordered `POLICY31` at 0.40. Set `PII_MODEL_DIR` if the export has been relocated.
 
 The harness drives the Streamlit app with the fixture uploads and runs the real file extraction, regex rules, masking and restoration. It supplies the selected model's spans in place of the app's own model. The harness maps model labels to placeholder types with the app's table (`engine.PLACEHOLDER_TYPES`), using `PERSON` as a fallback for a label the table does not have. The adapter keeps every span's original offsets. The harness captures the client request, forwards it through the backend route in process, and captures the backend's payload to the LLM. A fake reply echoes every placeholder occurrence, including literal placeholder text, so the harness can compare each displayed value with the local mapping after normalizing whitespace. The Sentry capture is reserved for the monitoring integration.
 
@@ -92,8 +98,10 @@ For NoeBerdoz/tsm-machledata-anonymizer#61, review the full baseline candidate a
 The frozen `prompts.jsonl` has SHA-256 `5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2`. Its baseline, [`results/o2/baseline-5725dc50….json`](../results/o2/baseline-5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2.json), solves 20 of the 20 test prompts and 5 of the 5 stress prompts with `qwen3:4b` and the settings in `params.yaml`. A first run with a maximum of 4,096 generated tokens solved 17 of 20: on 8 of its 60 answers the model returned an empty answer, most likely because its reasoning used up the limit, and `o2-it-03` returned the budget with its currency. So we raised the limit to 8,192 tokens and asked for the budget as a number only.
 
 ```sh
-uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl models/gliner2-pii results/o2/
+uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/
 ```
+
+The paired run verifies the delivered student before contacting Ollama. Supply a model directory to use a relocated copy of the same export. For a comparison with a different checkpoint, supply its model directory and `--checkpoint`. Reports record the model mode.
 
 Utility uses the intersection of prompts solved in the two conditions divided by those solved in the baseline. A group with zero solved baseline prompts has undefined utility.
 

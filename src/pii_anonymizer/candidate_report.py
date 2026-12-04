@@ -26,6 +26,7 @@ from pii_anonymizer.evaluate import DETECTORS, _verified_model_sha256, detect_ex
 from pii_anonymizer.metrics import Scores, coverage, is_protected, score
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span, load_dataset
+from pii_anonymizer.t2_holdout import is_holdout_path
 from pii_anonymizer.t2_val import DEFAULT_DATASET
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 from pii_anonymizer.training_settings import STANDARD_SCHEDULING, settings_for
@@ -310,16 +311,6 @@ class Result:
     runtime: str
     model: ModeScores
     combined: ModeScores
-
-
-def is_holdout_path(path: Path) -> bool:
-    for part in path.parts:
-        name = part.casefold().replace("_", "-")
-        if name.startswith(("t2-dev", "t2-final", "t2dev", "t2final")) or re.search(
-            r"(?:^|[-.])holdout(?:$|[-.])", name
-        ):
-            return True
-    return False
 
 
 def validation_hashes(t2_path: Path, public_path: Path, *, official: bool) -> tuple[str, str]:
