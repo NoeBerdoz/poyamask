@@ -142,10 +142,11 @@ jobs:
           project_id: tsmmachledata-projet
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
-      - name: Pull T2-dev and the locked student export
+      - name: Pull T2-dev, the locked student export and teacher v1
         run: |
           uv run --locked --no-sync dvc pull --remote data \
-            data/test/t2-dev.jsonl.dvc models/student/student-distilled-int8.dvc
+            data/test/t2-dev.jsonl.dvc models/student/student-distilled-int8.dvc \
+            models/teacher-v1/model.tar.gz.dvc
       - name: Evaluate on T2-dev and record the release gate
         id: release-gate
         env:
@@ -162,7 +163,7 @@ jobs:
           if [[ -x .venv/bin/python ]]; then
             .venv/bin/python -m pii_anonymizer.training_pipeline summary --delivered-student
           else
-            printf '## Delivered student release gate\n\n**Gate result:** NOT RUN\n' >> "$GITHUB_STEP_SUMMARY"
+            printf '## Delivered student release gate\n\n**Gate result:** NOT RUN\n\nOfficial O3 on the reference laptop: not measured here\n' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Require a passing release gate
         if: ${{ steps.release-gate.outcome == 'success' }}

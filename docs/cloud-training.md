@@ -342,17 +342,20 @@ Record the actual cost of the new proof after the run.
 
 In GitHub, open **Actions → Train and evaluate → Run workflow**. Select the
 `main` branch, set **evaluate** to `delivered-student`, leave **synthetic_proof**
-unchecked and click **Run workflow**. The student job uses a CPU runner and
-pulls only the T2-dev dataset and the locked int8 export from DVC.
+unchecked and click **Run workflow**. The 30-minute student job uses a CPU
+runner and pulls T2-dev, the locked int8 export and the pinned teacher v1
+archive from DVC.
 
 The summary shows the measured recall and character-precision counts, size,
 each release check, and the MLflow evaluation and gate run IDs. The expected
 verdict is **FAIL** because development recall was 954/1,080 against the
-published floor of 959/1,080. The release gate also requires teacher recall
-and comparable teacher latency from the same run. Those checks report
-missing evidence in this student-only dispatch. The final verdict step
-turns the job red after the summary is written, so a rejection blocks
-release even when evaluation and tracking succeeded.
+published floor of 959/1,080. The student previously protected 954 entities
+to teacher v1's 865, about 110.3% of teacher recall. The job measures the
+counts and times both models on the same CPU using the same 30 snippets.
+The summary lists measured threshold misses first, then passed checks and
+missing evidence. It labels the timing ratio **CI p95 (hosted runner)**.
+Official O3 timing requires the reference laptop. The final verdict step
+makes the job red after the summary if any release check fails or lacks evidence.
 
 See [evaluation and provenance](evaluation.md#delivered-student-ci) and
 [training identity and storage access](gcp-setup.md#evaluate-the-delivered-student).

@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import mlflow
 import yaml
 
-from pii_anonymizer import evaluate, gate
+from pii_anonymizer import evaluate, gate, operating_points
 from pii_anonymizer.baselines import (
     Gliner2Detector,
     UnionDetector,
@@ -42,6 +42,7 @@ PREFLIGHT_STATUS = OUTPUT / "preflight-status.txt"
 LOCK = Path("dvc.lock")
 MODEL = "checkpoint"
 STUDENT = "delivered-student"
+TEACHER_V1 = Path("models/teacher-v1/model.tar.gz")
 
 
 def dvc(*args: str) -> None:
@@ -189,6 +190,9 @@ def run_student_evaluation() -> None:
     lock, provenance = delivered_student_config()
     dataset_hash = provenance["dataset_sha256"]
     folder, cutoff = verify_delivery(PARAMS.parent / lock["artifact_path"], params=PARAMS)
+    teacher_hash = operating_points.TEACHER_V1_SHA256
+    if sha256_file(TEACHER_V1) != teacher_hash:
+        raise ValueError("Teacher v1 archive SHA-256 differs from the pinned operating point")
 
     set_thread_variables()
     with tracked_run("gate", POINTER, PARAMS, provenance["git_sha"]) as run:
@@ -200,9 +204,16 @@ def run_student_evaluation() -> None:
         )
         artifact_hash = provenance["artifact_sha256"]
         mlflow.log_param("artifact_sha256", artifact_hash, synchronous=True)
+        mlflow.log_param("teacher_archive_sha256", teacher_hash, synchronous=True)
         detector = Gliner2Detector(int8_dir=folder, labels=POLICY31, threshold=cutoff)
         row = evaluate.evaluate(
-            STUDENT, detector, DATASET, results, benchmark_job=run_id, artifact_sha256=artifact_hash
+            STUDENT,
+            detector,
+            DATASET,
+            results,
+            latency_ids=evaluate.LATENCY_IDS,
+            benchmark_job=run_id,
+            artifact_sha256=artifact_hash,
         )
         combined = UnionDetector([load_regex(), detector], files_from=detector)
         union_row = evaluate.evaluate(
@@ -214,11 +225,32 @@ def run_student_evaluation() -> None:
             benchmark_job=run_id,
             artifact_sha256=artifact_hash,
         )
-        if row["dataset_sha256"] != dataset_hash or union_row["dataset_sha256"] != dataset_hash:
+        del combined, detector
+        with TemporaryDirectory() as temp:
+            checkpoint = Path(temp)
+            unpack_checkpoint(TEACHER_V1, checkpoint)
+            teacher = load_gliner2_checkpoint(
+                checkpoint, fallback_labels=TARGETS, archive_sha256=teacher_hash
+            )
+            teacher_row = evaluate.evaluate(
+                "teacher",
+                teacher,
+                DATASET,
+                results,
+                latency_ids=evaluate.LATENCY_IDS,
+                benchmark_job=run_id,
+                model_file=TEACHER_V1,
+            )
+        if teacher_row["model_sha256"] != teacher_hash:
+            raise ValueError("Teacher v1 archive changed during evaluation")
+        if any(item["dataset_sha256"] != dataset_hash for item in (row, union_row, teacher_row)):
             raise ValueError("T2-dev changed during evaluation")
-        mlflow.log_metrics(
-            {key: float(row[key]) for key in gate.BENCHMARK_METRICS if row[key]}, synchronous=True
-        )
+        metrics = {key: float(row[key]) for key in gate.BENCHMARK_METRICS if row[key]}
+        for name, item in (("student", row), ("teacher", teacher_row)):
+            if item["latency_p95_ms_raw"]:
+                metrics[f"{name}_p95_ms"] = float(item["latency_p95_ms_raw"])
+        metrics["teacher_n_protected"] = float(teacher_row["n_protected"])
+        mlflow.log_metrics(metrics, synchronous=True)
     origin.write_text(json.dumps({**provenance, "run_id": run_id}) + "\n", encoding="utf-8")
 
 
@@ -311,9 +343,21 @@ def summary(proof: bool, *, student: bool = False) -> None:
     if student:
         heading = "Delivered student release gate"
     lines = [f"## {heading}", "", f"**Gate result:** {report.get('verdict', 'NOT RUN')}"]
-    for check in report.get("checks", []):
-        verdict = "PASS" if check["passed"] else "FAIL"
-        lines.append(f"- {check['name']}: {verdict} - {check['detail']}")
+    checks = report.get("checks", [])
+    if student:
+        order = {"FAIL": 0, "PASS": 1, "MISSING EVIDENCE": 2}
+        checks = sorted(
+            checks,
+            key=lambda check: order[check.get("status", "PASS" if check["passed"] else "FAIL")],
+        )
+    for check in checks:
+        status = check.get("status", "PASS" if check["passed"] else "FAIL")
+        name = check["name"]
+        if student and name == "p95 latency":
+            name = "CI p95 (hosted runner)"
+        lines.append(f"- {name}: {status} - {check['detail']}")
+    if student:
+        lines.extend(["", "Official O3 on the reference laptop: not measured here"])
     metrics = report.get("metrics", {})
     if not metrics and evaluation:
         with (results / "results.csv").open(newline="") as handle:

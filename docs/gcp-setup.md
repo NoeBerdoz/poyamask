@@ -473,7 +473,8 @@ Disable the federation provider when it is unused.
 The CPU-only student dispatch uses the existing `training.yml` federation,
 `github-training` service account and `training-gate` environment. The documented
 `dvc-cache` binding grants object reads under `dvcstore/`, covering T2-dev, the
-student export's directory index and all seven files it names. The `list-bucket`
+student export's directory index and all seven files it names, as well as
+the pinned teacher v1 archive. The `list-bucket`
 binding covers DVC's bucket probe. With these bindings in place, the dispatch
 requires no additional IAM grants. The MLflow `actions` login records both the
 evaluation and gate in `tsm-gates`.

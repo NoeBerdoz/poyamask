@@ -193,16 +193,21 @@ The [manual CPU dispatch](cloud-training.md#run-the-delivered-student-gate)
 uses the same scorer and release gate. It verifies the export against the
 delivery lock and selection report, checks ordered `POLICY31` and the 0.40
 cutoff, then runs the int8 model alone and with the Swiss regex rules on
-frozen T2-dev. The evaluation run in `tsm-gates` records the Git SHA, T2-dev
-SHA-256, `params.yaml` SHA-256 and the verified export's `artifact_sha256`.
+frozen T2-dev. The same benchmark job verifies the teacher v1 archive and
+scores it with ordered `TARGETS` at its recorded 0.50 cutoff. Both models
+use the [CI latency protocol](benchmark-protocol.md) with the frozen
+30-snippet sample and 300 timed calls per model. The evaluation run in
+`tsm-gates` records the Git SHA, T2-dev SHA-256, `params.yaml` SHA-256, the
+export's `artifact_sha256` and the teacher's `teacher_archive_sha256`.
 The MLflow evaluation run ID is the benchmark job ID used by the release gate.
 Archive publication requires gate evidence keyed to the SHA-256 of the
 archive bytes.
 
 The gate applies every release check. A PASS requires teacher recall and
-latency from the same benchmark job. The student-only dispatch retains a
-failed check for each missing comparison and tests the published recall
-floor against the counts measured on its runner. See the
+latency from the same benchmark job. The Actions summary and MLflow
+distinguish measured threshold misses from missing evidence. Either outcome
+blocks release. The summary labels the timing ratio **CI p95 (hosted runner)**.
+Official O3 timing requires the reference laptop. See the
 [distillation results](distillation.md#development-recall-and-precision) for the
 development measurement of 954/1,080.
 

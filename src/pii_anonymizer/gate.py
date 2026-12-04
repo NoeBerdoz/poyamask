@@ -8,8 +8,9 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from fractions import Fraction
+from math import ceil
 from pathlib import Path
 
 import mlflow
@@ -52,10 +53,15 @@ class Check:
     name: str
     passed: bool
     detail: str
+    missing_evidence: bool = False
 
     @property
     def verdict(self) -> str:
         return "PASS" if self.passed else "FAIL"
+
+    @property
+    def status(self) -> str:
+        return "MISSING EVIDENCE" if self.missing_evidence else self.verdict
 
 
 def _job_rows(path: Path, benchmark_job: str) -> list[dict[str, str]]:
@@ -105,7 +111,7 @@ def _check(name: str, evaluate: Callable[[], Check]) -> Check:
     try:
         return evaluate()
     except GateInputError as exc:
-        return Check(name, False, str(exc))
+        return Check(name, False, str(exc), missing_evidence=True)
 
 
 def _read_config(params: Path, profile: str, params_sha256: str) -> tuple[str, dict]:
@@ -204,7 +210,15 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluation names must differ")
         teacher = _one_row(rows, "model", args.teacher)
         _matching_hash(teacher, "dataset_sha256", dataset_hash)
-        _operating_point(teacher, teacher.get("model_sha256") or None, allow_mapped_folder=True)
+        teacher_hash = teacher.get("model_sha256") or None
+        point = _operating_point(teacher, teacher_hash, allow_mapped_folder=True)
+        if args.delivered_student:
+            pinned = operating_points.TEACHER_V1_SHA256
+            _matching_hash(teacher, "model_sha256", pinned)
+            settings = operating_points.MAPPING[pinned]
+            expected = operating_points.resolve(pinned, (), files_sha256=settings.files_sha256)
+            if point != expected.provenance():
+                raise GateInputError("teacher v1 evaluation must use its recorded operating point")
         return teacher
 
     def teacher_recall() -> Check:
@@ -214,8 +228,27 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluations differ in n_entities")
         if protected == 0:
             raise GateInputError("teacher recall is zero, so the recall ratio is undefined")
-        floor = Fraction(protected, total) * threshold("min_teacher_recall_ratio")
+        ratio_floor = threshold("min_teacher_recall_ratio")
+        if args.delivered_student:
+            ratio = Fraction(counts[0], protected)
+            detail = (
+                f"{counts[0]}/{protected} ({float(ratio):.1%}), minimum {float(ratio_floor):.0%}"
+            )
+            return Check("teacher recall", ratio >= ratio_floor, detail)
+        floor = Fraction(protected, total) * ratio_floor
         return _minimum("teacher recall", counts, floor)
+
+    def published_recall() -> Check:
+        name = "published recall"
+        counts = recall()
+        floor = threshold("min_published_recall")
+        if args.delivered_student:
+            found, total = counts
+            needed = ceil(floor * total)
+            return Check(
+                name, found >= needed, f"{found} of {needed} needed ({total} gold entities)"
+            )
+        return _minimum(name, counts, floor)
 
     def swiss_recall() -> Check:
         rows = _job_rows(args.results_dir / "recall_per_type.csv", args.benchmark_job)
@@ -246,6 +279,9 @@ def _evaluate_gate(
     def latency() -> Check:
         teacher = teacher_row()
         for key in ("cpu", "threads", "latency_ids_sha256", "latency_inputs", "latency_calls"):
+            if args.delivered_student and (not student.get(key) or not teacher.get(key)):
+                missing = "student" if not student.get(key) else "teacher v1"
+                raise GateInputError(f"{missing} latency evidence is missing {key}")
             if not student.get(key) or student[key] != teacher.get(key):
                 raise GateInputError(f"teacher and candidate latency measurements differ in {key}")
         calls = LATENCY_INPUTS * RUNS_PER_INPUT
@@ -263,14 +299,16 @@ def _evaluate_gate(
         limit_ratio = threshold("max_p95_ratio")
         detail = f"{student['latency_p95_ms_raw']} ms <= {limit_ratio} of "
         detail += f"{teacher['latency_p95_ms_raw']} ms"
+        if args.delivered_student:
+            detail = (
+                f"{float(actual / reference):.1%} ({float(actual):.2f} ms student / "
+                f"{float(reference):.2f} ms teacher v1), maximum {float(limit_ratio):.1%}"
+            )
         return Check("p95 latency", actual <= reference * limit_ratio, detail)
 
     return [
         _check("teacher recall", teacher_recall),
-        _check(
-            "published recall",
-            lambda: _minimum("published recall", recall(), threshold("min_published_recall")),
-        ),
+        _check("published recall", published_recall),
         _check("Swiss recall", swiss_recall),
         _check(
             "character precision",
@@ -368,7 +406,7 @@ def main(argv: list[str] | None = None) -> None:
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
                 checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity, point)
             except GateInputError as exc:
-                checks = [Check("T2-dev evaluation", False, str(exc))]
+                checks = [Check("T2-dev evaluation", False, str(exc), missing_evidence=True)]
             verdict = "PASS" if all(c.passed for c in checks) else "FAIL"
             if point:
                 mlflow.set_tag(
@@ -390,8 +428,9 @@ def main(argv: list[str] | None = None) -> None:
             mlflow.log_param("benchmark_job", args.benchmark_job, synchronous=True)
             for check in checks:
                 key = check.name.lower().replace(" ", "_").replace("-", "_")
+                status = check.status if delivered else check.verdict
                 mlflow.log_param(
-                    f"gate_check.{key}", f"{check.verdict} - {check.detail}", synchronous=True
+                    f"gate_check.{key}", f"{status} - {check.detail}", synchronous=True
                 )
             mlflow.log_param("gate_status", verdict, synchronous=True)
     except TrackingInputError as exc:
@@ -402,14 +441,23 @@ def main(argv: list[str] | None = None) -> None:
         )
 
     for check in checks:
-        print(f"{check.name}: {check.verdict} - {check.detail}")
+        status = check.status if delivered else check.verdict
+        print(f"{check.name}: {status} - {check.detail}")
     print(f"{verdict} ({args.thresholds}), MLflow run {run.info.run_id}")
     if args.report:
         report = {
             "verdict": verdict,
             "profile": args.thresholds,
             "synthetic_proof": args.proof,
-            "checks": [asdict(check) for check in checks],
+            "checks": [
+                {
+                    "name": check.name,
+                    "passed": check.passed,
+                    "detail": check.detail,
+                    **({"status": check.status} if delivered else {}),
+                }
+                for check in checks
+            ],
             digest_key: model_hash,
             "dataset_sha256": dataset_hash,
             "metrics": metrics,
