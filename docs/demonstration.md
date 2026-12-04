@@ -4,11 +4,15 @@ The demonstration gate uses strict recall on frozen T2-dev and compares exact fr
 
 ## Prepare the rehearsal
 
-Set `DEMO_REV` to the full commit SHA from `main` after [the app delivery PR](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/124) and the lockfile PR have both merged. Redeploy `pii-backend-demo` from that commit and run the gates from a worktree at the same commit. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-teacher-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
+Set `DEMO_REV` to the full commit SHA from `main` after [the app delivery PR](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/124) and the lockfile PR have both merged. Redeploy `pii-backend-demo` from that commit and set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-teacher-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
 
 Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both teachers, use fresh passing gate runs and record the actual version numbers for the next pair.
 
-Run the commands in order in one Bash session for the gates. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
+For scenarios 1–4, open **Actions → Demo gate and publish → Run workflow**, choose **main**, then select the scenario below. Open the run's **Summary** for the verdict, gate run ID, archive and policy SHA-256, and evaluation metrics when available. Download `demo-gate-evidence` for the gate report, DVC pipeline and lock, and gate and verdict logs. For scenarios 3 and 4, the repository owner checks the gate summary and uses **Review deployments → demo-publish → Approve and deploy**, including for their own dispatch. Set up the two environments and pre-grant backend access to both archives before dispatching. [Demo publication setup](gcp-setup.md#demo-publication-from-github-actions)
+
+### Prepare the local fallback
+
+Run the commands in order in one Bash session if using the local fallback for the gates. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
 
 ```bash
 set -euo pipefail
@@ -61,6 +65,10 @@ Wait for **Model ready**. Leave this app running and follow [scenario 5](#5-an-i
 
 ## 1. The first epoch fails the frozen floor
 
+Dispatch `degraded-epoch-1`. The Summary shows **FAIL**, strict recall of `806/1080`, and verdict exit status 1. The run succeeds when the refusal is verified and **publish** is skipped.
+
+### Local fallback for scenario 1
+
 ```sh
 cp models/teacher-v1/epoch-1.tar.gz .pipeline/input.tar.gz
 cp models/teacher-v1/training.json .pipeline/training.json
@@ -89,6 +97,10 @@ The gate logs `demonstration recall: FAIL` with `806/1080`. The separate `verdic
 
 ## 2. An archive without evaluation results is refused
 
+Dispatch `missing-evaluation`. The Summary shows **FAIL** with “no T2-dev evaluation results for checkpoint in this job,” a recorded MLflow gate run, and verdict exit status 1. The run succeeds when this refusal is verified and **publish** is skipped.
+
+### Local fallback for scenario 2
+
 Before evaluating teacher v2 run 2, give the gate a results file with only a header. This is the archive whose mapped operating point uses ordered `POLICY31` at 0.40.
 
 ```sh
@@ -115,6 +127,10 @@ Expect exit status 1 and the missing-evaluation FAIL line. Keep the log and the 
 
 ## 3. Publish teacher v2 run 2 and install it on the laptop
 
+Dispatch `publish-teacher-v2-run2`. Check **PASS**, `991/1080` and `v2-aug-run2-e1` at 0.40 in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
+
+### Local fallback for scenario 3
+
 ```sh
 cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz
 cp models/teacher-v2/training.json .pipeline/training.json
@@ -136,6 +152,8 @@ uv run --locked --no-sync python -m pii_anonymizer.registry \
 
 In MLflow, check the published version's gate run, archive hash, `archive_uri` and `archive_generation`. Grant the demo service account read access to that exact object. Confirm the backend offers this version and the SHA-256 starts with `425c8d1a`. Use the actual registry version for all evidence. The first publication in an empty registry is v1. [Exact-object grant](gcp-setup.md#model-delivery-permissions)
 
+### Install on the laptop
+
 In the laptop shell at `DEMO_REV`, load the demo token from Secret Manager. Keep tracing off and keep the same shell and store for scenario 4. Supply the app project's `SENTRY_DSN` privately if collecting the normal Sentry baseline.
 
 ```sh
@@ -154,6 +172,10 @@ uv run --locked --no-sync python -m pii_anonymizer
 Click **Install latest approved detection model**, then send a short prompt with fake data. Open **Installed models** and keep the screenshot, the installation record, the `models:/pii-teacher-demo/<version>` identifier, the MLflow version link and the PASS report. Match the installed hash and gate run ID to the published version. Keep the signed URL and token out of the evidence.
 
 ## 4. A failed download keeps the installed version
+
+Once the laptop installation in scenario 3 is recorded, dispatch `publish-teacher-v1-final`. Check **PASS**, `865/1080` and `teacher-v1` at 0.50 in the Summary. Approve **demo-publish** and wait for the Summary to confirm the backend offers the new version and full archive SHA-256. Continue to the laptop proxy steps below.
+
+### Local fallback for scenario 4
 
 After the laptop has installed teacher v2 run 2, stage teacher v1 final with its own training record. Expect a separate demonstration PASS with `865/1080` and `TARGETS` at 0.50.
 
@@ -177,6 +199,8 @@ uv run --locked --no-sync python -m pii_anonymizer.registry \
 ```
 
 Grant the demo service account read access to the new version's exact object and retain the earlier grant. Confirm `/models/demo/latest` offers the new version and the SHA-256 starts with `5911bc56`. An unreadable object makes the backend fall back before the laptop can attempt the download.
+
+### Block the archive download on the laptop
 
 Record the active hash from the app and stop it. In the same laptop shell, take a read-only snapshot of the installation rows and point the app's HTTPS proxy at a closed loopback port. Use a subshell so only this app launch inherits the proxy settings. Both the offer and archive requests use the proxy-aware Python opener. `NO_PROXY` lets the exact backend and Sentry hostnames and loopback connect directly. The Cloud Storage download goes to the closed proxy port. Any other HTTPS host outside the bypass list would also use that proxy.
 
