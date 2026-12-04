@@ -66,6 +66,14 @@ def _preserve_engine():
                 backend.engine = previous
 
 
+@contextmanager
+def use_quantized_engine(engine: str):
+    """Run with the backend that packed the model's weights."""
+    with _preserve_engine() as backend:
+        backend.engine = engine
+        yield backend.engine
+
+
 @cache
 def _supports_full_range(engine: str) -> bool:
     # Packing uses the active engine. Cache the check for each engine used in this process.
