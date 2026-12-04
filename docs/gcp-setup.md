@@ -678,10 +678,7 @@ for pointer in data/test/t2-dev.jsonl.dvc models/teacher-v1/epoch-1.tar.gz.dvc \
 done
 ```
 
-Check inherited policies for broader access. After switching registries,
-remove the old publisher and backend teacher archive grants and the teacher
-reservation-prefix binding using their original member, role and condition.
-Keep the gate input grants for scenarios 1 and 2.
+Check inherited policies for broader access.
 
 **Create the registered model and grant permissions.** The existing
 `actions-demo-publisher` and `delivery-demo` accounts both need READ on
@@ -691,16 +688,23 @@ Set `MLFLOW_URI` to the HTTPS tracking origin and run this block as the MLflow
 admin. Enter the admin password at the prompt.
 
 ```bash
-python3 - "$MLFLOW_URI" grant <<'PY'
+demo_model_acl() {
+python3 - "$MLFLOW_URI" "$@" <<'PY'
 import base64
 import getpass
 import json
 import sys
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-uri, action = sys.argv[1:]
+uri, action, model = sys.argv[1:]
+if action not in ("grant", "revoke", "check"):
+    raise SystemExit("Use grant, revoke, or check.")
+if model not in ("pii-student-demo", "pii-teacher-demo") or (
+    action == "grant" and model != "pii-student-demo"
+):
+    raise SystemExit("Choose the demo registry for this action.")
 try:
     origin = urlsplit(uri)
     port = origin.port
@@ -721,28 +725,36 @@ opener = build_opener(NoRedirect())
 admin = getpass.getpass("MLflow admin password: ")
 auth = "Basic " + base64.b64encode(f"admin:{admin}".encode()).decode()
 
-def post(path, data):
+def request_json(path, data=None):
     url = f"https://{origin.netloc}/api/{path}"
-    request = Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})
+    body = None if data is None else json.dumps(data).encode()
+    request = Request(url, body, {"Content-Type": "application/json"})
     request.add_unredirected_header("Authorization", auth)
-    with opener.open(request, timeout=20):
-        pass
+    with opener.open(request, timeout=20) as reply:
+        raw = reply.read()
+        return json.loads(raw) if raw else {}
 
-model = "pii-student-demo"
 if action == "grant":
     try:
-        post("2.0/mlflow/registered-models/create", {"name": model})
+        request_json("2.0/mlflow/registered-models/create", {"name": model})
     except HTTPError as error:
         if json.load(error).get("error_code") != "RESOURCE_ALREADY_EXISTS":
             raise
-elif action != "revoke":
-    raise SystemExit("Use grant or revoke.")
 for login, permission in (("actions-demo-publisher", "EDIT"), ("delivery-demo", "READ")):
     payload = {"username": login, "resource_type": "registered_model", "resource_id": model}
+    if action == "check":
+        result = request_json("3.0/mlflow/users/permissions/get?" + urlencode(payload))
+        expected = "NO_PERMISSIONS" if model == "pii-teacher-demo" else permission
+        if result.get("permission") != expected:
+            raise SystemExit(f"{login} on {model}: expected {expected}, got {result!r}")
+        print(f"{login} on {model}: {expected}")
+        continue
     if action == "grant":
         payload["permission"] = permission
-    post(f"3.0/mlflow/users/permissions/{action}", payload)
+    request_json(f"3.0/mlflow/users/permissions/{action}", payload)
 PY
+}
+demo_model_acl grant pii-student-demo
 ```
 
 Restrict both GitHub environments to the `main` branch with no tag rules. Require a
@@ -768,6 +780,36 @@ gh variable set DEMO_REV --repo NoeBerdoz/tsm-machledata-anonymizer \
   --env training-gate --body "$DEMO_REV"
 ```
 
+**Migrate an existing teacher demo.** After deploying the student revision,
+revoke the old registered-model grants and remove the gate's GET on teacher
+v1 final. Keep the gate's three exact input grants on T2-dev, teacher v1 epoch
+1 and teacher v2 run 2. Those inputs still serve the two refusal scenarios.
+
+```bash
+demo_model_acl revoke pii-teacher-demo
+demo_object remove "$CACHE_BUCKET" "$GATE" "$READER" demo-gate-input \
+  dvcstore/files/md5/91/c273c657759469077982e11433d87c
+```
+
+Use the saved teacher archive URIs and the live bucket policy to identify the
+old publisher's GET and CREATE bindings and the demo backend's GET bindings
+for the two teacher delivery objects. Also locate the publisher's CREATE
+binding for `runs/registry-publications/pii-teacher-demo/`. Export the policy
+and copy each original `condition` object to a JSON file. For each teacher
+binding, set `OLD_MEMBER` to its original service account email, `OLD_ROLE`
+to the role in the policy, and `OLD_CONDITION_FILE` to that JSON file.
+
+```bash
+gc storage buckets get-iam-policy "gs://$ARCHIVE_BUCKET" --project="$P" --format=json
+# Once per old teacher binding, using its original values from the policy.
+gc storage buckets remove-iam-policy-binding "gs://$ARCHIVE_BUCKET" --project="$P" \
+  --member="serviceAccount:$OLD_MEMBER" --role="$OLD_ROLE" \
+  --condition-from-file="$OLD_CONDITION_FILE"
+```
+
+Only remove the bindings for the demo accounts and exact teacher resources.
+Keep the teacher registry versions, objects and reservation records.
+
 **Check effective access.** Expect HTTP 403 on `pii-student` as the publisher. From
 each environment run an auth-only probe at the same demo workflow ref. Before each
 denial check, require a successful access token acquisition for the environment's
@@ -776,7 +818,27 @@ account through the demo provider, the training account through the demo provide
 and the training account through the training provider. Require failure for each
 denial attempt.
 
-For the demo backend check, choose an existing object outside the two archive grants.
+```bash
+demo_model_acl check pii-student-demo
+# After migrating an existing teacher setup:
+demo_model_acl check pii-teacher-demo
+gc storage buckets get-iam-policy "gs://$CACHE_BUCKET" --project="$P" --format=json
+gc storage buckets get-iam-policy "gs://$ARCHIVE_BUCKET" --project="$P" --format=json
+```
+
+After migration, confirm that the policies no longer grant the gate GET on
+teacher v1 final, the publisher or backend access to the teacher delivery
+objects, or the publisher CREATE under the old reservation prefix. Check
+inherited grants for the same permissions. Verify that the three refusal
+inputs and both new student DVC archives are still readable by the gate.
+Run the two refusal dispatches, then approve and publish both students in
+order. Each publication exercises the publisher's exact archive permissions,
+the reservation grant and the backend's read and signing path. Check that each
+offer matches the new version, gate run and archive digest.
+
+For the demo backend check, choose one of the old teacher delivery objects
+that still exists after migration. For a fresh setup, use an existing object
+outside the two archive grants.
 Obtain the `pii-backend-demo` access token in a separate checked
 `gc auth print-access-token --impersonate-service-account=...` step. Confirm the
 object exists via `gc storage objects describe` as the operator. Use the backend
@@ -784,10 +846,13 @@ token for a Cloud Storage JSON API `GET /storage/v1/b/<bucket>/o/<encoded object
 metadata request. Capture the HTTP status without `curl --fail` and require 403.
 Treat a failed token acquisition, missing object, transport error, or any other
 status as a failed check. [Demo rehearsal](demonstration.md)
+Use the gate's own WIF access token in the same metadata check for
+`dvcstore/files/md5/91/c273c657759469077982e11433d87c` on the DVC bucket.
+On migration, require HTTP 403 for that object.
 
 **Remove access.** Run `demo_student_bindings remove` using the saved Bash
-block from the same revision. Re-run the MLflow admin block with `revoke` in
-place of `grant` to remove both registered-model grants. Keep the registered
+block from the same revision. Run `demo_model_acl revoke pii-student-demo` to
+remove both student registered-model grants. Keep the registered
 versions and reservations with the rehearsal evidence. For a full teardown,
 remove the three gate input grants with their original conditions, remove both
 WIF bindings using the same role and member, and delete the demo pool, its two

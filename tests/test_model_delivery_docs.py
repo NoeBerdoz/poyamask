@@ -1,5 +1,6 @@
 import getpass
 import io
+import json
 import re
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from urllib.response import addinfourl
 
 import pytest
@@ -15,6 +17,8 @@ import pytest
 GUIDE = Path(__file__).resolve().parents[1] / "docs/gcp-setup.md"
 DELIVERY = GUIDE.read_text().split("### Model delivery permissions\n", 1)[1]
 ADMIN_HELPER = re.search(r"<<'PY'\n(.*?)\nPY\n", DELIVERY, re.S)[1]
+DEMO_PUBLICATION = GUIDE.read_text().split("### Demo publication from GitHub Actions\n", 1)[1]
+DEMO_ACL_HELPER = re.search(r"<<'PY'\n(.*?)\nPY\n", DEMO_PUBLICATION, re.S)[1]
 
 
 def run_admin_helper(monkeypatch, uri):
@@ -97,10 +101,9 @@ def test_demo_grant_and_removal_use_the_locked_archive_and_dvc_objects():
 
     from pii_anonymizer.demo_students import CONTROL, DELIVERED
 
-    guide = GUIDE.read_text().split("### Demo publication from GitHub Actions\n", 1)[1]
     block = next(
         block
-        for block in re.findall(r"```bash\n(.*?)\n```", guide, re.S)
+        for block in re.findall(r"```bash\n(.*?)\n```", DEMO_PUBLICATION, re.S)
         if "demo_student_bindings add" in block
     )
     script = block.replace(
@@ -127,3 +130,73 @@ def test_demo_grant_and_removal_use_the_locked_archive_and_dvc_objects():
         assert added.count(f"objects/{student.object_name}'") == 3
     assert added.count("resource.name.startsWith(") == 1
     assert "registry-publications/pii-student-demo/" in added
+
+    migration = next(
+        block
+        for block in re.findall(r"```bash\n(.*?)\n```", DEMO_PUBLICATION, re.S)
+        if "demo_object remove" in block
+    )
+    stub = 'demo_model_acl() { printf "%s\\n" "$*"; }\n'
+    migrated = subprocess.check_output(
+        ["bash", "-e", "-c", script.removesuffix("demo_student_bindings add") + stub + migration],
+        text=True,
+        cwd=GUIDE.parents[1],
+    )
+    revoke, binding = migrated.splitlines()
+    assert revoke == "revoke pii-teacher-demo"
+    assert binding == (
+        "storage buckets remove-iam-policy-binding gs://tsm-machledata-anonymizer-dvc "
+        "--project=tsmmachledata-projet "
+        "--member=serviceAccount:github-demo-gate@tsmmachledata-projet.iam.gserviceaccount.com "
+        "--role=projects/tsmmachledata-projet/roles/piiModelArchiveReader "
+        "--condition=title=demo-gate-input,expression=resource.name == "
+        "'projects/_/buckets/tsm-machledata-anonymizer-dvc/objects/dvcstore/files/md5/"
+        "91/c273c657759469077982e11433d87c'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "model", "permissions"),
+    [
+        ("grant", "pii-student-demo", ("EDIT", "READ")),
+        ("revoke", "pii-teacher-demo", ()),
+        ("check", "pii-student-demo", ("EDIT", "READ")),
+        ("check", "pii-teacher-demo", ("NO_PERMISSIONS", "NO_PERMISSIONS")),
+    ],
+)
+def test_demo_mlflow_acl_scope(monkeypatch, action, model, permissions):
+    requests = []
+    logins = ("actions-demo-publisher", "delivery-demo")
+
+    def reply(_, request):
+        requests.append(request)
+        raw = b"{}"
+        if action == "check":
+            username = parse_qs(urlsplit(request.full_url).query)["username"][0]
+            raw = json.dumps({"permission": permissions[logins.index(username)]}).encode()
+        response = addinfourl(io.BytesIO(raw), Message(), request.full_url, code=200)
+        response.msg = "OK"
+        return response
+
+    monkeypatch.setattr(sys, "argv", ["-", "https://tracking.example.invalid", action, model])
+    monkeypatch.setattr(getpass, "getpass", lambda _: "fixture-password")
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", reply)
+    exec(compile(DEMO_ACL_HELPER, str(GUIDE), "exec"), {})
+    if action == "grant":
+        create = requests.pop(0)
+        assert create.full_url.endswith("/api/2.0/mlflow/registered-models/create")
+        assert json.loads(create.data) == {"name": model}
+    assert len(requests) == len(logins)
+    for index, (request, login) in enumerate(zip(requests, logins, strict=True)):
+        url = urlsplit(request.full_url)
+        expected = {"username": login, "resource_type": "registered_model", "resource_id": model}
+        if action == "check":
+            assert url.path.endswith("/permissions/get")
+            assert request.get_method() == "GET"
+            assert parse_qs(url.query) == {key: [value] for key, value in expected.items()}
+        else:
+            assert url.path.endswith(f"/permissions/{action}")
+            assert request.get_method() == "POST"
+            if action == "grant":
+                expected["permission"] = permissions[index]
+            assert json.loads(request.data) == expected
