@@ -8,9 +8,10 @@ Set `DEMO_REV` to the full commit SHA from `main` after [the app delivery PR](ht
 
 Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both teachers, use fresh passing gate runs and record the actual version numbers for the next pair.
 
-Run the commands in order in a disposable worktree. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
+Run the commands in order in one Bash session for the gates. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
 
-```sh
+```bash
+set -euo pipefail
 : "${DEMO_REV:?Set DEMO_REV to the approved full main SHA}"
 REHEARSAL_DIR="$(mktemp -d)/demo"
 git worktree add --detach "$REHEARSAL_DIR" "$DEMO_REV"
@@ -41,19 +42,50 @@ stages:
 YAML
 ```
 
+### Start the slowdown app before the first install
+
+Start the separate app on port 8502 from a second laptop shell at `DEMO_REV`, with the demo backend URL, token and app `SENTRY_DSN` already set. Use ordinary connectivity. Unpack teacher v2 run 2 so this app can warm up while the foreground store is still empty.
+
+```sh
+(
+  set -e
+  unset PII_MODEL_CHANNEL PII_MODEL_STORE
+  SLOW_MODEL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pii-slow-model.XXXXXX")
+  tar -xzf models/teacher-v2/model.tar.gz -C "$SLOW_MODEL_DIR"
+  export PII_MODEL_DIR="$SLOW_MODEL_DIR" PII_APP_PORT=8502 PII_TEST_SLOWDOWN_SECONDS=12
+  uv run --locked --no-sync python -m pii_anonymizer
+)
+```
+
+Wait for **Model ready**. Leave this app running and follow [scenario 5](#5-an-injected-slowdown-fires-the-alert) for the early slow requests and the evidence to capture.
+
 ## 1. The first epoch fails the frozen floor
 
 ```sh
 cp models/teacher-v1/epoch-1.tar.gz .pipeline/input.tar.gz
 cp models/teacher-v1/training.json .pipeline/training.json
 uv run --locked --no-sync dvc repro evaluate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
+uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate \
+  > .pipeline/epoch-1-gate.log 2>&1
+cat .pipeline/epoch-1-gate.log
 cp .pipeline/gate.json .pipeline/epoch-1-gate.json
 cp dvc.lock .pipeline/epoch-1-dvc.lock
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+if uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict \
+    > .pipeline/epoch-1-verdict.log 2>&1; then
+  verdict_status=0
+else
+  verdict_status=$?
+fi
+cat .pipeline/epoch-1-verdict.log
+if [ "$verdict_status" -ne 1 ] ||
+    ! grep -Eq '^demonstration recall: FAIL - 806/1080( |$)' .pipeline/epoch-1-gate.log ||
+    ! grep -Fxq 'The gate did not record PASS' .pipeline/epoch-1-verdict.log; then
+  printf '%s\n' 'Scenario 1 did not produce the expected recall failure and verdict.' >&2
+  exit 1
+fi
 ```
 
-Expect `demonstration recall: FAIL` with `806/1080` and exit status 1 from `verdict`. Keep the log line, report and MLflow gate run link. This needs the epoch-one archive from [NoeBerdoz/tsm-machledata-anonymizer#117](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/117).
+The gate logs `demonstration recall: FAIL` with `806/1080`. The separate `verdict` command must exit with status 1. Keep both logs, the report and the MLflow gate run link. Continue in the same shell. This needs the epoch-one archive from [NoeBerdoz/tsm-machledata-anonymizer#117](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/117).
 
 ## 2. An archive without evaluation results is refused
 
@@ -62,22 +94,33 @@ Before evaluating teacher v2 run 2, give the gate a results file with only a hea
 ```sh
 mkdir .pipeline/no-evaluation
 printf '%s\n' model,dataset,benchmark_job > .pipeline/no-evaluation/results.csv
-uv run --locked --no-sync python -m pii_anonymizer.gate checkpoint \
-  --model-file models/teacher-v2/model.tar.gz --thresholds demonstration \
-  --benchmark-job demo-no-evaluation --git-sha "$(git rev-parse HEAD)" \
-  --results-dir .pipeline/no-evaluation
+gate_git_sha=$(git rev-parse HEAD)
+if uv run --locked --no-sync python -m pii_anonymizer.gate checkpoint \
+    --model-file models/teacher-v2/model.tar.gz --thresholds demonstration \
+    --benchmark-job demo-no-evaluation --git-sha "$gate_git_sha" \
+    --results-dir .pipeline/no-evaluation > .pipeline/no-evaluation-gate.log 2>&1; then
+  gate_status=0
+else
+  gate_status=$?
+fi
+cat .pipeline/no-evaluation-gate.log
+expected='T2-dev evaluation: FAIL - no T2-dev evaluation results for checkpoint in this job'
+if [ "$gate_status" -ne 1 ] || ! grep -Fxq "$expected" .pipeline/no-evaluation-gate.log; then
+  printf '%s\n' 'Scenario 2 did not produce the expected missing-evaluation failure.' >&2
+  exit 1
+fi
 ```
 
-Expect exit status 1 and `T2-dev evaluation: FAIL - no T2-dev evaluation results for checkpoint in this job`. Keep that line and the MLflow run link showing `gate_status=FAIL` and the archive SHA-256.
+Expect exit status 1 and the missing-evaluation FAIL line. Keep the log and the MLflow run link showing `gate_status=FAIL` and the archive SHA-256. Continue to scenario 3 in the same shell once both failures match.
 
 ## 3. Publish teacher v2 run 2 and install it on the laptop
 
 ```sh
-cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz &&
-  cp models/teacher-v2/training.json .pipeline/training.json &&
-  uv run --locked --no-sync dvc repro evaluate &&
-  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
-  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz
+cp models/teacher-v2/training.json .pipeline/training.json
+uv run --locked --no-sync dvc repro evaluate
+uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
+uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
 ```
 
 Expect `demonstration recall: PASS` with `991/1080` and an operating point of `v2-aug-run2-e1` with ordered `POLICY31` at 0.40. After `verdict` succeeds, save the gate report and lock. Use the publishing login for the registry command.
@@ -115,11 +158,11 @@ Click **Install latest approved detection model**, then send a short prompt with
 After the laptop has installed teacher v2 run 2, stage teacher v1 final with its own training record. Expect a separate demonstration PASS with `865/1080` and `TARGETS` at 0.50.
 
 ```sh
-cp models/teacher-v1/model.tar.gz .pipeline/input.tar.gz &&
-  cp models/teacher-v1/training.json .pipeline/training.json &&
-  uv run --locked --no-sync dvc repro evaluate &&
-  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
-  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+cp models/teacher-v1/model.tar.gz .pipeline/input.tar.gz
+cp models/teacher-v1/training.json .pipeline/training.json
+uv run --locked --no-sync dvc repro evaluate
+uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
+uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
 ```
 
 After `verdict` succeeds, save the evidence and use the publishing login again.
@@ -195,19 +238,7 @@ Expect no differences. Check that the active hash is still the one recorded in s
 
 Record a normal masking time during rehearsal. Before the presentation, confirm that the app project's `pseudonymization_time` rule is resolved (`OK`) and uses p95 above 10,000 milliseconds over 10 minutes. Check that the app has that project's `SENTRY_DSN`. [Alert setup](architecture.md#monitoring) · [NoeBerdoz/tsm-machledata-anonymizer#65](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/65)
 
-Start a separate app on port 8502 before the live install. Use a pre-unpacked teacher v2 run 2 so this app can warm up while the foreground store is still empty. Run the following in a separate laptop shell with the demo backend URL, token and app DSN already set. Use ordinary connectivity for this shell.
-
-```sh
-SLOW_MODEL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pii-slow-model.XXXXXX")
-tar -xzf models/teacher-v2/model.tar.gz -C "$SLOW_MODEL_DIR"
-(
-  unset PII_MODEL_CHANNEL PII_MODEL_STORE
-  export PII_MODEL_DIR="$SLOW_MODEL_DIR" PII_APP_PORT=8502 PII_TEST_SLOWDOWN_SECONDS=12
-  uv run --locked --no-sync python -m pii_anonymizer
-)
-```
-
-Wait for the model to show **Model ready**. Early in the demo, send three to five short fake requests from this process. Keep it alive for at least 15 seconds after the last request so the metrics can flush. Watch the Sentry rule for a new incident and record its window, threshold and observed p95. If the alert arrives too late to show live, use the dated rehearsal link or screenshot and say when it was captured. Stop the separate process after collecting evidence.
+Early in the demo, send three to five short fake requests from the warmed app on port 8502 started during preparation. Keep it alive for at least 15 seconds after the last request so the metrics can flush. Watch the Sentry rule for a new incident and record its window, threshold and observed p95. If the alert arrives too late to show live, use the dated rehearsal link or screenshot and say when it was captured. Stop the separate process after collecting evidence.
 
 ## Rehearsal checklist
 
