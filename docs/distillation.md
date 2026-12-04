@@ -95,7 +95,7 @@ L = alpha * BCE(student character probabilities, teacher character probabilities
   for the gold-only control, with the same starting weights, prompts, training
   rows and budget as the selected distilled run.
 
-## Build it
+## Reproduce the historical v1 build
 
 With the teacher v1 unpacked in `teacher-v1/`, reproduce the earlier untrained student build and print its parameter count. [Teacher v1 archive](teacher.md#the-run)
 
@@ -114,4 +114,206 @@ Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 
 
 ## Student selection
 
-NoeBerdoz/tsm-machledata-anonymizer#70 trains the 2 starting weights x 2 vocabularies x 2 alphas as 1-epoch screens, compares them on T2-val ([t2-val.md](t2-val.md)), then trains the chosen student and its alpha = 0 control in full. The choice and its numbers go in this file.
+**Frozen on the night of 2–3 December 2026, revision 2, before any student was trained or scored.**
+This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
+
+### Inputs and failures
+
+- The teacher is the verified v2 run 2 checkpoint with ordered `POLICY31` at 0.40.
+  Use the v2 target cache over `teacher-v2-aug.jsonl` with float32 probabilities indexed
+  by character and label. Retain the decoded spans as fallback targets.
+- Each student starts from v2 run 2 with six layers from `every-other` or `first` and
+  the frozen full (82,857 tokens) or min10 (43,382 tokens) vocabulary. Write each pruned
+  checkpoint with ordered `POLICY31` before training. The measured int8 sizes are
+  154,172,527 B and 121,078,415 B respectively. Both fit the 155,555,553 B O3 limit.
+  Token coverage is reported independently of selection.
+- Use seed 1, the same row order, optimizer, learning rates, batch of 4, accumulation
+  of 2, five-hour cap and L4 machine as v2 run 2. Record the target cache digest and
+  code and configuration revisions. A confirmed infrastructure failure may be rerun
+  with identical inputs, up to three attempts total, all recorded. Non-finite loss
+  or weights or more than 1% skipped batches fails the run and makes it ineligible.
+  Report missing grid cells. A shared defect invalidates all affected comparisons
+  and requires a common fix and rerun.
+- T2-val and public validation tune the model. T1, Swiss and T2-dev are development
+  sets and never select. T2-final is read once at the end. Exact fractions decide.
+
+### Model-only operating point
+
+Before any verdict, reproduce the published GLiNER2 reference at 0.50 on T2-val
+(weighted recall 2,441/2,799 and character precision 18,931/21,100) and v2 run 2
+at 0.40 (weighted recall 2,566/2,799, character precision 38,527/42,465 and
+public recall 6,214/6,870).
+
+Use the same decoder and ordered `POLICY31` to sweep every student checkpoint
+from 0.30 through 0.65 by 0.05. Pool character counts and entity counts, weighting
+realistic T2-val rows by 1 and planted rows by 1/3. Recall uses every gold entity
+in the denominator. Character precision uses predicted non-whitespace characters
+in the denominator and an undefined precision is ineligible.
+
+An eligible point has weighted T2-val character precision of at least 18,931/21,100
+and public validation recall of at least 5,904/6,870. This implements the rule's
+frozen integer public floor tied to 95% of v2 run 2's public recall. For one
+checkpoint choose the eligible point with the highest weighted T2-val recall, then
+highest precision, then higher threshold.
+
+### Screens
+
+Train all eight combinations of initialization, vocabulary, and alpha 0.5 or 0.7
+for one epoch each. Rank eligible checkpoints by weighted T2-val recall at their
+point. Include every eligible checkpoint within 2/933 (6/2,799 weighted thirds)
+of the best, inclusive. Within that band choose smaller measured int8 bytes, then
+higher weighted precision, higher public recall, `every-other`, alpha 0.7, and a
+higher threshold, in that order.
+
+When there is no eligible screen, apply these fallbacks in order and report the
+guard shortfall as an exact fraction.
+
+1. Among points that pass the precision guard choose the highest weighted recall,
+   then precision, then public recall. Label the public recall guard miss.
+2. If no point passes precision, choose the highest exact F1 of weighted recall
+   and weighted character precision among valid points. Break ties by recall, then
+   precision, then smaller int8 bytes. Label the precision guard miss.
+3. If there is no valid point, stop and report selection failure.
+
+Any remaining fallback tie uses the screen order above.
+
+### Fresh full runs and int8
+
+Train the chosen configuration and its alpha = 0 control afresh for two epochs
+from the same selected initial weights, vocabulary and seed, with the same budget
+and cap. Each run picks its epoch independently. Find the best eligible point for
+each epoch. Across epochs choose highest weighted recall, then precision, then
+epoch 1. If neither epoch is eligible, apply the same fallback order within that
+run. A tie left at the end goes to epoch 1, then the higher threshold. Lock both
+choices before reading either run's development scores. Report a control that
+beats the distilled student as a distillation result.
+
+Convert the locked distilled student to int8 (PTQ) and check the deployable bytes
+against 155,555,553 B. An oversize export fails O3. Choose the int8 threshold by the
+same validation procedure and fallbacks before reading any development set.
+
+Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and Swiss with regex
+plus model, with exact counts beside teacher v1 and v2 run 2. Run QAT only if the
+size-eligible int8 student on T1 or T2-dev falls below 95% of the fine-tuned
+teacher v1's recall or below published GLiNER2's recall. Report retention against
+v2 run 2 beside it. An fp32 miss alone does not trigger QAT. Select any QAT threshold
+on T2-val and public validation before scoring development sets. If QAT still
+misses, report the miss. Development results never choose another screen, epoch
+or threshold. Lock the delivered artifact, threshold and release floors in
+`params.yaml` before T2-final.
+
+The frozen budget estimate is USD 7–12 on L4 on demand across 12 student epochs.
+Record training, evaluation and retry costs separately and publish each screen
+with its status.
+
+## Build, launch and score
+
+Fetch the promoted archive, the frozen vocabulary lists, and the training and
+validation datasets. The completed cache comes from the v2 target build.
+[Cloud training and target cache](cloud-training.md)
+
+```sh
+uv run dvc pull models/teacher-v2/model.tar.gz.dvc \
+  data/train/teacher-v1-kept-tokens.json.dvc data/train/teacher-v1-kept-tokens-min10.json.dvc \
+  data/train/teacher-v2-aug.jsonl.dvc data/val/t2-val.jsonl.dvc \
+  data/test/teacher-public-val.jsonl.dvc
+for init in every-other first; do
+  for vocab in full min10; do
+    HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student \
+      models/teacher-v2/model.tar.gz ".pipeline/student-init/$init-$vocab" \
+      --init "$init" --vocabulary "$vocab"
+  done
+done
+HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection references \
+  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-references.json
+```
+
+Use the approved full-cache SHA-256 for `CACHE_SHA256`. The launcher verifies the
+initial checkpoint, validates the complete SQLite file through the cache loader,
+and stages the files. The worker checks their digests again. The control takes no
+cache. The mixed loss uses per-row means over original character-label pairs and
+source-supervised valid spans. The gold term uses the teacher's span alignment
+and negative masking. Sum the per-row losses as in the teacher recipe.
+
+```sh
+for init in every-other first; do
+  for vocab in full min10; do
+    for alpha in a5 a7; do
+      profile="student-$init-$vocab-$alpha"
+      uv run python -m pii_anonymizer.cloud_training --screen --run "$profile" \
+        --id "$profile" --machine l4 --flex-start --cache-sha256 "$CACHE_SHA256" \
+        --student-init ".pipeline/student-init/$init-$vocab"
+    done
+  done
+done
+```
+
+The launcher prints the attempt directory under
+`.pipeline/student/<experiment>/<profile>/`. Each experiment binds the training
+commit and configuration, and each profile has a common attempt budget across
+all `--id` values. Repeat the same command to resume staging or reattach to its
+job. After reviewing a terminal infrastructure failure, repeat it with
+`--attempt 2`, and use `--attempt 3` only after a second infrastructure failure.
+A definitive create rejection, a capacity refusal, or a cancellation before
+training counts as a terminal infrastructure failure. A worker failure stops
+the cell. A new attempt may change region or scheduling mode while retaining the
+same training inputs.
+Reattach to the same attempt after an ambiguous create response so the launcher
+can look up the original submission. Retries check the prior record and input
+fingerprint.
+
+To run the whole grid, use `--screens` with the parent directory of the four
+initial checkpoints. The driver rotates infrastructure failures to a different
+allowed region and permits up to three attempts per cell. It defaults to Flex
+Start in `europe-west4` and `us-central1`, with one active job per region. Set
+`--per-region` to change the concurrency or repeat `--placement REGION:MODE`
+to choose placements. Modes are `flex` and `on-demand`. `--plan` verifies the
+inputs and prints the next placements without submitting jobs.
+
+```sh
+uv run python -m pii_anonymizer.cloud_training --screens --plan \
+  --student-init .pipeline/student-init --cache-sha256 "$CACHE_SHA256"
+```
+
+For the initial placements that failed at `6d0724a`, use the verified receipt
+in the round 3 report with `--carry-attempts`. The driver checks the staged
+training files against the receipt before it carries attempt 1 to the new
+revision, with the original submission ID and fingerprint in the history.
+
+```sh
+HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
+  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-screen.json \
+  --run "student-every-other-full-a5=$SCREEN_RUN_DIRECTORY"
+```
+
+Pass an experiment's cell directory to score its recorded grid. The scorer finds
+the other cells in that experiment and includes their complete attempt histories.
+The JSON includes every measured threshold and its exact counts, plus the status
+of each cell. The verdict stays incomplete while a recorded attempt is outstanding.
+A locked winner records its trainer revision and configuration digest. Both full
+launches require that identity along with the selected initial weights.
+
+```sh
+SELECTION=.pipeline/student-screen.json
+INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "$SELECTION")"
+CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
+uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
+  --id student-distilled --machine l4 --flex-start --student-init "$INITIAL" \
+  --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
+uv run python -m pii_anonymizer.cloud_training --full --run student-control \
+  --id student-control --machine l4 --flex-start --student-init "$INITIAL" \
+  --student-selection "$SELECTION"
+HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
+  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
+  --screen-selection "$SELECTION" --run "student-distilled=$DISTILLED_RUN_DIRECTORY" \
+  --run "student-control=$CONTROL_RUN_DIRECTORY"
+HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection int8 \
+  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-int8.json \
+  --full-selection .pipeline/student-full.json --checkpoint "$LOCKED_DISTILLED_ARCHIVE" \
+  --int8-output .pipeline/student-int8
+```
+
+The worker writes `epoch-1.tar.gz` after the first full epoch and
+`model.tar.gz` after the last epoch. For int8, pass the archive whose SHA-256
+matches the locked distilled choice. Use the threshold in the int8 selection
+report for inference.
