@@ -7,9 +7,9 @@ student, its selection report, ordered `POLICY31` and cutoff of 0.40. The deploy
 folder is 154,172,538 bytes. The development run protected 7,158/7,275 entities on
 T1 and 954/1,080 on T2-dev, with T2-dev character precision of 12,052/12,724
 (94.72 %). O1 misses by 5 entities on T2-dev. Use `delivered-student` for model-only
-evaluation and O4, and `regex+delivered-student` for evaluation with regex. Set
-`PII_DELIVERED_STUDENT=1` for the O2 utility run. Pass the folder as the O2 model
-argument or set `PII_MODEL_DIR` for the detector commands if the folder was moved.
+evaluation and O4, and `regex+delivered-student` for evaluation with regex. The
+paired O2 run verifies the delivered student by default. The DVC pointer and
+selection report are under `models/student/`. [Evaluation commands](evaluation.md)
 
 ## O3 compression curve
 

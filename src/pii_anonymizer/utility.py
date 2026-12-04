@@ -3,8 +3,8 @@
 import argparse
 import hashlib
 import json
-import os
 import urllib.request
+from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +12,7 @@ from uuid import uuid4
 import yaml
 
 from pii_anonymizer import backend, files, o2_checks
+from pii_anonymizer.delivery import load_delivered_student
 
 RUNS = 3
 REQUIRED_PASSES = 2
@@ -155,7 +156,13 @@ def save_report(path: Path, report: dict) -> None:
 
 
 def run(
-    manifest: Path, model_dir: Path | None, output: Path, *, baseline: bool, params: Path
+    manifest: Path,
+    model_dir: Path | None,
+    output: Path,
+    *,
+    baseline: bool,
+    params: Path,
+    checkpoint: bool = False,
 ) -> tuple[Path, dict]:
     raw = manifest.read_bytes()
     llm = yaml.safe_load(params.read_bytes())["o2"]
@@ -174,17 +181,21 @@ def run(
         source_hash = hashlib.sha256(json.dumps(texts).encode()).hexdigest()
         inputs.append((prompt, texts, source_hash))
     frozen = None if baseline else load_frozen_baseline(frozen_path, metadata, inputs)
+    model_mode = None
     if not baseline:
         from pii_anonymizer import engine
 
-        if model_dir is None or not model_dir.is_dir():
-            raise ValueError("Provide the local detection model directory.")
-        if engine.MODEL_DIR != str(model_dir):
-            engine.MODEL_DIR = str(model_dir)
-            engine._model.cache_clear()
-        if os.getenv("PII_DELIVERED_STUDENT") == "1":
-            engine._model.cache_clear()
-            engine._model()
+        if checkpoint:
+            if model_dir is None or not model_dir.is_dir():
+                raise ValueError("Provide the local detection model directory for --checkpoint.")
+            if engine.MODEL_DIR != str(model_dir):
+                engine.MODEL_DIR = str(model_dir)
+                engine._model.cache_clear()
+            pseudonymize = engine.pseudonymize
+            model_mode = "checkpoint"
+        else:
+            pseudonymize = partial(engine.pseudonymize, model=load_delivered_student(model_dir))
+            model_mode = "delivered-student"
     pinned_context = llm.get("ollama_context_length")
     if pinned_context is not None and find_ollama_model(llm, "tags") is None:
         raise ValueError(f"Ollama must have {llm['model']} at {llm['model_version']}.")
@@ -195,7 +206,8 @@ def run(
         **metadata,
         "llm": dict(metadata["llm"]),
         "condition": condition,
-        "model_dir": None if baseline else str(model_dir),
+        "model_dir": str(model_dir) if not baseline and model_dir is not None else None,
+        "model_mode": model_mode,
         "errors": 0,
         "prompts": results,
         "summary": None,
@@ -216,7 +228,7 @@ def run(
             }
         )
         for _ in range(RUNS):
-            texts, mapping = (sources, {}) if baseline else engine.pseudonymize(sources)
+            texts, mapping = (sources, {}) if baseline else pseudonymize(sources)
             try:
                 answer = ask(texts, llm)
             except (OSError, HTTPException, ValueError, backend.ContentTooLong) as error:
@@ -270,12 +282,19 @@ def main() -> None:
     parser.add_argument("prompts", type=Path)
     parser.add_argument("model_dir", type=Path, nargs="?", help="Local model directory")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--baseline", action="store_true", help="Run without pseudonymization")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baseline", action="store_true", help="Run without pseudonymization")
+    mode.add_argument("--checkpoint", action="store_true", help="Use an explicit comparison model")
     parser.add_argument("--params", type=Path, default=Path("params.yaml"))
     args = parser.parse_args()
     try:
         path, report = run(
-            args.prompts, args.model_dir, args.output, baseline=args.baseline, params=args.params
+            args.prompts,
+            args.model_dir,
+            args.output,
+            baseline=args.baseline,
+            params=args.params,
+            checkpoint=args.checkpoint,
         )
     except (OSError, HTTPException, ValueError, KeyError, yaml.YAMLError) as error:
         parser.exit(1, f"{error}\n")

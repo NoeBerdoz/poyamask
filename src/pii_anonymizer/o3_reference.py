@@ -14,7 +14,7 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 
-from pii_anonymizer import operating_points
+from pii_anonymizer import delivery, operating_points
 from pii_anonymizer.baselines import Gliner2Detector, disable_hf_telemetry
 from pii_anonymizer.benchmark import (
     RUNS_PER_INPUT,
@@ -23,10 +23,10 @@ from pii_anonymizer.benchmark import (
     measure_latency,
     set_thread_variables,
 )
-from pii_anonymizer.delivery import verify_delivery
 from pii_anonymizer.evaluate import LATENCY_IDS, detect_example, read_ids
 from pii_anonymizer.model_identity import files_digest, model_files
 from pii_anonymizer.results import sha256_file
+from pii_anonymizer.t2_holdout import guard_student_paths
 from pii_anonymizer.teacher_labels import POLICY31
 
 TEACHER = "fp32"
@@ -36,6 +36,7 @@ POINTS = (*TEACHER_POINTS, STUDENT)
 INT8_POINTS = ("pruned-int8", STUDENT)
 MANIFEST = "manifest.json"
 SAMPLE = "snippets.json"
+SELECTION = "student-distilled-int8.json"
 REFERENCE_CPU = "Intel Core i5-1130G7"
 VERDICT = "student p95 ≤ 2/3 of the fp32 teacher p95"
 
@@ -123,7 +124,9 @@ def prepare(args):
     guard(*student_files)
     if destination.resolve().is_relative_to(args.distilled_int8.resolve()):
         raise ValueError("The bundle must be outside the distilled int8 folder")
-    threshold = verify_delivery(args.distilled_int8, selection=args.distilled_int8_selection)
+    _, threshold = delivery.verify_delivery(
+        args.distilled_int8, selection=args.distilled_int8_selection
+    )
     raw = args.full_selection.read_bytes()
     full = json.loads(raw)
     profile = FULL_PROFILES[0]
@@ -156,6 +159,7 @@ def prepare(args):
             target = bundle / STUDENT / source.relative_to(args.distilled_int8)
             target.parent.mkdir(parents=True, exist_ok=True)
             copyfile(source, target)
+        copyfile(args.distilled_int8_selection, bundle / SELECTION)
         write_json(bundle / SAMPLE, snippets)
 
         files = bundle_files(bundle)
@@ -170,7 +174,7 @@ def prepare(args):
             threshold=threshold,
         )
         manifest = {
-            "format": 1,
+            "format": 2,
             "source": {
                 "t2_dev_sha256": dev_digest,
                 "teacher_vocabulary_sha256": curve["tokens_sha256"],
@@ -194,15 +198,17 @@ def prepare(args):
 
 def read_bundle(bundle):
     files = bundle_files(bundle)
-    manifest_raw = (bundle / MANIFEST).read_bytes()
+    manifest_path = bundle / MANIFEST
+    guard_student_paths(bundle, manifest_path, *files.values(), repository=delivery.PARAMS.parent)
+    manifest_raw = manifest_path.read_bytes()
     manifest = json.loads(manifest_raw)
-    if manifest["format"] != 1:
+    if manifest["format"] != 2:
         raise ValueError("Unsupported O3 bundle format")
     digests = manifest["files_sha256"]
-    if files.keys() != digests.keys() or SAMPLE not in files:
+    if files.keys() != digests.keys() or not {SAMPLE, SELECTION} <= files.keys():
         raise ValueError("Bundle file inventory differs from the manifest")
     for name, path in files.items():
-        if name != SAMPLE and name.split("/", 1)[0] not in POINTS:
+        if name not in (SAMPLE, SELECTION) and name.split("/", 1)[0] not in POINTS:
             raise ValueError(f"Unexpected bundle file: {name}")
         if sha256_file(path) != digests[name]:
             raise ValueError(f"Bundle SHA-256 mismatch: {name}")
@@ -210,7 +216,7 @@ def read_bundle(bundle):
     points = manifest["operating_points"]
     if points.keys() != set(POINTS):
         raise ValueError("Bundle must contain the four O3 operating points")
-    threshold = verify_delivery(bundle / STUDENT)
+    _, threshold = delivery.verify_delivery(bundle / STUDENT, selection=files[SELECTION])
     teacher = points[TEACHER]
     teacher_digest = point_files_digest(digests, TEACHER)
     archive = teacher["archive_sha256"]

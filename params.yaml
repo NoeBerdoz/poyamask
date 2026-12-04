@@ -151,9 +151,10 @@ delivery:
   # SHA-256 of the int8 export's file inventory, excluding quantization.json from the digest.
   artifact_sha256: 442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560
   artifact_bytes: 154172538
-  artifact_path: .pipeline/student-distilled-int8
-  # TODO: Record a DVC pointer and archive SHA-256 and size once a distribution archive exists.
-  selection_path: .pipeline/student-distilled-int8.json
+  artifact_path: models/student/student-distilled-int8
+  dvc_pointer: models/student/student-distilled-int8.dvc
+  # TODO: Record the raw archive SHA-256 and size once a distribution archive exists.
+  selection_path: models/student/student-distilled-int8.json
   selection_sha256: 47f8066fc47de3f4a5310176865fd5e5706f58f0181bee876514549c3d638c82
 
 quality_gate:

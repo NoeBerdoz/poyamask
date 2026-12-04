@@ -3,6 +3,7 @@ import json
 import tarfile
 from fractions import Fraction
 from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -84,8 +85,10 @@ def write_delivery_lock(path, selection):
             "delivery": {
                 "artifact_sha256": report["artifact_sha256"],
                 "artifact_bytes": report["artifact_bytes"],
+                "artifact_path": str(selection.with_suffix("")),
                 "prompts": "POLICY31",
                 "threshold": report["choice"]["threshold"],
+                "selection_path": str(selection),
                 "selection_sha256": sha256_file(selection),
             }
         },
@@ -262,7 +265,7 @@ def test_delivery_verifies_export_and_archive(locked_runs, tmp_path):
     with tarfile.open(archive) as packaged:
         packaged.extractall(folder, filter="data")
     threshold = json.loads(selection.read_bytes())["choice"]["threshold"]
-    assert delivery.verify_delivery(folder, selection=selection) == threshold
+    assert delivery.verify_delivery(folder, selection=selection) == (folder, threshold)
 
     weights = folder / "model-int8.pt"
     original = weights.read_bytes()
@@ -286,6 +289,46 @@ def test_delivery_verifies_export_and_archive(locked_runs, tmp_path):
         write_json(delivery.PARAMS, lock)
         with pytest.raises(ModelArchiveError, match=message):
             delivery.verify_delivery(folder, selection=selection)
+
+
+def test_default_loader_requires_the_pinned_selection(locked_runs, monkeypatch):
+    monkeypatch.delenv("PII_MODEL_DIR", raising=False)
+    selection = locked_runs.distilled_int8_selection
+    selection.unlink()
+    with pytest.raises(ModelArchiveError, match="Missing delivered student selection report"):
+        delivery.load_delivered_student()
+    write_json(selection, {"choice": {"threshold": 0.4}})
+    with pytest.raises(ModelArchiveError, match="Delivered student selection SHA-256 mismatch"):
+        delivery.load_delivered_student()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+@pytest.mark.parametrize("target", ["manifest", "labels", "weights", "selection"])
+def test_delivery_rejects_protected_aliases_before_reads(
+    locked_runs, tmp_path, monkeypatch, kind, target
+):
+    protected = tmp_path / "data/test/t2-final-synthetic.jsonl"
+    protected.write_bytes(b"synthetic fixture")
+    folder = locked_runs.distilled_int8
+    selection = locked_runs.distilled_int8_selection
+    alias = {
+        "manifest": folder / "quantization.json",
+        "labels": folder / "labels.json",
+        "weights": folder / "model-int8.pt",
+        "selection": selection,
+    }[target]
+    alias.unlink()
+    getattr(alias, kind + "_to")(protected)
+
+    read_bytes = Path.read_bytes
+
+    def read_only_params(path):
+        assert path == delivery.PARAMS, f"Read {path} before rejecting {alias}"
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_only_params)
+    with pytest.raises(ModelArchiveError, match=f"student scoring: .*{alias.name}"):
+        delivery.load_delivered_student(folder)
 
 
 @pytest.mark.parametrize("precision_floor", ["1/1", "9/10"])

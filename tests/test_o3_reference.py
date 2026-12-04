@@ -79,6 +79,9 @@ def test_prepare_and_time_relocated_bundle(
     copied_bytes = sum(path.stat().st_size for path in bundle.rglob("*") if path.is_file())
     assert f"({copied_bytes:,} bytes)" in capsys.readouterr().out
     assert json.loads((bundle / o3_reference.SAMPLE).read_bytes()) == snippets
+    assert (
+        bundle / o3_reference.SELECTION
+    ).read_bytes() == args.distilled_int8_selection.read_bytes()
     assert str(tmp_path) not in (bundle / o3_reference.MANIFEST).read_text()
 
     target = tmp_path / "target"
@@ -133,6 +136,15 @@ def test_prepare_and_time_relocated_bundle(
             o3_reference.main(command)
         assert f"Bundle SHA-256 mismatch: {name}" in capsys.readouterr().err
         path.write_bytes(original)
+    bundled_selection = bundle / o3_reference.SELECTION
+    bundled_selection.write_bytes(b"{}")
+    manifest_path = bundle / o3_reference.MANIFEST
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files_sha256"][o3_reference.SELECTION] = sha256_file(bundled_selection)
+    write_json(manifest_path, manifest)
+    with pytest.raises(SystemExit, match="1"):
+        o3_reference.main(command)
+    assert "Delivered student selection SHA-256 mismatch" in capsys.readouterr().err
     assert len(calls) == 1800
     assert not output.exists()
 

@@ -270,7 +270,7 @@ def run(manifest: Path, detector: Detector) -> dict:
     }
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     loaders = {
         "gliner2": load_gliner2,
@@ -279,7 +279,7 @@ def main() -> None:
     }
     parser.add_argument("detector", choices=loaders)
     parser.add_argument("manifest", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     report = {"detector": args.detector, **run(args.manifest, loaders[args.detector]())}
     print(json.dumps(report, indent=2, ensure_ascii=False))
 

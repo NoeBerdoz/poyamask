@@ -50,6 +50,7 @@ from pii_anonymizer.results import (
     summary_table,
 )
 from pii_anonymizer.spans import Detector, Example, load_dataset
+from pii_anonymizer.t2_holdout import guard_student_paths
 
 
 def load_regex_delivered_student():
@@ -233,6 +234,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.detector not in DETECTORS:
         parser.error(f"unknown detector {args.detector!r}")
+    if args.detector in {"delivered-student", "regex+delivered-student"} and args.model_file:
+        try:
+            guard_student_paths(args.model_file)
+        except ValueError as error:
+            parser.error(str(error))
 
     set_thread_variables()
     try:
