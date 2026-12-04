@@ -129,11 +129,18 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   Token coverage is reported independently of selection.
 - Use seed 1, the same row order, optimizer, learning rates, batch of 4, accumulation
   of 2, five-hour cap and L4 machine as v2 run 2. Record the target cache digest and
-  code and configuration revisions. A confirmed infrastructure failure may be rerun
-  with identical inputs, up to three attempts total, all recorded. Non-finite loss
-  or weights or more than 1% skipped batches fails the run and makes it ineligible.
-  Report missing grid cells. A shared defect invalidates all affected comparisons
-  and requires a common fix and rerun.
+  code and configuration revisions. Report missing grid cells. A shared defect
+  invalidates all affected comparisons and requires a common fix and rerun.
+- **Amendment 1, adopted 3 December 2026 at 11:35 UTC.** An infrastructure
+  failure before a worker starts is a placement failure. Verify the refusal or
+  provisioning-only logs and absence of training outputs. Record the failure
+  and rerun with identical inputs. Every submission counts toward the cap of
+  12 per run, including earlier submissions. Up to three attempts may start a
+  worker. After a worker starts, only confirmed infrastructure failures, such
+  as preemption or host loss, are retryable. Non-finite loss or weights, more
+  than 1% skipped batches, reaching the training cap, or a worker error stops
+  the run as `training_failed`. Keep pending and ambiguous submissions attached
+  to their recorded attempt. Only one submission can be live for a run.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
@@ -188,12 +195,14 @@ run. A tie left at the end goes to epoch 1, then the higher threshold. Lock both
 choices before reading either run's development scores. Report a control that
 beats the distilled student as a distillation result.
 
-Convert the locked distilled student to int8 (PTQ) and check the deployable bytes
-against 155,555,553 B. An oversize export fails O3. Choose the int8 threshold by the
-same validation procedure and fallbacks before reading any development set.
+Convert the locked distilled student and control to int8 (PTQ) and check each
+export's deployable bytes against 155,555,553 B. An oversize export fails O3.
+Choose each int8 threshold by the same validation procedure and fallbacks before
+reading any development set.
 
-Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and Swiss with regex
-plus model, with exact counts beside teacher v1 and v2 run 2. Run QAT only if the
+Then score fp32 and int8 on T1, Swiss and T2-dev model-only, and use regex plus
+model for Swiss identifiers on both T1-Swiss and T2-dev. Report exact counts
+beside teacher v1 and v2 run 2. Run QAT only if the
 size-eligible int8 student on T1 or T2-dev falls below 95% of the fine-tuned
 teacher v1's recall or below published GLiNER2's recall. Report retention against
 v2 run 2 beside it. An fp32 miss alone does not trigger QAT. Select any QAT threshold
@@ -263,12 +272,19 @@ can look up the original submission. Retries check the prior record and input
 fingerprint.
 
 To run the whole grid, use `--screens` with the parent directory of the four
-initial checkpoints. The driver rotates infrastructure failures to a different
-allowed region and permits up to three attempts per cell. It defaults to Flex
-Start in `europe-west4` and `us-central1`, with one active job per region. Set
-`--per-region` to change the concurrency or repeat `--placement REGION:MODE`
-to choose placements. Modes are `flex` and `on-demand`. `--plan` verifies the
-inputs and prints the next placements without submitting jobs.
+initial checkpoints. For confirmed infrastructure failures, the driver advances
+through the supplied placements in order and wraps at the end. Two modes in the
+same region are distinct placements. It defaults to Flex Start in
+`europe-west4` and `us-central1`, with one active job per region. Set
+`--per-region` to change concurrency or repeat `--placement REGION:MODE` to
+choose placements. Modes are `flex`, `on-demand`, and `spot`. Spot uses the
+same L4 machine and training timeout with no Flex Start queue limit. It is
+available in `us-central1` and `europe-west4`, with a project quota of four
+Spot L4s in each region. A retry first reattaches to any outstanding attempt
+in its recorded placement. Use `--restart-placement-after SUBMISSION_ID` to
+start at the first placement after that submission has a retryable failure.
+Later retries advance through the supplied order. `--plan` reads existing
+records and verifies local inputs without submitting jobs.
 
 ```sh
 uv run python -m pii_anonymizer.cloud_training --screens --plan \
@@ -277,8 +293,53 @@ uv run python -m pii_anonymizer.cloud_training --screens --plan \
 
 For the initial placements that failed at `6d0724a`, use the verified receipt
 in the round 3 report with `--carry-attempts`. The driver checks the staged
-training files against the receipt before it carries attempt 1 to the new
+training files against the receipt before it carries submission 1 to the new
 revision, with the original submission ID and fingerprint in the history.
+
+To continue the frozen `4d8a525` experiment from a launcher-only revision,
+pass `--continue-experiment "$EXPERIMENT"` and
+`--continuation-receipt .review/round3-placement-recovery.json` to the grid and
+both full runs. Point to the original experiment directory and run one launcher
+per profile. The launcher pins the earlier history by submission ID and input
+fingerprint and requires a complete continuation receipt for new submissions.
+Before claiming creation it checks the exact remote input inventory and hashes
+the uploaded object generations. It records both revisions, the inventory and
+the effective job. The frozen jobs resolve dependencies at startup, so transitive
+wheel hashes are unavailable for comparison. Use the original
+`MLFLOW_TRACKING_URI` so the recorded retry fingerprint also matches.
+`--plan-after-cancel "$JOB_RESOURCE_NAME"` with `--screens --plan` previews
+the next placement if that outstanding job ends before a worker starts.
+The eighth cell persists and enforces `2026-12-03T15:00:00Z` on every launch and
+reattachment. The launcher checks the cutoff immediately before creating the
+Vertex job. It records whether the create claim was absent or was acquired
+and the request withheld. An ambiguous claim and a submitted job stay attached
+for reconciliation. The driver requests cancellation only while logs show
+provisioning without training outputs.
+The eighth cell is disclosed as missing if no worker starts by the cutoff or
+it exhausts either limit first. Probe jobs count toward the USD 15 spend ceiling.
+
+An incomplete terminal log lookup leaves the attempt attached. When a
+cancelled job has no outputs and the launcher has not observed a worker, it
+polls for the `Job cancelled.` entry for up to three minutes. If the entry is
+still unavailable, rerun the original launcher command to reconcile the job.
+
+The launcher reads all Vertex log streams for the job. A running event,
+training-container logs, or training outputs establish that a worker started.
+Vertex service messages about setup, provisioning, or teardown do not. A
+confirmed capacity refusal with service-only logs and no outputs is a
+placement failure.
+
+To repair frozen grid attempts 3 or 4 for `student-every-other-min10-a7`,
+rerun the continued grid command with
+`--reconcile-log-failure student-every-other-min10-a7`. The launcher requires
+the exact original `training_failed` record as the latest attempt. It verifies
+that Vertex reports job `679441629836214272` cancelled with a cancellation
+entry, or job `6011775340366528512` failed with a capacity refusal. Both checks
+require complete service-only logs and empty local and remote training output.
+The correction preserves the earlier classification and evidence in
+`prior_log_failure`.
+After a placement correction, rerun the original command without the recovery
+flag to continue within the existing placement deadline and attempt limits.
 
 ```sh
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
@@ -289,7 +350,8 @@ HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
 Pass an experiment's cell directory to score its recorded grid. The scorer finds
 the other cells in that experiment and includes their complete attempt histories.
 The JSON includes every measured threshold and its exact counts, plus the status
-of each cell. The verdict stays incomplete while a recorded attempt is outstanding.
+of each cell. Only attempts with a terminal success record are eligible for scoring.
+The verdict stays incomplete while a recorded attempt is outstanding.
 A locked winner records its trainer revision and configuration digest. Both full
 launches require that identity along with the selected initial weights.
 
@@ -298,22 +360,133 @@ SELECTION=.pipeline/student-screen.json
 INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "$SELECTION")"
 CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
 uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
-  --id student-distilled --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-distilled --student-init "$INITIAL" \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
 uv run python -m pii_anonymizer.cloud_training --full --run student-control \
-  --id student-control --machine l4 --flex-start --student-init "$INITIAL" \
+  --id student-control --student-init "$INITIAL" \
+  --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION"
 HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
   --screen-selection "$SELECTION" --run "student-distilled=$DISTILLED_RUN_DIRECTORY" \
   --run "student-control=$CONTROL_RUN_DIRECTORY"
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection int8 \
-  --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-int8.json \
-  --full-selection .pipeline/student-full.json --checkpoint "$LOCKED_DISTILLED_ARCHIVE" \
-  --int8-output .pipeline/student-int8
 ```
 
-The worker writes `epoch-1.tar.gz` after the first full epoch and
-`model.tar.gz` after the last epoch. For int8, pass the archive whose SHA-256
-matches the locked distilled choice. Use the threshold in the int8 selection
-report for inference.
+### W5 PTQ and development evaluation
+
+Use the locked full-selection report and the cell directories for the two full
+runs. The worker writes `epoch-1.tar.gz` after the first epoch and `model.tar.gz`
+after the last epoch. The validation command verifies the selected archive's
+SHA-256 and writes the deployable int8 folder and a separate report for each run.
+
+The export commands use the locked checkpoints, the promoted teacher, the
+pinned published model, T2-val, and public validation.
+
+```sh
+FULL_SELECTION=.pipeline/student-full.json
+TEACHER_V2=models/teacher-v2/model.tar.gz
+
+locked_archive() {
+  jq -er --arg profile "$1" --arg cell "$2" '
+    select(.verdict == "both epochs locked") | .runs[$profile]
+    | $cell + "/attempt-\(.attempts[-1].number)/"
+      + (if .choice.epoch == 1 then "epoch-1.tar.gz" else "model.tar.gz" end)
+  ' "$FULL_SELECTION"
+}
+
+DISTILLED_ARCHIVE=$(locked_archive student-distilled "$DISTILLED_RUN_DIRECTORY")
+CONTROL_ARCHIVE=$(locked_archive student-control "$CONTROL_RUN_DIRECTORY")
+
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+  --profile student-distilled --teacher-archive "$TEACHER_V2" \
+  --full-selection "$FULL_SELECTION" --checkpoint "$DISTILLED_ARCHIVE" \
+  --int8-output .pipeline/student-distilled-int8 --output .pipeline/student-distilled-int8.json
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+  --profile student-control --teacher-archive "$TEACHER_V2" \
+  --full-selection "$FULL_SELECTION" --checkpoint "$CONTROL_ARCHIVE" \
+  --int8-output .pipeline/student-control-int8 --output .pipeline/student-control-int8.json
+
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation verify-locks \
+  --full-selection "$FULL_SELECTION" \
+  --distilled-int8 .pipeline/student-distilled-int8 \
+  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --control-int8 .pipeline/student-control-int8 \
+  --control-int8-selection .pipeline/student-control-int8.json
+```
+
+After `verify-locks` succeeds, materialize `models/teacher-v1/model.tar.gz`,
+`data/train/teacher-v1-kept-tokens.json` and `data/test/t2-dev.jsonl` from their
+DVC pointers.
+
+```sh
+uv run --offline dvc pull models/teacher-v1/model.tar.gz.dvc \
+  data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc
+```
+
+Prepare the frozen `data/test/t1-openpii-1m.jsonl` and
+`data/test/t1-swiss.jsonl` with the documented commands. [T1 baselines](baselines.md) · [Swiss identifiers](swiss-identifiers.md)
+
+The development command checks the published GLiNER2 model on T2-dev against
+the frozen release floors in `params.yaml` before scoring teachers and students.
+It stops if either exact ratio differs from the pre-tuning record. [T2-dev baselines](baselines.md#t2-dev)
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
+  --full-selection "$FULL_SELECTION" --teacher-v2 "$TEACHER_V2" \
+  --teacher-v1 models/teacher-v1/model.tar.gz \
+  --distilled-checkpoint "$DISTILLED_ARCHIVE" --control-checkpoint "$CONTROL_ARCHIVE" \
+  --distilled-int8 .pipeline/student-distilled-int8 \
+  --distilled-int8-selection .pipeline/student-distilled-int8.json \
+  --control-int8 .pipeline/student-control-int8 \
+  --control-int8-selection .pipeline/student-control-int8.json \
+  --output .pipeline/student-development.json
+```
+
+The int8 command exits nonzero on an O3 size failure and still records the
+validation result. Development scoring requires both locked int8 cutoffs and
+verifies each artifact against its report. The development report includes
+overall counts and recall per type. On T1-Swiss and T2-dev, it gives exact AVS,
+IBAN and PHONE counts and compares pooled regex-plus-model recall against 99%.
+The `o2` section compares each fp32 and int8 student's T2-dev model-only
+character precision against the frozen development floor of 12,064/13,072 and
+records both character counts. The report also records
+the exact O1 comparisons to teacher v1 and published GLiNER2, retention against
+v2 run 2, and the QAT trigger for the size-eligible int8 distilled student.
+
+The same report gives all four O3 points with ordered `POLICY31`, the three
+teacher points at 0.40, and the student at its locked int8 cutoff. It includes
+T1 and T2-dev recall, deployable size, and p50 and p95 over the same 30 T2-dev
+snippets and 300 timed calls per model. The timing is labelled
+“local CPU, not the reference laptop.” The O3 speed verdict uses the separate
+i5-1130G7 run. Evaluate O2 and O4 on the delivered artifact after it is locked.
+
+#### Reference-laptop O3 protocol
+
+On the Intel Core i5-1130G7, time v2 run 2 fp32, its pruned fp32 and pruned int8
+versions, and the locked distilled int8 student. Use ordered `POLICY31` for
+all four points and the same operating points as in the local curve. Use the
+same 30 frozen T2-dev snippets from `src/pii_anonymizer/latency_ids.txt`, with
+five warm-up calls and ten timed calls per snippet for each point. Report p50,
+p95, runtime and version, and the actual quantization backend for each int8
+point. [Benchmark protocol](benchmark-protocol.md)
+
+> The student's p95 latency must be at most two thirds of the teacher's p95, which means at least 1.5 times faster.
+
+Apply that O3 requirement to the locked int8 student's unrounded p95 and the
+fp32 teacher's unrounded p95 on the reference laptop. [O3 Compression](smart-goals.md#o3-compression)
+
+#### Dry run
+
+For a plumbing check with the initial `every-other-min10` checkpoint, run the
+validation sweep, followed by fixed-point scoring and timing on T2-val.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation dry-run \
+  --initial .pipeline/student-init/every-other-min10 \
+  --int8-output .pipeline/student-dry-int8 --output .pipeline/student-dry.json
+```
+
+If the initial checkpoint yields no valid operating point, the dry run records
+the selection failure and exercises fixed-point scoring at the lowest grid
+threshold. That probe leaves the checkpoint without a locked threshold.
