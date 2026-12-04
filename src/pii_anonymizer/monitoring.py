@@ -59,6 +59,5 @@ def init_sentry(transport=None) -> None:
 
 
 def injected_slowdown() -> float:
-    """Seconds to wait before detection, to fire the O5 alert in test runs only. Off (0) unless
-    PII_TEST_SLOWDOWN_SECONDS is set."""
-    return float(os.environ.get("PII_TEST_SLOWDOWN_SECONDS", "0"))
+    """Seconds to wait before detection in the O5 test. An unset or empty value means zero."""
+    return float(os.environ.get("PII_TEST_SLOWDOWN_SECONDS") or "0")
