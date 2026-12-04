@@ -254,7 +254,10 @@
     const downloaded = total && received === total && phase !== 'download'
     $('#installTransfer').hidden = phase === 'installed'
     $('#installStats').hidden = !!downloaded
-    $('#downloadDone').hidden = !downloaded
+    const downloadDone = $('#downloadDone')
+    downloadDone.hidden = !downloaded
+    downloadDone.textContent = phase === 'verify' && !failed
+      ? 'Download complete. Checking the file…' : 'Download complete'
     const size = total ? `${downloadSize(received)} of ${downloadSize(total)}`
       : failed ? 'Download did not start' : 'Waiting for the model size'
     $('#installSize').textContent = size
@@ -385,7 +388,7 @@
   function setHint(text, isError = false) {
     hintError = isError
     const hint = $('#hint')
-    hint.textContent = text
+    if (hint.textContent !== text) hint.textContent = text
     hint.setAttribute('role', isError ? 'alert' : 'status')
   }
 
@@ -393,17 +396,18 @@
   function updateComposer() {
     const s = state.status
     const locked = state.busy || !!state.opening
-    const canSend = !!(s && s.can_send) && !locked
-    sendButton.disabled = !canSend
+    const hasContent = textarea.value.trim() || draftFiles().length
+    sendButton.disabled = locked || !s?.can_send || !hasContent
     textarea.readOnly = locked
     $('#attach').disabled = locked
     $$('#att button').forEach((button) => { button.disabled = locked })
     const label = state.busy ? sendStage || 'Checking on this laptop' : s && s.state === 'loading' ? 'Model loading' : 'Send'
-    sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
-    if (hintError) return
-    if (!s || s.state === 'loading' || (s.installing && !s.can_send)) {
-      setHint('You can write now. Send when the model is ready.')
+    if (sendButton.textContent !== label) {
+      sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     }
+    if (hintError) return
+    if (s?.installing && !s.can_send) setHint('You can write now. Send unlocks when the model is installed.')
+    else if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
     else if (!s.can_send) setHint('Sending needs a working model: see the card on the left.')
     else if (state.busy || state.turnCount) setHint('')
     else setHint('Checked on this laptop before anything is sent.')
@@ -430,6 +434,7 @@
         files.splice(index, 1)
         saveDraft(files)
         renderAttachments()
+        updateComposer()
         textarea.focus()
       })
       item.append(el('span', 'doc'), file.name, ' ', el('small', '', sizeLabel(file.size)), remove)
@@ -439,6 +444,7 @@
 
   function addFiles(list) {
     if (state.busy || state.opening) return
+    hintError = false
     const files = draftFiles()
     for (const file of list) {
       if (!FILE_TYPES.includes(extension(file.name))) { setHint(`${file.name}: only PDF, TXT, DOCX and CSV files can be attached.`, true); continue }
@@ -448,6 +454,7 @@
     }
     saveDraft(files)
     renderAttachments()
+    updateComposer()
   }
 
   $('#attach').addEventListener('click', () => $('#fileInput').click())
@@ -457,7 +464,8 @@
   composer.addEventListener('drop', (event) => { event.preventDefault(); addFiles(event.dataTransfer.files) })
   textarea.addEventListener('input', () => {
     saveDraft()
-    if (hintError) { hintError = false; updateComposer() }
+    hintError = false
+    updateComposer()
   })
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); composer.requestSubmit() }
@@ -468,10 +476,14 @@
     if (!state.busy && !draftFiles().length && textarea.value.trim().toLowerCase() === 'cow') {
       textarea.value = ''
       saveDraft()
+      updateComposer()
       cowParade()
       return
     }
     if (!sendButton.disabled) sendMessage()
+    else if (state.status?.can_send && !textarea.readOnly) {
+      setHint('Write a message or attach a file first.', true)
+    }
   })
 
   // ---------- easter egg: a poya, the herd's climb to the alp, for about 5 seconds ----------

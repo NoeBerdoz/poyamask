@@ -35,7 +35,7 @@
         </div>
         <ol class="install-steps" aria-label="Model installation steps">
           <li data-phase="download"><span aria-hidden="true"></span><span>Download model</span></li>
-          <li data-phase="verify"><span aria-hidden="true"></span><span>Verify download<small>SHA-256 from the passing gate</small></span></li>
+          <li data-phase="verify"><span aria-hidden="true"></span><span>Verify download<span class="install-step-note">The app automatically checks the file against the approved model.</span></span></li>
           <li data-phase="extract"><span aria-hidden="true"></span><span>Extract archive</span></li>
           <li data-phase="load"><span aria-hidden="true"></span><span>Load model</span></li>
           <li data-phase="installed"><span aria-hidden="true"></span><span>Installed</span></li>
@@ -77,7 +77,7 @@
         <input type="file" id="fileInput" class="sr" multiple accept=".pdf,.txt,.docx,.csv" tabindex="-1" aria-hidden="true">
         <button class="attach" id="attach" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Attach a file</button>
         <span class="hint" id="hint" aria-live="polite"></span>
-        <button class="send" id="send" type="submit">Send</button>
+        <button class="send" id="send" type="submit" disabled>Send</button>
       </div>
     </form>
   </main>

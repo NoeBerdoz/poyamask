@@ -416,11 +416,11 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-stats dd { margin: 0; color: var(--ink); white-space: nowrap; }
 .install-steps { display: grid; gap: 3px; list-style: none; margin: 2px 0 0; padding: 7px 0 0; border-top: 1px solid var(--hair); }
 .install-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; color: var(--muted); font-size: 13px; line-height: 1.35; }
-.install-steps li span:first-child { text-align: center; }
-.install-steps small { display: block; font-size: 11px; font-weight: 400; }
+.install-steps li > span:first-child { text-align: center; }
+.install-step-note { display: block; font-weight: 400; }
 .install-transfer[hidden] + .install-steps { border-top: 0; margin-top: 0; padding-top: 0; }
 .install-steps li[aria-current] { color: var(--ink); font-weight: 700; }
-.install-steps li[aria-current] span:first-child { color: var(--red); }
+.install-steps li[aria-current] > span:first-child { color: var(--red); }
 @media (prefers-reduced-motion: reduce) {
   .download-track span { transition: none; }
 }
