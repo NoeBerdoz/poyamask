@@ -91,6 +91,7 @@ def settings_for(params: dict, mode: str, run: str | None = None) -> dict:
 
     shared = dict(params["training"])
     runs = shared.pop("runs", {})
+    student_runs = shared.pop("student_runs", {})
     shared.pop("machines", None)
     mode_settings = shared.pop("modes")[mode]
     effective = {**shared, **mode_settings, "checkpoint_rows": mode_settings.get("checkpoint_rows")}
@@ -104,8 +105,30 @@ def settings_for(params: dict, mode: str, run: str | None = None) -> dict:
         raise ValueError(f"{path}.epochs must be a positive integer")
     if checkpoint is not None and (type(checkpoint) is not int or checkpoint <= 0):
         raise ValueError(f"{path}.checkpoint_rows must be null or a positive integer")
-    profile = DEFAULT_RECIPE if run is None else run_profile(runs, run)
+    if run in student_runs:
+        profile = {**DEFAULT_RECIPE, "student": student_runs[run]["student"]}
+    else:
+        profile = DEFAULT_RECIPE if run is None else run_profile(runs, run)
     settings = {**effective, **profile, "run_profile": run}
+    if student := settings.get("student"):
+        screen = mode == "screen"
+        if student["mode"] != mode:
+            raise ValueError(f"{run} requires --{student['mode']}")
+        settings.update(
+            seed=1,
+            epochs=1 if screen else 2,
+            rows=50_000,
+            holdout_rows=0,
+            batch_size=4,
+            gradient_accumulation_steps=2,
+            max_hours=5,
+            checkpoint_rows=None,
+            data="data/train/teacher-v2-aug.jsonl.dvc",
+            recipe="full",
+            encoder_lr=1e-5,
+            task_lr=5e-4,
+            supervision="source",
+        )
     data = settings.get("data")
     if (
         not isinstance(data, str)
