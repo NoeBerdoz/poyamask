@@ -295,8 +295,12 @@ def test_sentry_scrubs_filenames_of_namespace_package_frames(monkeypatch, api, s
         assert "\\" not in filename
 
 
-def test_injected_slowdown_is_off_by_default(monkeypatch):
-    monkeypatch.delenv("PII_TEST_SLOWDOWN_SECONDS", raising=False)
+@pytest.mark.parametrize("configured", [None, ""])
+def test_injected_slowdown_is_off_when_unset_or_empty(monkeypatch, configured):
+    if configured is None:
+        monkeypatch.delenv("PII_TEST_SLOWDOWN_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("PII_TEST_SLOWDOWN_SECONDS", configured)
     assert injected_slowdown() == 0
 
 

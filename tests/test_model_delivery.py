@@ -2,17 +2,22 @@ import hashlib
 import io
 import json
 import os
+import socket
 import sqlite3
+import ssl
 import subprocess
 import tarfile
+import threading
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from urllib.request import build_opener
 
 import pytest
 from fastapi.testclient import TestClient
@@ -654,6 +659,162 @@ def test_app_uses_the_installed_model_and_shows_a_single_failure(delivery, tmp_p
     assert events["answer"]["model"] == "pii-teacher-demo v1"
     store = ModelStore("demo")
     assert loaded[-1] == store.path(store.installed()[0])
+
+
+def test_demo_proxy_blocks_only_the_archive_and_keeps_the_installed_model(tmp_path, monkeypatch):
+    backend_host = "demo.example.run.app"
+    sentry_host = "ingest.example.invalid"
+    storage_host = "storage.googleapis.com"
+    direct_hosts = {backend_host, sentry_host, "localhost"}
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={backend_host}",
+            "-addext",
+            "subjectAltName="
+            + ",".join(f"DNS:{host}" for host in sorted(direct_hosts | {storage_host})),
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    archive = checkpoint(1)
+    version = 1
+    offered = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/models/demo/latest":
+                assert self.headers["Authorization"] == "Bearer local-test-token"
+                offered.append(version)
+                self.reply(
+                    json.dumps(
+                        {
+                            "channel": "demo",
+                            "model": CHANNEL_MODELS["demo"],
+                            "version": version,
+                            "sha256": hashlib.sha256(archive).hexdigest(),
+                            "size_bytes": len(archive),
+                            "gate_run_id": f"{version:032x}",
+                            "download_url": f"https://{storage_host}/archive?signature=fake",
+                        }
+                    ).encode()
+                )
+            else:
+                self.reply(archive)
+
+        def do_POST(self):
+            assert self.path == "/answer"
+            assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {
+                "text": "<PERSON_1>"
+            }
+            self.reply(b'{"response":"Hi <PERSON_1>"}')
+
+        def reply(self, body):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with socket.socket() as proxy:
+                proxy.bind(("127.0.0.1", 0))
+                proxy_port = proxy.getsockname()[1]
+            # The released proxy port has no listener. All other connections resolve to this test.
+            connections = []
+            getaddrinfo = socket.getaddrinfo
+
+            def resolve(host, port, *args, **kwargs):
+                connections.append((host, port))
+                if host in direct_hosts or host == storage_host:
+                    port = server.server_port
+                else:
+                    assert (host, port) == ("127.0.0.1", proxy_port)
+                return getaddrinfo("127.0.0.1", port, *args, **kwargs)
+
+            monkeypatch.setattr(socket, "getaddrinfo", resolve)
+            monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+            monkeypatch.setenv("PII_BACKEND_TOKEN", "local-test-token")
+            monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path / "store"))
+            monkeypatch.setattr(
+                client, "BACKEND_URL", f"https://{backend_host}:{server.server_port}"
+            )
+            monkeypatch.setattr(
+                engine,
+                "load_model",
+                lambda _: SimpleNamespace(
+                    detect=lambda text: [Span(0, 5, "first_name")] if text == "Marie" else []
+                ),
+            )
+            monkeypatch.setenv("no_proxy", "*")
+            monkeypatch.setattr(client, "_delivery_opener", build_opener(client._NoRedirect()))
+            page = app_client("demo")
+            before = page.post("/api/model/install").json()
+            assert before["version"] == "pii-teacher-demo v1"
+            store = page.app.state.model.store
+            db_path = store.directory / "installed.sqlite3"
+            original_db = db_path.read_bytes()
+
+            version, archive = 2, checkpoint(2)
+            proxy_url = f"http://127.0.0.1:{proxy_port}"
+            bypass = f"{backend_host},localhost,127.0.0.1,::1,[::1],{sentry_host}"
+            for name, value in (("HTTPS_PROXY", proxy_url), ("NO_PROXY", bypass)):
+                monkeypatch.setenv(name, value)
+                monkeypatch.setenv(name.lower(), value)
+            # A fresh process builds both openers with the new environment.
+            monkeypatch.setattr(client, "_delivery_opener", build_opener(client._NoRedirect()))
+            monkeypatch.setattr(client.urllib.request, "_opener", None)
+            for host in ("localhost", sentry_host):
+                with client._delivery_opener.open(
+                    f"https://{host}:{server.server_port}/health"
+                ) as reply:
+                    assert reply.status == 200
+
+            real_download = client.open_model_archive
+
+            def refused_download(url):
+                with pytest.raises(URLError) as error:
+                    real_download(url)
+                assert isinstance(error.value.reason, ConnectionRefusedError)
+                raise error.value
+
+            monkeypatch.setattr(client, "open_model_archive", refused_download)
+            connections.clear()
+            after = page.post("/api/model/install").json()
+            assert offered == [1, 2]
+            assert connections == [(backend_host, server.server_port), ("127.0.0.1", proxy_port)]
+            assert after["message"] == (
+                "The download for v2 could not start, so the app is still using "
+                "pii-teacher-demo v1."
+            )
+            assert (after["version"], after["sha256"], after["history"]) == (
+                before["version"],
+                before["sha256"],
+                before["history"],
+            )
+            assert db_path.read_bytes() == original_db
+            code, events = send(page, "Marie")
+            assert code == 200 and events["answer"]["model"] == "pii-teacher-demo v1"
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def test_manual_mode_uses_the_model_folder_and_offers_no_install(monkeypatch):
