@@ -122,11 +122,14 @@ def evaluate(
     *,
     benchmark_job: str = "",
     model_file: Path | None = None,
+    artifact_sha256: str = "",
 ) -> dict[str, str]:
     """Score the detector, measure its size and latency, and write the results files."""
     point = getattr(detector, "operating_point", None)
-    model_sha256 = ""
+    model_sha256 = artifact_sha256
     if model_file:
+        if artifact_sha256:
+            raise ValueError("Pass either an archive or a verified artifact digest")
         identity = verify_archive(model_file, detector.files)
         model_sha256 = identity.archive_sha256
         if point is None:

@@ -13,14 +13,21 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import mlflow
 import yaml
 
 from pii_anonymizer import evaluate, gate
-from pii_anonymizer.baselines import load_gliner2_checkpoint
+from pii_anonymizer.baselines import (
+    Gliner2Detector,
+    UnionDetector,
+    load_gliner2_checkpoint,
+    load_regex,
+)
 from pii_anonymizer.benchmark import set_thread_variables
+from pii_anonymizer.delivery import verify_delivery
 from pii_anonymizer.results import sha256_file
-from pii_anonymizer.teacher_labels import TARGETS
-from pii_anonymizer.tracking import _data_provenance
+from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_anonymizer.tracking import _data_provenance, tracked_run
 
 PARAMS = Path("params.yaml")
 DATASET = Path("data/test/t2-dev.jsonl")
@@ -34,6 +41,7 @@ REPORT = OUTPUT / "gate.json"
 PREFLIGHT_STATUS = OUTPUT / "preflight-status.txt"
 LOCK = Path("dvc.lock")
 MODEL = "checkpoint"
+STUDENT = "delivered-student"
 
 
 def dvc(*args: str) -> None:
@@ -156,6 +164,64 @@ def run_evaluation(*, labels: list[str] | None = None, threshold: float | None =
     (RESULTS / "origin.json").write_text(json.dumps({"git_sha": git_sha()}) + "\n")
 
 
+def delivered_student_config() -> tuple[dict, dict[str, str]]:
+    raw = PARAMS.read_bytes()
+    config = yaml.safe_load(raw)
+    if config["quality_gate"].get("synthetic_proof"):
+        raise ValueError("Use the frozen T2-dev dataset for the delivered student")
+    dataset_hash = validate_gate_inputs(config)
+    validate_dataset(dataset_hash)
+    provenance = {
+        "git_sha": git_sha(),
+        "dataset_sha256": dataset_hash,
+        "params_sha256": hashlib.sha256(raw).hexdigest(),
+        "artifact_sha256": config["delivery"]["artifact_sha256"],
+    }
+    return config["delivery"], provenance
+
+
+def run_student_evaluation() -> None:
+    results = OUTPUT / STUDENT / "evaluation"
+    results.mkdir(parents=True, exist_ok=True)
+    origin = results / "origin.json"
+    origin.unlink(missing_ok=True)
+    (results.parent / "gate.json").unlink(missing_ok=True)
+    lock, provenance = delivered_student_config()
+    dataset_hash = provenance["dataset_sha256"]
+    folder, cutoff = verify_delivery(PARAMS.parent / lock["artifact_path"], params=PARAMS)
+
+    set_thread_variables()
+    with tracked_run("gate", POINTER, PARAMS, provenance["git_sha"]) as run:
+        if run.data.tags["params_sha256"] != provenance["params_sha256"]:
+            raise ValueError("params.yaml changed after verifying the delivered student")
+        run_id = run.info.run_id
+        mlflow.set_tags(
+            {"pipeline.stage": "evaluation", "dataset_sha256": dataset_hash}, synchronous=True
+        )
+        artifact_hash = provenance["artifact_sha256"]
+        mlflow.log_param("artifact_sha256", artifact_hash, synchronous=True)
+        detector = Gliner2Detector(int8_dir=folder, labels=POLICY31, threshold=cutoff)
+        row = evaluate.evaluate(
+            STUDENT, detector, DATASET, results, benchmark_job=run_id, artifact_sha256=artifact_hash
+        )
+        combined = UnionDetector([load_regex(), detector], files_from=detector)
+        union_row = evaluate.evaluate(
+            f"regex+{STUDENT}",
+            combined,
+            DATASET,
+            results,
+            latency_ids=None,
+            benchmark_job=run_id,
+            artifact_sha256=artifact_hash,
+        )
+        if row["dataset_sha256"] != dataset_hash or union_row["dataset_sha256"] != dataset_hash:
+            raise ValueError("T2-dev changed during evaluation")
+        mlflow.log_metrics(
+            {key: float(row[key]) for key in gate.BENCHMARK_METRICS if row[key]}, synchronous=True
+        )
+    origin.write_text(json.dumps({**provenance, "run_id": run_id}) + "\n", encoding="utf-8")
+
+
 def run_gate() -> None:
     config = yaml.safe_load(PARAMS.read_bytes())
     validate_dataset(validate_gate_inputs(config))
@@ -183,6 +249,42 @@ def run_gate() -> None:
     gate.main(args)
 
 
+def run_student_gate() -> None:
+    work = OUTPUT / STUDENT
+    report = work / "gate.json"
+    report.unlink(missing_ok=True)
+    results = work / "evaluation"
+    lock, provenance = delivered_student_config()
+    origin = load_json(results / "origin.json")
+    if not origin.get("run_id") or any(
+        origin.get(key) != value for key, value in provenance.items()
+    ):
+        raise ValueError(
+            "Run the delivered student evaluation for the current code, data and config"
+        )
+    gate.main(
+        [
+            STUDENT,
+            "--delivered-student",
+            str(PARAMS.parent / lock["artifact_path"]),
+            "--thresholds",
+            "release",
+            "--benchmark-job",
+            origin["run_id"],
+            "--git-sha",
+            provenance["git_sha"],
+            "--params",
+            str(PARAMS),
+            "--data-pointer",
+            str(POINTER),
+            "--results-dir",
+            str(results),
+            "--report",
+            str(report),
+        ]
+    )
+
+
 def push_cache() -> None:
     stages = []
     if TRAINING.is_file() and ARCHIVE.is_file():
@@ -199,18 +301,30 @@ def load_json(path: Path) -> dict:
     return json.loads(path.read_bytes()) if path.is_file() else {}
 
 
-def summary(proof: bool) -> None:
-    report = load_json(REPORT)
-    training = load_json(TRAINING)
-    evaluation = load_json(RESULTS / "origin.json")
+def summary(proof: bool, *, student: bool = False) -> None:
+    work = OUTPUT / STUDENT
+    report = load_json(work / "gate.json" if student else REPORT)
+    training = {} if student else load_json(TRAINING)
+    results = work / "evaluation" if student else RESULTS
+    evaluation = load_json(results / "origin.json")
     heading = "Synthetic proof" if proof else "Training quality gate"
+    if student:
+        heading = "Delivered student release gate"
     lines = [f"## {heading}", "", f"**Gate result:** {report.get('verdict', 'NOT RUN')}"]
     for check in report.get("checks", []):
-        lines.append(f"- {check['name']}: {check['detail']}")
+        verdict = "PASS" if check["passed"] else "FAIL"
+        lines.append(f"- {check['name']}: {verdict} - {check['detail']}")
     metrics = report.get("metrics", {})
-    if not report and evaluation:
-        with (RESULTS / "results.csv").open(newline="") as handle:
-            metrics = next(csv.DictReader(handle), {})
+    if not metrics and evaluation:
+        with (results / "results.csv").open(newline="") as handle:
+            rows = csv.DictReader(handle)
+            if student:
+                rows = (
+                    row
+                    for row in rows
+                    if row["model"] == STUDENT and row["benchmark_job"] == evaluation["run_id"]
+                )
+            metrics = next(rows, {})
     if metrics:
         recall = metrics.get("strict_recall") or "undefined"
         precision = metrics.get("char_precision") or "undefined"
@@ -233,10 +347,18 @@ def summary(proof: bool) -> None:
         )
     if report:
         lines.append(f"- MLflow gate run: `{report['run_id']}`")
-    elif PREFLIGHT_STATUS.is_file():
+    elif not student and PREFLIGHT_STATUS.is_file():
         lines.extend(["", PREFLIGHT_STATUS.read_text().strip()])
-    elif (status := OUTPUT / "training-status.txt").is_file():
+    elif not student and (status := OUTPUT / "training-status.txt").is_file():
         lines.extend(["", status.read_text().strip()])
+    if student and evaluation:
+        lines.append(f"- MLflow evaluation run: `{evaluation['run_id']}`")
+        for label, key in [
+            ("T2-dev", "dataset_sha256"),
+            ("params.yaml", "params_sha256"),
+            ("Student artifact", "artifact_sha256"),
+        ]:
+            lines.append(f"- {label} SHA-256: `{evaluation[key]}`")
     current = git_sha()
     for label, record in [("Training", training), ("Evaluation", evaluation), ("Gate", report)]:
         if origin := record.get("git_sha"):
@@ -256,11 +378,21 @@ def main() -> None:
         "command", choices=["prepare", "evaluate", "gate", "push-cache", "summary", "verdict"]
     )
     parser.add_argument("--proof", action="store_true")
+    parser.add_argument("--delivered-student", action="store_true")
     parser.add_argument("--label", action="append", dest="labels")
     parser.add_argument("--threshold", type=float)
     args = parser.parse_args()
     if args.command != "evaluate" and (args.labels is not None or args.threshold is not None):
         parser.error("--label and --threshold are only available for evaluate")
+    if args.delivered_student and (
+        args.proof
+        or args.labels is not None
+        or args.threshold is not None
+        or args.command in {"prepare", "push-cache"}
+    ):
+        parser.error(
+            "--delivered-student uses the locked settings for evaluate, gate, summary or verdict"
+        )
     if args.command == "prepare":
         OUTPUT.mkdir(exist_ok=True)
         PREFLIGHT_STATUS.unlink(missing_ok=True)
@@ -271,14 +403,25 @@ def main() -> None:
             PREFLIGHT_STATUS.write_text(f"Blocked: {message}\n", encoding="utf-8")
             parser.exit(1, f"Blocked: {message}\n")
     elif args.command == "evaluate":
-        run_evaluation(labels=args.labels, threshold=args.threshold)
+        if args.delivered_student:
+            run_student_evaluation()
+        else:
+            run_evaluation(labels=args.labels, threshold=args.threshold)
     elif args.command == "gate":
-        run_gate()
+        if args.delivered_student:
+            run_student_gate()
+        else:
+            run_gate()
     elif args.command == "push-cache":
         push_cache()
     elif args.command == "summary":
-        summary(args.proof)
-    elif load_json(REPORT).get("verdict") != "PASS":
+        summary(args.proof, student=args.delivered_student)
+    elif (
+        load_json(OUTPUT / STUDENT / "gate.json" if args.delivered_student else REPORT).get(
+            "verdict"
+        )
+        != "PASS"
+    ):
         parser.exit(1, "The gate did not record PASS\n")
 
 

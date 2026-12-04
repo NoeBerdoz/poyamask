@@ -2,18 +2,19 @@ import io
 import json
 import tarfile
 from fractions import Fraction
-from hashlib import sha256
+from hashlib import md5, sha256
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from pii_anonymizer import delivery, operating_points
+from pii_anonymizer import delivery, gate, operating_points, tracking, training_pipeline
 from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
-from pii_anonymizer.model_identity import ModelArchiveError, files_digest
-from pii_anonymizer.results import sha256_file
+from pii_anonymizer.model_identity import ModelArchiveError, files_digest, folder_digest
+from pii_anonymizer.results import RESULT_COLUMNS, replace_rows, sha256_file
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
@@ -300,6 +301,156 @@ def test_default_loader_requires_the_pinned_selection(locked_runs, monkeypatch):
     write_json(selection, {"choice": {"threshold": 0.4}})
     with pytest.raises(ModelArchiveError, match="Delivered student selection SHA-256 mismatch"):
         delivery.load_delivered_student()
+
+
+@pytest.fixture
+def student_pipeline(locked_runs, tmp_path, monkeypatch):
+    pipeline = training_pipeline
+    folder = locked_runs.distilled_int8
+    selection = locked_runs.distilled_int8_selection
+    report = json.loads(selection.read_bytes())
+    report["choice"]["threshold"] = 0.4
+    write_json(selection, report)
+    params = write_delivery_lock(tmp_path / "params.yaml", selection)
+    config = json.loads(params.read_bytes())
+    repo_params = Path(__file__).resolve().parents[1] / "params.yaml"
+    config["quality_gate"] = yaml.safe_load(repo_params.read_bytes())["quality_gate"]
+    config["tracking"] = {"experiments": {"gate": "tsm-gates"}}
+    labels = gate.SWISS_LABELS
+    example = {
+        "id": "fixture",
+        "text": "x " * 1080,
+        "entities": [
+            {"start": 2 * idx, "end": 2 * idx + 1, "label": labels[idx % len(labels)]}
+            for idx in range(1080)
+        ],
+    }
+    write_json(pipeline.DATASET, example)
+    config["quality_gate"]["t2_dev_sha256"] = sha256_file(pipeline.DATASET)
+    write_json(params, config)
+    write_json(
+        pipeline.POINTER,
+        {
+            "outs": [
+                {
+                    "path": pipeline.DATASET.name,
+                    "md5": md5(pipeline.DATASET.read_bytes(), usedforsecurity=False).hexdigest(),
+                }
+            ]
+        },
+    )
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", (tmp_path / "mlruns").as_uri())
+    client = tracking.MlflowClient()
+    experiment = client.create_experiment("tsm-gates")
+    monkeypatch.setattr(tracking, "_tracking_client", lambda: client)
+    monkeypatch.setattr(pipeline, "git_sha", lambda: "a" * 40)
+    monkeypatch.setenv("PII_MODEL_DIR", str(locked_runs.control_int8))
+    return folder, config, client, experiment
+
+
+@pytest.mark.parametrize(
+    ("protected", "teacher", "verdict"),
+    [(959, True, "PASS"), (958, True, "FAIL"), (954, False, "FAIL")],
+)
+def test_delivered_student_evaluation_and_release_gate(
+    student_pipeline, monkeypatch, tmp_path, protected, teacher, verdict
+):
+    pipeline = training_pipeline
+    folder, config, client, experiment = student_pipeline
+    spans = [
+        Span(2 * idx, 2 * idx + 1, gate.SWISS_LABELS[idx % len(gate.SWISS_LABELS)])
+        for idx in range(1080)
+    ]
+    point = operating_points.resolve(
+        None, POLICY31, files_sha256=folder_digest(folder), prompts=POLICY31, threshold=0.4
+    )
+
+    def load_student(*, int8_dir, labels, threshold):
+        assert (int8_dir, labels, threshold) == (folder, POLICY31, 0.4)
+        return SimpleNamespace(
+            files=list(folder.iterdir()),
+            runtime="fixture int8",
+            operating_point=point,
+            detect=lambda text, lang=None: spans[:protected],
+        )
+
+    monkeypatch.setattr(pipeline, "Gliner2Detector", load_student)
+    monkeypatch.setattr(
+        pipeline,
+        "load_regex",
+        lambda: SimpleNamespace(runtime="fixture regex", detect=lambda text, lang=None: spans),
+    )
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    def cli(command):
+        monkeypatch.setattr("sys.argv", ["training_pipeline", command, "--delivered-student"])
+        pipeline.main()
+
+    cli("evaluate")
+    work = pipeline.OUTPUT / pipeline.STUDENT
+    results = work / "evaluation"
+    (evaluated,) = client.search_runs([experiment])
+    assert evaluated.data.metrics["n_protected"] == protected
+    assert evaluated.data.tags["mlflow.source.git.commit"] == "a" * 40
+    assert evaluated.data.tags["dataset_sha256"] == sha256_file(pipeline.DATASET)
+    assert evaluated.data.tags["params_sha256"] == sha256_file(pipeline.PARAMS)
+    assert evaluated.data.params["artifact_sha256"] == config["delivery"]["artifact_sha256"]
+    if teacher:
+        rows = gate._job_rows(results / "results.csv", evaluated.info.run_id)
+        student = gate._one_row(rows, "model", pipeline.STUDENT)
+        timing = {
+            "latency_inputs": "30",
+            "latency_calls": "300",
+            "latency_ids_sha256": "c" * 64,
+        }
+        student.update(timing, latency_p95_ms_raw="20")
+        reference = dict(
+            student,
+            model="teacher",
+            model_sha256="",
+            n_protected="1000",
+            latency_p95_ms_raw="30",
+            operating_point=json.dumps(
+                operating_points.resolve(None, TARGETS, files_sha256="b" * 64).provenance()
+            ),
+        )
+        replace_rows(results / "results.csv", RESULT_COLUMNS, [student, reference])
+    cli("gate")
+    evidence = json.loads((work / "gate.json").read_bytes())
+    assert evidence["verdict"] == verdict
+    assert evidence["artifact_sha256"] == evaluated.data.params["artifact_sha256"]
+    assert "model_sha256" not in client.get_run(evidence["run_id"]).data.params
+    checks = {check["name"]: check for check in evidence["checks"]}
+    assert checks["published recall"]["passed"] == (protected == 959)
+    assert checks["teacher recall"]["passed"] == teacher
+    assert checks["p95 latency"]["passed"] == teacher
+    cli("summary")
+    content = summary.read_text()
+    assert f"**Gate result:** {verdict}" in content
+    assert f"({protected}/1080)" in content
+    assert f"{protected}/1080 >= 959/1080" in content
+    assert f"({protected}/{protected})" in content
+    assert f"MLflow evaluation run: `{evaluated.info.run_id}`" in content
+    assert f"MLflow gate run: `{evidence['run_id']}`" in content
+    if verdict == "FAIL":
+        with pytest.raises(SystemExit) as exc:
+            cli("verdict")
+        assert exc.value.code == 1
+    else:
+        cli("verdict")
+
+
+def test_student_pipeline_rejects_mismatched_export_before_loading(student_pipeline, monkeypatch):
+    folder, _, client, experiment = student_pipeline
+    (folder / "model-int8.pt").write_bytes(b"changed")
+    monkeypatch.setattr(
+        training_pipeline, "Gliner2Detector", lambda **_: pytest.fail("Unverified export loaded")
+    )
+    with pytest.raises(ModelArchiveError, match="digest does not match"):
+        training_pipeline.run_student_evaluation()
+    assert client.search_runs([experiment]) == []
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink"])
