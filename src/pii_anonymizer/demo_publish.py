@@ -1,0 +1,371 @@
+"""Stage the four demo cases and record evidence for the dispatch workflow."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+DATA_POINTER = Path("data/test/t2-dev.jsonl.dvc")
+PIPELINE = Path(".pipeline")
+EVIDENCE = PIPELINE / "demo-evidence"
+PARAMS_SHA256 = "d12ab857e069c061a1093ef895cbbe9d85f7772fbf318ca89422144663a44017"
+DVC_PIPELINE = """\
+stages:
+  train:
+    cmd: cp .pipeline/input.tar.gz .pipeline/model.tar.gz
+    deps:
+      - .pipeline/input.tar.gz
+    outs:
+      - .pipeline/model.tar.gz
+  evaluate:
+    cmd: python -m pii_anonymizer.training_pipeline evaluate
+    deps:
+      - .pipeline/model.tar.gz
+      - data/test/t2-dev.jsonl
+      - src/pii_anonymizer/model_identity.py
+      - src/pii_anonymizer/operating_points.py
+      - src/pii_anonymizer/teacher_labels.py
+    outs:
+      - .pipeline/evaluation
+"""
+MISSING = "no T2-dev evaluation results for checkpoint in this job"
+REFUSAL = "The gate did not record PASS"
+REGISTRY_MODEL = "pii-teacher-demo"
+
+
+@dataclass(frozen=True)
+class Scenario:
+    archive: Path
+    sha256: str
+    verdict: str
+    protected: int | None
+
+    @property
+    def training(self) -> Path:
+        return self.archive.with_name("training.json")
+
+
+V2 = Path("models/teacher-v2/model.tar.gz")
+V2_SHA256 = "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712"
+SCENARIOS = {
+    "degraded-epoch-1": Scenario(
+        Path("models/teacher-v1/epoch-1.tar.gz"),
+        "bb3ba5d0a110a2f469e19ba3639aa837e04cebf8da64d80d45fb68223382929e",
+        "FAIL",
+        806,
+    ),
+    "missing-evaluation": Scenario(V2, V2_SHA256, "FAIL", None),
+    "publish-teacher-v2-run2": Scenario(V2, V2_SHA256, "PASS", 991),
+    "publish-teacher-v1-final": Scenario(
+        Path("models/teacher-v1/model.tar.gz"),
+        "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b",
+        "PASS",
+        865,
+    ),
+}
+
+
+class DemoError(ValueError):
+    pass
+
+
+def sha256_file(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def append(path: str, message: str) -> None:
+    with Path(os.environ[path]).open("a", encoding="utf-8") as handle:
+        handle.write(message + "\n")
+
+
+def select(scenario: Scenario) -> None:
+    if sha256_file(Path("params.yaml")) != PARAMS_SHA256:
+        raise DemoError("params.yaml differs from the approved demo policy")
+    target = "train" if scenario.protected is None else "evaluate"
+    append(
+        "GITHUB_OUTPUT",
+        f"pointer={scenario.archive}.dvc\narchive={scenario.archive}\ntarget={target}",
+    )
+
+
+def verify_archive(scenario: Scenario, expected: str) -> None:
+    if expected != scenario.sha256 or sha256_file(scenario.archive) != expected:
+        raise DemoError("Archive does not match the expected SHA-256")
+
+
+def stage(scenario: Scenario) -> None:
+    import yaml
+
+    from pii_anonymizer import training_pipeline as pipeline
+
+    verify_archive(scenario, scenario.sha256)
+    config = yaml.safe_load(pipeline.PARAMS.read_bytes())
+    pipeline.validate_dataset(pipeline.validate_gate_inputs(config))
+    training = json.loads(scenario.training.read_bytes())
+    digest = (
+        training["epoch_1"]["sha256"]
+        if scenario.archive.name == "epoch-1.tar.gz"
+        else training["model_sha256"]
+    )
+    if digest != scenario.sha256 or not re.fullmatch("[0-9a-f]{32}", training["run_id"]):
+        raise DemoError("Training record does not identify the selected archive")
+    PIPELINE.mkdir()
+    shutil.copyfile(scenario.archive, PIPELINE / "input.tar.gz")
+    shutil.copyfile(scenario.training, PIPELINE / "training.json")
+    Path("dvc.yaml").write_text(DVC_PIPELINE, encoding="utf-8")
+    if scenario.protected is None:
+        results = PIPELINE / "evaluation"
+        results.mkdir()
+        (results / "results.csv").write_text("model,dataset,benchmark_job\n", encoding="utf-8")
+
+
+def check_outcome(scenario: Scenario, report: dict, gate: int, verdict: int, stderr: str) -> str:
+    passed = scenario.verdict == "PASS"
+    if gate or verdict != (0 if passed else 1) or stderr.strip() != ("" if passed else REFUSAL):
+        raise DemoError("Gate recording or verdict command had an unexpected exit")
+    if (
+        report["profile"] != "demonstration"
+        or report["synthetic_proof"] is not False
+        or report["model_sha256"] != scenario.sha256
+        or report["verdict"] != scenario.verdict
+        or not re.fullmatch("[0-9a-f]{32}", report["run_id"])
+    ):
+        raise DemoError("Recorded gate identity or verdict differs from the expected outcome")
+
+    if scenario.protected is None:
+        name, detail = "T2-dev evaluation", MISSING
+        if report["metrics"] or report["operating_point"] is not None or report["dataset_sha256"]:
+            raise DemoError("Missing-evaluation report contains evaluation evidence")
+    else:
+        name, detail = "demonstration recall", f"{scenario.protected}/1080 >= 31/40"
+        metrics = report["metrics"]
+        if (metrics["n_protected"], metrics["n_entities"]) != (str(scenario.protected), "1080"):
+            raise DemoError("Recorded recall counts differ from the expected counts")
+    if report["checks"] != [{"name": name, "passed": passed, "detail": detail}]:
+        raise DemoError("Recorded gate check differs from the expected check")
+    return f"{name}: {scenario.verdict} - {detail}"
+
+
+def record(scenario: Scenario) -> None:
+    from pii_anonymizer import operating_points
+    from pii_anonymizer import training_pipeline as pipeline
+    from pii_anonymizer.gate import BENCHMARK_METRICS
+
+    if not all(os.getenv(key) for key in ("MLFLOW_TRACKING_URI", "MLFLOW_TRACKING_PASSWORD")):
+        raise DemoError("Configure the gate MLflow credentials")
+
+    command = [sys.executable, "-m", "pii_anonymizer.training_pipeline"]
+    git_sha = pipeline.git_sha()
+    if scenario.protected is None:
+        # With no evaluate stage, the lock has no evaluation outputs to tag.
+        gate_command = [
+            sys.executable,
+            "-m",
+            "pii_anonymizer.gate",
+            "checkpoint",
+            "--model-file",
+            str(pipeline.ARCHIVE),
+            "--thresholds",
+            "demonstration",
+            "--benchmark-job",
+            "demo-no-evaluation",
+            "--git-sha",
+            git_sha,
+            "--results-dir",
+            str(pipeline.RESULTS),
+            "--report",
+            str(pipeline.REPORT),
+        ]
+    else:
+        gate_command = [*command, "gate"]
+    gate = subprocess.run(gate_command, capture_output=True, text=True, check=False)
+    if gate.returncode or not pipeline.REPORT.is_file():
+        raise DemoError(f"Gate recording did not complete (exit {gate.returncode})")
+    verdict = subprocess.run([*command, "verdict"], capture_output=True, text=True, check=False)
+    report = json.loads(pipeline.REPORT.read_bytes())
+    check = check_outcome(scenario, report, gate.returncode, verdict.returncode, verdict.stderr)
+    dataset_sha256 = sha256_file(DATA_POINTER.with_suffix(""))
+    training_run_id = json.loads(scenario.training.read_bytes())["run_id"]
+    if report["git_sha"] != git_sha:
+        raise DemoError("Gate report came from a different checkout")
+    if scenario.protected is not None:
+        mapped = operating_points.MAPPING[scenario.sha256]
+        point = operating_points.resolve(
+            scenario.sha256, mapped.prompts, files_sha256=mapped.files_sha256
+        )
+        if (
+            report["operating_point"] != point.provenance()
+            or report["dataset_sha256"] != dataset_sha256
+        ):
+            raise DemoError("Gate recorded a different operating point or dataset")
+    metrics = report["metrics"]
+    if any(
+        key not in BENCHMARK_METRICS
+        or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?\d+)?", value)
+        for key, value in metrics.items()
+    ):
+        raise DemoError("Unexpected metric in gate report")
+
+    # Persist only fields with validated values. Raw subprocess output stays off the public run.
+    evidence = {
+        key: report[key]
+        for key in (
+            "verdict",
+            "profile",
+            "synthetic_proof",
+            "checks",
+            "model_sha256",
+            "dataset_sha256",
+            "metrics",
+            "operating_point",
+            "git_sha",
+            "run_id",
+        )
+    }
+    evidence.update(params_sha256=PARAMS_SHA256, training_run_id=training_run_id)
+    EVIDENCE.mkdir()
+    (EVIDENCE / "gate.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    (EVIDENCE / "gate.log").write_text(
+        f"{check}\n{scenario.verdict} (demonstration), MLflow run {report['run_id']}\n",
+        encoding="utf-8",
+    )
+    (EVIDENCE / "verdict.log").write_text(
+        f"{verdict.stderr}verdict exited {verdict.returncode}\n", encoding="utf-8"
+    )
+    for path in (Path("dvc.yaml"), Path("dvc.lock")):
+        shutil.copyfile(path, EVIDENCE / path.name)
+
+    lines = [
+        "## Demo quality gate",
+        "",
+        f"**Verdict** {scenario.verdict}",
+        "",
+        f"- {check}",
+        f"- Verdict command exit status: `{verdict.returncode}`",
+        f"- MLflow gate run: `{report['run_id']}`",
+        f"- MLflow training record: `{training_run_id}`",
+        f"- Archive SHA-256: `{scenario.sha256}`",
+        f"- params.yaml SHA-256: `{PARAMS_SHA256}`",
+        f"- T2-dev SHA-256: `{dataset_sha256}`",
+        f"- Evaluation revision: `{git_sha}`",
+        f"- Workflow revision: `{os.environ['GITHUB_SHA']}`",
+    ]
+    if metrics:
+        lines += [f"- {key}: `{value}`" for key, value in sorted(metrics.items())]
+        point = report["operating_point"]
+        lines += [f"- Operating point: `{point['name']}` at `{point['threshold']:.2f}`"]
+    append("GITHUB_STEP_SUMMARY", "\n".join(lines))
+    append("GITHUB_OUTPUT", f"archive_sha256={scenario.sha256}\nverdict={scenario.verdict}")
+    if scenario.verdict == "PASS":
+        append("GITHUB_OUTPUT", f"gate_run_id={report['run_id']}")
+    print(check)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def verify_offer(offer: dict, version: int, digest: str, gate_run_id: str) -> None:
+    if type(offer.get("version")) is not int or (
+        offer.get("channel"),
+        offer.get("model"),
+        offer["version"],
+        offer.get("sha256"),
+        offer.get("gate_run_id"),
+    ) != ("demo", REGISTRY_MODEL, version, digest, gate_run_id):
+        raise DemoError("Demo backend did not offer the publication from this gate")
+
+
+def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
+    from pii_anonymizer import registry
+    from pii_anonymizer.tracking import validate_tracking_uri
+
+    match = re.fullmatch(r"models:/pii-teacher-demo/([1-9][0-9]*)", result.read_text().strip())
+    if not match or scenario.verdict != "PASS":
+        raise DemoError("Publisher did not return a demo teacher version")
+    number = int(match[1])
+    version = registry._client().get_model_version(REGISTRY_MODEL, number)
+    tags = version.tags
+    uri, generation = tags["archive_uri"], tags["archive_generation"]
+    if (
+        version.status != "READY"
+        or tags["gate_run_id"] != gate_run_id
+        or tags["model_sha256"] != scenario.sha256
+        or not re.fullmatch(r"[1-9][0-9]*", generation)
+        or not re.fullmatch(
+            rf"gs://[a-z0-9._-]+/runs/(?:[\w.-]+/)+models/{scenario.sha256}/model\.tar\.gz",
+            uri,
+        )
+    ):
+        raise DemoError("Registry version metadata differs from the verified publication")
+    append(
+        "GITHUB_STEP_SUMMARY",
+        "\n".join(
+            [
+                "## Demo publication",
+                "",
+                f"- Version: `models:/{REGISTRY_MODEL}/{number}`",
+                f"- Archive URI: `{uri}`",
+                f"- Archive generation: `{generation}`",
+                f"- Gate run: `{gate_run_id}`",
+            ]
+        ),
+    )
+
+    origin = os.environ["DEMO_BACKEND_URL"].rstrip("/")
+    validate_tracking_uri(origin)
+    token = os.environ["DEMO_BACKEND_TOKEN"]
+    if not token:
+        raise DemoError("Configure the demo backend token")
+    request = Request(f"{origin}/models/demo/latest", headers={"Authorization": f"Bearer {token}"})
+    with build_opener(NoRedirect()).open(request, timeout=25) as response:
+        verify_offer(json.load(response), number, scenario.sha256, gate_run_id)
+    append("GITHUB_STEP_SUMMARY", "- Backend offer verified for this version, gate and SHA-256.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario", choices=SCENARIOS)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("select", "stage", "record"):
+        commands.add_parser(name)
+    commands.add_parser("verify-archive").add_argument("digest")
+    offer = commands.add_parser("verify-publication")
+    offer.add_argument("result", type=Path)
+    offer.add_argument("gate_run_id")
+    args = parser.parse_args()
+    scenario = SCENARIOS[args.scenario]
+    try:
+        match args.command:
+            case "select":
+                select(scenario)
+            case "stage":
+                stage(scenario)
+            case "record":
+                record(scenario)
+            case "verify-archive":
+                verify_archive(scenario, args.digest)
+            case "verify-publication":
+                publication(scenario, args.result, args.gate_run_id)
+    except DemoError as exc:
+        parser.exit(1, f"{exc}\n")
+    except URLError as exc:
+        status = getattr(exc, "code", type(exc).__name__)
+        parser.exit(1, f"Backend offer request failed ({status})\n")
+    except Exception as exc:
+        # Do not log exception messages from clients or unvalidated remote responses.
+        parser.exit(1, f"{args.command} failed ({type(exc).__name__})\n")
+
+
+if __name__ == "__main__":
+    main()
