@@ -3,15 +3,16 @@ import json
 import tarfile
 from fractions import Fraction
 from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from pii_anonymizer import operating_points
+from pii_anonymizer import delivery, operating_points
 from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
-from pii_anonymizer.model_identity import files_digest
+from pii_anonymizer.model_identity import ModelArchiveError, files_digest
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
@@ -74,6 +75,24 @@ def create_int8(folder):
         },
     )
     return folder, digest, sum(p.stat().st_size for p in folder.iterdir())
+
+
+def write_delivery_lock(path, selection):
+    report = json.loads(selection.read_bytes())
+    return write_json(
+        path,
+        {
+            "delivery": {
+                "artifact_sha256": report["artifact_sha256"],
+                "artifact_bytes": report["artifact_bytes"],
+                "artifact_path": str(selection.with_suffix("")),
+                "prompts": "POLICY31",
+                "threshold": report["choice"]["threshold"],
+                "selection_path": str(selection),
+                "selection_sha256": sha256_file(selection),
+            }
+        },
+    )
 
 
 class Detector:
@@ -140,6 +159,8 @@ def locked_runs(tmp_path, monkeypatch):
             },
         )
         args[f"{role}_int8"], args[f"{role}_int8_selection"] = artifact, report
+    params = write_delivery_lock(tmp_path / "delivery.yaml", args["distilled_int8_selection"])
+    monkeypatch.setattr(delivery, "PARAMS", params)
     for role, labels, field in (
         ("v1", TARGETS, "TEACHER_V1_SHA256"),
         ("v2", POLICY31, "TEACHER_SHA256"),
@@ -233,6 +254,81 @@ def test_verify_locks_requires_no_development_inputs(locked_runs, capsys):
         argv += ["--" + name.replace("_", "-"), str(getattr(locked_runs, name))]
     assert w5.main(argv) == 0
     assert "Both full choices and int8 operating points verified" in capsys.readouterr().out
+
+
+def test_delivery_verifies_export_and_archive(locked_runs, tmp_path):
+    selection = locked_runs.distilled_int8_selection
+    archive = tmp_path / "delivered.tar.gz"
+    with tarfile.open(archive, "w:gz") as output:
+        output.add(locked_runs.distilled_int8, arcname=".")
+    folder = tmp_path / "export"
+    with tarfile.open(archive) as packaged:
+        packaged.extractall(folder, filter="data")
+    threshold = json.loads(selection.read_bytes())["choice"]["threshold"]
+    assert delivery.verify_delivery(folder, selection=selection) == (folder, threshold)
+
+    weights = folder / "model-int8.pt"
+    original = weights.read_bytes()
+    weights.write_bytes(b"!" * len(original))
+    with pytest.raises(ModelArchiveError, match="digest does not match"):
+        delivery.load_delivered_student(folder)
+    weights.write_bytes(original + b"!")
+    with pytest.raises(ModelArchiveError, match="student size mismatch"):
+        delivery.load_delivered_student(folder)
+    weights.write_bytes(original)
+
+    lock = json.loads(delivery.PARAMS.read_bytes())
+    actual = lock["delivery"].copy()
+    for field, wrong, message in (
+        ("artifact_sha256", "0" * 64, "student SHA-256 mismatch"),
+        ("artifact_bytes", actual["artifact_bytes"] + 1, "student size mismatch"),
+        ("selection_sha256", "0" * 64, "selection SHA-256 mismatch"),
+        ("threshold", 0.99, "cutoff differs"),
+    ):
+        lock["delivery"] = {**actual, field: wrong}
+        write_json(delivery.PARAMS, lock)
+        with pytest.raises(ModelArchiveError, match=message):
+            delivery.verify_delivery(folder, selection=selection)
+
+
+def test_default_loader_requires_the_pinned_selection(locked_runs, monkeypatch):
+    monkeypatch.delenv("PII_MODEL_DIR", raising=False)
+    selection = locked_runs.distilled_int8_selection
+    selection.unlink()
+    with pytest.raises(ModelArchiveError, match="Missing delivered student selection report"):
+        delivery.load_delivered_student()
+    write_json(selection, {"choice": {"threshold": 0.4}})
+    with pytest.raises(ModelArchiveError, match="Delivered student selection SHA-256 mismatch"):
+        delivery.load_delivered_student()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+@pytest.mark.parametrize("target", ["manifest", "labels", "weights", "selection"])
+def test_delivery_rejects_protected_aliases_before_reads(
+    locked_runs, tmp_path, monkeypatch, kind, target
+):
+    protected = tmp_path / "data/test/t2-final-synthetic.jsonl"
+    protected.write_bytes(b"synthetic fixture")
+    folder = locked_runs.distilled_int8
+    selection = locked_runs.distilled_int8_selection
+    alias = {
+        "manifest": folder / "quantization.json",
+        "labels": folder / "labels.json",
+        "weights": folder / "model-int8.pt",
+        "selection": selection,
+    }[target]
+    alias.unlink()
+    getattr(alias, kind + "_to")(protected)
+
+    read_bytes = Path.read_bytes
+
+    def read_only_params(path):
+        assert path == delivery.PARAMS, f"Read {path} before rejecting {alias}"
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_only_params)
+    with pytest.raises(ModelArchiveError, match=f"student scoring: .*{alias.name}"):
+        delivery.load_delivered_student(folder)
 
 
 @pytest.mark.parametrize("precision_floor", ["1/1", "9/10"])

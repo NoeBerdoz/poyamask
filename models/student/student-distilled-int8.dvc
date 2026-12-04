@@ -1,0 +1,6 @@
+outs:
+- md5: 24a2b22a8a436738dab026266017fe63.dir
+  size: 154172538
+  nfiles: 7
+  hash: md5
+  path: student-distilled-int8

@@ -188,17 +188,17 @@ def use_installed_model(detect: Callable[[str], list[Span]] | None):
         _installed_detect.reset(selection)
 
 
-def ask_model(text: str) -> list[Span]:
+def ask_model(text: str, *, model=None) -> list[Span]:
     """Return what the local model finds in a text, labelled with the placeholder types.
 
     Raises if the model is missing or fails.
     """
-    detect = _installed_detect.get()
+    detect = _installed_detect.get() if model is None else model.detect
     found = _model().detect(text) if detect is None else detect(text)
     return [Span(span.start, span.end, PLACEHOLDER_TYPES[span.label]) for span in found]
 
 
-def _find(text: str) -> list[Span]:
+def _find(text: str, predict) -> list[Span]:
     """Return what the model finds in a text of any length. Spans may repeat or overlap."""
     words = list(_WORD.finditer(text))
     spans = []
@@ -211,7 +211,7 @@ def _find(text: str) -> list[Span]:
             calls[0] += 1
         spans += [
             Span(start + span.start, start + span.end, span.label)
-            for span in ask_model(text[start : chunk[-1].end()])
+            for span in predict(text[start : chunk[-1].end()])
         ]
     return spans
 
@@ -246,7 +246,7 @@ def _merge(spans: list[tuple[int, int, str]]) -> list[Span]:
 
 
 def _detect(
-    texts: list[str], known: list[tuple[str, str]] = (), *, use_model: bool = True
+    texts: list[str], known: list[tuple[str, str]] = (), *, use_model: bool = True, predict=None
 ) -> list[list[Span]]:
     """Return the spans to hide in each text.
 
@@ -254,7 +254,8 @@ def _detect(
     (value, label) of `known`, the values of earlier messages of a conversation. Without
     `use_model`, only the rules and these searches run.
     """
-    found = [_find(text) if use_model else [] for text in texts]
+    predict = ask_model if predict is None else predict
+    found = [_find(text, predict) if use_model else [] for text in texts]
     values = {
         text[span.start : span.end]: span.label
         for text, spans in reversed(list(zip(texts, found, strict=True)))
@@ -343,6 +344,7 @@ def mask(
     *,
     use_model: bool = True,
     keep_issued: bool = False,
+    model=None,
 ) -> Masked:
     """Replace the personal data of the texts, and say where each value was.
 
@@ -360,9 +362,13 @@ def mask(
     counter = _model_calls.set(calls)
     try:
         # The plain call is the contract that the tests and the O4 harness patch.
-        detected = (
-            _detect(texts, pairs, use_model=use_model) if pairs or not use_model else _detect(texts)
-        )
+        if model is not None:
+            predict = functools.partial(ask_model, model=model)
+            detected = _detect(texts, pairs, use_model=use_model, predict=predict)
+        elif pairs or not use_model:
+            detected = _detect(texts, pairs, use_model=use_model)
+        else:
+            detected = _detect(texts)
     finally:
         _model_calls.reset(counter)
 
@@ -418,7 +424,7 @@ def mask(
     )
 
 
-def pseudonymize(texts: list[str]) -> tuple[list[str], dict[str, str]]:
+def pseudonymize(texts: list[str], *, model=None) -> tuple[list[str], dict[str, str]]:
     """Return the texts with their personal data replaced, and {placeholder: real value}.
 
     The texts share one mapping, so a value gets the same placeholder in all of them, and a
@@ -426,7 +432,7 @@ def pseudonymize(texts: list[str]) -> tuple[list[str], dict[str, str]]:
     its label and its exact text, so restore() writes back exactly what was replaced: "Marie
     Dupont" and "MARIE DUPONT", or a name broken over two lines, get placeholders of their own.
     """
-    masked = mask(texts)
+    masked = mask(texts, model=model)
     return masked.texts, masked.mapping
 
 

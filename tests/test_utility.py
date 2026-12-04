@@ -160,9 +160,33 @@ def benchmark(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "MODEL_DIR", "")
 
     def run(*, baseline=False, params_file=params):
-        return utility.run(manifest, model, out, baseline=baseline, params=params_file)
+        return utility.run(
+            manifest, model, out, baseline=baseline, params=params_file, checkpoint=not baseline
+        )
 
     return run, frozen, manifest
+
+
+def test_paired_run_verifies_delivery_before_contacting_ollama(benchmark, monkeypatch):
+    run, frozen, manifest = benchmark
+    monkeypatch.setattr(backend, "ask_llm", lambda *args, **kwargs: "Chloé")
+    path, _ = run(baseline=True)
+    path.rename(frozen)
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Contacted Ollama before verifying the delivered student")
+
+    monkeypatch.setattr(utility, "find_ollama_model", unexpected_request)
+    monkeypatch.setattr(backend, "ask_llm", unexpected_request)
+    comparison = manifest.parent / "model"
+    with pytest.raises(ValueError, match="Delivered student file inventory mismatch"):
+        utility.run(
+            manifest,
+            comparison,
+            frozen.parent,
+            baseline=False,
+            params=manifest.parent / "params.yaml",
+        )
 
 
 def test_paired_run_uses_two_of_three_and_keeps_stress_separate(benchmark, monkeypatch, capsys):

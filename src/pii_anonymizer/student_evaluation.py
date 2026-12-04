@@ -22,6 +22,7 @@ from pii_anonymizer.benchmark import (
     size_on_disk,
 )
 from pii_anonymizer.candidate_report import DEFAULT_DATASET
+from pii_anonymizer.delivery import verify_delivery
 from pii_anonymizer.evaluate import LATENCY_IDS, detect_example, read_ids
 from pii_anonymizer.gate import SWISS_LABELS
 from pii_anonymizer.latency_sample import LATENCY_TEXTS, latency_ids
@@ -158,6 +159,7 @@ def dry_run(args):
 def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
     from pii_anonymizer.quantize_gliner2 import MANIFEST_FILE, read_int8_artifact
 
+    guard(report_path, folder, folder / MANIFEST_FILE, *folder.rglob("*"))
     report = json.loads(report_path.read_bytes())
     expected = {
         "phase": "int8",
@@ -178,7 +180,6 @@ def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
     check_choice(report, "int8", "int8", reference_gold(report))
     files = model_files(folder)
     manifest = folder / MANIFEST_FILE
-    guard(manifest, *files)
     recorded_files = json.loads(manifest.read_bytes())["files"]
     if sorted(recorded_files) != sorted(path.relative_to(folder).as_posix() for path in files):
         raise ValueError(f"{profile}: int8 manifest differs from its deployable files")
@@ -450,6 +451,7 @@ def verify_locks(args):
         args.distilled_int8_selection,
         args.control_int8_selection,
     )
+    guard(*args.distilled_int8.rglob("*"), *args.control_int8.rglob("*"))
     raw = args.full_selection.read_bytes()
     full = json.loads(raw)
     choices = full_choices(full)
@@ -465,6 +467,7 @@ def verify_locks(args):
             strict=True,
         )
     }
+    verify_delivery(args.distilled_int8, selection=args.distilled_int8_selection)
     verify_qat_lock(args, full, full_digest, choices, int8_reports)
     return full_digest, choices, int8_reports
 
