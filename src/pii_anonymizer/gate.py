@@ -8,8 +8,9 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from fractions import Fraction
+from math import ceil
 from pathlib import Path
 
 import mlflow
@@ -17,8 +18,15 @@ import yaml
 
 from pii_anonymizer import operating_points
 from pii_anonymizer.benchmark import RUNS_PER_INPUT
-from pii_anonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
+from pii_anonymizer.delivery import verify_delivery
+from pii_anonymizer.model_identity import (
+    ModelArchiveError,
+    ModelIdentity,
+    folder_digest,
+    verify_archive,
+)
 from pii_anonymizer.results import sha256_file
+from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.tracking import TrackingInputError, tracked_run
 
 DATASET = "t2-dev"
@@ -45,10 +53,15 @@ class Check:
     name: str
     passed: bool
     detail: str
+    missing_evidence: bool = False
 
     @property
     def verdict(self) -> str:
         return "PASS" if self.passed else "FAIL"
+
+    @property
+    def status(self) -> str:
+        return "MISSING EVIDENCE" if self.missing_evidence else self.verdict
 
 
 def _job_rows(path: Path, benchmark_job: str) -> list[dict[str, str]]:
@@ -98,7 +111,7 @@ def _check(name: str, evaluate: Callable[[], Check]) -> Check:
     try:
         return evaluate()
     except GateInputError as exc:
-        return Check(name, False, str(exc))
+        return Check(name, False, str(exc), missing_evidence=True)
 
 
 def _read_config(params: Path, profile: str, params_sha256: str) -> tuple[str, dict]:
@@ -138,7 +151,12 @@ def _operating_point(
         raise GateInputError(f"{row['model']} evaluation has {str(exc).lower()}") from None
 
 
-def _gate_evidence(args: argparse.Namespace, model_hash: str, run_tags: dict[str, str]) -> tuple:
+def _gate_evidence(
+    args: argparse.Namespace,
+    model_hash: str,
+    run_tags: dict[str, str],
+    delivered: ModelIdentity | None,
+) -> tuple:
     rows = _job_rows(args.results_dir / "results.csv", args.benchmark_job)
     candidate = _one_row(rows, "model", args.model)
     _matching_hash(candidate, "model_sha256", model_hash)
@@ -148,14 +166,20 @@ def _gate_evidence(args: argparse.Namespace, model_hash: str, run_tags: dict[str
     _matching_hash(candidate, "dataset_sha256", dataset_hash)
     mapped = operating_points.MAPPING.get(model_hash)
     try:
-        identity = (
+        identity = delivered or (
             ModelIdentity(mapped.files_sha256, model_hash)
             if mapped
             else verify_archive(args.model_file)
         )
     except ModelArchiveError as exc:
         raise GateInputError(str(exc)) from None
-    point = _operating_point(candidate, model_hash, identity=identity)
+    point = _operating_point(candidate, None if delivered else model_hash, identity=identity)
+    if delivered:
+        lock = yaml.safe_load(args.params.read_bytes())["delivery"]
+        if point["prompts"] != POLICY31 or point["threshold"] != lock["threshold"]:
+            raise GateInputError("evaluation does not use the locked delivered student settings")
+        if candidate.get("size_bytes") != str(lock["artifact_bytes"]):
+            raise GateInputError("evaluation size differs from the delivered student lock")
     return rows, candidate, dataset_hash, config, identity, point
 
 
@@ -186,7 +210,15 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluation names must differ")
         teacher = _one_row(rows, "model", args.teacher)
         _matching_hash(teacher, "dataset_sha256", dataset_hash)
-        _operating_point(teacher, teacher.get("model_sha256") or None, allow_mapped_folder=True)
+        teacher_hash = teacher.get("model_sha256") or None
+        point = _operating_point(teacher, teacher_hash, allow_mapped_folder=True)
+        if args.delivered_student:
+            pinned = operating_points.TEACHER_V1_SHA256
+            _matching_hash(teacher, "model_sha256", pinned)
+            settings = operating_points.MAPPING[pinned]
+            expected = operating_points.resolve(pinned, (), files_sha256=settings.files_sha256)
+            if point != expected.provenance():
+                raise GateInputError("teacher v1 evaluation must use its recorded operating point")
         return teacher
 
     def teacher_recall() -> Check:
@@ -196,8 +228,27 @@ def _evaluate_gate(
             raise GateInputError("teacher and candidate evaluations differ in n_entities")
         if protected == 0:
             raise GateInputError("teacher recall is zero, so the recall ratio is undefined")
-        floor = Fraction(protected, total) * threshold("min_teacher_recall_ratio")
+        ratio_floor = threshold("min_teacher_recall_ratio")
+        if args.delivered_student:
+            ratio = Fraction(counts[0], protected)
+            detail = (
+                f"{counts[0]}/{protected} ({float(ratio):.1%}), minimum {float(ratio_floor):.0%}"
+            )
+            return Check("teacher recall", ratio >= ratio_floor, detail)
+        floor = Fraction(protected, total) * ratio_floor
         return _minimum("teacher recall", counts, floor)
+
+    def published_recall() -> Check:
+        name = "published recall"
+        counts = recall()
+        floor = threshold("min_published_recall")
+        if args.delivered_student:
+            found, total = counts
+            needed = ceil(floor * total)
+            return Check(
+                name, found >= needed, f"{found} of {needed} needed ({total} gold entities)"
+            )
+        return _minimum(name, counts, floor)
 
     def swiss_recall() -> Check:
         rows = _job_rows(args.results_dir / "recall_per_type.csv", args.benchmark_job)
@@ -206,7 +257,7 @@ def _evaluate_gate(
         for label in SWISS_LABELS:
             row = _one_row(combined, "label", label)
             _matching_hash(row, "dataset_sha256", dataset_hash)
-            _matching_hash(row, "model_sha256", identity.archive_sha256)
+            _matching_hash(row, "model_sha256", student["model_sha256"])
             point = _operating_point(row, identity.archive_sha256, identity=identity)
             if any(point[key] != candidate_point[key] for key in ("prompts", "threshold")):
                 raise GateInputError(f"{label} evaluation settings differ from the candidate")
@@ -228,6 +279,9 @@ def _evaluate_gate(
     def latency() -> Check:
         teacher = teacher_row()
         for key in ("cpu", "threads", "latency_ids_sha256", "latency_inputs", "latency_calls"):
+            if args.delivered_student and (not student.get(key) or not teacher.get(key)):
+                missing = "student" if not student.get(key) else "teacher v1"
+                raise GateInputError(f"{missing} latency evidence is missing {key}")
             if not student.get(key) or student[key] != teacher.get(key):
                 raise GateInputError(f"teacher and candidate latency measurements differ in {key}")
         calls = LATENCY_INPUTS * RUNS_PER_INPUT
@@ -245,14 +299,16 @@ def _evaluate_gate(
         limit_ratio = threshold("max_p95_ratio")
         detail = f"{student['latency_p95_ms_raw']} ms <= {limit_ratio} of "
         detail += f"{teacher['latency_p95_ms_raw']} ms"
+        if args.delivered_student:
+            detail = (
+                f"{float(actual / reference):.1%} ({float(actual):.2f} ms student / "
+                f"{float(reference):.2f} ms teacher v1), maximum {float(limit_ratio):.1%}"
+            )
         return Check("p95 latency", actual <= reference * limit_ratio, detail)
 
     return [
         _check("teacher recall", teacher_recall),
-        _check(
-            "published recall",
-            lambda: _minimum("published recall", recall(), threshold("min_published_recall")),
-        ),
+        _check("published recall", published_recall),
         _check("Swiss recall", swiss_recall),
         _check(
             "character precision",
@@ -282,7 +338,9 @@ def _pipeline_tags(lock_path: Path, training_path: Path) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Check a model's T2-dev results.")
     parser.add_argument("model", help="candidate detector name in the evaluation results")
-    parser.add_argument("--model-file", type=Path, required=True, help="archive to publish")
+    artifact = parser.add_mutually_exclusive_group(required=True)
+    artifact.add_argument("--model-file", type=Path, help="archive to publish")
+    artifact.add_argument("--delivered-student", type=Path, help="locked int8 export directory")
     parser.add_argument("--thresholds", choices=PROFILES, required=True)
     parser.add_argument("--benchmark-job", required=True, help="job ID in the evaluation results")
     parser.add_argument("--git-sha", required=True, help="full Git commit SHA")
@@ -303,15 +361,31 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("pass --dvc-lock and --training-metadata together")
     if args.proof and args.thresholds != "demonstration":
         parser.error("the synthetic proof uses the demonstration profile")
+    if args.delivered_student and args.thresholds != "release":
+        parser.error("the delivered student uses the release profile")
     if args.report:
         args.report.unlink(missing_ok=True)
 
     os.environ["MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT"] = "true"
     logging.getLogger("urllib3").setLevel(logging.ERROR)
-    try:
-        model_hash = sha256_file(args.model_file)
-    except OSError:
-        parser.exit(1, "FAIL - cannot read the model archive\n")
+    delivered = None
+    digest_key = "model_sha256"
+    if args.delivered_student:
+        digest_key = "artifact_sha256"
+        try:
+            params_hash = sha256_file(args.params)
+            folder, _ = verify_delivery(args.delivered_student, params=args.params)
+            model_hash = yaml.safe_load(args.params.read_bytes())["delivery"][digest_key]
+            delivered = ModelIdentity(folder_digest(folder), packaged_prompts=tuple(POLICY31))
+        except (OSError, KeyError, ValueError) as exc:
+            parser.exit(
+                1, f"FAIL - could not verify the delivered student ({type(exc).__name__})\n"
+            )
+    else:
+        try:
+            model_hash = sha256_file(args.model_file)
+        except OSError:
+            parser.exit(1, "FAIL - cannot read the model archive\n")
 
     try:
         tags = _pipeline_tags(args.dvc_lock, args.training_metadata) if args.dvc_lock else {}
@@ -322,13 +396,17 @@ def main(argv: list[str] | None = None) -> None:
             dataset_hash = None
             point = None
             try:
+                if delivered and run.data.tags["params_sha256"] != params_hash:
+                    raise GateInputError(
+                        "params.yaml changed after verifying the delivered student"
+                    )
                 rows, row, dataset_hash, config, identity, point = _gate_evidence(
-                    args, model_hash, run.data.tags
+                    args, model_hash, run.data.tags, delivered
                 )
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
                 checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity, point)
             except GateInputError as exc:
-                checks = [Check("T2-dev evaluation", False, str(exc))]
+                checks = [Check("T2-dev evaluation", False, str(exc), missing_evidence=True)]
             verdict = "PASS" if all(c.passed for c in checks) else "FAIL"
             if point:
                 mlflow.set_tag(
@@ -343,13 +421,16 @@ def main(argv: list[str] | None = None) -> None:
                     tags["synthetic_proof"] = "true"
                 if tags:
                     mlflow.set_tags(tags, synchronous=True)
-            mlflow.log_param("model_sha256", model_hash, synchronous=True)
+            mlflow.log_param(digest_key, model_hash, synchronous=True)
+            if delivered and dataset_hash:
+                mlflow.set_tag("dataset_sha256", dataset_hash, synchronous=True)
             mlflow.log_param("gate_profile", args.thresholds, synchronous=True)
             mlflow.log_param("benchmark_job", args.benchmark_job, synchronous=True)
             for check in checks:
                 key = check.name.lower().replace(" ", "_").replace("-", "_")
+                status = check.status if delivered else check.verdict
                 mlflow.log_param(
-                    f"gate_check.{key}", f"{check.verdict} - {check.detail}", synchronous=True
+                    f"gate_check.{key}", f"{status} - {check.detail}", synchronous=True
                 )
             mlflow.log_param("gate_status", verdict, synchronous=True)
     except TrackingInputError as exc:
@@ -360,15 +441,24 @@ def main(argv: list[str] | None = None) -> None:
         )
 
     for check in checks:
-        print(f"{check.name}: {check.verdict} - {check.detail}")
+        status = check.status if delivered else check.verdict
+        print(f"{check.name}: {status} - {check.detail}")
     print(f"{verdict} ({args.thresholds}), MLflow run {run.info.run_id}")
     if args.report:
         report = {
             "verdict": verdict,
             "profile": args.thresholds,
             "synthetic_proof": args.proof,
-            "checks": [asdict(check) for check in checks],
-            "model_sha256": model_hash,
+            "checks": [
+                {
+                    "name": check.name,
+                    "passed": check.passed,
+                    "detail": check.detail,
+                    **({"status": check.status} if delivered else {}),
+                }
+                for check in checks
+            ],
+            digest_key: model_hash,
             "dataset_sha256": dataset_hash,
             "metrics": metrics,
             "operating_point": point,

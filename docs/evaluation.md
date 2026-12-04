@@ -163,7 +163,7 @@ The script writes three files into the output folder. A rerun replaces rows for 
 | `latency_p50_ms_per_100_words`, `latency_p95_ms_per_100_words` | latency per 100 words |
 | `cpu` | the CPU model name, read from the operating system |
 | `os`, `python`, `date` | the OS, the Python version and the day of the measurement |
-| `benchmark_job`, `model_sha256` | evaluation job ID and SHA-256 of the model archive, when supplied |
+| `benchmark_job`, `model_sha256` | evaluation job ID and SHA-256 of the supplied model archive or locked student export |
 
 An empty cell means "not measured" or "undefined", never zero.
 
@@ -186,6 +186,30 @@ uv run python -m pii_anonymizer.gate student --model-file model.tar.gz \
 The gate matches evaluation rows to the frozen T2-dev SHA-256 from `params.yaml` and records the T2-dev DVC pointer in MLflow. Release checks use exact counts and compare p95 latencies from the same job and sample, with 30 inputs and 300 timed calls per detector. The `demonstration` profile uses its own model-only recall floor. Missing evidence or an unset threshold fails the gate. The command exits with 0 after recording PASS and 1 for a failed gate or tracking error.
 
 For publishing, look up a finished run in the gate experiment by the immutable parameters `model_sha256` (the SHA-256 of the exact archive bytes), `gate_profile` (`release` or `demonstration`) and `gate_status = 'PASS'`. The Git SHA, DVC hash and parameter file SHA-256 are recorded by the tracked run.
+
+### Delivered student CI
+
+The [manual CPU dispatch](cloud-training.md#run-the-delivered-student-gate)
+uses the same scorer and release gate. It verifies the export against the
+delivery lock and selection report, checks ordered `POLICY31` and the 0.40
+cutoff, then runs the int8 model alone and with the Swiss regex rules on
+frozen T2-dev. The same benchmark job verifies the teacher v1 archive and
+scores it with ordered `TARGETS` at its recorded 0.50 cutoff. Both models
+use the [CI latency protocol](benchmark-protocol.md) with the frozen
+30-snippet sample and 300 timed calls per model. The evaluation run in
+`tsm-gates` records the Git SHA, T2-dev SHA-256, `params.yaml` SHA-256, the
+export's `artifact_sha256` and the teacher's `teacher_archive_sha256`.
+The MLflow evaluation run ID is the benchmark job ID used by the release gate.
+Archive publication requires gate evidence keyed to the SHA-256 of the
+archive bytes.
+
+The gate applies every release check. A PASS requires teacher recall and
+latency from the same benchmark job. The Actions summary and MLflow
+distinguish measured threshold misses from missing evidence. Either outcome
+blocks release. The summary labels the timing ratio **CI p95 (hosted runner)**.
+Official O3 timing requires the reference laptop. See the
+[distillation results](distillation.md#development-recall-and-precision) for the
+development measurement of 954/1,080.
 
 ## O4 response corruptions
 

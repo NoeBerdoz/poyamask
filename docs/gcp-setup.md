@@ -468,6 +468,19 @@ Clean up staged inputs and output copies after the job ends and the DVC cache is
 To roll back, disable paid pushes and remove the new bindings with the same members, roles and conditions.
 Disable the federation provider when it is unused.
 
+### Evaluate the delivered student
+
+The CPU-only student dispatch uses the existing `training.yml` federation,
+`github-training` service account and `training-gate` environment. The documented
+`dvc-cache` binding grants object reads under `dvcstore/`, covering T2-dev, the
+student export's directory index and all seven files it names, as well as
+the pinned teacher v1 archive. The `list-bucket`
+binding covers DVC's bucket probe. With these bindings in place, the dispatch
+requires no additional IAM grants. The MLflow `actions` login records both the
+evaluation and gate in `tsm-gates`.
+
+See the [delivered student dispatch](cloud-training.md#run-the-delivered-student-gate).
+
 ### Keep the production gate password on main
 
 Use the updated installer to create `actions-proof` and `tsm-gates-proof`. It verifies that the proof

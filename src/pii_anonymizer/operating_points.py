@@ -25,6 +25,7 @@ class Settings:
 
 
 MAPPING_VERSION = "2"
+TEACHER_V1_SHA256 = "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b"
 MAPPING = MappingProxyType(
     {
         "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712": Settings(
@@ -33,7 +34,7 @@ MAPPING = MappingProxyType(
             0.40,
             "f4427ea22bf5e942517000059f10813545c5a1f617f8b584fdeb26e5588d8176",
         ),
-        "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b": Settings(
+        TEACHER_V1_SHA256: Settings(
             "teacher-v1",
             tuple(TARGETS),
             0.50,

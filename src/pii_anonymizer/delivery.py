@@ -16,13 +16,14 @@ PARAMS = Path(__file__).resolve().parents[2] / "params.yaml"
 
 
 def verify_delivery(
-    folder: Path | None = None, *, selection: Path | None = None
+    folder: Path | None = None, *, selection: Path | None = None, params: Path | None = None
 ) -> tuple[Path, float]:
     from pii_anonymizer.quantize_gliner2 import LABELS_FILE, MANIFEST_FILE, read_int8_artifact
 
-    repository = PARAMS.parent
-    guard_student_paths(PARAMS, repository=repository)
-    lock = yaml.safe_load(PARAMS.read_bytes())["delivery"]
+    params = params or PARAMS
+    repository = params.resolve().parent
+    guard_student_paths(params, repository=repository)
+    lock = yaml.safe_load(params.read_bytes())["delivery"]
     if folder is None:
         override = os.getenv("PII_MODEL_DIR")
         folder = Path(override) if override else repository / lock["artifact_path"]
