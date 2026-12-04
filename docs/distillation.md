@@ -671,7 +671,8 @@ the operating points and a SHA-256 for each payload file. The command prints
 the total bundle size in bytes.
 
 Copy the whole bundle to the target and put the repository's `src` directory
-on `PYTHONPATH`. The target needs Python 3.13 or newer, CPU PyTorch 2.15 and
+on `PYTHONPATH`. Keep `params.yaml` next to `src` so timing can check the delivered
+student. The target needs Python 3.13 or newer, PyYAML, CPU PyTorch 2.15 and
 GLiNER2 2.1 with its `local` dependencies. The timing code and its detector
 loaders import `torch`, `gliner2`, `transformers` and `huggingface_hub`.
 GLiNER2's local loading stack uses NumPy, Tokenizers and Safetensors and

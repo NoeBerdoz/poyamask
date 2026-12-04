@@ -22,6 +22,7 @@ from pii_anonymizer.benchmark import (
     size_on_disk,
 )
 from pii_anonymizer.candidate_report import DEFAULT_DATASET
+from pii_anonymizer.delivery import verify_delivery
 from pii_anonymizer.evaluate import LATENCY_IDS, detect_example, read_ids
 from pii_anonymizer.gate import SWISS_LABELS
 from pii_anonymizer.latency_sample import LATENCY_TEXTS, latency_ids
@@ -465,6 +466,7 @@ def verify_locks(args):
             strict=True,
         )
     }
+    verify_delivery(args.distilled_int8, selection=args.distilled_int8_selection)
     verify_qat_lock(args, full, full_digest, choices, int8_reports)
     return full_digest, choices, int8_reports
 

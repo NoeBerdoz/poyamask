@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pii_anonymizer import operating_points
 from pii_anonymizer.baselines import (
+    UnionDetector,
     load_engine,
     load_gliner2,
     load_gliner2_int8,
@@ -37,6 +38,7 @@ from pii_anonymizer.benchmark import (
     set_thread_variables,
     size_on_disk,
 )
+from pii_anonymizer.delivery import load_delivered_student
 from pii_anonymizer.metrics import score
 from pii_anonymizer.model_identity import ModelArchiveError, verify_archive
 from pii_anonymizer.results import (
@@ -49,6 +51,12 @@ from pii_anonymizer.results import (
 )
 from pii_anonymizer.spans import Detector, Example, load_dataset
 
+
+def load_regex_delivered_student():
+    student = load_delivered_student()
+    return UnionDetector([load_regex(), student], files_from=student)
+
+
 # Detector name -> function that loads it. Loading happens here, outside the timed part.
 # Each loader imports its heavy libraries itself, after main() has set the thread variables.
 DETECTORS: dict[str, Callable[[], Detector]] = {
@@ -56,6 +64,8 @@ DETECTORS: dict[str, Callable[[], Detector]] = {
     "presidio": load_presidio,
     "gliner2": load_gliner2,
     "gliner2-int8": load_gliner2_int8,
+    "delivered-student": load_delivered_student,
+    "regex+delivered-student": load_regex_delivered_student,
     "teacher-v1": load_teacher_v1,
     "teacher-v1-epoch-1": load_teacher_v1_epoch_1,
     "regex+gliner2": load_regex_gliner2,

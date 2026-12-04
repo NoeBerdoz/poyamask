@@ -23,6 +23,7 @@ from pii_anonymizer.benchmark import (
     measure_latency,
     set_thread_variables,
 )
+from pii_anonymizer.delivery import verify_delivery
 from pii_anonymizer.evaluate import LATENCY_IDS, detect_example, read_ids
 from pii_anonymizer.model_identity import files_digest, model_files
 from pii_anonymizer.results import sha256_file
@@ -122,6 +123,7 @@ def prepare(args):
     guard(*student_files)
     if destination.resolve().is_relative_to(args.distilled_int8.resolve()):
         raise ValueError("The bundle must be outside the distilled int8 folder")
+    threshold = verify_delivery(args.distilled_int8, selection=args.distilled_int8_selection)
     raw = args.full_selection.read_bytes()
     full = json.loads(raw)
     profile = FULL_PROFILES[0]
@@ -165,7 +167,7 @@ def prepare(args):
             None,
             POLICY31,
             files_sha256=point_files_digest(digests, STUDENT),
-            threshold=student["choice"]["threshold"],
+            threshold=threshold,
         )
         manifest = {
             "format": 1,
@@ -208,6 +210,7 @@ def read_bundle(bundle):
     points = manifest["operating_points"]
     if points.keys() != set(POINTS):
         raise ValueError("Bundle must contain the four O3 operating points")
+    threshold = verify_delivery(bundle / STUDENT)
     teacher = points[TEACHER]
     teacher_digest = point_files_digest(digests, TEACHER)
     archive = teacher["archive_sha256"]
@@ -220,9 +223,7 @@ def read_bundle(bundle):
         record = points[point]
         digest = point_files_digest(digests, point)
         expected = (
-            operating_points.resolve(
-                None, POLICY31, files_sha256=digest, threshold=record["threshold"]
-            )
+            operating_points.resolve(None, POLICY31, files_sha256=digest, threshold=threshold)
             if point == STUDENT
             else operating_points.resolve(archive, POLICY31, files_sha256=teacher_digest)
         )

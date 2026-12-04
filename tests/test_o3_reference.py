@@ -6,9 +6,9 @@ from shutil import rmtree
 import pytest
 from test_o3_curve import TEXT, _tiny_checkpoint
 from test_student_evaluation import locked_runs as locked_runs
-from test_student_evaluation import validation_report, write_json
+from test_student_evaluation import validation_report, write_delivery_lock, write_json
 
-from pii_anonymizer import o3_curve, o3_reference, prune_gliner2, student
+from pii_anonymizer import delivery, o3_curve, o3_reference, prune_gliner2, student
 from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
 from pii_anonymizer.results import sha256_file
@@ -51,6 +51,7 @@ def test_prepare_and_time_relocated_bundle(
         **validation_report("int8", "int8", (0,), int8_bytes=size),
     )
     write_json(args.distilled_int8_selection, lock)
+    write_delivery_lock(delivery.PARAMS, args.distilled_int8_selection)
 
     snippets = [{"id": str(i), "text": TEXT, "lang": "fr" if i % 2 else None} for i in range(30)]
     w5.T2_DEV.write_text("".join(json.dumps(row) + "\n" for row in snippets), encoding="utf-8")

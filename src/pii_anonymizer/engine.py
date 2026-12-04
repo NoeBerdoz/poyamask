@@ -143,6 +143,10 @@ def load_model(
 @functools.cache
 def _model():
     """The model of MODEL_DIR, loaded on the first call. A failed load is tried again."""
+    if os.getenv("PII_DELIVERED_STUDENT") == "1":
+        from pii_anonymizer.delivery import load_delivered_student
+
+        return load_delivered_student(Path(MODEL_DIR) if MODEL_DIR else None)
     if not MODEL_DIR:
         raise FileNotFoundError("Set PII_MODEL_DIR to the folder of the detection model")
     threshold = os.getenv("PII_MODEL_THRESHOLD")

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from pii_anonymizer import operating_points
+from pii_anonymizer import delivery, operating_points
 from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
-from pii_anonymizer.model_identity import files_digest
+from pii_anonymizer.model_identity import ModelArchiveError, files_digest
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
@@ -74,6 +74,22 @@ def create_int8(folder):
         },
     )
     return folder, digest, sum(p.stat().st_size for p in folder.iterdir())
+
+
+def write_delivery_lock(path, selection):
+    report = json.loads(selection.read_bytes())
+    return write_json(
+        path,
+        {
+            "delivery": {
+                "artifact_sha256": report["artifact_sha256"],
+                "artifact_bytes": report["artifact_bytes"],
+                "prompts": "POLICY31",
+                "threshold": report["choice"]["threshold"],
+                "selection_sha256": sha256_file(selection),
+            }
+        },
+    )
 
 
 class Detector:
@@ -140,6 +156,8 @@ def locked_runs(tmp_path, monkeypatch):
             },
         )
         args[f"{role}_int8"], args[f"{role}_int8_selection"] = artifact, report
+    params = write_delivery_lock(tmp_path / "delivery.yaml", args["distilled_int8_selection"])
+    monkeypatch.setattr(delivery, "PARAMS", params)
     for role, labels, field in (
         ("v1", TARGETS, "TEACHER_V1_SHA256"),
         ("v2", POLICY31, "TEACHER_SHA256"),
@@ -233,6 +251,41 @@ def test_verify_locks_requires_no_development_inputs(locked_runs, capsys):
         argv += ["--" + name.replace("_", "-"), str(getattr(locked_runs, name))]
     assert w5.main(argv) == 0
     assert "Both full choices and int8 operating points verified" in capsys.readouterr().out
+
+
+def test_delivery_verifies_export_and_archive(locked_runs, tmp_path):
+    selection = locked_runs.distilled_int8_selection
+    archive = tmp_path / "delivered.tar.gz"
+    with tarfile.open(archive, "w:gz") as output:
+        output.add(locked_runs.distilled_int8, arcname=".")
+    folder = tmp_path / "export"
+    with tarfile.open(archive) as packaged:
+        packaged.extractall(folder, filter="data")
+    threshold = json.loads(selection.read_bytes())["choice"]["threshold"]
+    assert delivery.verify_delivery(folder, selection=selection) == threshold
+
+    weights = folder / "model-int8.pt"
+    original = weights.read_bytes()
+    weights.write_bytes(b"!" * len(original))
+    with pytest.raises(ModelArchiveError, match="digest does not match"):
+        delivery.load_delivered_student(folder)
+    weights.write_bytes(original + b"!")
+    with pytest.raises(ModelArchiveError, match="student size mismatch"):
+        delivery.load_delivered_student(folder)
+    weights.write_bytes(original)
+
+    lock = json.loads(delivery.PARAMS.read_bytes())
+    actual = lock["delivery"].copy()
+    for field, wrong, message in (
+        ("artifact_sha256", "0" * 64, "student SHA-256 mismatch"),
+        ("artifact_bytes", actual["artifact_bytes"] + 1, "student size mismatch"),
+        ("selection_sha256", "0" * 64, "selection SHA-256 mismatch"),
+        ("threshold", 0.99, "cutoff differs"),
+    ):
+        lock["delivery"] = {**actual, field: wrong}
+        write_json(delivery.PARAMS, lock)
+        with pytest.raises(ModelArchiveError, match=message):
+            delivery.verify_delivery(folder, selection=selection)
 
 
 @pytest.mark.parametrize("precision_floor", ["1/1", "9/10"])

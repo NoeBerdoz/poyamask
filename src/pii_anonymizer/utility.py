@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import urllib.request
 from http.client import HTTPException
 from pathlib import Path
@@ -181,6 +182,9 @@ def run(
         if engine.MODEL_DIR != str(model_dir):
             engine.MODEL_DIR = str(model_dir)
             engine._model.cache_clear()
+        if os.getenv("PII_DELIVERED_STUDENT") == "1":
+            engine._model.cache_clear()
+            engine._model()
     pinned_context = llm.get("ollama_context_length")
     if pinned_context is not None and find_ollama_model(llm, "tags") is None:
         raise ValueError(f"Ollama must have {llm['model']} at {llm['model_version']}.")

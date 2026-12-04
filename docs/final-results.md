@@ -1,5 +1,16 @@
 # Final results
 
+## Delivered artifact
+
+The `delivery` section of [params.yaml](../params.yaml) locks the distilled PTQ int8
+student, its selection report, ordered `POLICY31` and cutoff of 0.40. The deployable
+folder is 154,172,538 bytes. The development run protected 7,158/7,275 entities on
+T1 and 954/1,080 on T2-dev, with T2-dev character precision of 12,052/12,724
+(94.72 %). O1 misses by 5 entities on T2-dev. Use `delivered-student` for model-only
+evaluation and O4, and `regex+delivered-student` for evaluation with regex. Set
+`PII_DELIVERED_STUDENT=1` for the O2 utility run. Pass the folder as the O2 model
+argument or set `PII_MODEL_DIR` for the detector commands if the folder was moved.
+
 ## O3 compression curve
 
 Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73). Only GLiNER2-PII as published (`1cb4166`) is measured so far. The fine-tuned teacher (NoeBerdoz/tsm-machledata-anonymizer#46) and the student (NoeBerdoz/tsm-machledata-anonymizer#70) go through the same two commands.
