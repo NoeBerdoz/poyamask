@@ -3,6 +3,7 @@ import io
 import json
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -203,8 +204,8 @@ def publication(tmp_path, monkeypatch):
             client.set_terminated(run_id, status)
         return run_id
 
-    def publish(run_id, target="release", approved_params=params):
-        return registry._publish(client, archive, run_id, target, "student", approved_params)
+    def publish(run_id, target="release", approved_params=params, *, model="student"):
+        return registry._publish(client, archive, run_id, target, model, approved_params)
 
     object_name = f"runs/training/{training.info.run_id}/artifacts/models/{DIGEST}/model.tar.gz"
     return SimpleNamespace(
@@ -267,13 +268,24 @@ def test_release_round_trip_and_retry(publication, tmp_path):
     assert json.loads(marker.read_text())["archive_generation"] == "123"
 
 
-def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, capsys):
+def test_demo_cli_refuses_teacher_with_an_actual_gate_pass(
+    publication, tmp_path, monkeypatch, capsys
+):
     p = publication
     monkeypatch.setattr(tracking, "_tracking_client", lambda: p.client)
     monkeypatch.setattr(registry, "_client", lambda: p.client)
     monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "7")
     monkeypatch.setenv("MLFLOW_ALLOW_HTTP_REDIRECTS", "true")
     identity = verify_archive(p.archive)
+    teacher = next(
+        point for point in operating_points.MAPPING.values() if point.name == "v2-aug-run2-e1"
+    )
+    monkeypatch.setattr(
+        operating_points,
+        "MAPPING",
+        dict(operating_points.MAPPING)
+        | {DIGEST: replace(teacher, files_sha256=identity.files_sha256)},
+    )
 
     replace_rows(
         tmp_path / "results.csv",
@@ -333,31 +345,36 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
         ]
     )
     [run] = p.client.search_runs([p.gate_id])
+    policy = registry._approved_policy(p.params, "demonstration")
+    _, _, tags = registry._evidence(p.client, policy, run.info.run_id, DIGEST, identity=identity)
+    assert tags["dvc.train..pipeline/model.tar.gz.md5"] == "train-digest"
+    assert tags["dvc.evaluate..pipeline/evaluation.md5"] == "evaluate-digest"
+    assert tags["gate.params_sha256"] == hashlib.sha256(p.params.read_bytes()).hexdigest()
+
+    def unexpected_storage():
+        pytest.fail("The publisher opened storage for a refused teacher")
+
+    monkeypatch.setattr(registry.storage, "Client", unexpected_storage)
     capsys.readouterr()
-    registry.main(
-        [
-            "--archive",
-            str(p.archive),
-            "--gate-run-id",
-            run.info.run_id,
-            "--target",
-            "demo",
-            "--model",
-            "student",
-            "--params",
-            str(p.params),
-        ]
-    )
-    assert capsys.readouterr().out == "models:/pii-student-demo/1\n"
-    [version] = p.client.search_model_versions()
-    assert version.name == "pii-student-demo"
-    assert version.tags["gate_profile"] == "demonstration"
-    assert version.tags["dvc.train..pipeline/model.tar.gz.md5"] == "train-digest"
-    assert version.tags["dvc.evaluate..pipeline/evaluation.md5"] == "evaluate-digest"
-    assert version.tags["gate.params_sha256"] == hashlib.sha256(p.params.read_bytes()).hexdigest()
-    with pytest.raises(registry.PublicationError, match="requires the release gate"):
-        p.publish(run.info.run_id)
-    assert len(p.client.search_model_versions()) == 1
+    with pytest.raises(SystemExit) as error:
+        registry.main(
+            [
+                "--archive",
+                str(p.archive),
+                "--gate-run-id",
+                run.info.run_id,
+                "--target",
+                "demo",
+                "--model",
+                "student",
+                "--params",
+                str(p.params),
+            ]
+        )
+    assert error.value.code == 1
+    assert "student demo registry requires a locked student archive" in capsys.readouterr().err
+    assert not p.client.search_model_versions()
+    assert not p.bucket.uploads
 
 
 @pytest.mark.parametrize(
@@ -397,7 +414,9 @@ def test_demo_cli_uses_actual_gate_record(publication, tmp_path, monkeypatch, ca
 def test_refuses_unsuitable_gate_without_creating_version(publication, options, target, message):
     p = publication
     with pytest.raises(registry.PublicationError, match=message):
-        p.publish(p.record_gate(**options), target)
+        p.publish(
+            p.record_gate(**options), target, model="teacher" if target == "demo" else "student"
+        )
     assert not p.client.search_model_versions()
     assert not p.bucket.uploads
 
@@ -604,8 +623,6 @@ def test_unmapped_publication_retains_explicit_overrides(publication):
 
 
 def test_int8_publication_binds_archive_gate_selection_and_parent_run(publication, monkeypatch):
-    from dataclasses import replace
-
     from pii_anonymizer.demo_students import CONTROL
 
     p = publication

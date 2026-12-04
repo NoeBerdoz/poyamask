@@ -354,6 +354,13 @@ def _archive_location(training_root: str, gate_root: str, digest: str) -> tuple[
     return bucket, student.object_name if student else f"{path}/models/{digest}/model.tar.gz"
 
 
+def _check_registry_archive(name: str, digest: str) -> None:
+    if name == REGISTRY_MODEL and digest not in BY_ARCHIVE:
+        raise PublicationError("The student demo registry requires a locked student archive")
+    if name != REGISTRY_MODEL and digest in BY_ARCHIVE:
+        raise PublicationError("Locked demonstration students use the student demo registry")
+
+
 def _verify_published_version(
     client: MlflowClient, version: ModelVersion, policy: _Policy
 ) -> tuple[str, str, int]:
@@ -362,8 +369,7 @@ def _verify_published_version(
     generation = version.tags.get("archive_generation", "")
     if not re.fullmatch(_SHA256, digest) or not re.fullmatch(_GENERATION, generation):
         raise PublicationError("The registered archive needs a SHA-256 and GCS generation")
-    if digest in BY_ARCHIVE and version.name != REGISTRY_MODEL:
-        raise PublicationError("Locked demonstration students use the student demo registry")
+    _check_registry_archive(version.name, digest)
     training_root, gate_root, tags = _evidence(
         client, policy, version.tags.get("gate_run_id", ""), digest
     )
@@ -394,8 +400,7 @@ def _publish(
         except ModelArchiveError as exc:
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
-        if digest in BY_ARCHIVE and name != REGISTRY_MODEL:
-            raise PublicationError("Locked demonstration students use the student demo registry")
+        _check_registry_archive(name, digest)
         evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
         training_root, gate_root, tags = evidence
         try:

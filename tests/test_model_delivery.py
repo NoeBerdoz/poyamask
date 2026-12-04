@@ -113,12 +113,18 @@ def delivery(monkeypatch):
         )
 
     def publish(channel, version, archive=None, *, student=None):
-        if archive is None:
-            archive = checkpoint(version)
+        generated = archive is None
+        if generated:
+            entry = tarfile.TarInfo("demo-fixture") if channel == "demo" else None
+            archive = checkpoint(version, entry=entry)
         policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
         name = CHANNEL_MODELS[channel]
         generation = len(objects) + 1
         digest = hashlib.sha256(archive).hexdigest()
+        if channel == "demo" and generated:
+            # Generic UI fixtures use a stand-in for a locked student archive.
+            student = replace(DELIVERED, archive_sha256=digest)
+            monkeypatch.setitem(registry.BY_ARCHIVE, digest, student)
         settings = operating_points.MAPPING.get(digest)
         point = operating_points.resolve(
             digest, ["person"], files_sha256=settings.files_sha256 if settings else "f" * 64
@@ -535,11 +541,10 @@ def warnings_of(status):
     return [status["message"]] if status["tone"] == "warning" else []
 
 
-def test_demo_install_uses_the_teacher_v2_operating_point(delivery, tmp_path, monkeypatch):
-    from gliner2 import AutoExtractor
-
+def test_demo_route_skips_a_registered_teacher_before_reading_or_signing(
+    delivery, tmp_path, monkeypatch
+):
     monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
-    monkeypatch.setenv("PII_MODEL_STORE", str(tmp_path / "store"))
     archive = tmp_path / "checkpoint.tar.gz"
     archive.write_bytes(checkpoint(1))
     identity = verify_archive(archive)
@@ -552,21 +557,20 @@ def test_demo_install_uses_the_teacher_v2_operating_point(delivery, tmp_path, mo
         dict(operating_points.MAPPING)
         | {identity.archive_sha256: replace(settings, files_sha256=identity.files_sha256)},
     )
-    extractor = Mock()
-    extractor.extract_entities_long.return_value = {"entities": {}}
-    monkeypatch.setattr(AutoExtractor, "from_pretrained", Mock(return_value=extractor))
+    teacher = delivery.publish("demo", 2, archive=archive.read_bytes())
+    assert teacher.gate.data.params["gate_status"] == "PASS"
+    response = delivery.api.get("/models/demo/latest", headers=AUTH)
+    assert response.status_code == 404
+    assert "download_url" not in response.json()
+    delivery.bucket.get_blob.assert_not_called()
+    teacher.blob.generate_signed_url.assert_not_called()
 
-    delivery.publish("demo", 1, archive=archive.read_bytes())
-    page = app_client("demo")
-    status = page.post("/api/model/install").json()
-    assert status["can_send"] and status["sha256"] == identity.archive_sha256
-
-    model = page.app.state.model.detector()
-    with engine.use_installed_model(model.detect):
-        assert engine.detect("Bonjour") == []
-    extractor.extract_entities_long.assert_called_once_with(
-        "Bonjour", list(POLICY31), threshold=0.40, include_spans=True
-    )
+    student = delivery.publish("demo", 1)
+    response = delivery.api.get("/models/demo/latest", headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()["sha256"] == student.tags["model_sha256"]
+    teacher.blob.generate_signed_url.assert_not_called()
+    student.blob.generate_signed_url.assert_called_once()
 
 
 @pytest.mark.parametrize("student", [DELIVERED, CONTROL])
