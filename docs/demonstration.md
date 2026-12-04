@@ -4,17 +4,21 @@ The demonstration gate uses strict recall on frozen T2-dev and compares exact fr
 
 ## Prepare the rehearsal
 
-Use an approved commit that includes the frozen recall and alert settings and the teacher's DVC pointers. Set `DEMO_REV` to that commit. Use GCP access for DVC and the archive, a login that can write to `tsm-gates` for the gate checks, and a publishing login with the registry permissions for scenario 3. See [GCP setup](gcp-setup.md#mlflow-tracking-and-model-registry) and [registry access](model-registry.md#access).
+Set `DEMO_REV` to the full commit SHA from `main` after [the app delivery PR](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/124) and the lockfile PR have both merged. Redeploy `pii-backend-demo` from that commit and run the gates from a worktree at the same commit. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-teacher-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
+
+Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both teachers, use fresh passing gate runs and record the actual version numbers for the next pair.
 
 Run the commands in order in a disposable worktree. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
 
 ```sh
+: "${DEMO_REV:?Set DEMO_REV to the approved full main SHA}"
 REHEARSAL_DIR="$(mktemp -d)/demo"
 git worktree add --detach "$REHEARSAL_DIR" "$DEMO_REV"
 cd "$REHEARSAL_DIR"
 uv sync --locked --group gliner2-tests
 uv run --locked --no-sync dvc pull data/test/t2-dev.jsonl.dvc \
-  models/teacher-v1/epoch-1.tar.gz.dvc models/teacher-v2/model.tar.gz.dvc
+  models/teacher-v1/epoch-1.tar.gz.dvc models/teacher-v1/model.tar.gz.dvc \
+  models/teacher-v2/model.tar.gz.dvc
 mkdir -p .pipeline
 cat > dvc.yaml <<'YAML'
 stages:
@@ -66,38 +70,152 @@ uv run --locked --no-sync python -m pii_anonymizer.gate checkpoint \
 
 Expect exit status 1 and `T2-dev evaluation: FAIL - no T2-dev evaluation results for checkpoint in this job`. Keep that line and the MLflow run link showing `gate_status=FAIL` and the archive SHA-256.
 
-## 3. Publish the final checkpoint and install it on the laptop
+## 3. Publish teacher v2 run 2 and install it on the laptop
 
 ```sh
-cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz
-cp models/teacher-v2/training.json .pipeline/training.json
-uv run --locked --no-sync dvc repro evaluate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz &&
+  cp models/teacher-v2/training.json .pipeline/training.json &&
+  uv run --locked --no-sync dvc repro evaluate &&
+  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
+  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
 ```
 
-Expect `demonstration recall: PASS` with `991/1080` and an operating point of `v2-aug-run2-e1` with ordered `POLICY31` at 0.40. After `verdict` succeeds, set `GATE_RUN_ID` to the MLflow run ID in `.pipeline/gate.json` and use the publishing login.
+Expect `demonstration recall: PASS` with `991/1080` and an operating point of `v2-aug-run2-e1` with ordered `POLICY31` at 0.40. After `verdict` succeeds, save the gate report and lock. Use the publishing login for the registry command.
 
 ```sh
+cp .pipeline/gate.json .pipeline/teacher-v2-run2-gate.json
+cp dvc.lock .pipeline/teacher-v2-run2-dvc.lock
+GATE_RUN_ID=$(python3 -c 'import json; print(json.load(open(".pipeline/teacher-v2-run2-gate.json"))["run_id"])')
 uv run --locked --no-sync python -m pii_anonymizer.registry \
   --archive .pipeline/model.tar.gz --gate-run-id "$GATE_RUN_ID" \
   --model teacher --target demo
 ```
 
-Start the app with `uv run python -m pii_anonymizer` using the [Cloud Run backend settings](gcp-setup.md#use-it-from-the-app) and the demo delivery configuration. Ask the app to install the latest approved demo version. For a local launch, point `PII_MODEL_DIR` at the installed folder. The engine identifies the teacher from its files. You can set `PII_MODEL_ARCHIVE_SHA256` from the installation record to require that exact archive identity. Send a short prompt with fake data to check that the installed model runs. Keep the PASS report, the printed `models:/pii-teacher-demo/<version>` identifier, the MLflow version link, the version screenshot and the installation record. Match the SHA-256 in the installation record to that version and its passing gate run. [App delivery](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/15)
+In MLflow, check the published version's gate run, archive hash, `archive_uri` and `archive_generation`. Grant the demo service account read access to that exact object. Confirm the backend offers this version and the SHA-256 starts with `425c8d1a`. Use the actual registry version for all evidence. The first publication in an empty registry is v1. [Exact-object grant](gcp-setup.md#model-delivery-permissions)
+
+In the laptop shell at `DEMO_REV`, load the demo token from Secret Manager. Keep tracing off and keep the same shell and store for scenario 4. Supply the app project's `SENTRY_DSN` privately if collecting the normal Sentry baseline.
+
+```sh
+set +x
+PII_BACKEND_URL=$(gcloud --configuration=tsm-machledata run services describe pii-backend-demo \
+  --project=tsmmachledata-projet --region=europe-west4 --format='value(status.url)') || exit 1
+PII_BACKEND_TOKEN=$(gcloud --configuration=tsm-machledata secrets versions access latest \
+  --project=tsmmachledata-projet --secret=pii-backend-demo-token) || exit 1
+PII_MODEL_STORE=$(mktemp -d "${TMPDIR:-/tmp}/pii-demo-store.XXXXXX") || exit 1
+test -n "$PII_BACKEND_URL" && test -n "$PII_BACKEND_TOKEN" || exit 1
+export PII_BACKEND_URL PII_BACKEND_TOKEN PII_MODEL_STORE PII_MODEL_CHANNEL=demo PII_APP_PORT=8501
+unset PII_MODEL_DIR PII_TEST_SLOWDOWN_SECONDS
+uv run --locked --no-sync python -m pii_anonymizer
+```
+
+Click **Install latest approved detection model**, then send a short prompt with fake data. Open **Installed models** and keep the screenshot, the installation record, the `models:/pii-teacher-demo/<version>` identifier, the MLflow version link and the PASS report. Match the installed hash and gate run ID to the published version. Keep the signed URL and token out of the evidence.
 
 ## 4. A failed download keeps the installed version
 
-Keep the approved version installed in scenario 3. Offer a newer approved demo version through the rehearsal backend so the app attempts an update. Allow the backend to return the signed URL and make the archive download fail using the delivery team's rehearsal setup. Trigger the update. Keep a screenshot of the error and the previous version, and compare the installation record and active archive hash before and after the failure. Run a short fake prompt again with the retained model. This needs the update and failure path from [NoeBerdoz/tsm-machledata-anonymizer#15](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/15) and the engine from [NoeBerdoz/tsm-machledata-anonymizer#114](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/114).
+After the laptop has installed teacher v2 run 2, stage teacher v1 final with its own training record. Expect a separate demonstration PASS with `865/1080` and `TARGETS` at 0.50.
+
+```sh
+cp models/teacher-v1/model.tar.gz .pipeline/input.tar.gz &&
+  cp models/teacher-v1/training.json .pipeline/training.json &&
+  uv run --locked --no-sync dvc repro evaluate &&
+  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
+  uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+```
+
+After `verdict` succeeds, save the evidence and use the publishing login again.
+
+```sh
+cp .pipeline/gate.json .pipeline/teacher-v1-final-gate.json
+cp dvc.lock .pipeline/teacher-v1-final-dvc.lock
+GATE_RUN_ID=$(python3 -c 'import json; print(json.load(open(".pipeline/teacher-v1-final-gate.json"))["run_id"])')
+uv run --locked --no-sync python -m pii_anonymizer.registry \
+  --archive .pipeline/model.tar.gz --gate-run-id "$GATE_RUN_ID" \
+  --model teacher --target demo
+```
+
+Grant the demo service account read access to the new version's exact object and retain the earlier grant. Confirm `/models/demo/latest` offers the new version and the SHA-256 starts with `5911bc56`. An unreadable object makes the backend fall back before the laptop can attempt the download.
+
+Record the active hash from the app and stop it. In the same laptop shell, take a read-only snapshot of the installation rows and point the app's HTTPS proxy at a closed loopback port. Use a subshell so only this app launch inherits the proxy settings. Both the offer and archive requests use the proxy-aware Python opener. `NO_PROXY` lets the exact backend and Sentry hostnames and loopback connect directly. The Cloud Storage download goes to the closed proxy port. Any other HTTPS host outside the bypass list would also use that proxy.
+
+```sh
+DB="$PII_MODEL_STORE/demo/installed.sqlite3"
+EVIDENCE=$(mktemp -d "${TMPDIR:-/tmp}/pii-demo-evidence.XXXXXX")
+installed_rows() {
+  sqlite3 -readonly -header -tabs "$DB" \
+    'SELECT version, sha256, gate_run_id, size_bytes, installed_at FROM installed ORDER BY version;'
+}
+installed_rows > "$EVIDENCE/installed-before.tsv"
+(
+  set -e
+  set +x
+  PROXY_PORT=18888
+  python3 - "$PROXY_PORT" <<'PY'
+import socket
+import sys
+
+try:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=1):
+        raise SystemExit("Choose a closed loopback port for the proxy.")
+except ConnectionRefusedError:
+    pass
+PY
+  NO_PROXY=$(python3 - <<'PY'
+import os
+from urllib.parse import urlsplit
+
+backend = urlsplit(os.environ["PII_BACKEND_URL"]).hostname
+sentry = urlsplit(os.environ.get("SENTRY_DSN", "")).hostname
+if not backend or not backend.endswith(".run.app"):
+    raise SystemExit("Set PII_BACKEND_URL to the demo Cloud Run origin.")
+if os.environ.get("SENTRY_DSN") and not sentry:
+    raise SystemExit("Check the Sentry DSN before starting the app.")
+hosts = [backend, "localhost", "127.0.0.1", "::1", "[::1]"]
+if sentry:
+    hosts.append(sentry)
+print(",".join(hosts))
+PY
+  )
+  unset HTTP_PROXY http_proxy ALL_PROXY all_proxy
+  export HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" NO_PROXY
+  export https_proxy="$HTTPS_PROXY" no_proxy="$NO_PROXY"
+  uv run --locked --no-sync python -m pii_anonymizer
+)
+```
+
+Click **Install any available model update**. On the first pair, the warning reads “The download for v2 could not start, so the app is still using pii-teacher-demo v1.” Save the warning and active hash for the actual version numbers. Send another short fake prompt with the retained model. Stop the app and compare the rows.
+
+```sh
+installed_rows > "$EVIDENCE/installed-after.tsv"
+diff -u "$EVIDENCE/installed-before.tsv" "$EVIDENCE/installed-after.tsv"
+```
+
+Expect no differences. Check that the active hash is still the one recorded in scenario 3 and the second version has no installation entry. Restart from the original shell to resume ordinary connectivity.
 
 ## 5. An injected slowdown fires the alert
 
-Use the test-only slowdown setting and request sequence delivered with issue 65. Record the normal pseudonymization timing, turn on the slowdown and send the scripted fake requests. Wait for the configured p95 window and verify that Sentry fires the pseudonymization alert. Restore the normal setting after the run. Keep the Sentry alert link or screenshot from issue 65 with the threshold, window and observed p95. This needs the alert, the frozen settings and the slowdown procedure from [NoeBerdoz/tsm-machledata-anonymizer#65](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/65).
+Record a normal masking time during rehearsal. Before the presentation, confirm that the app project's `pseudonymization_time` rule is resolved (`OK`) and uses p95 above 10,000 milliseconds over 10 minutes. Check that the app has that project's `SENTRY_DSN`. [Alert setup](architecture.md#monitoring) · [NoeBerdoz/tsm-machledata-anonymizer#65](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/65)
+
+Start a separate app on port 8502 before the live install. Use a pre-unpacked teacher v2 run 2 so this app can warm up while the foreground store is still empty. Run the following in a separate laptop shell with the demo backend URL, token and app DSN already set. Use ordinary connectivity for this shell.
+
+```sh
+SLOW_MODEL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pii-slow-model.XXXXXX")
+tar -xzf models/teacher-v2/model.tar.gz -C "$SLOW_MODEL_DIR"
+(
+  unset PII_MODEL_CHANNEL PII_MODEL_STORE
+  export PII_MODEL_DIR="$SLOW_MODEL_DIR" PII_APP_PORT=8502 PII_TEST_SLOWDOWN_SECONDS=12
+  uv run --locked --no-sync python -m pii_anonymizer
+)
+```
+
+Wait for the model to show **Model ready**. Early in the demo, send three to five short fake requests from this process. Keep it alive for at least 15 seconds after the last request so the metrics can flush. Watch the Sentry rule for a new incident and record its window, threshold and observed p95. If the alert arrives too late to show live, use the dated rehearsal link or screenshot and say when it was captured. Stop the separate process after collecting evidence.
 
 ## Rehearsal checklist
 
-- [ ] Record the approved Git revision and check the recall floor, alert window and alert threshold in its `params.yaml`.
-- [ ] Confirm access to both DVC archives, frozen T2-dev, MLflow, the demo backend and Sentry.
-- [ ] Rehearse all five scenarios. Check the exact recall counts and that the degraded checkpoint trails by at least 3 percentage points.
-- [ ] Compare every installed version and archive hash with its matching PASS gate record. Record zero unmatched installs.
+- [ ] Pin `DEMO_REV` after both PRs merge. Check that the demo backend and each gate use that revision and its unchanged `params.yaml`.
+- [ ] Confirm access to all three DVC archives, frozen T2-dev, MLflow, the demo backend and the app's Sentry project.
+- [ ] Pre-pull the archives, time one install on the presentation network, and warm up the backend.
+- [ ] Rehearse all five scenarios with a fresh foreground store. Check the exact recall counts and that the degraded checkpoint trails by at least 3 percentage points.
+- [ ] Publish teacher v2 run 2 first and teacher v1 final second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
+- [ ] Check the refused archive download, unchanged SQLite rows and active hash, and a successful fake prompt after the failure. Match all installs to same-hash PASS runs and record zero unmatched installs.
+- [ ] Check the Sentry rule is resolved before presenting. Warm the separate app, record a dated rehearsal alert as fallback and keep the slow app alive for the flush.
 - [ ] Link the five pieces of evidence in [NoeBerdoz/tsm-machledata-anonymizer#67](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/67).
