@@ -17,7 +17,7 @@ import yaml
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from requests import Response, Timeout
 
-from pii_anonymizer import baselines, cloud_training, training_pipeline
+from pii_anonymizer import baselines, cloud_training, student_screens, training_pipeline
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
@@ -27,6 +27,13 @@ DEFAULT_ENDPOINT = "https://europe-west4-aiplatform.googleapis.com/v1"
 DEFAULT_JOBS_URL = (
     f"{DEFAULT_ENDPOINT}/projects/tsmmachledata-projet/locations/europe-west4/customJobs"
 )
+
+
+def vertex_entry(message, task="service"):
+    return {
+        "textPayload": message,
+        "resource": {"type": "ml_job", "labels": {"task_name": task}},
+    }
 
 
 @pytest.fixture
@@ -54,7 +61,7 @@ def bucket():
             )
         return blobs[path]
 
-    return Mock(blob=Mock(side_effect=blob))
+    return Mock(blob=Mock(side_effect=blob), list_blobs=Mock(return_value=[]))
 
 
 def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, bucket):
@@ -84,6 +91,348 @@ def test_lost_create_response_and_runner_retry_only_look_up_job(monkeypatch, buc
     bucket.blob.assert_called_with("pipeline/abc/claim")
     assert bucket.blob("pipeline/abc/claim").upload_from_string.call_count == 1
     stage_inputs.assert_called_once_with(bucket, "pipeline/inputs/abc")
+
+
+@pytest.fixture
+def student_launch(tmp_path, monkeypatch, bucket):
+    inputs = tmp_path / "input"
+    inputs.write_text("frozen inputs")
+    monkeypatch.setattr(cloud_training, "OUTPUT", tmp_path)
+    monkeypatch.setattr(cloud_training, "check_data", lambda pointer: (inputs, inputs))
+    monkeypatch.setattr(cloud_training, "staged_paths", lambda pointer: ())
+    monkeypatch.setattr(
+        cloud_training, "stage_student", lambda *args: ({}, {"selection_sha256": None})
+    )
+    monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setattr(cloud_training.google.auth, "default", Mock(return_value=(Mock(), None)))
+    monkeypatch.setattr(
+        cloud_training.storage, "Client", Mock(return_value=Mock(bucket=Mock(return_value=bucket)))
+    )
+    monkeypatch.setattr(cloud_training, "AuthorizedSession", Mock(return_value=nullcontext(Mock())))
+    args = cloud_training.parse_args(
+        [
+            "--screen",
+            "--run",
+            "student-every-other-full-a5",
+            "--id",
+            "fixture",
+            "--machine",
+            "l4",
+        ]
+    )
+    return args
+
+
+@pytest.mark.parametrize("during_claim", [False, True])
+def test_placement_cutoff_records_whether_create_claim_was_acquired(
+    tmp_path, monkeypatch, bucket, student_launch, during_claim
+):
+    args = student_launch
+    args.placement_deadline = cloud_training.utc_deadline("2026-12-03T15:00:00Z")
+    checks = [False, False, True] if during_claim else [False, True]
+    monkeypatch.setattr(cloud_training, "cutoff_reached", Mock(side_effect=checks))
+    request = Mock()
+    monkeypatch.setattr(cloud_training, "request", request)
+    with pytest.raises(SystemExit, match="Placement deadline reached before job creation"):
+        cloud_training.launch(args, revision=SHA)
+    cloud_training.stage_inputs.assert_called_once()
+    request.assert_not_called()
+    (path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
+    record = json.loads(path.read_bytes())
+    marker = bucket.blob(f"pipeline/{record['submission_id']}/claim")
+    if during_claim:
+        assert record["status"] == "placement_cutoff_claimed"
+        assert record["evidence"]["create_claim_acquired"] is True
+        assert record["evidence"]["create_request_withheld"] is True
+        marker.upload_from_string.assert_called_once()
+    else:
+        assert record["status"] == "placement_cutoff"
+        assert record["evidence"]["create_claim_absent"] is True
+        marker.upload_from_string.assert_not_called()
+    with pytest.raises(SystemExit, match="Placement deadline reached before job creation"):
+        cloud_training.launch(args, revision=SHA)
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["JOB_STATE_SUCCEEDED", "JOB_STATE_CANCELLED"])
+def test_student_reconciles_terminal_job_after_transient_log_failure(
+    tmp_path, monkeypatch, student_launch, state
+):
+    args = student_launch
+    success = state == "JOB_STATE_SUCCEEDED"
+    if success:
+        args.placement_deadline = cloud_training.utc_deadline("2026-12-03T15:00:00Z")
+    job = "projects/517094606847/locations/europe-west4/customJobs/679441629836214272"
+    log = (
+        {"textPayload": "Job is running.", "timestamp": "2026-12-03T14:59:00Z"}
+        if success
+        else vertex_entry("Job cancelled.")
+    )
+    if success:
+        monkeypatch.setattr(
+            cloud_training, "cutoff_reached", Mock(side_effect=[False, False, False, True, True])
+        )
+    take_out = Mock()
+    monkeypatch.setattr(cloud_training, "download_outputs", take_out)
+    request = Mock(side_effect=[{"name": job}, {"state": state}, Timeout()])
+    monkeypatch.setattr(cloud_training, "request", request)
+    with pytest.raises(SystemExit, match="Incomplete job logs.*remains attached"):
+        cloud_training.launch(args, revision=SHA)
+
+    (path,) = tmp_path.glob("student/*/*/attempt-1/attempt.json")
+    record = json.loads(path.read_bytes())
+    assert record["status"] == "submitted"
+    assert record["job"] == job
+    take_out.assert_not_called()
+
+    request.reset_mock(side_effect=True)
+    request.side_effect = [{"state": state}, {"entries": [log]}]
+    if success:
+        cloud_training.launch(args, revision=SHA)
+    else:
+        with pytest.raises(SystemExit, match=state):
+            cloud_training.launch(args, revision=SHA)
+    assert [call.args[2] for call in request.call_args_list] == [
+        f"{DEFAULT_ENDPOINT}/{job}",
+        "https://logging.googleapis.com/v2/entries:list",
+    ]
+    result = json.loads(path.read_bytes())
+    assert result["job"] == job
+    assert result["status"] == ("succeeded" if success else "job_failed")
+    if success:
+        assert "failure" not in result
+    else:
+        assert result["worker_started"] is False
+    assert "prior_log_failure" not in result
+    assert take_out.call_count == int(success)
+
+
+@pytest.fixture
+def pinned_cancellation(tmp_path, monkeypatch, student_launch):
+    cell = tmp_path / cloud_training.FROZEN_EXPERIMENT / cloud_training.DEADLINE_PROFILE
+    path = cell / "attempt-3" / "attempt.json"
+    path.parent.mkdir(parents=True)
+    job = "projects/517094606847/locations/europe-west4/customJobs/679441629836214272"
+    record = {
+        "number": 3,
+        "submission_id": "004b33de782dfa7707d30a2c503b4ba4",
+        "input_fingerprint": "b95e5d6901433924bad375b5eee8d9876f68be5418d7561508e4091674a0aae3",
+        "status": "training_failed",
+        "placement": {"region": "europe-west4", "mode": "flex", "max_wait_seconds": 86400},
+        "job": job,
+        "failure": f"Agent Platform job ended in JOB_STATE_CANCELLED. Job {job}",
+        "worker_started": True,
+        "evidence": {
+            "state": "JOB_STATE_CANCELLED",
+            "start_time": "2026-12-03T04:01:15.408538Z",
+            "end_time": "2026-12-03T12:04:50.652557Z",
+            "error_code": 1,
+            "error_message": "CANCELED",
+            "training_outputs": [],
+        },
+    }
+    cloud_training.write_attempt(path, record)
+    history = Mock(side_effect=lambda *args: [{}, {}, json.loads(path.read_bytes())])
+    monkeypatch.setattr(cloud_training, "read_attempts", history)
+    monkeypatch.setattr(cloud_training, "cutoff_reached", lambda deadline: False)
+    messages = [
+        "Waiting for job to be provisioned.",
+        "Vertex AI is provisioning job running framework…",
+        "Finished tearing down training program.",
+        "Job cancelled.",
+    ]
+    request = Mock(
+        side_effect=[
+            {"state": "JOB_STATE_CANCELLED"},
+            {"entries": [vertex_entry(message) for message in messages]},
+        ]
+    )
+    monkeypatch.setattr(cloud_training, "request", request)
+    return cell, path, record, history, request
+
+
+def test_repair_pinned_cancellation_preserves_previous_classification(
+    pinned_cancellation, bucket, monkeypatch
+):
+    cell, path, record, _, request = pinned_cancellation
+    monkeypatch.setattr(cloud_training, "check_git", Mock(return_value=SHA))
+    monkeypatch.setattr(
+        student_screens, "Continuation", Mock(return_value=SimpleNamespace(root=cell.parent))
+    )
+    launch = Mock()
+    monkeypatch.setattr(cloud_training, "launch", launch)
+    cloud_training.main(
+        [
+            "--screens",
+            "--continue-experiment",
+            str(cell.parent),
+            "--continuation-receipt",
+            "receipt",
+            "--student-init",
+            "init",
+            "--cache-sha256",
+            "cache-digest",
+            "--reconcile-log-failure",
+            cell.name,
+        ]
+    )
+    launch.assert_not_called()
+    result = json.loads(path.read_bytes())
+    assert result["status"] == "job_failed"
+    assert result["worker_started"] is False
+    assert result["evidence"]["logs_complete"] is True
+    assert result["evidence"]["provisioning_logs"][-1] == "Job cancelled."
+    assert result["prior_log_failure"] == {
+        key: record[key] for key in ("status", "worker_started", "failure", "evidence")
+    }
+    assert result["submission_id"] == record["submission_id"]
+    assert [call.args[1:3] for call in request.call_args_list] == [
+        ("GET", f"{DEFAULT_ENDPOINT}/{record['job']}"),
+        ("POST", "https://logging.googleapis.com/v2/entries:list"),
+    ]
+    bucket.list_blobs.assert_called_once_with(prefix=f"pipeline/outputs/{record['submission_id']}/")
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["experiment", "profile", "number", "submission", "job", "status", "cap", "latest"]
+)
+def test_repair_refuses_unpinned_attempt(pinned_cancellation, mismatch):
+    cell, path, record, history, request = pinned_cancellation
+    if mismatch == "experiment":
+        cell = cell.parent.parent / "other-experiment" / cell.name
+    elif mismatch == "profile":
+        cell = cell.with_name("student-first-full-a5")
+    elif mismatch == "latest":
+        history.side_effect = None
+        history.return_value = [{}, {}, record, {"number": 4, "status": "submitted"}]
+    else:
+        changes = {
+            "number": {"number": 2},
+            "submission": {"submission_id": "different-submission"},
+            "job": {"job": "different-job"},
+            "status": {"status": "job_failed"},
+            "cap": {"failure": f"Training cap of 18000 seconds reached. Job {record['job']}"},
+        }
+        cloud_training.write_attempt(path, record | changes[mismatch])
+    previous = path.read_bytes()
+    with pytest.raises(cloud_training.TrainingError, match="original frozen|pinned log failure"):
+        cloud_training.reconcile_pinned_log_failure(cell)
+    assert path.read_bytes() == previous
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "state", ["JOB_STATE_FAILED", "JOB_STATE_EXPIRED", "JOB_STATE_SUCCEEDED", "JOB_STATE_PENDING"]
+)
+def test_repair_requires_live_cancelled_state(pinned_cancellation, state):
+    cell, path, record, _, request = pinned_cancellation
+    request.side_effect = [{"state": state}]
+    with pytest.raises(cloud_training.TrainingError, match=f"found {state}"):
+        cloud_training.reconcile_pinned_log_failure(cell)
+    assert json.loads(path.read_bytes()) == record
+    request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "capacity_error", [None, {"code": 14}, {"message": "Resources are insufficient"}]
+)
+def test_repair_pinned_attempt_four_requires_live_capacity_refusal(
+    pinned_cancellation, monkeypatch, capacity_error
+):
+    cell, _, record, history, request = pinned_cancellation
+    record.update(
+        number=4,
+        submission_id="5306ef460dae99c1eb3a152347878898",
+        job="projects/517094606847/locations/us-central1/customJobs/6011775340366528512",
+        placement={"region": "us-central1", "mode": "on-demand", "max_wait_seconds": None},
+        evidence={"state": "JOB_STATE_FAILED", "error_code": 14, "training_outputs": []},
+    )
+    path = cell / "attempt-4" / "attempt.json"
+    path.parent.mkdir()
+    cloud_training.write_attempt(path, record)
+    history.side_effect = lambda *args: [{}, {}, {}, json.loads(path.read_bytes())]
+    monkeypatch.setitem(
+        cloud_training.PINNED_LOG_FAILURES,
+        4,
+        (cloud_training.canonical_hash(record), "JOB_STATE_FAILED"),
+    )
+    request.side_effect = [
+        {"state": "JOB_STATE_FAILED", "error": capacity_error or {"code": 13}},
+        {"entries": [vertex_entry("Job is preparing."), vertex_entry("Job failed.")]},
+    ]
+    if capacity_error:
+        cloud_training.reconcile_pinned_log_failure(cell)
+        result = json.loads(path.read_bytes())
+        assert result["status"] == "job_failed"
+        assert result["evidence"]["vertex_service_logs"]
+        assert result["prior_log_failure"]["evidence"] == record["evidence"]
+    else:
+        with pytest.raises(
+            cloud_training.TrainingError, match="did not confirm a capacity refusal"
+        ):
+            cloud_training.reconcile_pinned_log_failure(cell)
+        assert json.loads(path.read_bytes()) == record
+
+
+@pytest.mark.parametrize("defect", ["local output", "remote output", "worker log", "log timeout"])
+def test_repair_requires_complete_provisioning_evidence(pinned_cancellation, bucket, defect):
+    cell, path, record, _, request = pinned_cancellation
+    if defect == "local output":
+        (path.parent / "training.json").touch()
+    elif defect == "remote output":
+        bucket.list_blobs.return_value = [SimpleNamespace(name="model.tar.gz")]
+    elif defect == "worker log":
+        request.side_effect = [
+            {"state": "JOB_STATE_CANCELLED"},
+            {
+                "entries": [
+                    vertex_entry("Worker failed.", "workerpool0-0"),
+                    vertex_entry("Job cancelled."),
+                ]
+            },
+        ]
+    else:
+        request.side_effect = [{"state": "JOB_STATE_CANCELLED"}, Timeout()]
+    with pytest.raises(
+        cloud_training.TrainingError, match="training outputs|provisioning-only|Incomplete"
+    ):
+        cloud_training.reconcile_pinned_log_failure(cell)
+    assert json.loads(path.read_bytes()) == record
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--screens", "--reconcile-log-failure", "student-every-other-min10-a7"],
+        [
+            "--screens",
+            "--continue-experiment",
+            "frozen",
+            "--continuation-receipt",
+            "receipt",
+            "--reconcile-log-failure",
+            "student-first-full-a5",
+        ],
+    ],
+)
+def test_repair_flag_only_applies_to_pinned_frozen_screen(args, capsys):
+    with pytest.raises(SystemExit):
+        cloud_training.parse_args(args)
+    assert (
+        "--reconcile-log-failure requires --screens --continue-experiment"
+        in capsys.readouterr().err
+    )
+
+
+def test_repair_checks_history_under_the_writer_lock(pinned_cancellation):
+    cell, path, record, history, request = pinned_cancellation
+    with cloud_training.attempt_lock(cell / "launcher.json"):
+        with pytest.raises(cloud_training.TrainingError, match="already has an active launcher"):
+            cloud_training.reconcile_pinned_log_failure(cell)
+    history.assert_not_called()
+    request.assert_not_called()
+    assert json.loads(path.read_bytes()) == record
 
 
 @pytest.mark.parametrize("status", [400, 403, 429])
@@ -144,7 +493,9 @@ def test_student_launcher_advances_only_after_definitive_failure(
     inputs.write_text("frozen inputs")
     monkeypatch.setattr(cloud_training, "check_data", lambda pointer: (inputs, inputs))
     monkeypatch.setattr(cloud_training, "staged_paths", lambda pointer: ())
-    monkeypatch.setattr(cloud_training, "stage_student", lambda *args: ({}, {}))
+    monkeypatch.setattr(
+        cloud_training, "stage_student", lambda *args: ({}, {"selection_sha256": None})
+    )
     monkeypatch.setattr(cloud_training, "stage_inputs", Mock())
     download_outputs = Mock()
     monkeypatch.setattr(cloud_training, "download_outputs", download_outputs)
@@ -165,7 +516,9 @@ def test_student_launcher_advances_only_after_definitive_failure(
         calls.append((method, url))
         response = Response()
         response.status_code = 200
-        if method == "POST":
+        if url == "https://logging.googleapis.com/v2/entries:list":
+            result = {"entries": [vertex_entry("Waiting for job to be provisioned.")]}
+        elif method == "POST":
             submitted_ids.append(kwargs["json"]["labels"]["submission_id"])
             if len(submitted_ids) == 1 and failure == "ambiguous_create":
                 raise Timeout()

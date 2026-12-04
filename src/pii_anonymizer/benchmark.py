@@ -102,12 +102,14 @@ class Latency:
     p95_ms_per_100_words: float | None
 
 
-def measure_latency(
-    detect: Callable[[str], object],
-    texts: Sequence[str],
+def measure_latency[T](
+    detect: Callable[[T], object],
+    texts: Sequence[T],
     warmup: int = WARMUP_CALLS,
     runs: int = RUNS_PER_INPUT,
     clock: Callable[[], float] = time.perf_counter,
+    *,
+    text_of: Callable[[T], str] = str,
 ) -> Latency:
     """Time `detect` on each text, one text per call (batch size 1).
 
@@ -122,7 +124,7 @@ def measure_latency(
     times_ms = []
     times_per_100_words = []
     for text in texts:
-        words = count_words(text)
+        words = count_words(text_of(text))
         for _ in range(runs):
             start = clock()
             detect(text)

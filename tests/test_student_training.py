@@ -158,19 +158,23 @@ def test_worker_copies_training_inputs_and_optional_cache(tmp_path):
 
 def test_infrastructure_attempt_requires_failed_prior_job_and_unchanged_inputs(tmp_path):
     from pii_anonymizer.cloud_training import TrainingError, save_attempt, student_attempt
+    from pii_anonymizer.student import student_submission_id
 
-    first, second = [tmp_path / f"attempt-{number}" for number in (1, 2)]
-    first.mkdir()
+    experiment = "1" * 32
+    cell = tmp_path / experiment / "screen"
+    first, second = [cell / f"attempt-{number}" for number in (1, 2)]
+    first_id, second_id = [student_submission_id(experiment, "screen", n) for n in (1, 2)]
+    first.mkdir(parents=True)
     second.mkdir()
-    record = student_attempt(first, 1, "submission-1", "inputs")
+    record = student_attempt(first, 1, first_id, "inputs")
     with pytest.raises(TrainingError, match="failed job"):
-        student_attempt(second, 2, "submission-2", "inputs")
+        student_attempt(second, 2, second_id, "inputs")
     save_attempt(first, record, status="job_failed")
     save_attempt(first, {"status": "staging"}, status="pending")
-    assert student_attempt(first, 1, "submission-1", "inputs")["status"] == "job_failed"
+    assert student_attempt(first, 1, first_id, "inputs")["status"] == "job_failed"
     with pytest.raises(TrainingError, match="unchanged inputs"):
-        student_attempt(second, 2, "submission-2", "other-inputs")
-    assert student_attempt(second, 2, "submission-2", "inputs")["number"] == 2
+        student_attempt(second, 2, second_id, "other-inputs")
+    assert student_attempt(second, 2, second_id, "inputs")["number"] == 2
 
 
 def test_upload_can_resume_but_a_lost_create_response_only_reconciles(tmp_path, monkeypatch):
@@ -257,13 +261,13 @@ def test_student_launcher_uses_same_cell_and_submission_across_ids(tmp_path, mon
     monkeypatch.setattr(cloud, "staged_paths", lambda pointer: ())
     monkeypatch.setattr(cloud, "check_git", lambda: "trainer")
     monkeypatch.setattr(cloud, "validate_tracking_uri", lambda uri: None)
-    monkeypatch.setattr(cloud, "stage_student", lambda *args: ({}, {}))
+    monkeypatch.setattr(cloud, "stage_student", lambda *args: ({}, {"selection_sha256": None}))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "fixture")
     launches = []
     create_attempt = cloud.student_attempt
 
-    def stop_before_cloud(folder, number, identifier, fingerprint, *, placement):
-        create_attempt(folder, number, identifier, fingerprint, placement=placement)
+    def stop_before_cloud(folder, number, identifier, fingerprint, **kwargs):
+        create_attempt(folder, number, identifier, fingerprint, **kwargs)
         launches.append((folder, identifier, fingerprint))
         raise SystemExit("stop before cloud")
 
@@ -338,6 +342,18 @@ def test_pending_cells_block_selection_and_keep_the_complete_history(tmp_path, m
     profile = {"mode": "full", "role": "control"}
     with pytest.raises(ValueError, match="no verified selection"):
         student_configuration(profile, report | {"choice": {"init": "every-other"}})
+
+    downloaded = pending_folder / "training.json"
+    downloaded.touch()
+    with pytest.raises(ValueError, match="outstanding attempt already has a training record"):
+        scorer.score_runs(args, None, report)
+    downloaded.unlink()
+
+    for status in ("placement_cutoff", "placement_cutoff_claimed"):
+        pending_record["status"] = status
+        (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
+        scorer.score_runs(args, None, report)
+        assert report["runs"][pending]["status"] == "missing"
 
     pending_record["status"] = "job_failed"
     (pending_folder / "attempt.json").write_text(json.dumps(pending_record))
