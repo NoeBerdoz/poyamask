@@ -239,6 +239,10 @@ def create_app(
     def status():
         return {**model.status(), "phase": session.phase, "busy": busy.locked()}
 
+    @app.get("/api/model/install/progress")
+    async def install_progress():
+        return model.install_progress()
+
     @app.post("/api/model/install")
     def install():
         try:

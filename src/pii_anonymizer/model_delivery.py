@@ -10,11 +10,12 @@ import sqlite3
 import tarfile
 from collections.abc import Callable
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import Literal
 from urllib.error import HTTPError
 
@@ -44,6 +45,29 @@ class ApprovedModel(BaseModel):
 
 class InstallError(ValueError):
     """An update could not be verified or installed."""
+
+
+@dataclass(frozen=True)
+class InstallProgress:
+    """Only the fields that may be shared with the page."""
+
+    phase: Literal["offer", "download", "verify", "extract", "load", "installed"] = "offer"
+    running: bool = True
+    failed: bool = False
+    bytes_received: int = 0
+    total_bytes: int | None = None
+    bytes_per_second: float | None = None
+    seconds_left: float | None = None
+
+
+class InstallTracker:
+    """Publish whole snapshots from the installer thread for the status endpoint."""
+
+    def __init__(self):
+        self.snapshot = InstallProgress()
+
+    def record(self, **changes) -> None:
+        self.snapshot = replace(self.snapshot, **changes)
 
 
 @dataclass(frozen=True)
@@ -132,7 +156,7 @@ def _extract(archive_path: Path, destination: Path) -> None:
         raise InstallError("The model archive has no configuration file")
 
 
-def _download(offer: ApprovedModel, archive: Path) -> None:
+def _download(offer: ApprovedModel, archive: Path, progress: InstallTracker) -> None:
     digest = hashlib.sha256()
     count = 0
     with archive.open("xb") as file:
@@ -141,6 +165,9 @@ def _download(offer: ApprovedModel, archive: Path) -> None:
         except (OSError, HTTPException):
             raise InstallError(f"The download for v{offer.version} could not start") from None
         with response:
+            sample_time = perf_counter()
+            sample_count = 0
+            speed = None
             while True:
                 try:
                     block = response.read(_CHUNK)
@@ -155,6 +182,19 @@ def _download(offer: ApprovedModel, archive: Path) -> None:
                     raise InstallError("The download is larger than the approved archive")
                 digest.update(block)
                 file.write(block)
+                now = perf_counter()
+                elapsed = now - sample_time
+                if elapsed >= 0.25:
+                    rate = (count - sample_count) / elapsed
+                    speed = rate if speed is None else 0.75 * speed + 0.25 * rate
+                    sample_time, sample_count = now, count
+                progress.record(
+                    bytes_received=count,
+                    bytes_per_second=speed,
+                    seconds_left=(offer.size_bytes - count) / speed if speed else None,
+                )
+    # The hash is computed as bytes arrive and checked before extraction can begin.
+    progress.record(phase="verify", seconds_left=None)
     if count != offer.size_bytes or digest.hexdigest() != offer.sha256:
         raise InstallError("The download does not match the approved archive")
 
@@ -301,8 +341,11 @@ class ModelStore:
             )
         return True
 
-    def update(self, validate: Callable[[Path], object]) -> bool:
+    def update(
+        self, validate: Callable[[Path], object], *, progress: InstallTracker | None = None
+    ) -> bool:
         """Install the latest approved model. Return False when it is already active."""
+        progress = progress or InstallTracker()
         try:
             try:
                 offer = ApprovedModel.model_validate(client.model_offer(self.channel))
@@ -320,11 +363,13 @@ class ModelStore:
             current = self.installed()
             if self._already_installed(offer, current[0] if current else None, validate):
                 return False
+            progress.record(phase="download", total_bytes=offer.size_bytes)
             with self._staging() as temp:
                 archive = temp / "archive.tar.gz"
                 staged = temp / "model"
                 staged.mkdir()
-                _download(offer, archive)
+                _download(offer, archive, progress)
+                progress.record(phase="extract")
                 try:
                     _extract(archive, staged)
                 except InstallError:
@@ -332,10 +377,11 @@ class ModelStore:
                 except Exception:
                     # Parser and decompressor failures must leave the active model available.
                     raise InstallError("The model archive could not be extracted") from None
+                progress.record(phase="load")
                 try:
                     validate(staged)
-                except Exception as exc:  # Local model libraries raise their own errors.
-                    raise InstallError("The downloaded model could not be loaded") from exc
+                except Exception:  # Local model libraries raise their own errors.
+                    raise InstallError("The downloaded model could not be loaded") from None
                 return self._activate(offer, staged, validate)
         except InstallError:
             raise
