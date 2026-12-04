@@ -406,6 +406,24 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .modelcard .install:hover { border-color: var(--ink); }
 .modelcard .install.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .modelcard .install[disabled] { opacity: .6; cursor: default; }
+.install-progress, .install-transfer { display: grid; gap: 8px; }
+.install-progress { padding: 9px 0 4px; border-top: 1px solid var(--hair); }
+.install-size { font-size: 15px; line-height: 1.4; }
+.download-track { height: 7px; background: var(--ui); box-shadow: inset 0 0 0 1px var(--hair); border-radius: 2px; overflow: hidden; }
+.download-track span { display: block; height: 100%; background: var(--red); transform-origin: left; transform: scaleX(var(--download, 0)); transition: transform .45s var(--ease); }
+.install-stats { display: grid; gap: 2px; min-height: calc(3.1em + 2px); margin: 0; font-size: 12px; color: var(--muted); }
+.install-stats div { display: flex; justify-content: space-between; gap: 4px; }
+.install-stats dd { margin: 0; color: var(--ink); white-space: nowrap; }
+.install-steps { display: grid; gap: 3px; list-style: none; margin: 2px 0 0; padding: 7px 0 0; border-top: 1px solid var(--hair); }
+.install-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; color: var(--muted); font-size: 13px; line-height: 1.35; }
+.install-steps li > span:first-child { text-align: center; }
+.install-step-note { display: block; font-weight: 400; }
+.install-transfer[hidden] + .install-steps { border-top: 0; margin-top: 0; padding-top: 0; }
+.install-steps li[aria-current] { color: var(--ink); font-weight: 700; }
+.install-steps li[aria-current] > span:first-child { color: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .download-track span { transition: none; }
+}
 .loadline .track i { width: 30%; animation: indeterminate 1.8s var(--ease) infinite; transform: none; }
 .failed-only { color: var(--ink) !important; max-width: 460px; }
 

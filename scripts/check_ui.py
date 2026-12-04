@@ -25,10 +25,11 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import uvicorn
 
-from pii_anonymizer import client, engine
+from pii_anonymizer import client, engine, model_delivery
 from pii_anonymizer.app import create_app
 from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.model_delivery import ModelStore
@@ -164,14 +165,12 @@ class Browser:
         raise AssertionError(f"timed out waiting for: {condition}")
 
     def send(self, text: str, files=()):
-        # The answer shows before the stream ends: Send waits for the end, as a user does.
-        self.wait_for("!document.querySelector('#send').disabled")
-        self.js(
-            "const t = document.querySelector('#ta'); t.value = " + json.dumps(text) + "; "
-            "t.dispatchEvent(new Event('input')); return true"
-        )
+        # Wait for the previous stream to finish before changing the draft.
+        self.wait_for("!document.querySelector('#ta').readOnly")
+        self.run("fill", "#ta", text)
         for path in files:
             self.run("upload", "#fileInput", str(path))
+        self.wait_for("!document.querySelector('#send').disabled")
         before = self.js("return document.querySelectorAll('.turn').length")
         self.run("click", "#send")
         return before
@@ -196,7 +195,7 @@ def check_draft_switching(b: Browser, attachment: Path, expect):
         b.wait_for(
             f"document.querySelectorAll('.turn').length > {before} && "
             + last_turn(f"t.dataset.s === '{stage}'")
-            + " && !document.querySelector('#send').disabled"
+            + " && !document.querySelector('#ta').readOnly"
         )
 
     def open_saved(title):
@@ -305,7 +304,7 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         page["label"] == "Message"
         and page["attach"] == "Attach a file"
         and page["send"] == "Send"
-        and not page["sendDisabled"],
+        and page["sendDisabled"],
     )
     expect(
         "manual: privacy line names the model and the backend",
@@ -317,7 +316,12 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
 
     # Whitespace only: the page says what to do, and nothing is sent.
     SCENARIO["received"].clear()
-    b.send("   ")
+    b.run("fill", "#ta", "   ")
+    expect(
+        "empty: whitespace keeps Send disabled",
+        b.js("return document.querySelector('#send').disabled"),
+    )
+    b.run("press", "Enter")
     b.wait_for("document.querySelector('#hint').textContent.includes('first')")
     expect(
         "empty: asks for a message or a file",
@@ -334,6 +338,17 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         "Rue du Lac 12, 1400 Yverdon-les-Bains\nSalaire brut : 68 400.00 CHF\n"
         "Versement : CH93 0076 2011 6238 5295 7",
         encoding="utf-8",
+    )
+    b.run("fill", "#ta", "")
+    b.run("upload", "#fileInput", str(certificate))
+    expect(
+        "attachment: a file alone enables Send",
+        b.js("return !document.querySelector('#send').disabled"),
+    )
+    b.run("click", "#att button")
+    expect(
+        "attachment: removing the last file disables Send",
+        b.js("return document.querySelector('#send').disabled"),
     )
     SCENARIO.update(answer=None, fail=None, delay=2.5)
     b.send(
@@ -535,11 +550,11 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         "attachment retry: both backend payloads contain the same prompt and file",
         first_payload == retry_payload and "the meeting is on Tuesday" in first_payload,
     )
-    b.wait_for("!document.querySelector('#send').disabled")
+    b.wait_for("!document.querySelector('#ta').readOnly")
     expect(
         "attachment retry: success clears the prompt and attachment",
         b.js(
-            "return !document.querySelector('#ta').value && !document.querySelector('#att').children.length"
+            "return !document.querySelector('#ta').value && !document.querySelector('#att').children.length && document.querySelector('#send').disabled"
         ),
     )
 
@@ -576,18 +591,16 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
     engine.ask_model = fake_detect
 
     # The restored chat uses the server's Unicode count and original trim warning.
-    b.wait_for("!document.querySelector('#send').disabled")
+    b.wait_for("!document.querySelector('#ta').readOnly")
     b.run("click", "#newChat")
     b.send("x" * 13956)
     b.wait_for(last_turn("t && t.dataset.s === 'restored'"))
-    b.wait_for("!document.querySelector('#send').disabled")
     SCENARIO.update(answer="Reference PERSON_1.")
     count = b.send("Give me a reference.")
     b.wait_for(
         f"document.querySelectorAll('.turn').length > {count} && "
         + last_turn("t.dataset.s === 'restored'")
     )
-    b.wait_for("!document.querySelector('#send').disabled")
     SCENARIO.update(answer=None)
     count = b.send("🙂 Continue.")
     b.wait_for(
@@ -595,7 +608,7 @@ def check_manual(browser: Browser, base: str, shots: Path | None):
         + last_turn("t.dataset.s === 'restored'")
     )
     b.wait_for(
-        "!document.querySelector('#send').disabled && document.querySelector('#hist [aria-current=page] button')"
+        "!document.querySelector('#ta').readOnly && document.querySelector('#hist [aria-current=page] button')"
     )
     counts = "return " + last_turn(
         "[t.querySelector('.n-chars').textContent, t.querySelector('.warn').textContent, "
@@ -657,7 +670,48 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
     if shots:
         b.run("screenshot", str(shots / f"channel-needs-install-{MEDIA[0]}.png"))
     publish(1)
-    b.run("click", "#install")
+    finish_verification = threading.Event()
+
+    def paused_digest():
+        digest = hashlib.sha256()
+
+        def hexdigest():
+            if not finish_verification.wait(30):
+                raise TimeoutError("Browser did not finish checking the verification view")
+            return digest.hexdigest()
+
+        return SimpleNamespace(update=digest.update, hexdigest=hexdigest)
+
+    with patch.object(model_delivery, "hashlib", SimpleNamespace(sha256=paused_digest)):
+        try:
+            b.run("click", "#install")
+            b.wait_for(
+                "document.querySelector('.install-steps [aria-current]')?.dataset.phase === 'verify'"
+            )
+            step = b.js(
+                "const note = document.querySelector('.install-step-note');"
+                "return { line: document.querySelector('#downloadDone').textContent,"
+                " note: note.textContent, readable: parseFloat(getComputedStyle(note).fontSize)"
+                " >= parseFloat(getComputedStyle(note.closest('li')).fontSize) };"
+            )
+            expect(
+                "channel: verification explains the automatic check at step-label size",
+                step["line"] == "Download complete. Checking the file…"
+                and step["note"]
+                == "The app automatically checks the file against the approved model."
+                and step["readable"],
+            )
+            b.run("fill", "#ta", "A draft while the model installs")
+            expect(
+                "channel: drafting is available while Send waits for installation",
+                b.js(
+                    "return document.querySelector('#hint').textContent === "
+                    "'You can write now. Send unlocks when the model is installed.'"
+                    " && !document.querySelector('#ta').readOnly && document.querySelector('#send').disabled"
+                ),
+            )
+        finally:
+            finish_verification.set()
     b.wait_for("document.querySelector('#version').textContent.includes('v1')")
     version = b.js(
         "return [document.querySelector('#version').textContent, document.querySelector('#send').disabled, document.querySelector('#install').textContent]"
@@ -666,7 +720,12 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
         "channel: version and hash shown",
         re.search(r"pii-teacher-demo v1 / [0-9a-f]{7}", version[0]) is not None,
     )
-    expect("channel: Send enabled", not version[1])
+    expect("channel: installation enables Send for the waiting draft", not version[1])
+    b.run("fill", "#ta", "")
+    expect(
+        "channel: Send stays disabled with no draft",
+        b.js("return document.querySelector('#send').disabled"),
+    )
     expect("channel: update button", version[2] == "Install any available model update")
     publish(2, broken=True)
     b.run("click", "#install")
