@@ -4,9 +4,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pii_anonymizer import backend, engine, o4
+from test_student_evaluation import locked_runs as locked_runs
+from test_student_evaluation import write_delivery_lock, write_json
+
+from pii_anonymizer import backend, baselines, delivery, engine, o4
 from pii_anonymizer.baselines import GLINER2_LABELS
 from pii_anonymizer.spans import Span
+from pii_anonymizer.teacher_labels import POLICY31
 
 GENERATOR = Path(__file__).resolve().parents[1] / "scripts" / "generate_o4_requests.py"
 
@@ -50,6 +54,31 @@ def single_value_request(identifier, prompt, value, label="PERSON"):
 def write_manifest(path, *requests):
     path.write_text("".join(json.dumps(request) + "\n" for request in requests), encoding="utf-8")
     return path
+
+
+def test_delivered_o4_uses_locked_cutoff_and_labels(locked_runs, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("PII_MODEL_DIR", raising=False)
+    selection = locked_runs.distilled_int8_selection
+    report = json.loads(selection.read_bytes())
+    report["choice"]["threshold"] = 0.40
+    write_json(selection, report)
+    write_delivery_lock(delivery.PARAMS, selection)
+
+    def student(*, int8_dir, labels, threshold):
+        assert int8_dir == locked_runs.distilled_int8
+        assert labels == POLICY31
+        assert threshold == 0.40
+        return FakeDetector({"Marie Dupont"})
+
+    monkeypatch.setattr(baselines, "Gliner2Detector", student)
+    manifest = write_manifest(
+        tmp_path / "requests.jsonl",
+        single_value_request("sample", "Call Marie Dupont.", "Marie Dupont"),
+    )
+    o4.main(["delivered-student", str(manifest)])
+    result = json.loads(capsys.readouterr().out)
+    assert result["detector"] == "delivered-student"
+    assert result["detected"] == result["planted"] == 1
 
 
 def test_runs_generated_requests_and_restores_repeats_and_literal(tmp_path):

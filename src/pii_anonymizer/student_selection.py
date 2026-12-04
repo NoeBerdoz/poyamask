@@ -18,7 +18,6 @@ from pii_anonymizer.candidate_report import (
     PUBLIC_DATASET,
     VALIDATION_SHA256,
     Counts,
-    is_holdout_path,
     load_slices,
     predict_at_thresholds,
     score_t2,
@@ -46,7 +45,7 @@ from pii_anonymizer.student_attempts import (
     read_attempts,
     read_qat_history,
 )
-from pii_anonymizer.t2_holdout import paths_alias
+from pii_anonymizer.t2_holdout import guard_student_paths as guard
 from pii_anonymizer.teacher_labels import POLICY31
 from pii_anonymizer.teacher_targets import SUBSET_MD5
 
@@ -158,32 +157,6 @@ def point_payload(point):
         ),
     )
     return result
-
-
-def protected_path(path):
-    return is_holdout_path(path) or any(
-        part.casefold().replace("_", "-").startswith(("t1-", "swiss")) or part.casefold() == "t1"
-        for part in path.parts
-    )
-
-
-def guard(*paths):
-    """Refuse development and final data even through local links."""
-    protected = [
-        candidate
-        for root in (Path("data/test"), Path("data/val"))
-        for candidate in root.iterdir()
-        if protected_path(candidate)
-    ]
-    for path in paths:
-        if (
-            protected_path(path.absolute())
-            or protected_path(path.resolve())
-            or any(paths_alias(path, candidate) for candidate in protected)
-        ):
-            raise ValueError(
-                f"Development and final paths are unavailable for student scoring: {path}"
-            )
 
 
 class Validation:
