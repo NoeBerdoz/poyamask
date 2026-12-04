@@ -11,7 +11,14 @@ from datetime import datetime
 from time import perf_counter
 
 from pii_anonymizer import client, engine
-from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstalledModel, InstallError, ModelStore
+from pii_anonymizer.model_delivery import (
+    CHANNEL_MODELS,
+    InstalledModel,
+    InstallError,
+    InstallProgress,
+    InstallTracker,
+    ModelStore,
+)
 from pii_anonymizer.spans import Span
 
 Detect = Callable[[str], list[Span]]
@@ -38,7 +45,7 @@ class LocalModel:
         self.store = ModelStore(channel) if channel in CHANNEL_MODELS else None
         self._busy = threading.Lock()  # one load or install at a time
         self._loading_since: float | None = None
-        self._installing = False
+        self._install: InstallTracker | None = None
         self.load_seconds: float | None = None
         self.load_error: str | None = None
         # The result of the last install: (changed, failure), as the old page kept it.
@@ -100,16 +107,32 @@ class LocalModel:
             raise NotReady("This app uses the model folder of PII_MODEL_DIR.")
         if not self._busy.acquire(blocking=False):
             raise NotReady("The model is busy loading or installing. Try again in a moment.")
-        self._installing = True
+        self._install = tracker = InstallTracker()
         try:
-            changed = self.store.update(engine.load_installed_model)
-            self.last_install = (changed, None)
-        except InstallError as error:
-            self.last_install = (None, str(error))
+            try:
+                changed = self.store.update(engine.load_installed_model, progress=tracker)
+                self.last_install = (changed, None)
+            except InstallError as error:
+                self.last_install = (None, str(error))
+            except Exception:
+                # A library error may contain delivery credentials or a local file path.
+                self.last_install = (None, "The approved model could not be installed")
+            status = self.status()
+            if self.last_install[1] is not None:
+                tracker.record(running=False, failed=True, seconds_left=None)
+            elif tracker.snapshot.phase == "offer":
+                self._install = None  # The approved model was already installed.
+            elif not status["can_send"] or status["version"] != status["history"][0]["version"]:
+                tracker.record(running=False, failed=True)
+            else:
+                tracker.record(phase="installed", running=False)
+            return {**status, "installing": False, "install_progress": self.install_progress()}
         finally:
-            self._installing = False
             self._busy.release()
-        return self.status()
+
+    def install_progress(self) -> InstallProgress | None:
+        tracker = self._install
+        return tracker.snapshot if tracker is not None else None
 
     # What the page shows and what a message uses
 
@@ -125,6 +148,7 @@ class LocalModel:
         return status
 
     def _resolve(self) -> tuple[dict, DetectionModel | None]:
+        progress = self.install_progress()
         base = {
             "mode": self.mode,
             "backend": client.BACKEND_URL,
@@ -132,7 +156,8 @@ class LocalModel:
             "elapsed_seconds": None,
             "action": None,
             "history": [],
-            "installing": self._installing,
+            "installing": progress is not None and progress.running,
+            "install_progress": progress,
         }
         if self.mode == "invalid":
             return {

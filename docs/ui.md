@@ -43,7 +43,8 @@ Animations move only `transform` and `opacity`, except two: the file preview fol
 The app is FastAPI on `127.0.0.1`; the page is plain HTML, CSS and JavaScript in `src/pii_anonymizer/web/`, with no build step and nothing loaded from another site.
 
 - `POST /api/messages` takes the prompt and the files as a multipart form, read in memory. It answers with one JSON line per stage: `read`, `detected` (the values, cut out of each text by the server), `masked` (the text that will leave), `sent`, `answer` (the restored answer, as text parts), or `error`. The page writes every text with `textContent`: an answer is never read as HTML or Markdown.
-- `GET /api/status` and `POST /api/model/install` give the model card; `GET /api/metrics` the CPU, memory and session timings, every 500 ms; `GET /api/conversations` the sidebar; `POST /api/feedback` and `POST /api/feedback/preview` the thumbs.
+- `GET /api/status` and `POST /api/model/install` give the model card. During installation, the page polls `GET /api/model/install/progress` every 500 ms for the current phase, bytes received, approved archive size, smoothed download speed and estimated download time left.
+- `GET /api/metrics` gives the CPU, memory and session timings every 500 ms. `GET /api/conversations` gives the sidebar, and `POST /api/feedback` and `POST /api/feedback/preview` handle the thumbs.
 - Only the page can call the API: the `Host` header must be this server, an `Origin` from elsewhere is refused, and every call carries a token made at each start of the app. The responses carry a strict Content Security Policy.
 
 ## How it is checked

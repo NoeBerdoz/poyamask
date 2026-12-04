@@ -194,16 +194,95 @@
   // ---------- model status ----------
 
   let statusTimer = null
+  let statusRead = 0
+  let postingInstall = false
+
+  function scheduleStatus() {
+    clearTimeout(statusTimer)
+    const delay = postingInstall || state.status?.installing ? 500
+      : state.status?.state === 'loading' ? 1000 : 5000
+    statusTimer = setTimeout(refreshStatus, delay)
+  }
+
   async function refreshStatus() {
     clearTimeout(statusTimer)
+    const read = ++statusRead
     try {
+      if (postingInstall || state.status?.installing) {
+        const progressReply = await api('/api/model/install/progress')
+        const progress = progressReply.ok ? await progressReply.json() : null
+        if (read !== statusRead) return
+        if (progress?.running) renderInstallProgress(progress)
+        // The local POST supplies the final message. A second tab reads full status at the end.
+        if (postingInstall || progress?.running) return
+      }
       const reply = await api('/api/status')
-      if (reply.ok) applyStatus(await reply.json())
+      const status = reply.ok ? await reply.json() : null
+      if (read === statusRead && status) applyStatus(status)
     } catch {
-      setHint('The app is not running. Start it again with uv run python -m pii_anonymizer.', true)
+      if (read === statusRead) {
+        setHint('The app is not running. Start it again with uv run python -m pii_anonymizer.', true)
+      }
+    } finally {
+      if (read === statusRead) scheduleStatus()
     }
-    const s = state.status
-    statusTimer = setTimeout(refreshStatus, s && (s.state === 'loading' || s.installing) ? 1000 : 5000)
+  }
+
+  const installSteps = $$('.install-steps li')
+  const fixed = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 2 })
+
+  function downloadSize(bytes) {
+    if (bytes >= 1e9) return fixed.format(bytes / 1e9) + ' GB'
+    if (bytes >= 1e6) return Math.round(bytes / 1e6) + ' MB'
+    if (bytes >= 1e3) return Math.round(bytes / 1e3) + ' KB'
+    return bytes + ' B'
+  }
+
+  function downloadTime(seconds) {
+    const total = Math.ceil(seconds)
+    const minutes = Math.floor(total / 60)
+    if (minutes >= 60) return Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min'
+    return minutes + ':' + String(total % 60).padStart(2, '0')
+  }
+
+  function renderInstallProgress(progress) {
+    const panel = $('#installProgress')
+    panel.hidden = !progress
+    if (!progress) return
+    const { phase, failed, total_bytes: total, bytes_received: received,
+      bytes_per_second: speed, seconds_left: remaining } = progress
+    const downloaded = total && received === total && phase !== 'download'
+    $('#installTransfer').hidden = phase === 'installed'
+    $('#installStats').hidden = !!downloaded
+    $('#downloadDone').hidden = !downloaded
+    const size = total ? `${downloadSize(received)} of ${downloadSize(total)}`
+      : failed ? 'Download did not start' : 'Waiting for the model size'
+    $('#installSize').textContent = size
+    $('#installSpeed').textContent = speed == null ? '—' : fixed.format(speed / 1e6) + ' MB/s'
+    $('#installEta').textContent = remaining == null ? '—' : downloadTime(remaining)
+    const track = $('#downloadTrack')
+    const fraction = total ? received / total : 0
+    track.style.setProperty('--download', fraction)
+    if (total) track.setAttribute('aria-valuenow', Math.floor(fraction * 100))
+    else track.removeAttribute('aria-valuenow')
+    track.setAttribute('aria-valuetext', size)
+
+    const current = phase === 'offer' ? 0 : installSteps.findIndex((step) => step.dataset.phase === phase)
+    installSteps[0].lastElementChild.textContent = phase === 'offer' && failed
+      ? 'Find approved model' : 'Download model'
+    installSteps.forEach((step, index) => {
+      const here = index === current
+      const done = index < current || (here && phase === 'installed')
+      if (here) step.setAttribute('aria-current', 'step')
+      else step.removeAttribute('aria-current')
+      step.firstElementChild.textContent = done ? '✓' : here ? (failed ? '×' : '●') : '○'
+    })
+    const label = phase === 'offer' && !failed ? 'Finding the approved model'
+      : phase === 'verify' ? 'Verifying the download'
+        : installSteps[current].lastElementChild.textContent
+    const announcement = failed ? `Step failed. ${label}.` : label
+    const live = $('#installAnnouncement')
+    if (live.textContent !== announcement) live.textContent = announcement
   }
 
   const STATE_TEXT = {
@@ -226,8 +305,9 @@
     $('#modelSt').replaceChildren(mark, el('span', '', label))
     $('.pilot-h .pulse').hidden = s.state !== 'ready'
     $('.pilot-h .live').hidden = s.state !== 'ready'
-    $('#modelBar').hidden = !busy
-    const quiet = s.tone === 'info' && (s.state === 'ready' || s.state === 'loading')
+    $('#modelBar').hidden = s.state !== 'loading'
+    renderInstallProgress(s.install_progress)
+    const quiet = s.installing || (s.tone === 'info' && (s.state === 'ready' || s.state === 'loading'))
     $('#modelMsg').textContent = quiet ? '' : s.message
     $('#modelCap').textContent = s.caption || ''
     const install = $('#install')
@@ -237,7 +317,9 @@
     install.classList.toggle('primary', s.state === 'needs-install')
 
     const version = $('#version')
-    version.textContent = s.state === 'loading' ? 'loading…' : s.version === 'no model' ? 'no model installed' : s.version + (s.sha256 ? ' / ' + s.sha256.slice(0, 7) : '')
+    version.textContent = s.state === 'loading' ? 'loading…'
+      : s.version === 'no model' ? (s.installing ? 'installing…' : 'no model installed')
+        : s.version + (s.sha256 ? ' / ' + s.sha256.slice(0, 7) : '')
     version.title = version.textContent
     version.disabled = !(s.history && s.history.length)
     $('#modelsRows').replaceChildren(...(s.history || []).map((row) => {
@@ -254,9 +336,11 @@
       if (wasLoading) placeHerd(0)
     }
     // The card on the left says why; here only where to look.
-    $('#heroFailed').textContent = s.action
-      ? `Sending needs a working detection model. Use “${s.action}” on the model card, bottom left.`
-      : s.message
+    $('#heroFailed').textContent = s.installing
+      ? 'Follow the installation in the model card, bottom left.'
+      : s.action
+        ? `Install the detection model to find personal details on this laptop before sending. Use “${s.action}” in the model card, bottom left.`
+        : s.message
     setAppState()
     updateComposer()
   }
@@ -269,18 +353,27 @@
   }
 
   $('#install').addEventListener('click', async () => {
-    const install = $('#install')
-    install.disabled = true
-    install.textContent = 'Installing…'
-    $('#modelSt').replaceChildren(el('span', 'tick'), el('span', '', 'Installing the approved model'))
-    $('#modelBar').hidden = false
+    if (postingInstall) return
+    const previous = state.status
+    postingInstall = true
+    applyStatus({ ...previous, installing: true, install_progress: { phase: 'offer' } })
+    const request = api('/api/model/install', { method: 'POST' })
+    refreshStatus()
     try {
-      const reply = await api('/api/model/install', { method: 'POST' })
+      const reply = await request
       const body = await reply.json()
       if (reply.ok) applyStatus(body)
-      else { $('#modelMsg').textContent = body.detail; refreshStatus() }
+      else {
+        applyStatus(previous)
+        $('#modelMsg').textContent = body.detail
+      }
     } catch {
+      applyStatus(previous)
       $('#modelMsg').textContent = 'The app is not running.'
+    } finally {
+      postingInstall = false
+      statusRead++ // Discard any in-flight poll that predates the POST result.
+      scheduleStatus()
     }
   })
 
@@ -308,7 +401,9 @@
     const label = state.busy ? sendStage || 'Checking on this laptop' : s && s.state === 'loading' ? 'Model loading' : 'Send'
     sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     if (hintError) return
-    if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
+    if (!s || s.state === 'loading' || (s.installing && !s.can_send)) {
+      setHint('You can write now. Send when the model is ready.')
+    }
     else if (!s.can_send) setHint('Sending needs a working model: see the card on the left.')
     else if (state.busy || state.turnCount) setHint('')
     else setHint('Checked on this laptop before anything is sent.')
