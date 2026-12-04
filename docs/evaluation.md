@@ -185,6 +185,18 @@ The gate matches evaluation rows to the frozen T2-dev SHA-256 from `params.yaml`
 
 For publishing, look up a finished run in the gate experiment by the immutable parameters `model_sha256` (the SHA-256 of the exact archive bytes), `gate_profile` (`release` or `demonstration`) and `gate_status = 'PASS'`. The Git SHA, DVC hash and parameter file SHA-256 are recorded by the tracked run.
 
+## Final evaluation
+
+Run this from the repository root after both independent reviews are ready. Have the frozen T1 file, the cached published GLiNER2 snapshot and the locked control export and selection reports in place first. See the [T1 samples](baselines.md#the-samples) and the [W5 export and evaluation commands](distillation.md#w5-ptq-and-development-evaluation).
+
+```sh
+uv run --no-sync dvc pull data/test/t2-final.jsonl.dvc data/test/t2-final-holdout.json.dvc \
+  models/teacher-v1/model.tar.gz.dvc models/student/student-distilled-int8.dvc
+HF_HUB_OFFLINE=1 PYTHONPATH=src uv run --no-sync --offline python -m pii_anonymizer.final_evaluation
+```
+
+The evaluator checks for an existing report, records the clean Git commit, and checks the frozen release settings, dataset hashes, manifest DVC hash and model locks before decoding test text. It checks the manifest's IDs and text hashes against the frozen T2-final rows before sending any text to a detector. One run writes `.pipeline/final-evaluation.json` with the exact counts and all O1 and O2 precision verdicts, including failures. The command refuses a second run unless `--allow-rerun` is explicitly supplied and recorded in the replacement report.
+
 ## O4 response corruptions
 
 Inject each example into a mocked backend response. The response on screen must keep the corrupt text as sent, and the app must show a warning identifying it. A warning counts as a flagged corruption only.

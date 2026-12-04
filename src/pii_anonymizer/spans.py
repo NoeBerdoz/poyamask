@@ -1,7 +1,7 @@
 """Character spans, the detector interface and the test set format."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -59,22 +59,26 @@ def load_dataset(path: Path) -> list[Example]:
 
     `lang` is kept when present. Other keys in a record are ignored.
     """
+    with open(path, encoding="utf-8") as f:
+        return parse_dataset(f, path)
+
+
+def parse_dataset(lines: Iterable[str], path: Path) -> list[Example]:
     examples = []
     seen_ids = set()
-    with open(path, encoding="utf-8") as f:
-        for line_number, line in enumerate(f, start=1):
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            try:
-                entities = tuple(Span(e["start"], e["end"], e["label"]) for e in record["entities"])
-                example = Example(str(record["id"]), record["text"], entities, record.get("lang"))
-                for entity in entities:
-                    check_span(entity, example.text)
-            except (KeyError, ValueError) as error:
-                raise ValueError(f"{path}, line {line_number}: {error}") from error
-            if example.id in seen_ids:
-                raise ValueError(f"{path}, line {line_number}: duplicate id {example.id}")
-            seen_ids.add(example.id)
-            examples.append(example)
+    for line_number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        try:
+            entities = tuple(Span(e["start"], e["end"], e["label"]) for e in record["entities"])
+            example = Example(str(record["id"]), record["text"], entities, record.get("lang"))
+            for entity in entities:
+                check_span(entity, example.text)
+        except (KeyError, ValueError) as error:
+            raise ValueError(f"{path}, line {line_number}: {error}") from error
+        if example.id in seen_ids:
+            raise ValueError(f"{path}, line {line_number}: duplicate id {example.id}")
+        seen_ids.add(example.id)
+        examples.append(example)
     return examples
