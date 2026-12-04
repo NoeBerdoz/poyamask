@@ -2,38 +2,71 @@
 
 import argparse
 import json
+import os
 import re
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-import streamlit as st
+import sentry_sdk
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
+from sentry_sdk.transport import Transport
 
 from pii_anonymizer import backend, client, engine
+from pii_anonymizer.app import create_app
 from pii_anonymizer.baselines import load_gliner2, load_gliner2_int8
 from pii_anonymizer.delivery import load_delivered_student
+from pii_anonymizer.local_model import LocalModel
 from pii_anonymizer.metrics import coverage, is_protected
+from pii_anonymizer.monitoring import init_sentry
 from pii_anonymizer.spans import Detector, Span, check_span
 
-APP = Path(engine.__file__).with_name("app.py")
+APP_URL = "http://127.0.0.1:8501"
 PLACEHOLDER = re.compile(r"<[A-Z_]+_\d+>")
 SEPARATOR = "\n--- O4 ---\n"
 BOUNDARIES = ("backend", "sentry", "llm")
 RESTORABLE_LABELS = {*engine.RULE_LABELS, *engine.MODEL_LABELS}
 
 
-@dataclass
-class Upload:
-    name: str
-    data: bytes
+class KeepEnvelopes(Transport):
+    """Keeps what would reach Sentry instead of sending it."""
 
-    def getvalue(self) -> bytes:
-        return self.data
+    def __init__(self):
+        super().__init__()
+        self.envelopes: list[bytes] = []
+
+    def capture_envelope(self, envelope):
+        self.envelopes.append(envelope.serialize())
+
+    def take(self) -> list[dict]:
+        """Flush and return each JSON line of the kept envelopes, decoded."""
+        sentry_sdk.flush()
+        decoded = []
+        for envelope in self.envelopes:
+            for line in envelope.splitlines():
+                try:
+                    decoded.append(json.loads(line))
+                except ValueError:
+                    decoded.append({"raw": line.decode("utf-8", errors="replace")})
+        self.envelopes.clear()
+        return decoded
+
+
+@contextmanager
+def monitoring() -> Iterator[KeepEnvelopes]:
+    """Sentry as the app starts it with SENTRY_DSN set, with a transport that keeps envelopes."""
+    keep = KeepEnvelopes()
+    with patch.dict(os.environ, {"SENTRY_DSN": "https://public@sentry.example/1"}):
+        init_sentry(transport=keep)
+    try:
+        yield keep
+    finally:
+        sentry_sdk.get_client().close()
+        sentry_sdk.init(dsn=None)
 
 
 @dataclass
@@ -149,12 +182,14 @@ def check_restoration(tokens: list[str], displayed: str, expected: dict[str, str
     }
 
 
-def run_request(request: dict, directory: Path, detector: Detector) -> RequestRun:
+def run_request(
+    request: dict, directory: Path, detector: Detector, sentry: KeepEnvelopes | None = None
+) -> RequestRun:
     paths = [directory / file for file in request["files"]]
-    uploads = [Upload(path.name, path.read_bytes()) for path in paths]
+    uploads = [(path.name, path.read_bytes()) for path in paths]
     sources: dict[str, str] = {}
     detected: dict[str, list[Span]] = {}
-    # Connect the Sentry test transport to captures["sentry"].append when it lands.
+    # With monitoring on, captures["sentry"] gets the decoded envelopes of this request.
     captures: dict[str, list[dict]] = {name: [] for name in BOUNDARIES}
     tokens: list[str] = []
     original_spans, original_detect = engine._spans, engine._detect
@@ -168,11 +203,12 @@ def run_request(request: dict, directory: Path, detector: Detector) -> RequestRu
             (span.start, span.end, placeholder_label(span.label)) for span in spans
         ]
 
-    def record_detection(texts):
-        spans = original_detect(texts)
-        names = (["prompt"] if request["prompt"].strip() else []) + [file.name for file in uploads]
-        sources.update(zip(names, texts, strict=True))
-        detected.update(zip(names, spans, strict=True))
+    def record_detection(texts, *args, **kwargs):
+        spans = original_detect(texts, *args, **kwargs)
+        if not sources:  # the message; later calls mask the LLM's answer for the next one
+            names = (["prompt"] if request["prompt"].strip() else []) + [n for n, _ in uploads]
+            sources.update(zip(names, texts, strict=True))
+            detected.update(zip(names, spans, strict=True))
         return spans
 
     def send_to_backend(outgoing, timeout):
@@ -205,39 +241,64 @@ def run_request(request: dict, directory: Path, detector: Detector) -> RequestRu
     with (
         TestClient(backend.app) as api,
         patch.dict("os.environ", {"PII_BACKEND_TOKEN": "o4-test"}),
-        patch.object(st, "file_uploader", return_value=uploads),
+        patch.dict("os.environ", {}) as environment,
         patch.object(engine, "ask_model", return_value=[]),
         patch.object(engine, "_spans", model_and_rules),
         patch.object(engine, "_detect", record_detection),
         patch.object(client.urllib.request, "urlopen", send_to_backend),
         patch.object(backend._opener, "open", send_to_llm),
     ):
-        page = AppTest.from_file(str(APP), default_timeout=120).run()
-        page.text_area[0].set_value(request["prompt"])
-        page.button[0].click().run()
+        environment.pop("PII_MODEL_CHANNEL", None)
+        app = create_app(model=LocalModel(None), load_model=False)
+        page = TestClient(app, base_url=APP_URL)
+        page.headers["X-PII-Session"] = app.state.token
+        form = [("prompt", (None, request["prompt"])), ("conversation_id", (None, ""))]
+        form += [("files", (name, data)) for name, data in uploads]
+        reply = page.post("/api/messages", files=form)
+        events = {}
+        for line in reply.text.splitlines() if reply.status_code == 200 else []:
+            event = json.loads(line)
+            events[event["event"]] = event
+        if sentry is not None:
+            captures["sentry"] = sentry.take()
 
-    if page.exception or page.error or len(captures["backend"]) != 1 or len(captures["llm"]) != 1:
-        errors = [element.value for element in [*page.exception, *page.error, *page.warning]]
+    if "answer" not in events or len(captures["backend"]) != 1 or len(captures["llm"]) != 1:
+        errors = [events.get("error", {}).get("message", reply.text[:200])]
         raise RuntimeError(
             f"{request['id']}: request did not complete through both boundaries: {errors}"
         )
+    # The page highlights exactly what was masked.
+    shown = [
+        [part["value"] for part in source["segments"] if "value" in part]
+        for source in events["detected"]["sources"]
+    ]
+    recorded = [
+        [sources[name][span.start : span.end] for span in spans] for name, spans in detected.items()
+    ]
+    if shown != recorded:
+        raise RuntimeError(f"{request['id']}: the page shows other values than were masked")
 
-    result = page.session_state["result"]
+    masked_texts = events["masked"]["texts"]
     expected = dict(
         pair
-        for (name, source), masked in zip(sources.items(), result["texts"], strict=True)
+        for (name, source), masked in zip(sources.items(), masked_texts, strict=True)
         for pair in expected_restorations(source, detected[name], masked)
     )
-    restoration = check_restoration(tokens, page.code[len(sources)].value, expected)
+    displayed = "".join(part["text"] for part in events["answer"]["parts"])
+    restoration = check_restoration(tokens, displayed, expected)
     return RequestRun(request, sources, detected, captures, restoration)
 
 
-def run(manifest: Path, detector: Detector) -> dict:
-    runs = [
-        run_request(json.loads(line), manifest.parent, detector)
-        for line in manifest.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+def run(manifest: Path, detector: Detector, *, with_monitoring: bool = False) -> dict:
+    """With monitoring, Sentry runs as with SENTRY_DSN set, and what it would send is scanned
+    like the two other boundaries."""
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    requests = [json.loads(line) for line in lines if line.strip()]
+    if with_monitoring:
+        with monitoring() as sentry:
+            runs = [run_request(item, manifest.parent, detector, sentry) for item in requests]
+    else:
+        runs = [run_request(item, manifest.parent, detector) for item in requests]
     captures = {
         name: [payload for item in runs for payload in item.captures[name]] for name in BOUNDARIES
     }
@@ -259,6 +320,7 @@ def run(manifest: Path, detector: Detector) -> dict:
     restored = sum(request["restoration"]["restored"] for request in requests)
     return {
         "runtime": detector.runtime,
+        "monitoring": with_monitoring,
         "planted": len(values),
         "detected": len(values) - len(misses),
         "app_leaks": sorted(app_leaks),
@@ -279,8 +341,14 @@ def main(argv=None) -> None:
     }
     parser.add_argument("detector", choices=loaders)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument(
+        "--monitoring", action="store_true", help="scan what Sentry would receive too"
+    )
     args = parser.parse_args(argv)
-    report = {"detector": args.detector, **run(args.manifest, loaders[args.detector]())}
+    report = {
+        "detector": args.detector,
+        **run(args.manifest, loaders[args.detector](), with_monitoring=args.monitoring),
+    }
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
