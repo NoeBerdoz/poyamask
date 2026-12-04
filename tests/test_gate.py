@@ -42,8 +42,7 @@ def gate_inputs(tmp_path, monkeypatch):
     config = yaml.safe_load((REPO / "params.yaml").read_text())
     config["quality_gate"]["t2_dev_sha256"] = DATASET_HASH
     config["quality_gate"]["release"].update(
-        min_char_precision="891/900",
-        min_published_recall="90/100",
+        min_champion_recall="950/1000",
     )
     config["quality_gate"]["demonstration"]["min_recall"] = "94/100"
     params.write_text(yaml.safe_dump(config))
@@ -70,9 +69,9 @@ def gate_inputs(tmp_path, monkeypatch):
         "n_protected": "950",
         "n_entities": "1000",
         "strict_recall": "0.9500",
-        "correct_chars": "891",
-        "predicted_chars": "900",
-        "char_precision": "0.9900",
+        "correct_chars": "12052",
+        "predicted_chars": "12724",
+        "char_precision": "0.9472",
         "latency_p95_ms_raw": "20.0000",
         "latency_p95_ms": "20.00",
         "size_bytes": "155555553",
@@ -164,7 +163,15 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
     output = capsys.readouterr().out
     assert output.count(": PASS") == 6
     assert "Swiss recall: PASS - 99/100" in output
-    assert "character precision: PASS - 891/900" in output
+    champion = yaml.safe_load(params.read_bytes())["quality_gate"]["release"][
+        "champion_artifact_sha256"
+    ]
+    assert "champion recall: PASS - candidate 950/1000 vs champion 950/1000" in output
+    assert (
+        "champion character precision: PASS - candidate 12052/12724 vs champion 12052/12724"
+        in output
+    )
+    assert output.count(f"artifact SHA-256 {champion}") == 2
     assert f"PASS (release), MLflow run {run.info.run_id}" in output
     assert run.info.status == "FINISHED"
     assert run.data.params["model_sha256"] == student["model_sha256"]
@@ -236,6 +243,7 @@ def test_release_accepts_mapped_reference_from_folder(
     assert point["files_sha256"] == mapped.files_sha256
     config = yaml.safe_load(params.read_bytes())
     config["quality_gate"]["t2_dev_sha256"] = teacher["dataset_sha256"]
+    config["quality_gate"]["release"]["min_champion_recall"] = "30/30"
     params.write_text(yaml.safe_dump(config))
     student.update(
         {
@@ -263,10 +271,12 @@ def test_release_accepts_mapped_reference_from_folder(
     ("check", "row", "key", "value"),
     [
         ("teacher recall", "student", "n_protected", "949"),
-        ("published recall", "student", "n_protected", "899"),
+        ("champion recall", "student", "n_protected", "949"),
+        ("champion recall", "student", "n_protected", ""),
+        ("champion recall", "student", "n_entities", "999"),
         ("Swiss recall", "swiss", "n_protected", "8"),
-        ("character precision", "student", "correct_chars", "890"),
-        ("character precision", "student", "predicted_chars", ""),
+        ("champion character precision", "student", "correct_chars", "12051"),
+        ("champion character precision", "student", "predicted_chars", ""),
         ("model size", "student", "size_bytes", "155555554"),
         ("p95 latency", "student", "latency_p95_ms_raw", "20.00001"),
         ("p95 latency", "teacher", "benchmark_job", "an-earlier-job"),
@@ -405,16 +415,23 @@ def test_missing_results_are_logged_with_archive_hash(gate_inputs, capsys):
     assert "T2-dev evaluation: FAIL" in capsys.readouterr().out
 
 
-def test_unset_threshold_fails(gate_inputs, capsys):
+@pytest.mark.parametrize(
+    ("key", "invalid", "check"),
+    [
+        ("min_char_precision", None, "champion character precision"),
+        ("min_champion_recall", "0.95", "champion recall"),
+        ("champion_artifact_sha256", None, "champion recall"),
+        ("champion_artifact_sha256", "A" * 64, "champion character precision"),
+    ],
+)
+def test_invalid_champion_policy_fails(gate_inputs, capsys, key, invalid, check):
     _, _, _, params, run_gate = gate_inputs
     config = yaml.safe_load(params.read_text())
-    config["quality_gate"]["release"]["min_char_precision"] = None
+    config["quality_gate"]["release"][key] = invalid
     params.write_text(yaml.safe_dump(config))
     run = run_gate()
     assert run.data.params["gate_status"] == "FAIL"
-    assert "character precision: FAIL - missing or invalid min_char_precision" in (
-        capsys.readouterr().out
-    )
+    assert f"{check}: FAIL - missing or invalid {key}" in capsys.readouterr().out
 
 
 @pytest.fixture

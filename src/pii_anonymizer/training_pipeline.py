@@ -371,14 +371,18 @@ def summary(proof: bool, *, student: bool = False) -> None:
             metrics = next(rows, {})
     if metrics:
         recall = metrics.get("strict_recall") or "undefined"
+        protected = metrics.get("n_protected") or "?"
+        entities = metrics.get("n_entities") or "?"
         precision = metrics.get("char_precision") or "undefined"
+        correct = metrics.get("correct_chars") or "?"
+        predicted = metrics.get("predicted_chars") or "?"
+        size = metrics.get("size_bytes") or "?"
         lines.extend(
             [
                 "",
-                f"- Strict recall: {recall} ({metrics['n_protected']}/{metrics['n_entities']})",
-                f"- Character precision: {precision} "
-                f"({metrics['correct_chars']}/{metrics['predicted_chars']})",
-                f"- Model size: {metrics['size_bytes']} bytes",
+                f"- Strict recall: {recall} ({protected}/{entities})",
+                f"- Character precision: {precision} ({correct}/{predicted})",
+                f"- Model size: {size} bytes",
             ]
         )
     if training:

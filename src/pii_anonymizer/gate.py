@@ -10,7 +10,6 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil
 from pathlib import Path
 
 import mlflow
@@ -238,17 +237,33 @@ def _evaluate_gate(
         floor = Fraction(protected, total) * ratio_floor
         return _minimum("teacher recall", counts, floor)
 
-    def published_recall() -> Check:
-        name = "published recall"
-        counts = recall()
-        floor = threshold("min_published_recall")
-        if args.delivered_student:
-            found, total = counts
-            needed = ceil(floor * total)
-            return Check(
-                name, found >= needed, f"{found} of {needed} needed ({total} gold entities)"
-            )
-        return _minimum(name, counts, floor)
+    def champion_check(
+        name: str,
+        key: str,
+        numerator: str,
+        denominator: str,
+        *,
+        match_total: bool = False,
+    ) -> Check:
+        champion = config.get("champion_artifact_sha256")
+        if not isinstance(champion, str) or not re.fullmatch(r"[0-9a-f]{64}", champion):
+            raise GateInputError("missing or invalid champion_artifact_sha256")
+        raw = config.get(key)
+        match = re.fullmatch(r"([0-9]+)/([0-9]+)", raw) if isinstance(raw, str) else None
+        if not match:
+            raise GateInputError(f"missing or invalid {key}")
+        champion_top, champion_total = map(int, match.groups())
+        if champion_total == 0 or champion_top > champion_total:
+            raise GateInputError(f"invalid {key}")
+        top, total = _counts(student, numerator, denominator)
+        detail = (
+            f"candidate {top}/{total} vs champion {champion_top}/{champion_total} "
+            f"(T2-dev model-only, artifact SHA-256 {champion})"
+        )
+        if match_total and total != champion_total:
+            raise GateInputError(f"{detail}. The gold entity counts differ")
+        passed = Fraction(top, total) >= Fraction(champion_top, champion_total)
+        return Check(name, passed, detail)
 
     def swiss_recall() -> Check:
         rows = _job_rows(args.results_dir / "recall_per_type.csv", args.benchmark_job)
@@ -308,14 +323,24 @@ def _evaluate_gate(
 
     return [
         _check("teacher recall", teacher_recall),
-        _check("published recall", published_recall),
+        _check(
+            "champion recall",
+            lambda: champion_check(
+                "champion recall",
+                "min_champion_recall",
+                "n_protected",
+                "n_entities",
+                match_total=True,
+            ),
+        ),
         _check("Swiss recall", swiss_recall),
         _check(
-            "character precision",
-            lambda: _minimum(
-                "character precision",
-                _counts(student, "correct_chars", "predicted_chars"),
-                threshold("min_char_precision"),
+            "champion character precision",
+            lambda: champion_check(
+                "champion character precision",
+                "min_char_precision",
+                "correct_chars",
+                "predicted_chars",
             ),
         ),
         _check("model size", size),

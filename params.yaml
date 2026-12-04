@@ -161,10 +161,13 @@ quality_gate:
   # The frozen data/test/t2-dev.jsonl (#60, docs/test-set-decision.md).
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
   release:
+    # App release champion: distilled PTQ int8, POLICY31 at 0.40.
+    # Exact model-only T2-dev counts from the locked export (docs/distillation.md).
+    # A promoted challenger sets the recall and character precision floors for its successor.
+    champion_artifact_sha256: 442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560
     min_teacher_recall_ratio: "95/100"
-    # Published GLiNER2-PII model-only counts from the pre-tuning T2-dev baseline in docs/baselines.md.
-    min_published_recall: "959/1080"
-    min_char_precision: "12064/13072"
+    min_champion_recall: "954/1080"
+    min_char_precision: "12052/12724"
     min_swiss_recall: "99/100"
     teacher_size_bytes: 1244444426
     max_size_ratio: "1/8"

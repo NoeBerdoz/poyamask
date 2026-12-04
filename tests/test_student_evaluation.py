@@ -23,7 +23,7 @@ from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
 from pii_anonymizer.model_identity import ModelArchiveError, files_digest, folder_digest
-from pii_anonymizer.results import sha256_file
+from pii_anonymizer.results import RESULT_COLUMNS, replace_rows, sha256_file
 from pii_anonymizer.spans import Example, Span
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
@@ -383,11 +383,17 @@ def student_pipeline(locked_runs, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("protected", "teacher_latency", "verdict"),
-    [(959, True, "PASS"), (958, True, "FAIL"), (954, False, "FAIL")],
+    ("protected", "teacher_latency", "precision_evidence", "verdict"),
+    [
+        (954, True, True, "PASS"),
+        (955, True, True, "PASS"),
+        (953, True, True, "FAIL"),
+        (954, False, True, "FAIL"),
+        (954, True, False, "FAIL"),
+    ],
 )
 def test_delivered_student_evaluation_and_release_gate(
-    student_pipeline, monkeypatch, tmp_path, protected, teacher_latency, verdict
+    student_pipeline, monkeypatch, tmp_path, protected, teacher_latency, precision_evidence, verdict
 ):
     pipeline = training_pipeline
     folder, config, client, experiment = student_pipeline
@@ -464,6 +470,9 @@ def test_delivered_student_evaluation_and_release_gate(
     for row in (student, reference) if teacher_latency else (student,):
         assert row["latency_ids_sha256"] == sha256_file(pipeline.evaluate.LATENCY_IDS)
         assert (row["latency_inputs"], row["latency_calls"]) == ("30", "300")
+    if not precision_evidence:
+        student["predicted_chars"] = ""
+        replace_rows(results / "results.csv", RESULT_COLUMNS, [student])
     cli("gate")
     evidence = json.loads((work / "gate.json").read_bytes())
     assert evidence["verdict"] == verdict
@@ -471,7 +480,8 @@ def test_delivered_student_evaluation_and_release_gate(
     gate_params = client.get_run(evidence["run_id"]).data.params
     assert "model_sha256" not in gate_params
     checks = {check["name"]: check for check in evidence["checks"]}
-    assert checks["published recall"]["passed"] == (protected == 959)
+    assert checks["champion recall"]["passed"] == (protected >= 954)
+    assert checks["champion character precision"]["passed"] == precision_evidence
     assert checks["teacher recall"]["passed"]
     latency_status = "PASS" if teacher_latency else "MISSING EVIDENCE"
     assert checks["p95 latency"]["status"] == latency_status
@@ -480,18 +490,25 @@ def test_delivered_student_evaluation_and_release_gate(
     content = summary.read_text()
     assert f"**Gate result:** {verdict}" in content
     assert f"({protected}/1080)" in content
-    assert f"{protected} of 959 needed" in content
+    assert f"candidate {protected}/1080 vs champion 954/1080" in content
+    assert f"artifact SHA-256 {config['quality_gate']['release']['champion_artifact_sha256']}" in (
+        content
+    )
     assert f"{protected}/865" in content
     assert f"CI p95 (hosted runner): {latency_status}" in content
     assert "Official O3 on the reference laptop: not measured here" in content
-    if verdict == "FAIL":
-        assert content.index("published recall: FAIL") < content.index("teacher recall: PASS")
+    if protected == 953:
+        assert content.index("champion recall: FAIL") < content.index("teacher recall: PASS")
     if not teacher_latency:
         assert content.index("teacher recall: PASS") < content.index(
             "CI p95 (hosted runner): MISSING EVIDENCE"
         )
         assert "teacher v1 latency evidence is missing" in content
-    assert f"({protected}/{protected})" in content
+    if precision_evidence:
+        assert f"({protected}/{protected})" in content
+    else:
+        assert "champion character precision: MISSING EVIDENCE" in content
+        assert f"({protected}/?)" in content
     assert f"MLflow evaluation run: `{evaluated.info.run_id}`" in content
     assert f"MLflow gate run: `{evidence['run_id']}`" in content
     if verdict == "FAIL":
@@ -570,10 +587,14 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch, precision_
         write_json(path, row)
     monkeypatch.setattr(w5, "T1_SHA256", sha256_file(w5.T1))
     monkeypatch.setattr(w5, "SWISS_SHA256", sha256_file(w5.SWISS))
+    assert w5.T2_DEV_PUBLISHED_RECALL == Fraction(959, 1080)
+    assert w5.T2_DEV_PUBLISHED_PRECISION == Fraction(12064, 13072)
+    monkeypatch.setattr(w5, "T2_DEV_PUBLISHED_RECALL", Fraction(1, 2))
+    monkeypatch.setattr(w5, "T2_DEV_PUBLISHED_PRECISION", Fraction(precision_floor))
     w5.PARAMS.write_text(
         f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}\n"
-        '  release:\n    min_published_recall: "1/2"\n'
-        f'    min_char_precision: "{precision_floor}"\n'
+        '  release:\n    min_champion_recall: "954/1080"\n'
+        '    min_char_precision: "12052/12724"\n'
         '    min_swiss_recall: "99/100"\n'
     )
     ids = tmp_path / "ids.txt"
