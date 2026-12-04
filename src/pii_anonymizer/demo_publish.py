@@ -1,5 +1,7 @@
 """Stage the four demo cases and record evidence for the dispatch workflow."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -10,10 +12,16 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+if TYPE_CHECKING:
+    from google.cloud.storage import Bucket
+
 DATA_POINTER = Path("data/test/t2-dev.jsonl.dvc")
+INPUT_BUCKET = "tsm-machledata-anonymizer-dvc"
 PIPELINE = Path(".pipeline")
 EVIDENCE = PIPELINE / "demo-evidence"
 PARAMS_SHA256 = "d12ab857e069c061a1093ef895cbbe9d85f7772fbf318ca89422144663a44017"
@@ -91,10 +99,41 @@ def select(scenario: Scenario) -> None:
     if sha256_file(Path("params.yaml")) != PARAMS_SHA256:
         raise DemoError("params.yaml differs from the approved demo policy")
     target = "train" if scenario.protected is None else "evaluate"
-    append(
-        "GITHUB_OUTPUT",
-        f"pointer={scenario.archive}.dvc\narchive={scenario.archive}\ntarget={target}",
-    )
+    append("GITHUB_OUTPUT", f"archive={scenario.archive}\ntarget={target}")
+
+
+def fetch_input(bucket: Bucket, destination: Path) -> None:
+    import yaml
+
+    pointer = destination.with_name(f"{destination.name}.dvc")
+    outputs = yaml.safe_load(pointer.read_bytes())["outs"]
+    if len(outputs) != 1:
+        raise DemoError(f"{pointer} must name exactly one output")
+    output = outputs[0]
+    digest, size = output["md5"], output["size"]
+    if (
+        output["path"] != destination.name
+        or output.get("hash", "md5") != "md5"
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", digest)
+        or type(size) is not int
+        or size <= 0
+    ):
+        raise DemoError(f"{pointer} must name the expected file with an MD5 and size")
+
+    # DVC probes the cache prefix even for a single pointer. The identities can only get named
+    # objects, so download directly and verify the committed pointer before exposing the file.
+    key = f"dvcstore/files/md5/{digest[:2]}/{digest[2:]}"
+    with TemporaryDirectory(prefix=".demo-input-", dir=destination.parent) as temporary:
+        downloaded = Path(temporary) / destination.name
+        bucket.blob(key).download_to_filename(str(downloaded), raw_download=True)
+        if downloaded.stat().st_size != size:
+            raise DemoError(f"Downloaded {destination} does not match the DVC pointer size")
+        with downloaded.open("rb") as handle:
+            actual = hashlib.file_digest(handle, lambda: hashlib.md5(usedforsecurity=False))
+        if actual.hexdigest() != digest:
+            raise DemoError(f"Downloaded {destination} does not match the DVC pointer MD5")
+        downloaded.replace(destination)
 
 
 def verify_archive(scenario: Scenario, expected: str) -> None:
@@ -339,6 +378,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("select", "stage", "record"):
         commands.add_parser(name)
+    commands.add_parser("fetch").add_argument("--with-dataset", action="store_true")
     commands.add_parser("verify-archive").add_argument("digest")
     offer = commands.add_parser("verify-publication")
     offer.add_argument("result", type=Path)
@@ -349,6 +389,13 @@ def main() -> None:
         match args.command:
             case "select":
                 select(scenario)
+            case "fetch":
+                from google.cloud import storage
+
+                bucket = storage.Client().bucket(INPUT_BUCKET)
+                if args.with_dataset:
+                    fetch_input(bucket, DATA_POINTER.with_suffix(""))
+                fetch_input(bucket, scenario.archive)
             case "stage":
                 stage(scenario)
             case "record":

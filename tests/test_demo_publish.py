@@ -1,8 +1,17 @@
+import hashlib
 import json
 import subprocess
+import sys
+from io import BytesIO
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
+import requests
+from google.auth.credentials import AnonymousCredentials
+from google.auth.transport.requests import AuthorizedSession
+from google.cloud import storage
+from urllib3.response import HTTPResponse
 
 from pii_anonymizer import demo_publish as demo
 from pii_anonymizer import operating_points, training_pipeline
@@ -144,6 +153,92 @@ def test_verify_archive_checks_both_expected_digest_and_bytes(tmp_path):
     archive.write_bytes(b"changed")
     with pytest.raises(demo.DemoError, match="SHA-256"):
         demo.verify_archive(scenario, digest)
+
+
+def write_pointer(path, payload):
+    digest = hashlib.md5(payload, usedforsecurity=False).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_name(f"{path.name}.dvc").write_text(
+        f"outs:\n- md5: {digest}\n  size: {len(payload)}\n  hash: md5\n  path: {path.name}\n"
+    )
+    return f"dvcstore/files/md5/{digest[:2]}/{digest[2:]}"
+
+
+def install_exact_get_transport(monkeypatch, objects):
+    bucket = "tsm-machledata-anonymizer-dvc"
+    prefix = f"/download/storage/v1/b/{bucket}/o/"
+    requests_seen = []
+    credentials = AnonymousCredentials()
+    session = AuthorizedSession(credentials)
+
+    def send(request, **kwargs):
+        url = urlsplit(request.url)
+        assert request.method == "GET"
+        assert url.netloc == "storage.googleapis.com"
+        assert url.path.startswith(prefix)
+        assert parse_qs(url.query) == {"alt": ["media"]}
+        name = unquote(url.path.removeprefix(prefix))
+        assert name in objects
+        requests_seen.append(name)
+        payload = objects[name]
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(payload))
+        response.raw = HTTPResponse(
+            body=BytesIO(payload), headers=response.headers, preload_content=False
+        )
+        return response
+
+    monkeypatch.setattr(session, "send", send)
+    client = storage.Client(project="test-project", credentials=credentials, _http=session)
+    monkeypatch.setattr(storage, "Client", lambda: client)
+    return requests_seen
+
+
+@pytest.mark.parametrize("include_dataset", [True, False])
+def test_cold_input_fetch_uses_only_exact_object_gets(tmp_path, monkeypatch, include_dataset):
+    monkeypatch.chdir(tmp_path)
+    scenario = demo.SCENARIOS["publish-teacher-v2-run2"]
+    archive = b"teacher archive fixture"
+    dataset = demo.DATA_POINTER.with_suffix("")
+    objects = {}
+    if include_dataset:
+        objects[write_pointer(dataset, DATASET)] = DATASET
+    objects[write_pointer(scenario.archive, archive)] = archive
+    calls = install_exact_get_transport(monkeypatch, objects)
+    argv = ["demo_publish", "publish-teacher-v2-run2", "fetch"]
+    if include_dataset:
+        argv.append("--with-dataset")
+    monkeypatch.setattr(sys, "argv", argv)
+
+    demo.main()
+
+    assert calls == list(objects)
+    assert scenario.archive.read_bytes() == archive
+    assert dataset.exists() == include_dataset
+    if include_dataset:
+        assert dataset.read_bytes() == DATASET
+    assert not Path(".dvc/cache").exists()
+
+
+@pytest.mark.parametrize(("payload", "field"), [(b"short", "size"), (b"wrong bytes", "MD5")])
+def test_input_fetch_rejects_wrong_size_or_md5(tmp_path, monkeypatch, capsys, payload, field):
+    monkeypatch.chdir(tmp_path)
+    scenario = demo.SCENARIOS["publish-teacher-v2-run2"]
+    name = write_pointer(scenario.archive, b"right bytes")
+    calls = install_exact_get_transport(monkeypatch, {name: payload})
+    monkeypatch.setattr(sys, "argv", ["demo_publish", "publish-teacher-v2-run2", "fetch"])
+
+    with pytest.raises(SystemExit) as error:
+        demo.main()
+
+    assert error.value.code == 1
+    assert calls == [name]
+    assert f"does not match the DVC pointer {field}" in capsys.readouterr().err
+    assert not scenario.archive.exists()
+    assert sorted(scenario.archive.parent.iterdir()) == [
+        scenario.archive.with_name(f"{scenario.archive.name}.dvc")
+    ]
 
 
 @pytest.mark.parametrize(

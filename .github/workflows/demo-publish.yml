@@ -34,7 +34,6 @@ env:
   BACKEND_TOKEN_SECRET: DEMO_BACKEND_TOKEN
   GATE_LOGIN: actions
   PUBLISH_LOGIN: actions-demo-publisher
-  GCSFS_EXPERIMENTAL_ZB_HNS_SUPPORT: 'false'
   MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
   MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
   MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
@@ -105,21 +104,16 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Sync CPU dependencies
-        run: uv sync --locked --group gliner2-tests
+        run: uv sync --locked --group gliner2-tests --group model-delivery
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT }}
           workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
           service_account: ${{ vars[env.GATE_ACCOUNT_VAR] }}
-      - name: Pull T2-dev and the selected archive
-        env:
-          POINTER: ${{ steps.select.outputs.pointer }}
+      - name: Fetch T2-dev and the selected archive
         run: |
-          # Single-object pulls use exact cache lookups and avoid DVC remote traversal.
-          uv run --locked --no-sync dvc pull data/test/t2-dev.jsonl.dvc >/dev/null 2>&1 ||
-            { echo "::error::DVC could not pull frozen T2-dev."; exit 1; }
-          uv run --locked --no-sync dvc pull "$POINTER" >/dev/null 2>&1 ||
-            { echo "::error::DVC could not pull the selected archive."; exit 1; }
+          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py \
+            "$SCENARIO" fetch --with-dataset
           df -h
       - name: Stage the archive and reproduce the selected DVC stage
         env:
@@ -186,13 +180,11 @@ jobs:
           project_id: ${{ env.GCP_PROJECT }}
           workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
           service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
-      - name: Pull the archive and verify the gate hash
+      - name: Fetch the archive and verify the gate hash
         env:
-          POINTER: ${{ steps.select.outputs.pointer }}
           EXPECTED_SHA256: ${{ needs.gate.outputs.archive_sha256 }}
         run: |
-          uv run --locked --no-sync dvc pull "$POINTER" >/dev/null 2>&1 ||
-            { echo "::error::DVC could not pull the selected archive."; exit 1; }
+          uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py "$SCENARIO" fetch
           uv run --locked --no-sync python ../workflow/src/pii_anonymizer/demo_publish.py \
             "$SCENARIO" verify-archive "$EXPECTED_SHA256"
           df -h
