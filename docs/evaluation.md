@@ -187,15 +187,28 @@ For publishing, look up a finished run in the gate experiment by the immutable p
 
 ## Final evaluation
 
-Run this from the repository root after both independent reviews are ready. Have the frozen T1 file, the cached published GLiNER2 snapshot and the locked control export and selection reports in place first. See the [T1 samples](baselines.md#the-samples) and the [W5 export and evaluation commands](distillation.md#w5-ptq-and-development-evaluation).
+Run this from the final evaluation worktree after both independent reviewers say READY. The commands use the sibling W5 environment and inputs, the locked delivery worktree, and the cached published GLiNER2 snapshot.
 
 ```sh
-uv run --no-sync dvc pull data/test/t2-final.jsonl.dvc data/test/t2-final-holdout.json.dvc \
-  models/teacher-v1/model.tar.gz.dvc models/student/student-distilled-int8.dvc
-HF_HUB_OFFLINE=1 PYTHONPATH=src uv run --no-sync --offline python -m pii_anonymizer.final_evaluation
+set -eu
+w5=../tsm-machledata-anonymizer-w5dev
+delivery_tree=../tsm-machledata-anonymizer-lock
+export UV_PROJECT_ENVIRONMENT="$PWD/$w5/.venv" PYTHONPATH=src HF_HUB_OFFLINE=1
+t1="$w5/data/test/t1-openpii-1m.jsonl"
+printf '%s  %s\n' 435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca "$t1" | shasum -a 256 -c -
+student=models/student/student-distilled-int8
+test -d "$student" || cp -R "$delivery_tree/$student" "$student"
+test -z "$(git status --porcelain=v1 --untracked-files=all)"
+uv run --no-sync --offline dvc pull data/test/t2-final.jsonl.dvc data/test/t2-final-holdout.json.dvc
+uv run --no-sync --offline python -m pii_anonymizer.final_evaluation \
+  --t1 "$t1" \
+  --teacher-v1 "$w5/models/teacher-v1/model.tar.gz" \
+  --full-selection "$w5/.pipeline/student-full.json" \
+  --control-int8 "$w5/.pipeline/student-control-int8" \
+  --control-int8-selection "$w5/.pipeline/student-control-int8.json"
 ```
 
-The evaluator checks for an existing report, records the clean Git commit, and checks the frozen release settings, dataset hashes, manifest DVC hash and model locks before decoding test text. It checks the manifest's IDs and text hashes against the frozen T2-final rows before sending any text to a detector. One run writes `.pipeline/final-evaluation.json` with the exact counts and all O1 and O2 precision verdicts, including failures. The command refuses a second run unless `--allow-rerun` is explicitly supplied and recorded in the replacement report.
+The evaluator checks the clean Git commit, the frozen release settings and T1, and verifies and loads every model before opening the final inputs. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
 
 ## O4 response corruptions
 

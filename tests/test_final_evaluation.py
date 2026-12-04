@@ -1,6 +1,7 @@
 import json
 from fractions import Fraction
 from hashlib import md5, sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,7 @@ import yaml
 
 from pii_anonymizer import delivery, quantize_gliner2
 from pii_anonymizer import final_evaluation as final
+from pii_anonymizer.model_identity import folder_digest
 from pii_anonymizer.spans import Span
 from pii_anonymizer.t2_holdout import Holdout
 
@@ -73,13 +75,39 @@ def reject_parsing(*args):
 def run_args(root, *, allow_rerun=False):
     return SimpleNamespace(
         allow_rerun=allow_rerun,
+        t1=final.T1,
         teacher_v1=root / "teacher.tar.gz",
         full_selection=root / "full.json",
+        control_int8=root / "control",
+        control_int8_selection=root / "control.json",
     )
 
 
+def reject_final_read(monkeypatch, sealed):
+    read_bytes = Path.read_bytes
+
+    def checked_read(path):
+        if path in {sealed / final.FINAL, sealed / final.MANIFEST}:
+            pytest.fail("The final inputs were opened before independent preflight passed")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", checked_read)
+
+
+def reject_final_parse(monkeypatch):
+    parse_dataset = final.parse_dataset
+
+    def checked_parse(lines, path):
+        if path == final.FINAL:
+            reject_parsing()
+        return parse_dataset(lines, path)
+
+    monkeypatch.setattr(final, "parse_dataset", checked_parse)
+
+
 def test_bad_final_hash_precedes_text_parsing(sealed, monkeypatch):
-    monkeypatch.setattr(final, "parse_dataset", reject_parsing)
+    reject_final_parse(monkeypatch)
+    monkeypatch.setattr(final, "verify_models", lambda *args: ({}, {}, "full"))
     (sealed / final.FINAL).write_bytes(b"invalid UTF-8: \xff")
     with pytest.raises(ValueError, match="t2-final.jsonl SHA-256 differs"):
         final.run(run_args(sealed))
@@ -87,6 +115,7 @@ def test_bad_final_hash_precedes_text_parsing(sealed, monkeypatch):
 
 
 def test_wrong_selection_precedes_text_parsing(sealed, monkeypatch):
+    reject_final_read(monkeypatch, sealed)
     monkeypatch.setattr(final, "parse_dataset", reject_parsing)
     with pytest.raises(ValueError, match="Delivered student selection SHA-256 mismatch"):
         final.run(run_args(sealed))
@@ -94,6 +123,7 @@ def test_wrong_selection_precedes_text_parsing(sealed, monkeypatch):
 
 
 def test_wrong_artifact_precedes_text_parsing(sealed, monkeypatch):
+    reject_final_read(monkeypatch, sealed)
     monkeypatch.setattr(final, "parse_dataset", reject_parsing)
     params_path = sealed / "params.yaml"
     params = yaml.safe_load(params_path.read_text())
@@ -125,6 +155,15 @@ def test_unfrozen_release_precedes_text_parsing(sealed, monkeypatch):
     params_path.write_text(yaml.safe_dump(params))
     with pytest.raises(ValueError, match="release settings differ"):
         final.run(run_args(sealed))
+
+
+def test_bad_t1_hash_refuses_before_final_inputs_are_opened(sealed, monkeypatch):
+    reject_final_read(monkeypatch, sealed)
+    args = run_args(sealed)
+    args.t1 = sealed / "alternate-t1.jsonl"
+    args.t1.write_text("other text")
+    with pytest.raises(ValueError, match="alternate-t1.jsonl SHA-256 differs"):
+        final.run(args)
 
 
 def test_existing_report_refuses_before_preflight(sealed, monkeypatch):
@@ -163,7 +202,8 @@ def test_manifest_mismatch_refuses_before_inference(sealed, monkeypatch):
 
 def test_wrong_manifest_digest_precedes_text_parsing(sealed, monkeypatch):
     (sealed / final.MANIFEST).write_text("{}")
-    monkeypatch.setattr(final, "parse_dataset", reject_parsing)
+    reject_final_parse(monkeypatch)
+    monkeypatch.setattr(final, "verify_models", lambda *args: ({}, {}, "full"))
     with pytest.raises(ValueError, match="Holdout manifest does not match its DVC pointer"):
         final.run(run_args(sealed))
 
@@ -179,7 +219,9 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     monkeypatch.setattr(final, "verify_models", lambda *args: (models, evidence, "full"))
     regex = FakeDetector([(2, 5)])
     monkeypatch.setattr(final, "load_regex", lambda: regex)
-    assert final.main([]) == 0
+    alternate = sealed / "alternate-t1.jsonl"
+    alternate.write_bytes((sealed / final.T1).read_bytes())
+    assert final.main(["--t1", str(alternate)]) == 0
     report = json.loads((sealed / final.REPORT).read_text())
     assert report["verdict"] == "FAIL"
     assert report["git_commit"] == "synthetic-commit"
@@ -187,6 +229,7 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     assert report["started_at"] <= report["finished_at"]
     assert report["datasets"][final.FINAL.stem]["sha256"] == final.FINAL_SHA256
     assert report["datasets"][final.T1.stem]["sha256"] == final.T1_SHA256
+    assert report["datasets"][final.T1.stem]["path"] == str(alternate)
     assert report["holdout_manifest"]["source_ids"] == 1
     assert report["holdout_manifest"]["text_hashes"] == 1
     assert set(report["models"]) == {*models, final.COMBINED}
@@ -210,6 +253,10 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     assert final.main(["--allow-rerun"]) == 0
     rerun = json.loads((sealed / final.REPORT).read_text())
     assert rerun["allow_rerun"] is True
+    attempt = rerun["attempt"]
+    assert attempt["previous_attempts"][0]["path"] == report["attempt"]["path"]
+    archived = sealed / attempt["previous_report"]["path"]
+    assert json.loads(archived.read_text()) == report
 
 
 @pytest.mark.parametrize("one_below", [0, 1])
@@ -258,3 +305,101 @@ def test_all_floors_use_exact_counts_at_the_boundary(monkeypatch, one_below):
 @pytest.mark.parametrize(("actual", "floor"), [(None, Fraction(1, 2)), (Fraction(1), None)])
 def test_undefined_precision_fails(actual, floor):
     assert final.comparison(actual, floor)["verdict"] == "FAIL"
+
+
+def test_published_snapshot_checks_each_relative_path(tmp_path, monkeypatch):
+    assert "config.json" in final.PUBLISHED_FILES
+    assert "encoder_config/config.json" in final.PUBLISHED_FILES
+    for name in final.PUBLISHED_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(name)
+    pinned = folder_digest(tmp_path)
+    monkeypatch.setattr(final, "PUBLISHED_FILES_SHA256", pinned)
+    weights = (tmp_path / "model.safetensors").read_bytes()
+    monkeypatch.setattr(final, "GLINER2_WEIGHTS_SHA256", sha256(weights).hexdigest())
+    assert final.verify_published_snapshot(tmp_path)["files_sha256"] == pinned
+
+    (tmp_path / "config.json").write_text("changed top-level config")
+    assert folder_digest(tmp_path) != pinned
+    with pytest.raises(ValueError, match="file digest differs"):
+        final.verify_published_snapshot(tmp_path)
+
+    (tmp_path / "encoder_config/config.json").unlink()
+    with pytest.raises(ValueError, match="inference files differ"):
+        final.verify_published_snapshot(tmp_path)
+
+
+def test_changed_control_report_and_export_refused_before_opening_final(sealed, monkeypatch):
+    reject_final_read(monkeypatch, sealed)
+    args = run_args(sealed)
+    full_raw = b'{"datasets": {}}'
+    args.full_selection.write_bytes(full_raw)
+    selected = sealed / "selection.json"
+    selected.write_text(json.dumps({"full_selection_sha256": sha256(full_raw).hexdigest()}))
+    params = yaml.safe_load((sealed / "params.yaml").read_bytes())
+    params["delivery"].update(
+        profile="student-distilled", selection_sha256=sha256(selected.read_bytes()).hexdigest()
+    )
+    (sealed / "params.yaml").write_text(yaml.safe_dump(params))
+    monkeypatch.setattr(final, "verify_delivery", lambda folder: (folder, 0.40))
+    monkeypatch.setattr(final, "full_choices", lambda _: {"student-control": {}})
+    args.control_int8.mkdir()
+    export = args.control_int8 / "weights.pt"
+    export.write_bytes(b"replacement")
+    args.control_int8_selection.write_text(
+        json.dumps({"artifact_sha256": folder_digest(args.control_int8)})
+    )
+    with pytest.raises(ValueError, match="student-control: selection report SHA-256 differs"):
+        final.run(args)
+
+
+@pytest.mark.parametrize("failure", ["teacher", "publication"])
+def test_started_attempt_blocks_retry_and_survives_override(sealed, monkeypatch, failure):
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected after student scoring")
+
+    models = {
+        final.STUDENT: FakeDetector([(0, 1)]),
+        final.TEACHER: FakeDetector([(0, 5)]),
+        final.PUBLISHED: FakeDetector([(0, 7)]),
+        final.CONTROL: FakeDetector([]),
+    }
+    evidence = {name: {} for name in models}
+    monkeypatch.setattr(final, "verify_models", lambda *args: (models, evidence, "full"))
+    monkeypatch.setattr(final, "load_regex", lambda: FakeDetector([]))
+    publish = final.publish_bytes
+
+    def publish_with_failure(path, raw):
+        if path == sealed / final.REPORT:
+            fail()
+        publish(path, raw)
+
+    with monkeypatch.context() as patch:
+        if failure == "teacher":
+            patch.setattr(models[final.TEACHER], "detect", fail)
+        else:
+            patch.setattr(final, "publish_bytes", publish_with_failure)
+        with pytest.raises(RuntimeError, match="injected after student scoring"):
+            final.run(run_args(sealed))
+
+    assert len(models[final.STUDENT].calls) == 2
+    assert not (sealed / final.REPORT).exists()
+    attempts = (sealed / final.REPORT).with_suffix(".attempts")
+    (first,) = attempts.glob("attempt-*.json")
+    original = first.read_bytes()
+    record = json.loads(original)
+    assert record["attempt_id"] and record["started_at"]
+    assert record["git_commit"] == "synthetic-commit"
+    assert record["artifact_sha256"] == final.STUDENT_ARTIFACT_SHA256
+    with pytest.raises(FileExistsError, match="attempt already started"):
+        final.run(run_args(sealed))
+    assert len(models[final.STUDENT].calls) == 2
+
+    rerun = final.run(run_args(sealed, allow_rerun=True))
+    assert len(models[final.STUDENT].calls) == 4
+    assert first.read_bytes() == original
+    assert rerun["attempt"]["attempt_id"] != record["attempt_id"]
+    assert rerun["attempt"]["previous_attempts"] == [
+        {"path": str(first.relative_to(sealed)), "sha256": sha256(original).hexdigest()}
+    ]

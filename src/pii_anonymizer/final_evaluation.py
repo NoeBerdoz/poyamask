@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import platform
 import subprocess
 from datetime import UTC, datetime
@@ -9,8 +10,9 @@ from fractions import Fraction
 from hashlib import new, sha256
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import perf_counter
+from uuid import uuid4
 
 import yaml
 
@@ -21,10 +23,11 @@ from pii_anonymizer.baselines import (
     Gliner2Detector,
     load_gliner2_checkpoint,
     load_regex,
+    published_gliner2_snapshot,
 )
 from pii_anonymizer.benchmark import THREADS, cpu_name, set_thread_variables
 from pii_anonymizer.delivery import PARAMS, verify_delivery
-from pii_anonymizer.model_identity import files_digest
+from pii_anonymizer.model_identity import files_digest, model_files
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.spans import parse_dataset
 from pii_anonymizer.student import extract_checkpoint
@@ -59,8 +62,18 @@ RELEASE = {
 STUDENT = "student-distilled-int8"
 STUDENT_ARTIFACT_SHA256 = "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
 CONTROL = "student-control-int8"
+CONTROL_SELECTION_SHA256 = "ab653d3e99bccf5878fac69ab6fea8b1fb8b9cc48288c030f2553e1c158c2624"
+CONTROL_ARTIFACT_SHA256 = "e059cba3a4f6408e6d3366756b44b7c629db3cc8ee9fb5ad594614ba1efff5d8"
 TEACHER = "teacher-v1"
 PUBLISHED = "published-gliner2"
+PUBLISHED_FILES_SHA256 = "8ba9ef935b7656def6f25512d23cb9f4b5948cb3db28085f0c24ce453499b991"
+PUBLISHED_FILES = {
+    "config.json",
+    "encoder_config/config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+}
 COMBINED = f"regex+{STUDENT}"
 
 
@@ -88,6 +101,26 @@ def checked_bytes(path, expected):
     return raw
 
 
+def verify_published_snapshot(snapshot):
+    files = {path.relative_to(snapshot).as_posix(): path for path in model_files(snapshot)}
+    if files.keys() != PUBLISHED_FILES:
+        raise ValueError("Published GLiNER2 inference files differ from the pinned snapshot")
+    guard_student_paths(*files.values(), repository=ROOT)
+    digests = {name: bytes.fromhex(sha256_file(path)) for name, path in files.items()}
+    digest = files_digest(digests)
+    if (
+        digest != PUBLISHED_FILES_SHA256
+        or digests["model.safetensors"].hex() != GLINER2_WEIGHTS_SHA256
+    ):
+        raise ValueError("Published GLiNER2 file digest differs from the pinned snapshot")
+    return {
+        "model": GLINER2_MODEL,
+        "revision": GLINER2_REVISION,
+        "files_sha256": digest,
+        "weights_sha256": GLINER2_WEIGHTS_SHA256,
+    }
+
+
 def verify_models(args, delivery, work):
     guard_student_paths(args.teacher_v1, args.full_selection, repository=ROOT)
     if delivery["artifact_sha256"] != STUDENT_ARTIFACT_SHA256:
@@ -109,19 +142,22 @@ def verify_models(args, delivery, work):
         control_choice,
         full_sha256,
         full["datasets"],
+        selection_sha256=CONTROL_SELECTION_SHA256,
     )
     control_cutoff = control["choice"]["threshold"]
-    if control_cutoff != 0.65 or control["artifact_bytes"] != 154172536:
+    if (
+        control_cutoff != 0.65
+        or control["artifact_bytes"] != 154172536
+        or control["artifact_sha256"] != CONTROL_ARTIFACT_SHA256
+    ):
         raise ValueError("Control student differs from the locked development operating point")
 
     teacher_dir = work / TEACHER
     extract_checkpoint(args.teacher_v1, teacher_dir, TEACHER_V1_SHA256)
     teacher = load_gliner2_checkpoint(teacher_dir, archive_sha256=TEACHER_V1_SHA256)
-    published = Gliner2Detector()
-    guard_student_paths(*published.files, repository=ROOT)
-    published_digests = {path.name: bytes.fromhex(sha256_file(path)) for path in published.files}
-    if published_digests.get("model.safetensors", b"").hex() != GLINER2_WEIGHTS_SHA256:
-        raise ValueError("Published GLiNER2 weights differ from the pinned snapshot")
+    snapshot = published_gliner2_snapshot()
+    published_evidence = verify_published_snapshot(snapshot)
+    published = Gliner2Detector(published_snapshot=snapshot)
 
     models = {
         STUDENT: Gliner2Detector(int8_dir=folder, labels=POLICY31, threshold=cutoff),
@@ -139,16 +175,11 @@ def verify_models(args, delivery, work):
             "source_checkpoint_sha256": selected["source_checkpoint_sha256"],
         },
         TEACHER: {"archive_sha256": TEACHER_V1_SHA256},
-        PUBLISHED: {
-            "model": GLINER2_MODEL,
-            "revision": GLINER2_REVISION,
-            "files_sha256": files_digest(published_digests),
-            "weights_sha256": GLINER2_WEIGHTS_SHA256,
-        },
+        PUBLISHED: published_evidence,
         CONTROL: {
             "artifact_sha256": control["artifact_sha256"],
             "artifact_bytes": control["artifact_bytes"],
-            "selection_sha256": sha256_file(args.control_int8_selection),
+            "selection_sha256": CONTROL_SELECTION_SHA256,
             "source_checkpoint_sha256": control_choice["checkpoint_sha256"],
         },
     }
@@ -225,7 +256,7 @@ def score_models(detectors, evidence, datasets, swiss_floor):
     return models
 
 
-def evaluate(args, work):
+def evaluate(args, work, start_attempt):
     started_at = datetime.now(UTC)
     start = perf_counter()
     commit = clean_commit()
@@ -235,11 +266,17 @@ def evaluate(args, work):
     if release != RELEASE:
         raise ValueError("params.yaml release settings differ from the frozen settings")
 
-    sources = {FINAL: FINAL_SHA256, T1: T1_SHA256}
-    if any(paths_alias(ROOT / MANIFEST, ROOT / path) for path in sources):
-        raise ValueError("Holdout manifest aliases a test set")
-    raw = {path: checked_bytes(ROOT / path, digest) for path, digest in sources.items()}
+    t1_path = ROOT / args.t1
+    final_path = ROOT / FINAL
     manifest_path = ROOT / MANIFEST
+    if any(paths_alias(manifest_path, path) for path in (final_path, t1_path)):
+        raise ValueError("Holdout manifest aliases a test set")
+    if paths_alias(t1_path, final_path):
+        raise ValueError("T1 aliases T2-final")
+    t1_raw = checked_bytes(t1_path, T1_SHA256)
+    detectors, evidence, full_sha256 = verify_models(args, params["delivery"], work)
+    t1 = parse_dataset(StringIO(t1_raw.decode("utf-8"), newline=None), t1_path)
+
     manifest_raw = manifest_path.read_bytes()
     pointer = _data_provenance(manifest_path.with_suffix(".json.dvc"))
     manifest_digest = new(
@@ -248,13 +285,13 @@ def evaluate(args, work):
     if pointer["dvc_path"] != MANIFEST.name or manifest_digest != pointer["dvc_hash"].lower():
         raise ValueError("Holdout manifest does not match its DVC pointer")
     expected = Holdout.from_json(manifest_raw, MANIFEST)
-    detectors, evidence, full_sha256 = verify_models(args, params["delivery"], work)
+    final_raw = checked_bytes(final_path, FINAL_SHA256)
+    attempt = start_attempt(commit)
 
-    final = parse_dataset(StringIO(raw[FINAL].decode("utf-8"), newline=None), FINAL)
+    final = parse_dataset(StringIO(final_raw.decode("utf-8"), newline=None), FINAL)
     actual = Holdout.from_records({"id": row.id, "text": row.text} for row in final)
     if actual != expected:
         raise ValueError("Holdout manifest does not match the frozen T2-final rows")
-    t1 = parse_dataset(StringIO(raw[T1].decode("utf-8"), newline=None), T1)
     models = score_models(
         detectors, evidence, {T1.stem: t1, FINAL.stem: final}, Fraction(release["min_swiss_recall"])
     )
@@ -269,9 +306,10 @@ def evaluate(args, work):
         rules["o2_character_precision"]["verdict"],
     ]
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "git_commit": commit,
         "allow_rerun": args.allow_rerun,
+        "attempt": attempt,
         "started_at": started_at.isoformat(),
         "finished_at": datetime.now(UTC).isoformat(),
         "elapsed_seconds": perf_counter() - start,
@@ -282,7 +320,8 @@ def evaluate(args, work):
             "threads": THREADS,
         },
         "datasets": {
-            path.stem: {"path": str(path), "sha256": digest} for path, digest in sources.items()
+            T1.stem: {"path": str(args.t1), "sha256": T1_SHA256},
+            FINAL.stem: {"path": str(FINAL), "sha256": FINAL_SHA256},
         },
         "holdout_manifest": {
             "path": str(MANIFEST),
@@ -300,38 +339,105 @@ def evaluate(args, work):
     }
 
 
-def run(args):
-    report = ROOT / REPORT
-    guard_student_paths(report, repository=ROOT)
-    guard_student_paths(report.parent, repository=ROOT)
-    report.parent.mkdir(parents=True, exist_ok=True)
-    lock = report.with_suffix(".running")
-    lock.mkdir()
-    pending = lock / "report.json"
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
     try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish_bytes(path, raw):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            pending.replace(path)
+            sync_directory(path.parent)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def json_bytes(record):
+    return (json.dumps(record, default=str, indent=2) + "\n").encode("utf-8")
+
+
+def record_attempt(args, commit, attempts, earlier, report):
+    attempts.mkdir(exist_ok=True)
+    sync_directory(attempts.parent)
+    record = {
+        "attempt_id": uuid4().hex,
+        "git_commit": commit,
+        "artifact_sha256": STUDENT_ARTIFACT_SHA256,
+        "dataset_sha256": FINAL_SHA256,
+        "started_at": datetime.now(UTC).isoformat(),
+        "allow_rerun": args.allow_rerun,
+        "previous_attempts": [
+            {"path": str(path.relative_to(ROOT)), "sha256": sha256_file(path)} for path in earlier
+        ],
+    }
+    if report.exists():
+        raw = report.read_bytes()
+        digest = sha256(raw).hexdigest()
+        archive = attempts / f"report-{digest}.json"
+        publish_bytes(archive, raw)
+        record["previous_report"] = {
+            "path": str(archive.relative_to(ROOT)),
+            "sha256": digest,
+        }
+    evidence = attempts / f"attempt-{record['attempt_id']}.json"
+    publish_bytes(evidence, json_bytes(record))
+    return {**record, "path": str(evidence.relative_to(ROOT))}
+
+
+def run(args):
+    from fcntl import LOCK_EX, LOCK_NB, flock
+
+    report = ROOT / REPORT
+    lock = report.with_suffix(".lock")
+    attempts = report.with_suffix(".attempts")
+    guard_student_paths(report, report.parent, lock, attempts, repository=ROOT)
+    report.parent.mkdir(exist_ok=True)
+    sync_directory(report.parent.parent)
+    with lock.open("a+b") as handle:
+        try:
+            flock(handle, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise FileExistsError("A final evaluation is already running") from exc
         if (report.exists() or report.is_symlink()) and not args.allow_rerun:
             raise FileExistsError(f"{REPORT} already exists. Use --allow-rerun to override.")
+        earlier = sorted(attempts.glob("attempt-*.json"))
+        if earlier and not args.allow_rerun:
+            raise FileExistsError(
+                f"A final evaluation attempt already started in {attempts.relative_to(ROOT)}. "
+                "Use --allow-rerun to override."
+            )
+        guard_student_paths(*earlier, repository=ROOT)
+
+        def start_attempt(commit):
+            return record_attempt(args, commit, attempts, earlier, report)
+
         set_thread_variables()
         with TemporaryDirectory() as temp:
-            result = evaluate(args, Path(temp))
-        pending.write_text(json.dumps(result, default=str, indent=2) + "\n", encoding="utf-8")
-        pending.replace(report)
-    finally:
-        pending.unlink(missing_ok=True)
-        lock.rmdir()
+            result = evaluate(args, Path(temp), start_attempt)
+        publish_bytes(report, json_bytes(result))
     return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--teacher-v1", type=Path, default=ROOT / "models/teacher-v1/model.tar.gz")
+    parser.add_argument("--t1", type=Path, default=T1)
     for name, path in (
         ("full-selection", "student-full.json"),
         ("control-int8", "student-control-int8"),
         ("control-int8-selection", "student-control-int8.json"),
     ):
         parser.add_argument(f"--{name}", type=Path, default=ROOT / ".pipeline" / path)
-    parser.add_argument("--allow-rerun", action="store_true", help="replace the existing report")
+    parser.add_argument("--allow-rerun", action="store_true", help="allow another recorded attempt")
     args = parser.parse_args(argv)
     try:
         result = run(args)

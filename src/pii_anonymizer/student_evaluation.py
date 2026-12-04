@@ -156,11 +156,16 @@ def dry_run(args):
     return report
 
 
-def locked_int8(report_path, folder, profile, choice, full_digest, datasets):
+def locked_int8(
+    report_path, folder, profile, choice, full_digest, datasets, *, selection_sha256=None
+):
     from pii_anonymizer.quantize_gliner2 import MANIFEST_FILE, read_int8_artifact
 
     guard(report_path, folder, folder / MANIFEST_FILE, *folder.rglob("*"))
-    report = json.loads(report_path.read_bytes())
+    raw = report_path.read_bytes()
+    if selection_sha256 is not None and sha256(raw).hexdigest() != selection_sha256:
+        raise ValueError(f"{profile}: selection report SHA-256 differs from the frozen value")
+    report = json.loads(raw)
     expected = {
         "phase": "int8",
         "rule_revision": 2,
