@@ -16,6 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 from pii_anonymizer import backend, client, engine
 from pii_anonymizer.baselines import load_gliner2, load_gliner2_int8
+from pii_anonymizer.delivery import load_delivered_student
 from pii_anonymizer.metrics import coverage, is_protected
 from pii_anonymizer.spans import Detector, Span, check_span
 
@@ -269,13 +270,17 @@ def run(manifest: Path, detector: Detector) -> dict:
     }
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("detector", choices=["gliner2", "gliner2-int8"])
+    loaders = {
+        "gliner2": load_gliner2,
+        "gliner2-int8": load_gliner2_int8,
+        "delivered-student": load_delivered_student,
+    }
+    parser.add_argument("detector", choices=loaders)
     parser.add_argument("manifest", type=Path)
-    args = parser.parse_args()
-    loader = load_gliner2 if args.detector == "gliner2" else load_gliner2_int8
-    report = {"detector": args.detector, **run(args.manifest, loader())}
+    args = parser.parse_args(argv)
+    report = {"detector": args.detector, **run(args.manifest, loaders[args.detector]())}
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 

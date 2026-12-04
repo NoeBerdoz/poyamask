@@ -139,6 +139,24 @@ o2:
     max_tokens: 8192
     stream: false
 
+delivery:
+  profile: student-distilled
+  quantization: ptq-int8
+  layers: 6
+  init: first
+  vocabulary: full
+  alpha: 0.5
+  prompts: POLICY31
+  threshold: 0.40
+  # SHA-256 of the int8 export's file inventory, excluding quantization.json from the digest.
+  artifact_sha256: 442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560
+  artifact_bytes: 154172538
+  artifact_path: models/student/student-distilled-int8
+  dvc_pointer: models/student/student-distilled-int8.dvc
+  # TODO: Record the raw archive SHA-256 and size once a distribution archive exists.
+  selection_path: models/student/student-distilled-int8.json
+  selection_sha256: 47f8066fc47de3f4a5310176865fd5e5706f58f0181bee876514549c3d638c82
+
 quality_gate:
   # The frozen data/test/t2-dev.jsonl (#60, docs/test-set-decision.md).
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a

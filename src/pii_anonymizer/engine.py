@@ -153,17 +153,18 @@ def _model():
     )
 
 
-def ask_model(text: str) -> list[Span]:
+def ask_model(text: str, *, model=None) -> list[Span]:
     """Return what the local model finds in a text, labelled with the placeholder types.
 
     Raises if the model is missing or fails.
     """
+    detector = _model() if model is None else model
     return [
-        Span(span.start, span.end, PLACEHOLDER_TYPES[span.label]) for span in _model().detect(text)
+        Span(span.start, span.end, PLACEHOLDER_TYPES[span.label]) for span in detector.detect(text)
     ]
 
 
-def _find(text: str) -> list[Span]:
+def _find(text: str, predict) -> list[Span]:
     """Return what the model finds in a text of any length. Spans may repeat or overlap."""
     words = list(_WORD.finditer(text))
     spans = []
@@ -174,7 +175,7 @@ def _find(text: str) -> list[Span]:
         start = chunk[0].start()
         spans += [
             Span(start + span.start, start + span.end, span.label)
-            for span in ask_model(text[start : chunk[-1].end()])
+            for span in predict(text[start : chunk[-1].end()])
         ]
     return spans
 
@@ -197,12 +198,13 @@ def _spans(text: str, patterns: dict[str, tuple[re.Pattern, str]]) -> list[tuple
     return spans
 
 
-def _detect(texts: list[str]) -> list[list[Span]]:
+def _detect(texts: list[str], *, predict=None) -> list[list[Span]]:
     """Return the spans to hide in each text.
 
     A value that the model finds in one text is also searched in the others.
     """
-    found = [_find(text) for text in texts]
+    predict = ask_model if predict is None else predict
+    found = [_find(text, predict) for text in texts]
     values = {
         text[span.start : span.end]: span.label
         for text, spans in reversed(list(zip(texts, found, strict=True)))
@@ -236,7 +238,7 @@ def detect(text: str) -> list[Span]:
     return _detect([text])[0]
 
 
-def pseudonymize(texts: list[str]) -> tuple[list[str], dict[str, str]]:
+def pseudonymize(texts: list[str], *, model=None) -> tuple[list[str], dict[str, str]]:
     """Return the texts with their personal data replaced, and {placeholder: real value}.
 
     The texts share one mapping, so a value gets the same placeholder in all of them, and a
@@ -244,7 +246,10 @@ def pseudonymize(texts: list[str]) -> tuple[list[str], dict[str, str]]:
     its label and its exact text, so restore() writes back exactly what was replaced: "Marie
     Dupont" and "MARIE DUPONT", or a name broken over two lines, get placeholders of their own.
     """
-    detected = _detect(texts)
+    if model is None:
+        detected = _detect(texts)
+    else:
+        detected = _detect(texts, predict=functools.partial(ask_model, model=model))
 
     # A text about this project can already contain <PERSON_1> or <PERSON-1>: that number is
     # skipped, so the restoration never swaps the literal text for a real value.

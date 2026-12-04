@@ -39,6 +39,43 @@ def paths_alias(first: Path, second: Path) -> bool:
         return False
 
 
+def is_holdout_path(path: Path) -> bool:
+    for part in path.parts:
+        name = part.casefold().replace("_", "-")
+        if name.startswith(("t2-dev", "t2-final", "t2dev", "t2final")) or re.search(
+            r"(?:^|[-.])holdout(?:$|[-.])", name
+        ):
+            return True
+    return False
+
+
+def _protected_student_path(path: Path) -> bool:
+    return is_holdout_path(path) or any(
+        part.casefold().replace("_", "-").startswith(("t1-", "swiss")) or part.casefold() == "t1"
+        for part in path.parts
+    )
+
+
+def guard_student_paths(*paths: Path, repository: Path = Path(".")) -> None:
+    """Refuse development and final data even through local links."""
+    protected = {
+        candidate
+        for root in {Path.cwd(), repository.resolve()}
+        for split in ("test", "val")
+        for candidate in (root / "data" / split).glob("*")
+        if _protected_student_path(candidate)
+    }
+    for path in paths:
+        if (
+            _protected_student_path(path.absolute())
+            or _protected_student_path(path.resolve())
+            or any(paths_alias(path, candidate) for candidate in protected)
+        ):
+            raise ValueError(
+                f"Development and final paths are unavailable for student scoring: {path}"
+            )
+
+
 @dataclass
 class Holdout:
     source_ids: set[str]
