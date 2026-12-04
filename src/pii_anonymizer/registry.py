@@ -170,9 +170,14 @@ def _provenance(run: Run, kind: str) -> dict[str, str]:
 
 
 def _evidence(
-    client: MlflowClient, policy: _Policy, gate_run_id: str, identity: ModelIdentity
+    client: MlflowClient,
+    policy: _Policy,
+    gate_run_id: str,
+    digest: str,
+    *,
+    identity: ModelIdentity | None = None,
 ) -> tuple[str, str, dict[str, str]]:
-    digest = identity.archive_sha256
+    """Check the gate record, comparing it with the archive contents during publication."""
     gate = _finished_run(client, gate_run_id, policy.experiments["gate"], "gate")
     params = gate.data.params
     if params.get("gate_status") != "PASS":
@@ -328,6 +333,31 @@ def _verify_version(
     return version
 
 
+def _archive_location(training_root: str, gate_root: str, digest: str) -> tuple[str, str]:
+    bucket, path = _gcs_path(training_root)
+    if _gcs_path(gate_root)[0] != bucket:
+        raise PublicationError("The gate and training artifacts need the same GCS bucket")
+    return bucket, f"{path}/models/{digest}/model.tar.gz"
+
+
+def _verify_published_version(
+    client: MlflowClient, version: ModelVersion, policy: _Policy
+) -> tuple[str, str, int]:
+    """Recheck the publication against its authoritative gate and archive location."""
+    digest = version.tags.get("model_sha256", "")
+    generation = version.tags.get("archive_generation", "")
+    if not re.fullmatch(_SHA256, digest) or not re.fullmatch(_GENERATION, generation):
+        raise PublicationError("The registered archive needs a SHA-256 and GCS generation")
+    training_root, gate_root, tags = _evidence(
+        client, policy, version.tags.get("gate_run_id", ""), digest
+    )
+    bucket, object_name = _archive_location(training_root, gate_root, digest)
+    uri = f"gs://{bucket}/{object_name}"
+    tags.update(archive_uri=uri, archive_generation=generation)
+    _verify_version(client, version, uri.removesuffix("/model.tar.gz"), tags)
+    return bucket, object_name, int(generation)
+
+
 def _publish(
     client: MlflowClient,
     archive: Path,
@@ -348,7 +378,7 @@ def _publish(
         except ModelArchiveError as exc:
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
-        evidence = _evidence(client, policy, gate_run_id, identity)
+        evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -357,11 +387,8 @@ def _publish(
                 raise PublicationError(f"Ask the MLflow admin to provision {name}") from None
             raise
 
-        bucket_name, path = _gcs_path(training_root)
-        if _gcs_path(gate_root)[0] != bucket_name:
-            raise PublicationError("The gate and training artifacts need the same GCS bucket")
+        bucket_name, object_name = _archive_location(training_root, gate_root, digest)
         bucket = storage.Client().bucket(bucket_name)
-        object_name = f"{path}/models/{digest}/model.tar.gz"
         archive_uri = f"gs://{bucket_name}/{object_name}"
         source = archive_uri.removesuffix("/model.tar.gz")
         verified = snapshot.with_name("verified.tar.gz")
@@ -372,7 +399,7 @@ def _publish(
             else _stage_archive(bucket, object_name, snapshot)
         )
         _verify_archive(bucket, object_name, generation, verified, digest)
-        if _evidence(client, policy, gate_run_id, identity) != evidence:
+        if _evidence(client, policy, gate_run_id, digest, identity=identity) != evidence:
             raise PublicationError("Run provenance changed during publication")
         version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
 

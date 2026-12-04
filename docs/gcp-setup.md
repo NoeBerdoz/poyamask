@@ -538,7 +538,7 @@ The service is open to the Internet, because the app on a laptop calls it withou
 
 Two service accounts keep the permissions apart:
 
-- `pii-backend` runs the service. It can read the secrets `pii-backend-token` and `gemini-api-key`, and nothing else.
+- `pii-backend` runs the service. It can read `pii-backend-token` and `gemini-api-key`. Model delivery adds the scoped access below.
 - `pii-backend-build` builds the image. It has the Cloud Run Builder role, so the default Compute Engine account needs no extra rights.
 
 ### Deploy
@@ -576,6 +576,146 @@ gcloud run deploy pii-backend --project "$P" --region "$R" --source . \
 First deployed on **2026-11-23** at `https://pii-backend-517094606847.europe-west4.run.app`. That day, a request without the token and one with a wrong token got a 401, and one with the token got a 502, because no LLM is reachable from the cloud yet. The service's logs held only uvicorn's access lines (method, path, status): a marker written in the request text was in none of them.
 
 The service keeps the same URL across deploys. Print it with `gcloud run services describe pii-backend --project "$P" --region "$R" --format='value(status.url)'`.
+
+### Model delivery permissions
+
+Set up a reader login and a backend service account for each channel. Use
+`pii-backend` for release and a separate `pii-backend-demo` service, service
+account and backend token for the rehearsal. For the demo, create these with
+the deploy steps above using `pii-backend-demo` and `pii-backend-demo-token`.
+Run the following as an administrator after the model and its two experiments
+exist in MLflow's default workspace.
+
+```bash
+gc() { gcloud --configuration=tsm-machledata "$@"; }
+P=tsmmachledata-projet R=europe-west4 BUCKET=tsmmachledata-projet-mlflow
+CHANNEL=release                       # Set to demo for the rehearsal service.
+MLFLOW_URI='https://<tracking host>'  # Use the HTTPS URL from the MLflow setup.
+case "$CHANNEL" in
+  release) SERVICE=pii-backend; REGISTRY_MODEL=pii-student ;;
+  demo) SERVICE=pii-backend-demo; REGISTRY_MODEL=pii-teacher-demo ;;
+esac
+SA="$SERVICE@$P.iam.gserviceaccount.com"
+LOGIN="delivery-$CHANNEL" SECRET="pii-model-mlflow-$CHANNEL-password"
+
+# Once per project. The runtime account signs only as itself and reads only model archives.
+gc services enable iamcredentials.googleapis.com --project="$P"
+gc iam roles create piiModelArchiveReader --project="$P" --stage=GA \
+  --title='PII model archive reader' --permissions=storage.objects.get
+gc iam roles create piiModelUrlSigner --project="$P" --stage=GA \
+  --title='PII model URL signer' --permissions=iam.serviceAccounts.signBlob
+
+# Once per service account.
+gc iam service-accounts add-iam-policy-binding "$SA" --project="$P" \
+  --member="serviceAccount:$SA" --role="projects/$P/roles/piiModelUrlSigner"
+```
+
+For each version you intend to deliver, copy its `archive_uri` tag from the
+selected channel's registered model after checking its gate approval. The two
+channels share a bucket and the publisher derives object names from training
+runs, so grant the channel's service account access to that exact object. This
+also scopes the rehearsal account to the published teacher archive. Add the
+new version's grant before delivery and retain grants for versions the backend
+may still offer.
+
+```bash
+ARCHIVE_URI='gs://<bucket>/<object from the approved version archive_uri tag>'
+(
+  PREFIX="gs://$BUCKET/"
+  OBJECT=${ARCHIVE_URI#"$PREFIX"}
+  if [[ $OBJECT == "$ARCHIVE_URI" || ! $OBJECT =~ ^runs/([A-Za-z0-9_.-]+/)+models/[0-9a-f]{64}/model\.tar\.gz$ ]]; then
+    printf '%s\n' 'Set ARCHIVE_URI to the approved channel archive in the registry bucket.' >&2
+    exit 1
+  fi
+  RESOURCE="projects/_/buckets/$BUCKET/objects/$OBJECT"
+  gc storage buckets add-iam-policy-binding "gs://$BUCKET" --project="$P" \
+    --member="serviceAccount:$SA" --role="projects/$P/roles/piiModelArchiveReader" \
+    --condition="title=registry-$CHANNEL-archive,expression=resource.name == '$RESOURCE'"
+)
+```
+
+If a previous setup granted broader bucket access to this account, remove that
+binding once the needed object grants are in place.
+
+Grant the delivery login `READ` on `tsm-gates`, `tsm-training` and its channel's
+registered model. Use a new password for this login and save it in the password
+manager. These commands use the MLflow 3.18 API with Basic Auth over HTTPS.
+
+```bash
+python3 - "$MLFLOW_URI" "$LOGIN" "$REGISTRY_MODEL" <<'PY'
+import base64
+import getpass
+import json
+import sys
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+uri, login, model = sys.argv[1:]
+invalid_origin = "Set MLFLOW_URI to the tracking server's HTTPS origin."
+try:
+    origin = urlsplit(uri)
+    port = origin.port
+except ValueError:
+    raise SystemExit(invalid_origin) from None
+if (
+    origin.scheme != "https" or not origin.hostname or port == 0 or origin.username is not None
+    or origin.path not in ("", "/") or origin.query or origin.fragment or "\\" in uri
+    or any(char.isspace() for char in uri)
+):
+    raise SystemExit(invalid_origin)
+uri = f"https://{origin.netloc}"
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+opener = build_opener(NoRedirect())
+admin = getpass.getpass("MLflow admin password: ")
+password = getpass.getpass(f"New MLflow password for {login}: ")
+auth = "Basic " + base64.b64encode(f"admin:{admin}".encode()).decode()
+
+def call(path, data=None):
+    body = None if data is None else json.dumps(data).encode()
+    request = Request(uri + "/api/" + path, body, {"Content-Type": "application/json"})
+    request.add_unredirected_header("Authorization", auth)
+    with opener.open(request, timeout=20) as reply:
+        payload = reply.read()
+        return json.loads(payload) if payload else {}
+
+call("2.0/mlflow/users/create", {"username": login, "password": password})
+resources = [("registered_model", model)]
+for name in ("tsm-gates", "tsm-training"):
+    query = urlencode({"experiment_name": name})
+    experiment = call(f"2.0/mlflow/experiments/get-by-name?{query}")["experiment"]
+    resources.append(("experiment", experiment["experiment_id"]))
+for kind, identifier in resources:
+    call("3.0/mlflow/users/permissions/grant", {
+        "username": login, "resource_type": kind, "resource_id": identifier, "permission": "READ",
+    })
+PY
+
+read -rs -p 'Repeat the delivery login password: ' DELIVERY_PASSWORD
+printf '\n'
+printf '%s' "$DELIVERY_PASSWORD" |
+  gc secrets create "$SECRET" --project="$P" --replication-policy=automatic --data-file=-
+unset DELIVERY_PASSWORD
+gc secrets add-iam-policy-binding "$SECRET" --project="$P" \
+  --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+```
+
+Deploy the backend image from the approved gate configuration. Include these
+delivery variables in `--set-env-vars` and the password mapping in
+`--set-secrets` on subsequent deploys. For an already deployed image with
+delivery support, add the configuration with the following command.
+
+```bash
+gc run services update "$SERVICE" --project="$P" --region="$R" \
+  --update-env-vars="PII_MODEL_CHANNEL=$CHANNEL,PII_DELIVERY_BUCKET=$BUCKET,MLFLOW_TRACKING_URI=$MLFLOW_URI,MLFLOW_TRACKING_USERNAME=$LOGIN,MLFLOW_ALLOW_HTTP_REDIRECTS=false,MLFLOW_HTTP_REQUEST_TIMEOUT=10,MLFLOW_HTTP_REQUEST_MAX_RETRIES=0" \
+  --update-secrets="MLFLOW_TRACKING_PASSWORD=$SECRET:latest"
+```
+
+The runtime uses Cloud Run's service account credentials and the IAM
+Credentials API to sign the exact generation. [Cloud Storage signing permissions](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers)
 
 ### Use it from the app
 
