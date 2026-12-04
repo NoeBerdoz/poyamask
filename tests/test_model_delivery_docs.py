@@ -131,28 +131,52 @@ def test_demo_grant_and_removal_use_the_locked_archive_and_dvc_objects():
     assert added.count("resource.name.startsWith(") == 1
     assert "registry-publications/pii-student-demo/" in added
 
+    gate_inputs = next(
+        block
+        for block in re.findall(r"```bash\n(.*?)\n```", DEMO_PUBLICATION, re.S)
+        if 'demo_object add "$CACHE_BUCKET" "$GATE"' in block
+    )
     migration = next(
         block
         for block in re.findall(r"```bash\n(.*?)\n```", DEMO_PUBLICATION, re.S)
         if "demo_object remove" in block
     )
     stub = 'demo_model_acl() { printf "%s\\n" "$*"; }\n'
+    helpers = script.removesuffix("demo_student_bindings add")
+    retained_grants = subprocess.check_output(
+        ["bash", "-e", "-c", helpers + gate_inputs], text=True, cwd=GUIDE.parents[1]
+    ).splitlines()
     migrated = subprocess.check_output(
-        ["bash", "-e", "-c", script.removesuffix("demo_student_bindings add") + stub + migration],
+        ["bash", "-e", "-c", helpers + stub + migration],
         text=True,
         cwd=GUIDE.parents[1],
     )
-    revoke, binding = migrated.splitlines()
+    revoke, *removals = migrated.splitlines()
     assert revoke == "revoke pii-teacher-demo"
-    assert binding == (
-        "storage buckets remove-iam-policy-binding gs://tsm-machledata-anonymizer-dvc "
-        "--project=tsmmachledata-projet "
-        "--member=serviceAccount:github-demo-gate@tsmmachledata-projet.iam.gserviceaccount.com "
-        "--role=projects/tsmmachledata-projet/roles/piiModelArchiveReader "
-        "--condition=title=demo-gate-input,expression=resource.name == "
-        "'projects/_/buckets/tsm-machledata-anonymizer-dvc/objects/dvcstore/files/md5/"
-        "91/c273c657759469077982e11433d87c'"
-    )
+    v1 = "91/c273c657759469077982e11433d87c"
+    v2 = "df/1cfc5cf033a2a494532f5fd96206de"
+
+    def binding(action, account, title, object_suffix):
+        return (
+            f"storage buckets {action}-iam-policy-binding gs://tsm-machledata-anonymizer-dvc "
+            "--project=tsmmachledata-projet "
+            f"--member=serviceAccount:{account}@tsmmachledata-projet.iam.gserviceaccount.com "
+            "--role=projects/tsmmachledata-projet/roles/piiModelArchiveReader "
+            f"--condition=title={title},expression=resource.name == "
+            f"'projects/_/buckets/tsm-machledata-anonymizer-dvc/objects/dvcstore/files/md5/"
+            f"{object_suffix}'"
+        )
+
+    assert removals == [
+        binding("remove", "github-demo-gate", "demo-gate-input", v1),
+        binding("remove", "github-demo-publisher", "demo-publish-input", v1),
+        binding("remove", "github-demo-publisher", "demo-publish-input", v2),
+    ]
+    revoked_grants = {
+        line.replace("remove-iam-policy-binding", "add-iam-policy-binding") for line in removals
+    }
+    assert revoked_grants.isdisjoint(retained_grants)
+    assert binding("add", "github-demo-gate", "demo-gate-input", v2) in retained_grants
 
 
 @pytest.mark.parametrize(

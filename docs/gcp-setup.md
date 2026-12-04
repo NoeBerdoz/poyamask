@@ -781,14 +781,19 @@ gh variable set DEMO_REV --repo NoeBerdoz/tsm-machledata-anonymizer \
 ```
 
 **Migrate an existing teacher demo.** After deploying the student revision,
-revoke the old registered-model grants and remove the gate's GET on teacher
-v1 final. Keep the gate's three exact input grants on T2-dev, teacher v1 epoch
-1 and teacher v2 run 2. Those inputs still serve the two refusal scenarios.
+revoke the old registered-model grants. Remove the publisher's GET on both
+final teacher DVC objects and the gate's GET on teacher v1 final. Keep the
+gate's three exact input grants on T2-dev, teacher v1 epoch 1 and teacher v2
+run 2 for the two refusal scenarios.
 
 ```bash
 demo_model_acl revoke pii-teacher-demo
 demo_object remove "$CACHE_BUCKET" "$GATE" "$READER" demo-gate-input \
   dvcstore/files/md5/91/c273c657759469077982e11433d87c
+demo_object remove "$CACHE_BUCKET" "$PUBLISH" "$READER" demo-publish-input \
+  dvcstore/files/md5/91/c273c657759469077982e11433d87c
+demo_object remove "$CACHE_BUCKET" "$PUBLISH" "$READER" demo-publish-input \
+  dvcstore/files/md5/df/1cfc5cf033a2a494532f5fd96206de
 ```
 
 Use the saved teacher archive URIs and the live bucket policy to identify the
@@ -827,10 +832,11 @@ gc storage buckets get-iam-policy "gs://$ARCHIVE_BUCKET" --project="$P" --format
 ```
 
 After migration, confirm that the policies no longer grant the gate GET on
-teacher v1 final, the publisher or backend access to the teacher delivery
-objects, or the publisher CREATE under the old reservation prefix. Check
-inherited grants for the same permissions. Verify that the three refusal
-inputs and both new student DVC archives are still readable by the gate.
+teacher v1 final, the publisher GET on either final teacher DVC object, the
+publisher or backend access to the teacher delivery objects, or the publisher
+CREATE under the old reservation prefix. Check inherited grants for the same
+permissions. Verify that the gate can still read the three refusal inputs
+and both new student DVC archives.
 Run the two refusal dispatches, then approve and publish both students in
 order. Each publication exercises the publisher's exact archive permissions,
 the reservation grant and the backend's read and signing path. Check that each
@@ -849,6 +855,16 @@ status as a failed check. [Demo rehearsal](demonstration.md)
 Use the gate's own WIF access token in the same metadata check for
 `dvcstore/files/md5/91/c273c657759469077982e11433d87c` on the DVC bucket.
 On migration, require HTTP 403 for that object.
+
+With the publisher's own WIF access token from the `demo-publish` environment,
+run the same metadata GET against both final teacher DVC objects listed in
+the migration block. Confirm each object exists as the operator and require
+HTTP 403 for each publisher request. Using the same publisher identity, read
+both student archives in the DVC bucket, using the exact names from
+`dvc_object models/student/student-distilled-int8.tar.gz.dvc` and
+`dvc_object models/student/student-control-int8.tar.gz.dvc`. Require HTTP 200
+on each metadata GET and a successful content fetch with size and MD5 checks
+in each student publication job.
 
 **Remove access.** Run `demo_student_bindings remove` using the saved Bash
 block from the same revision. Run `demo_model_acl revoke pii-student-demo` to
