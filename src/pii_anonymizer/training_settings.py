@@ -129,6 +129,8 @@ def settings_for(params: dict, mode: str, run: str | None = None) -> dict:
             task_lr=5e-4,
             supervision="source",
         )
+        if student.get("role") == "qat":
+            settings.update(epochs=1, encoder_lr=1e-6, task_lr=5e-5)
     data = settings.get("data")
     if (
         not isinstance(data, str)

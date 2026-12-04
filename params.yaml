@@ -112,6 +112,8 @@ training:
       student: {mode: full, role: distilled}
     student-control:
       student: {mode: full, role: control}
+    student-qat:
+      student: {mode: full, role: qat}
 
 # The student (#69, docs/distillation.md). #70 screens every candidate on T2-val and keeps one.
 distillation:

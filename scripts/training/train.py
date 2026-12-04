@@ -131,6 +131,7 @@ class Trainer(ExtractorTrainer):
         checkpoint_rows: int | None = None,
         isolate_loader_rng: bool = True,
         student: bool = False,
+        qat=None,
     ):
         self.outputs = outputs
         self.checkpoint_rows = checkpoint_rows
@@ -139,6 +140,7 @@ class Trainer(ExtractorTrainer):
         self.checkpoints: dict[str, dict] = {}
         self.skipped_batches = 0
         self.student = student
+        self.qat = qat
         self.batches_seen = 0
         self.pending_batches = 0
         self.loss_checks = 0
@@ -280,6 +282,12 @@ class Trainer(ExtractorTrainer):
                 memo.update({id(b): b.detach().to("cpu", copy=True) for b in model.buffers()})
                 model = deepcopy(model, memo).merge_and_unload()
 
+        if self.qat is not None:
+            if not final:
+                raise ValueError("QAT only exports the end of epoch checkpoint")
+            self.qat.strip()
+            model.float()
+
         with TemporaryDirectory(dir=self.output_dir) as temporary:
             directory = Path(temporary) / "model"
             model.save_pretrained(str(directory))
@@ -313,6 +321,8 @@ def training_config(settings: dict, **overrides) -> TrainingConfig:
         # The validated frozen rows carry cache IDs and source supervision in
         # their schemas. The generic sanitizer drops these fields.
         config["validate_data"] = False
+    if settings.get("student", {}).get("role") == "qat":
+        config.update(weight_decay=0.01, scheduler_type="linear", warmup_ratio=0.1)
     if lora:
         config.update(
             use_lora=True,
@@ -328,8 +338,13 @@ def training_config(settings: dict, **overrides) -> TrainingConfig:
 def prepare_student_files(work: Path, pointer: Path, binding: dict) -> None:
     """Copy the additional inputs from the staged cloud directory onto worker disk."""
     staged = Path(binding["staged_directory"])
-    for name in ("pii_anonymizer", "student-init"):
-        shutil.copytree(staged / name, work / name)
+    shutil.copytree(staged / "pii_anonymizer", work / "pii_anonymizer")
+    if binding.get("source_checkpoint_sha256"):
+        from pii_anonymizer.student import QAT_SOURCE_NAME
+
+        shutil.copyfile(staged / QAT_SOURCE_NAME, work / QAT_SOURCE_NAME)
+    else:
+        shutil.copytree(staged / "student-init", work / "student-init")
     if binding["selection_sha256"]:
         name = "student-selection.json"
         shutil.copyfile(staged / name, work / name)
@@ -360,6 +375,7 @@ def main(
     if bool(student) != bool(student_inputs):
         raise ValueError("Student jobs require verified staged student inputs")
     inputs = json.loads(student_inputs) if student else None
+    qat = bool(student and student.get("role") == "qat")
     if student:
         prepare_student_files(params_path.parent, pointer, inputs)
     all_rows, data_md5 = read_rows(pointer)
@@ -384,6 +400,11 @@ def main(
         if student:
             from pii_anonymizer.student import (
                 INITIAL_MANIFEST,
+                QAT_CACHE_SHA256,
+                QAT_SOURCE_NAME,
+                QAT_SOURCE_SHA256,
+                TOKEN_SHA256,
+                extract_checkpoint,
                 file_sha256,
                 student_configuration,
                 verify_initial_checkpoint,
@@ -395,7 +416,7 @@ def main(
             if data_md5 != SUBSET_MD5 or effective["machine"] != "l4" or len(train) != 50_000:
                 raise ValueError("Student jobs require the frozen v2 subset and L4")
             selection = None
-            if student["mode"] == "full":
+            if student["mode"] == "full" and not qat:
                 selection_path = params_path.with_name("student-selection.json")
                 if file_sha256(selection_path) != inputs["selection_sha256"]:
                     raise ValueError("Staged student selection SHA-256 mismatch")
@@ -405,12 +426,41 @@ def main(
             if selection:
                 verify_screen_identity(selection, revision, params_sha256)
             model_path = params_path.with_name("student-init")
-            if file_sha256(model_path / INITIAL_MANIFEST) != inputs["initial_sha256"]:
-                raise ValueError("Staged initial checkpoint manifest SHA-256 mismatch")
-            initial = verify_initial_checkpoint(model_path, student)
-            if selection and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]:
-                raise ValueError("Full runs must start from the selected screen's initial weights")
+            if qat:
+                from pii_anonymizer.student_qat import SCHEME
+
+                source = params_path.with_name(QAT_SOURCE_NAME)
+                if inputs["source_checkpoint_sha256"] != QAT_SOURCE_SHA256:
+                    raise ValueError("QAT source archive binding differs from the frozen recipe")
+                extract_checkpoint(source, model_path, QAT_SOURCE_SHA256)
+                if json.loads((model_path / "labels.json").read_bytes()) != POLICY31:
+                    raise ValueError("QAT source must use ordered POLICY31")
+                effective.update(
+                    base_model="student-distilled epoch 2",
+                    model_revision=QAT_SOURCE_SHA256,
+                    source_checkpoint_sha256=QAT_SOURCE_SHA256,
+                    vocabulary_tokens_sha256=TOKEN_SHA256["full"],
+                    quantization_scheme=SCHEME,
+                )
+            else:
+                if file_sha256(model_path / INITIAL_MANIFEST) != inputs["initial_sha256"]:
+                    raise ValueError("Staged initial checkpoint manifest SHA-256 mismatch")
+                initial = verify_initial_checkpoint(model_path, student)
+                if (
+                    selection
+                    and initial["files_sha256"] != selection["choice"]["initial_files_sha256"]
+                ):
+                    raise ValueError("Full runs must use the selected screen's initial weights")
+                effective.update(
+                    base_model=initial["teacher_operating_point"],
+                    model_revision=initial["files_sha256"],
+                    teacher_archive_sha256=initial["teacher_archive_sha256"],
+                    initial_files_sha256=initial["files_sha256"],
+                    vocabulary_tokens_sha256=initial["tokens_sha256"],
+                )
             digest = inputs["cache_sha256"]
+            if qat and digest != QAT_CACHE_SHA256:
+                raise ValueError("QAT requires the frozen cache digest")
             if student["alpha"]:
                 if file_sha256(params_path.parent / CACHE) != digest:
                     raise ValueError("Staged target cache SHA-256 mismatch")
@@ -423,13 +473,8 @@ def main(
                 raise ValueError("The gold-only control takes no target cache")
             effective.update(
                 student=student,
-                base_model=initial["teacher_operating_point"],
-                model_revision=initial["files_sha256"],
-                teacher_archive_sha256=initial["teacher_archive_sha256"],
                 target_cache_sha256=digest,
-                initial_files_sha256=initial["files_sha256"],
                 selection_sha256=inputs["selection_sha256"],
-                vocabulary_tokens_sha256=initial["tokens_sha256"],
                 params_sha256=params_sha256,
             )
             examples = training_examples(train)
@@ -460,7 +505,19 @@ def main(
             },
             synchronous=True,
         )
-        model = AutoExtractor.from_pretrained(str(model_path)).to("cuda")
+        model_options = {"attention_backend": "standard"} if qat else {}
+        model = AutoExtractor.from_pretrained(str(model_path), **model_options).to("cuda")
+        qat_modules = None
+        if qat:
+            from pii_anonymizer.student import VOCAB_SIZES
+            from pii_anonymizer.student_qat import StudentQAT
+
+            if (
+                model.encoder.config.num_hidden_layers != 6
+                or model.encoder.get_input_embeddings().num_embeddings != VOCAB_SIZES["full"]
+            ):
+                raise ValueError("QAT requires the six-layer full-vocabulary student")
+            qat_modules = StudentQAT(model)
         if student:
             model.processor.sampling_config = None
         before = recall(model, holdout)
@@ -471,6 +528,7 @@ def main(
             checkpoint_rows=settings["checkpoint_rows"],
             isolate_loader_rng=profile is not None,
             student=bool(student),
+            qat=qat_modules,
         )
         if student:
             objective = partial(student_forward, model, alpha=student["alpha"], cache=cache)
