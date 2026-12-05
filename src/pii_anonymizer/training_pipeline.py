@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,21 @@ def delivered_student_config() -> tuple[dict, dict[str, str]]:
     return config["delivery"], provenance
 
 
+def release_platform(policy) -> dict[str, str]:
+    """Describe the runner and the int8 engine the loader selected for the release job."""
+    import torch
+
+    return {
+        "quantized_engine": policy.engine,
+        "activation_range": policy.activation_range,
+        "float_activation_layers": str(policy.float_activation_layers),
+        "torch_version": str(torch.__version__),
+        "machine": platform.machine(),
+        "runner_os": os.environ.get("ImageOS", "") or platform.platform(),
+        "runner_image_version": os.environ.get("ImageVersion", "unknown"),
+    }
+
+
 def run_student_evaluation() -> None:
     results = OUTPUT / STUDENT / "evaluation"
     results.mkdir(parents=True, exist_ok=True)
@@ -215,6 +231,12 @@ def run_student_evaluation() -> None:
         mlflow.log_param("artifact_sha256", artifact_hash, synchronous=True)
         mlflow.log_param("teacher_archive_sha256", teacher_hash, synchronous=True)
         detector = Gliner2Detector(int8_dir=folder, labels=POLICY31, threshold=cutoff)
+        platform_params = release_platform(detector.model.quantization_runtime)
+        print(
+            "Release platform: " + ", ".join(f"{k}={v}" for k, v in platform_params.items()),
+            flush=True,
+        )
+        mlflow.log_params(platform_params, synchronous=True)
         row = evaluate.evaluate(
             STUDENT,
             detector,
@@ -384,14 +406,18 @@ def summary(proof: bool, *, student: bool = False) -> None:
             metrics = next(rows, {})
     if metrics:
         recall = metrics.get("strict_recall") or "undefined"
+        protected = metrics.get("n_protected") or "?"
+        entities = metrics.get("n_entities") or "?"
         precision = metrics.get("char_precision") or "undefined"
+        correct = metrics.get("correct_chars") or "?"
+        predicted = metrics.get("predicted_chars") or "?"
+        size = metrics.get("size_bytes") or "?"
         lines.extend(
             [
                 "",
-                f"- Strict recall: {recall} ({metrics['n_protected']}/{metrics['n_entities']})",
-                f"- Character precision: {precision} "
-                f"({metrics['correct_chars']}/{metrics['predicted_chars']})",
-                f"- Model size: {metrics['size_bytes']} bytes",
+                f"- Strict recall: {recall} ({protected}/{entities})",
+                f"- Character precision: {precision} ({correct}/{predicted})",
+                f"- Model size: {size} bytes",
             ]
         )
     if training:

@@ -26,7 +26,7 @@ DATA_POINTER = Path("data/test/t2-dev.jsonl.dvc")
 INPUT_BUCKET = "tsm-machledata-anonymizer-dvc"
 PIPELINE = Path(".pipeline")
 EVIDENCE = PIPELINE / "demo-evidence"
-PARAMS_SHA256 = "d12ab857e069c061a1093ef895cbbe9d85f7772fbf318ca89422144663a44017"
+PARAMS_SHA256 = "528e15dfeb29301001054a585708a128a0509a460c48e7537e0d66312b3622fe"
 DVC_PIPELINE = """\
 stages:
   train:
