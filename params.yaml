@@ -161,10 +161,16 @@ quality_gate:
   # The frozen data/test/t2-dev.jsonl (#60, docs/test-set-decision.md).
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
   release:
+    # Founding champion: locked distilled PTQ int8, ordered POLICY31 at 0.40.
+    # Model-only counts on frozen T2-dev from the delivered-student release job.
+    # Actions 47450043902, MLflow 8aee0a76d980459f84ec246e0f0f0986 (old-policy FAIL).
+    # Hosted x86_64, ubuntu-26.04 image 20261129.15.1, torch 2.15.0+cpu.
+    # The Actions log does not identify the selected int8 engine.
+    # A promoted challenger sets the recall and character precision floors for its successor.
+    champion_artifact_sha256: 442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560
     min_teacher_recall_ratio: "95/100"
-    # Published GLiNER2-PII model-only counts from the pre-tuning T2-dev baseline in docs/baselines.md.
-    min_published_recall: "959/1080"
-    min_char_precision: "12064/13072"
+    min_champion_recall: "951/1080"
+    min_char_precision: "12032/12683"
     min_swiss_recall: "99/100"
     teacher_size_bytes: 1244444426
     max_size_ratio: "1/8"

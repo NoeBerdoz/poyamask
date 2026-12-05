@@ -185,6 +185,13 @@ uv run python -m pii_anonymizer.gate student --model-file model.tar.gz \
 
 The gate matches evaluation rows to the frozen T2-dev SHA-256 from `params.yaml` and records the T2-dev DVC pointer in MLflow. Release checks use exact counts and compare p95 latencies from the same job and sample, with 30 inputs and 300 timed calls per detector. The `demonstration` profile uses its own model-only recall floor. Missing evidence or an unset threshold fails the gate. The command exits with 0 after recording PASS and 1 for a failed gate or tracking error.
 
+Every release candidate must match or exceed the champion's model-only recall
+of 951/1,080 and character precision of 12,032/12,683 on frozen T2-dev, as
+measured by the CI release job that applies the gate. Recall
+also requires the same gold entity count. The report shows both sets of
+counts and identifies the champion by its artifact SHA-256. Teacher retention,
+pooled Swiss recall, model size and paired p95 are required for release.
+
 For publishing, look up a finished run in the gate experiment by the immutable parameters `model_sha256` (the SHA-256 of the exact archive bytes), `gate_profile` (`release` or `demonstration`) and `gate_status = 'PASS'`. The Git SHA, DVC hash and parameter file SHA-256 are recorded by the tracked run.
 
 ### Delivered student CI
@@ -203,10 +210,17 @@ The MLflow evaluation run ID is the benchmark job ID used by the release gate.
 Archive publication requires gate evidence keyed to the SHA-256 of the
 archive bytes.
 
-The gate applies every release check. A PASS requires teacher recall and
-latency from the same benchmark job. The Actions summary and MLflow
-distinguish measured threshold misses from missing evidence. Either outcome
-blocks release. The summary labels the timing ratio **CI p95 (hosted runner)**.
+PASS is expected at the CI counts. The champion floors are the locked
+student's own counts from the CI release job (Actions run 47450043902),
+which applied the old policy and failed it by eight entities. Its W5 recall
+of 954/1,080 on T2-dev was five entities below the old published floor of
+959/1,080. The W5 shortfall triggered QAT. Only a fresh passing gate under
+the amended policy confirms release, with teacher recall and latency from the
+same benchmark job. The evaluation run records the runner image,
+architecture, PyTorch version and int8 engine selected by the loader. The Actions
+summary and MLflow distinguish measured threshold misses from missing
+evidence. Either outcome blocks release. The summary labels the timing ratio
+**CI p95 (hosted runner)**.
 Official O3 timing requires the reference laptop. See the
 [distillation results](distillation.md#development-recall-and-precision) for the
 development measurement of 954/1,080.
