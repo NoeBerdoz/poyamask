@@ -1,18 +1,18 @@
 # O5 demonstration, 7 December 2026
 
-The demonstration gate uses strict recall on frozen T2-dev and compares exact fractions against the `837/1080` floor (77.50%) in `params.yaml`. On CPU, teacher v1 epoch 1 protected 806/1,080 spans and failed. Teacher v2 run 2 protected 991/1,080 spans and passed. Evaluation selects the ordered prompts and cutoff by archive SHA-256 and records both in the gate report. [Teacher operating point](teacher.md#operating-point)
+The demonstration gate uses strict recall on frozen T2-dev and compares exact fractions against the `837/1080` floor (77.50%) in `params.yaml`. On CPU, teacher v1 epoch 1 protected 806/1,080 spans and failed. The delivered int8 student protected 954/1,080 spans at 0.40, and the int8 control protected 895/1,080 spans at 0.65. Both students use ordered `POLICY31` and pass. Evaluation selects the ordered prompts and cutoff by archive SHA-256 and records both in the gate report. [Teacher operating point](teacher.md#operating-point)
 
 ## Prepare the rehearsal
 
-Set `DEMO_REV` to the full commit SHA from `main` after [the app delivery PR](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/124) and the lockfile PR have both merged. Redeploy `pii-backend-demo` from that commit and set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-teacher-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
+Set `DEMO_REV` to the full commit SHA from `main` after the demo student delivery and release policy changes have both merged. Redeploy `pii-backend-demo` from that commit and set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-student-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
 
-Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both teachers, use fresh passing gate runs and record the actual version numbers for the next pair.
+Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both students, use fresh passing gate runs and record the actual version numbers for the next pair.
 
 For scenarios 1–4, open **Actions → Demo gate and publish → Run workflow**, choose **main**, then select the scenario below. Open the run's **Summary** for the verdict, gate run ID, archive and policy SHA-256, and evaluation metrics when available. Download `demo-gate-evidence` for the gate report, DVC pipeline and lock, and gate and verdict logs. For scenarios 3 and 4, the repository owner checks the gate summary and uses **Review deployments → demo-publish → Approve and deploy**, including for their own dispatch. Set up the two environments and pre-grant backend access to both archives before dispatching. [Demo publication setup](gcp-setup.md#demo-publication-from-github-actions)
 
 ### Prepare the local fallback
 
-Run the commands in order in one Bash session if using the local fallback for the gates. The temporary DVC `train` stage stages an existing archive for evaluation. Each teacher's `training.json` identifies its original cloud training run. Keep the temporary `dvc.yaml` and its lock with the evidence.
+Run the commands in order in one Bash session if using the local fallback for the gates. The temporary DVC `train` stage stages an existing archive for evaluation. The teacher metadata and the demonstration student locks identify their original cloud training runs. Keep the temporary `dvc.yaml` and its lock with the evidence.
 
 ```bash
 set -euo pipefail
@@ -20,10 +20,11 @@ set -euo pipefail
 REHEARSAL_DIR="$(mktemp -d)/demo"
 git worktree add --detach "$REHEARSAL_DIR" "$DEMO_REV"
 cd "$REHEARSAL_DIR"
-uv sync --locked --group gliner2-tests
+uv sync --locked --group gliner2-tests --group model-delivery
 uv run --locked --no-sync dvc pull data/test/t2-dev.jsonl.dvc \
-  models/teacher-v1/epoch-1.tar.gz.dvc models/teacher-v1/model.tar.gz.dvc \
-  models/teacher-v2/model.tar.gz.dvc
+  models/teacher-v1/epoch-1.tar.gz.dvc models/teacher-v2/model.tar.gz.dvc \
+  models/student/student-distilled-int8.tar.gz.dvc \
+  models/student/student-control-int8.tar.gz.dvc
 mkdir -p .pipeline
 cat > dvc.yaml <<'YAML'
 stages:
@@ -125,32 +126,40 @@ fi
 
 Expect exit status 1 and the missing-evaluation FAIL line. Keep the log and the MLflow run link showing `gate_status=FAIL` and the archive SHA-256. Continue to scenario 3 in the same shell once both failures match.
 
-## 3. Publish teacher v2 run 2 and install it on the laptop
+## 3. Publish the delivered int8 student and install it on the laptop
 
-Dispatch `publish-teacher-v2-run2`. Check **PASS**, `991/1080` and `v2-aug-run2-e1` at 0.40 in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
+Dispatch `publish-delivered-student`. Check **PASS**, `954/1080` and `student-distilled-int8` with ordered `POLICY31` at 0.40 in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
 
 ### Local fallback for scenario 3
 
-```sh
-cp models/teacher-v2/model.tar.gz .pipeline/input.tar.gz
-cp models/teacher-v2/training.json .pipeline/training.json
-uv run --locked --no-sync dvc repro evaluate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+Run this in the fallback worktree after preserving the scenario 1 and 2 files. Use the gate login for `gate` and switch to the publishing login before `publish_student`.
+
+```bash
+mv .pipeline .pipeline-scenarios-1-2
+gate_student() {
+  uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$1" stage &&
+    uv run --locked --no-sync dvc repro evaluate &&
+    uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
+    uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict &&
+    cp dvc.yaml dvc.lock .pipeline/
+}
+publish_student() {
+  local gate_run_id
+  gate_run_id=$(python3 -c 'import json; print(json.load(open(".pipeline/gate.json"))["run_id"])') || return
+  uv run --locked --no-sync python -m pii_anonymizer.registry \
+    --archive .pipeline/model.tar.gz --gate-run-id "$gate_run_id" \
+    --model student --target demo
+}
+gate_student publish-delivered-student
 ```
 
-Expect `demonstration recall: PASS` with `991/1080` and an operating point of `v2-aug-run2-e1` with ordered `POLICY31` at 0.40. After `verdict` succeeds, save the gate report and lock. Use the publishing login for the registry command.
+Expect `demonstration recall: PASS` with `954/1080` and the 0.40 operating point. Use the publishing login after the verdict succeeds.
 
-```sh
-cp .pipeline/gate.json .pipeline/teacher-v2-run2-gate.json
-cp dvc.lock .pipeline/teacher-v2-run2-dvc.lock
-GATE_RUN_ID=$(python3 -c 'import json; print(json.load(open(".pipeline/teacher-v2-run2-gate.json"))["run_id"])')
-uv run --locked --no-sync python -m pii_anonymizer.registry \
-  --archive .pipeline/model.tar.gz --gate-run-id "$GATE_RUN_ID" \
-  --model teacher --target demo
+```bash
+publish_student
 ```
 
-In MLflow, check the published version's gate run, archive hash, `archive_uri` and `archive_generation`. Grant the demo service account read access to that exact object. Confirm the backend offers this version and the SHA-256 starts with `425c8d1a`. Use the actual registry version for all evidence. The first publication in an empty registry is v1. [Exact-object grant](gcp-setup.md#model-delivery-permissions)
+In MLflow, check the version's gate run, archive hash, `archive_uri` and `archive_generation`. Confirm the backend offers this version and the SHA-256 starts with `a450a8ca`. Use the actual registry version in the evidence. The first publication in an empty registry is v1. [Pre-grant both exact objects](gcp-setup.md#demo-publication-from-github-actions)
 
 ### Install on the laptop
 
@@ -169,43 +178,35 @@ unset PII_MODEL_DIR PII_TEST_SLOWDOWN_SECONDS
 uv run --locked --no-sync python -m pii_anonymizer
 ```
 
-Click **Install latest approved detection model**, then send a short prompt with fake data. Open **Installed models** and keep the screenshot, the installation record, the `models:/pii-teacher-demo/<version>` identifier, the MLflow version link and the PASS report. Match the installed hash and gate run ID to the published version. Keep the signed URL and token out of the evidence.
+Click **Install latest approved detection model**, then send a short prompt with fake data. Open **Installed models** and keep the screenshot, the installation record, the `models:/pii-student-demo/<version>` identifier, the MLflow version link and the PASS report. Match the installed hash and gate run ID to the published version. Keep the signed URL and token out of the evidence.
 
 ## 4. A failed download keeps the installed version
 
-Once the laptop installation in scenario 3 is recorded, dispatch `publish-teacher-v1-final`. Check **PASS**, `865/1080` and `teacher-v1` at 0.50 in the Summary. Approve **demo-publish** and wait for the Summary to confirm the backend offers the new version and full archive SHA-256. Continue to the laptop proxy steps below.
+Once the laptop installation in scenario 3 is recorded, dispatch `publish-control-student`. Check **PASS**, `895/1080` and `student-control-int8` with ordered `POLICY31` at 0.65 in the Summary. Approve **demo-publish** and wait for the Summary to confirm the backend offers the new version and full archive SHA-256. Continue to the laptop proxy steps below.
 
 ### Local fallback for scenario 4
 
-After the laptop has installed teacher v2 run 2, stage teacher v1 final with its own training record. Expect a separate demonstration PASS with `865/1080` and `TARGETS` at 0.50.
+After installing the delivered student, switch back to the gate login. Keep scenario 3's evidence and stage the control.
 
-```sh
-cp models/teacher-v1/model.tar.gz .pipeline/input.tar.gz
-cp models/teacher-v1/training.json .pipeline/training.json
-uv run --locked --no-sync dvc repro evaluate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+```bash
+mv .pipeline .pipeline-scenario-3
+gate_student publish-control-student
 ```
 
-After `verdict` succeeds, save the evidence and use the publishing login again.
+Expect a separate demonstration PASS with `895/1080` at 0.65. Switch to the publishing login once the verdict succeeds.
 
-```sh
-cp .pipeline/gate.json .pipeline/teacher-v1-final-gate.json
-cp dvc.lock .pipeline/teacher-v1-final-dvc.lock
-GATE_RUN_ID=$(python3 -c 'import json; print(json.load(open(".pipeline/teacher-v1-final-gate.json"))["run_id"])')
-uv run --locked --no-sync python -m pii_anonymizer.registry \
-  --archive .pipeline/model.tar.gz --gate-run-id "$GATE_RUN_ID" \
-  --model teacher --target demo
+```bash
+publish_student
 ```
 
-Grant the demo service account read access to the new version's exact object and retain the earlier grant. Confirm `/models/demo/latest` offers the new version and the SHA-256 starts with `5911bc56`. An unreadable object makes the backend fall back before the laptop can attempt the download.
+Retain the backend's read grants on both exact archives. Confirm `/models/demo/latest` offers the new control version and the SHA-256 starts with `2adadd6e`. An unreadable object makes the backend fall back before the laptop can attempt the download.
 
 ### Block the archive download on the laptop
 
 Record the active hash from the app and stop it. In the same laptop shell, take a read-only snapshot of the installation rows and point the app's HTTPS proxy at a closed loopback port. Use a subshell so only this app launch inherits the proxy settings. Both the offer and archive requests use the proxy-aware Python opener. `NO_PROXY` lets the exact backend and Sentry hostnames and loopback connect directly. The Cloud Storage download goes to the closed proxy port. Any other HTTPS host outside the bypass list would also use that proxy.
 
 ```sh
-DB="$PII_MODEL_STORE/demo/installed.sqlite3"
+DB="$PII_MODEL_STORE/pii-student-demo/installed.sqlite3"
 EVIDENCE=$(mktemp -d "${TMPDIR:-/tmp}/pii-demo-evidence.XXXXXX")
 installed_rows() {
   sqlite3 -readonly -header -tabs "$DB" \
@@ -249,7 +250,7 @@ PY
 )
 ```
 
-Click **Install any available model update**. On the first pair, the warning reads “The download for v2 could not start, so the app is still using pii-teacher-demo v1.” Save the warning and active hash for the actual version numbers. Send another short fake prompt with the retained model. Stop the app and compare the rows.
+Click **Install any available model update**. On the first pair, the warning reads “The download for v2 could not start, so the app is still using pii-student-demo v1.” Save the warning and active hash for the actual version numbers. Send another short fake prompt with the retained model. Stop the app and compare the rows.
 
 ```sh
 installed_rows > "$EVIDENCE/installed-after.tsv"
@@ -267,10 +268,10 @@ Early in the demo, send three to five short fake requests from the warmed app on
 ## Rehearsal checklist
 
 - [ ] Pin `DEMO_REV` after both PRs merge. Check that the demo backend and each gate use that revision and its unchanged `params.yaml`.
-- [ ] Confirm access to all three DVC archives, frozen T2-dev, MLflow, the demo backend and the app's Sentry project.
+- [ ] Confirm access to the four DVC archives, frozen T2-dev, MLflow, the demo backend and the app's Sentry project.
 - [ ] Pre-pull the archives, time one install on the presentation network, and warm up the backend.
 - [ ] Rehearse all five scenarios with a fresh foreground store. Check the exact recall counts and that the degraded checkpoint trails by at least 3 percentage points.
-- [ ] Publish teacher v2 run 2 first and teacher v1 final second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
+- [ ] Publish the delivered int8 student first and the int8 control second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
 - [ ] Check the refused archive download, unchanged SQLite rows and active hash, and a successful fake prompt after the failure. Match all installs to same-hash PASS runs and record zero unmatched installs.
 - [ ] Check the Sentry rule is resolved before presenting. Warm the separate app, record a dated rehearsal alert as fallback and keep the slow app alive for the flush.
 - [ ] Link the five pieces of evidence in [NoeBerdoz/tsm-machledata-anonymizer#67](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/67).

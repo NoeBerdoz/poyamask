@@ -67,8 +67,10 @@ def test_record_uses_the_expected_gate_and_sanitizes_evidence(name, tmp_path, mo
     monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
     monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
     demo.PIPELINE.mkdir()
-    scenario.training.parent.mkdir(parents=True)
-    scenario.training.write_bytes((ROOT / scenario.training).read_bytes())
+    if not scenario.student:
+        record = scenario.archive.with_name("training.json")
+        record.parent.mkdir(parents=True)
+        record.write_bytes((ROOT / record).read_bytes())
     demo.DATA_POINTER.parent.mkdir(parents=True)
     demo.DATA_POINTER.with_suffix("").write_bytes(DATASET)
     Path("dvc.yaml").write_text(demo.DVC_PIPELINE)
@@ -131,14 +133,20 @@ def test_infrastructure_errors_and_wrong_refusals_fail(name, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("name", demo.SCENARIOS)
-def test_scenarios_match_committed_pointers_and_training_records(name):
+def test_scenarios_match_committed_pointers_and_training_records(name, monkeypatch):
+    monkeypatch.chdir(ROOT)
     scenario = demo.SCENARIOS[name]
     assert (ROOT / f"{scenario.archive}.dvc").is_file()
-    training = json.loads((ROOT / scenario.training).read_bytes())
+    training = scenario.training_record
     expected = (
         training["epoch_1"]["sha256"] if name == "degraded-epoch-1" else training["model_sha256"]
     )
-    assert scenario.sha256 == expected
+    if scenario.student:
+        selection = json.loads(scenario.student.selection.read_bytes())
+        assert selection["source_checkpoint_sha256"] == expected
+        assert scenario.sha256 == scenario.student.archive_sha256
+    else:
+        assert scenario.sha256 == expected
     assert demo.sha256_file(ROOT / "params.yaml") == demo.PARAMS_SHA256
 
 
@@ -198,15 +206,15 @@ def install_exact_get_transport(monkeypatch, objects):
 @pytest.mark.parametrize("include_dataset", [True, False])
 def test_cold_input_fetch_uses_only_exact_object_gets(tmp_path, monkeypatch, include_dataset):
     monkeypatch.chdir(tmp_path)
-    scenario = demo.SCENARIOS["publish-teacher-v2-run2"]
-    archive = b"teacher archive fixture"
+    scenario = demo.SCENARIOS["publish-delivered-student"]
+    archive = b"student archive fixture"
     dataset = demo.DATA_POINTER.with_suffix("")
     objects = {}
     if include_dataset:
         objects[write_pointer(dataset, DATASET)] = DATASET
     objects[write_pointer(scenario.archive, archive)] = archive
     calls = install_exact_get_transport(monkeypatch, objects)
-    argv = ["demo_publish", "publish-teacher-v2-run2", "fetch"]
+    argv = ["demo_publish", "publish-delivered-student", "fetch"]
     if include_dataset:
         argv.append("--with-dataset")
     monkeypatch.setattr(sys, "argv", argv)
@@ -224,10 +232,10 @@ def test_cold_input_fetch_uses_only_exact_object_gets(tmp_path, monkeypatch, inc
 @pytest.mark.parametrize(("payload", "field"), [(b"short", "size"), (b"wrong bytes", "MD5")])
 def test_input_fetch_rejects_wrong_size_or_md5(tmp_path, monkeypatch, capsys, payload, field):
     monkeypatch.chdir(tmp_path)
-    scenario = demo.SCENARIOS["publish-teacher-v2-run2"]
+    scenario = demo.SCENARIOS["publish-delivered-student"]
     name = write_pointer(scenario.archive, b"right bytes")
     calls = install_exact_get_transport(monkeypatch, {name: payload})
-    monkeypatch.setattr(sys, "argv", ["demo_publish", "publish-teacher-v2-run2", "fetch"])
+    monkeypatch.setattr(sys, "argv", ["demo_publish", "publish-delivered-student", "fetch"])
 
     with pytest.raises(SystemExit) as error:
         demo.main()
@@ -255,7 +263,7 @@ def test_input_fetch_rejects_wrong_size_or_md5(tmp_path, monkeypatch, capsys, pa
 def test_offer_requires_the_exact_version_hash_and_gate(key, value):
     offer = {
         "channel": "demo",
-        "model": "pii-teacher-demo",
+        "model": "pii-student-demo",
         "version": 5,
         "sha256": demo.V2_SHA256,
         "gate_run_id": RUN_ID,
@@ -264,3 +272,20 @@ def test_offer_requires_the_exact_version_hash_and_gate(key, value):
     demo.verify_offer(offer, 5, demo.V2_SHA256, RUN_ID)
     with pytest.raises(demo.DemoError, match="did not offer"):
         demo.verify_offer({**offer, key: value}, 5, demo.V2_SHA256, RUN_ID)
+
+
+def test_dispatch_choices_and_publisher_match_the_scenarios():
+    import yaml
+
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/demo-publish.yml").read_bytes(), Loader=yaml.BaseLoader
+    )
+    options = workflow["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]
+    assert options == list(demo.SCENARIOS)
+    publish = workflow["jobs"]["publish"]
+    assert "needs.gate.outputs.verdict == 'PASS'" in publish["if"]
+    assert publish["environment"] == "demo-publish"
+    for name, scenario in demo.SCENARIOS.items():
+        assert (f"inputs.scenario == '{name}'" in publish["if"]) == (scenario.student is not None)
+    assert any("--model student --target demo" in step.get("run", "") for step in publish["steps"])
+    assert any("verify-publication" in step.get("run", "") for step in publish["steps"])

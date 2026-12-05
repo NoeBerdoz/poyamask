@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from pii_anonymizer.demo_students import CONTROL, DELIVERED, REGISTRY_MODEL, DemoStudent
+
 if TYPE_CHECKING:
     from google.cloud.storage import Bucket
 
@@ -46,7 +48,6 @@ stages:
 """
 MISSING = "no T2-dev evaluation results for checkpoint in this job"
 REFUSAL = "The gate did not record PASS"
-REGISTRY_MODEL = "pii-teacher-demo"
 
 
 @dataclass(frozen=True)
@@ -55,10 +56,17 @@ class Scenario:
     sha256: str
     verdict: str
     protected: int | None
+    student: DemoStudent | None = None
 
     @property
-    def training(self) -> Path:
-        return self.archive.with_name("training.json")
+    def training_record(self) -> dict:
+        if self.student:
+            return {
+                "run_id": self.student.training_run_id,
+                "job": self.student.training_job,
+                "model_sha256": self.student.source_checkpoint_sha256,
+            }
+        return json.loads(self.archive.with_name("training.json").read_bytes())
 
 
 V2 = Path("models/teacher-v2/model.tar.gz")
@@ -71,12 +79,11 @@ SCENARIOS = {
         806,
     ),
     "missing-evaluation": Scenario(V2, V2_SHA256, "FAIL", None),
-    "publish-teacher-v2-run2": Scenario(V2, V2_SHA256, "PASS", 991),
-    "publish-teacher-v1-final": Scenario(
-        Path("models/teacher-v1/model.tar.gz"),
-        "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b",
-        "PASS",
-        865,
+    "publish-delivered-student": Scenario(
+        DELIVERED.archive, DELIVERED.archive_sha256, "PASS", 954, DELIVERED
+    ),
+    "publish-control-student": Scenario(
+        CONTROL.archive, CONTROL.archive_sha256, "PASS", 895, CONTROL
     ),
 }
 
@@ -149,18 +156,36 @@ def stage(scenario: Scenario) -> None:
     verify_archive(scenario, scenario.sha256)
     config = yaml.safe_load(pipeline.PARAMS.read_bytes())
     pipeline.validate_dataset(pipeline.validate_gate_inputs(config))
-    training = json.loads(scenario.training.read_bytes())
+    training = scenario.training_record
     digest = (
         training["epoch_1"]["sha256"]
         if scenario.archive.name == "epoch-1.tar.gz"
         else training["model_sha256"]
     )
-    if digest != scenario.sha256 or not re.fullmatch("[0-9a-f]{32}", training["run_id"]):
+    if not scenario.student and (
+        digest != scenario.sha256 or not re.fullmatch("[0-9a-f]{32}", training["run_id"])
+    ):
         raise DemoError("Training record does not identify the selected archive")
     PIPELINE.mkdir()
     shutil.copyfile(scenario.archive, PIPELINE / "input.tar.gz")
-    shutil.copyfile(scenario.training, PIPELINE / "training.json")
-    Path("dvc.yaml").write_text(DVC_PIPELINE, encoding="utf-8")
+    (PIPELINE / "training.json").write_text(json.dumps(training) + "\n", encoding="utf-8")
+    dvc_pipeline = DVC_PIPELINE
+    if scenario.student:
+        dependencies = (
+            "params.yaml",
+            "src/pii_anonymizer/demo_students.py",
+            "src/pii_anonymizer/delivery.py",
+            "src/pii_anonymizer/baselines.py",
+            "src/pii_anonymizer/training_pipeline.py",
+            "src/pii_anonymizer/quantize_gliner2.py",
+            str(scenario.student.selection),
+        )
+        dvc_pipeline = dvc_pipeline.replace(
+            "    outs:\n      - .pipeline/evaluation",
+            "".join(f"      - {path}\n" for path in dependencies)
+            + "    outs:\n      - .pipeline/evaluation",
+        )
+    Path("dvc.yaml").write_text(dvc_pipeline, encoding="utf-8")
     if scenario.protected is None:
         results = PIPELINE / "evaluation"
         results.mkdir()
@@ -233,7 +258,7 @@ def record(scenario: Scenario) -> None:
     report = json.loads(pipeline.REPORT.read_bytes())
     check = check_outcome(scenario, report, gate.returncode, verdict.returncode, verdict.stderr)
     dataset_sha256 = sha256_file(DATA_POINTER.with_suffix(""))
-    training_run_id = json.loads(scenario.training.read_bytes())["run_id"]
+    training_run_id = scenario.training_record["run_id"]
     if report["git_sha"] != git_sha:
         raise DemoError("Gate report came from a different checkout")
     if scenario.protected is not None:
@@ -271,6 +296,8 @@ def record(scenario: Scenario) -> None:
         )
     }
     evidence.update(params_sha256=PARAMS_SHA256, training_run_id=training_run_id)
+    if scenario.student:
+        evidence.update(scenario.student.export_tags())
     EVIDENCE.mkdir()
     (EVIDENCE / "gate.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     (EVIDENCE / "gate.log").write_text(
@@ -329,9 +356,9 @@ def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
     from pii_anonymizer import registry
     from pii_anonymizer.tracking import validate_tracking_uri
 
-    match = re.fullmatch(r"models:/pii-teacher-demo/([1-9][0-9]*)", result.read_text().strip())
-    if not match or scenario.verdict != "PASS":
-        raise DemoError("Publisher did not return a demo teacher version")
+    match = re.fullmatch(rf"models:/{REGISTRY_MODEL}/([1-9][0-9]*)", result.read_text().strip())
+    if not match or not scenario.student or scenario.verdict != "PASS":
+        raise DemoError("Publisher did not return a demo student version")
     number = int(match[1])
     version = registry._client().get_model_version(REGISTRY_MODEL, number)
     tags = version.tags
@@ -341,10 +368,9 @@ def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
         or tags["gate_run_id"] != gate_run_id
         or tags["model_sha256"] != scenario.sha256
         or not re.fullmatch(r"[1-9][0-9]*", generation)
-        or not re.fullmatch(
-            rf"gs://[a-z0-9._-]+/runs/(?:[\w.-]+/)+models/{scenario.sha256}/model\.tar\.gz",
-            uri,
-        )
+        or not re.fullmatch(rf"gs://[a-z0-9._-]+/{re.escape(scenario.student.object_name)}", uri)
+        or tags.get("training_run_id") != scenario.student.training_run_id
+        or any(tags.get(key) != value for key, value in scenario.student.export_tags().items())
     ):
         raise DemoError("Registry version metadata differs from the verified publication")
     append(
