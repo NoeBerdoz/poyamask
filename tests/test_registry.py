@@ -139,7 +139,6 @@ def publication(tmp_path, monkeypatch):
     config = yaml.safe_load((Path(__file__).resolve().parents[1] / "params.yaml").read_text())
     config["quality_gate"]["t2_dev_sha256"] = DATASET_SHA
     config["quality_gate"]["demonstration"]["min_recall"] = "1/2"
-    config["quality_gate"]["release"].update(min_published_recall="9/10", min_char_precision="9/10")
     params.write_text(yaml.safe_dump(config))
     params_sha = hashlib.sha256(params.read_bytes()).hexdigest()
     experiments = config["tracking"]["experiments"]
@@ -513,13 +512,21 @@ def test_concurrent_publishers_share_one_registry_creation(publication, monkeypa
     assert len(p.client.search_model_versions()) == 1
 
 
-def test_publish_with_historical_approved_params(publication, tmp_path):
+@pytest.mark.parametrize(
+    ("key", "new_value"),
+    [
+        ("min_champion_recall", "99/100"),
+        ("min_char_precision", "99/100"),
+        ("champion_artifact_sha256", "f" * 64),
+    ],
+)
+def test_publish_with_historical_approved_params(publication, tmp_path, key, new_value):
     p = publication
     run_id = p.record_gate()
     historical = tmp_path / "approved-at-gate.yaml"
     historical.write_bytes(p.params.read_bytes())
     config = yaml.safe_load(p.params.read_bytes())
-    config["quality_gate"]["release"]["min_published_recall"] = "99/100"
+    config["quality_gate"]["release"][key] = new_value
     p.params.write_text(yaml.safe_dump(config))
 
     with pytest.raises(registry.PublicationError, match="gate thresholds differ"):
