@@ -33,7 +33,6 @@ from pii_anonymizer.spans import parse_dataset
 from pii_anonymizer.student import extract_checkpoint
 from pii_anonymizer.student_evaluation import (
     T1,
-    T1_PUBLISHED_RECALL,
     T1_SHA256,
     TEACHER_V1_SHA256,
     locked_int8,
@@ -50,17 +49,26 @@ FINAL = T1.with_name("t2-final.jsonl")
 MANIFEST = T1.with_name("t2-final-holdout.json")
 FINAL_SHA256 = "ad2c56c7742521b21d2e60468cf273ce2631ec06883521010ae79957d3de8b01"
 REPORT = Path(".pipeline/final-evaluation.json")
+STUDENT = "student-distilled-int8"
+STUDENT_ARTIFACT_SHA256 = "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
+# The SMART rules of docs/smart-goals.md. T2-final is judged on these constants only.
+O1_TEACHER_RECALL_RATIO = "95/100"
+O1_T1_PUBLISHED_RECALL = "5867/7275"
+O1_PUBLISHED_RECALL_RATIO = "1/1"
+O1_SWISS_RECALL = "99/100"
+O2_PUBLISHED_PRECISION_RATIO = "1/1"
+# The amended T2-dev release gate. It is checked so that a silent change stops the run,
+# and recorded as provenance. It never sets a T2-final verdict.
 RELEASE = {
+    "champion_artifact_sha256": STUDENT_ARTIFACT_SHA256,
     "min_teacher_recall_ratio": "95/100",
-    "min_published_recall": "959/1080",
-    "min_char_precision": "12064/13072",
+    "min_champion_recall": "951/1080",
+    "min_char_precision": "12032/12683",
     "min_swiss_recall": "99/100",
     "teacher_size_bytes": 1244444426,
     "max_size_ratio": "1/8",
     "max_p95_ratio": "2/3",
 }
-STUDENT = "student-distilled-int8"
-STUDENT_ARTIFACT_SHA256 = "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
 CONTROL = "student-control-int8"
 CONTROL_SELECTION_SHA256 = "ab653d3e99bccf5878fac69ab6fea8b1fb8b9cc48288c030f2553e1c158c2624"
 CONTROL_ARTIFACT_SHA256 = "e059cba3a4f6408e6d3366756b44b7c629db3cc8ee9fb5ad594614ba1efff5d8"
@@ -191,17 +199,45 @@ def comparison(actual, floor):
     return {"actual": actual, "minimum": floor, "verdict": "PASS" if passed else "FAIL"}
 
 
-def final_rules(models, release):
+def scaled(ratio, measured):
+    return None if measured is None else Fraction(ratio) * measured
+
+
+def smart_rules():
+    return {
+        "source": "constants in pii_anonymizer.final_evaluation",
+        "o1_teacher_v1_retention": O1_TEACHER_RECALL_RATIO,
+        "o1_published_recall": {
+            T1.stem: O1_T1_PUBLISHED_RECALL,
+            FINAL.stem: f"{O1_PUBLISHED_RECALL_RATIO} of the same-run published recall",
+        },
+        "o1_swiss_recall": O1_SWISS_RECALL,
+        "o2_character_precision": (
+            f"{O2_PUBLISHED_PRECISION_RATIO} of the same-run published character precision"
+        ),
+    }
+
+
+def check_release_settings(release):
+    if release != RELEASE:
+        raise ValueError("params.yaml release settings differ from the amended release gate")
+
+
+def final_rules(models):
     o1 = {}
-    retention_floor = Fraction(release["min_teacher_recall_ratio"])
     for dataset in (T1.stem, FINAL.stem):
         student = models[STUDENT]["scores"][dataset]["strict_recall"]
         teacher = models[TEACHER]["scores"][dataset]["strict_recall"]
         published = models[PUBLISHED]["scores"][dataset]["strict_recall"]
-        published_floor = T1_PUBLISHED_RECALL if dataset == T1.stem else published
+        published_floor = (
+            Fraction(O1_T1_PUBLISHED_RECALL)
+            if dataset == T1.stem
+            else scaled(O1_PUBLISHED_RECALL_RATIO, published)
+        )
         o1[dataset] = {
             "teacher_v1_retention": comparison(
-                student / teacher if student is not None and teacher else None, retention_floor
+                student / teacher if student is not None and teacher else None,
+                Fraction(O1_TEACHER_RECALL_RATIO),
             ),
             "published_recall": {
                 **comparison(student, published_floor),
@@ -213,12 +249,14 @@ def final_rules(models, release):
     swiss = combined["swiss_identifiers"]
     o2 = comparison(
         models[STUDENT]["scores"][FINAL.stem]["char_precision"],
-        models[PUBLISHED]["scores"][FINAL.stem]["char_precision"],
+        scaled(
+            O2_PUBLISHED_PRECISION_RATIO, models[PUBLISHED]["scores"][FINAL.stem]["char_precision"]
+        ),
     )
     return {
         "o1_model_only": o1,
         "o1_swiss": {
-            **comparison(swiss["recall"], Fraction(release["min_swiss_recall"])),
+            **comparison(swiss["recall"], Fraction(O1_SWISS_RECALL)),
             "n_protected": swiss["n_protected"],
             "n_entities": swiss["n_entities"],
             "per_type": {label: combined["per_type"][label] for label in ("AVS", "IBAN", "PHONE")},
@@ -256,6 +294,19 @@ def score_models(detectors, evidence, datasets, swiss_floor):
     return models
 
 
+def overall_verdict(rules):
+    verdicts = [
+        *(
+            rule["verdict"]
+            for dataset in rules["o1_model_only"].values()
+            for rule in dataset.values()
+        ),
+        rules["o1_swiss"]["verdict"],
+        rules["o2_character_precision"]["verdict"],
+    ]
+    return "FAIL" if "FAIL" in verdicts else "PASS"
+
+
 def evaluate(args, work, start_attempt):
     started_at = datetime.now(UTC)
     start = perf_counter()
@@ -263,8 +314,7 @@ def evaluate(args, work, start_attempt):
     params_raw = (ROOT / "params.yaml").read_bytes()
     params = yaml.safe_load(params_raw)
     release = params["quality_gate"]["release"]
-    if release != RELEASE:
-        raise ValueError("params.yaml release settings differ from the frozen settings")
+    check_release_settings(release)
 
     t1_path = ROOT / args.t1
     final_path = ROOT / FINAL
@@ -293,20 +343,11 @@ def evaluate(args, work, start_attempt):
     if actual != expected:
         raise ValueError("Holdout manifest does not match the frozen T2-final rows")
     models = score_models(
-        detectors, evidence, {T1.stem: t1, FINAL.stem: final}, Fraction(release["min_swiss_recall"])
+        detectors, evidence, {T1.stem: t1, FINAL.stem: final}, Fraction(O1_SWISS_RECALL)
     )
-    rules = final_rules(models, release)
-    verdicts = [
-        *(
-            rule["verdict"]
-            for dataset in rules["o1_model_only"].values()
-            for rule in dataset.values()
-        ),
-        rules["o1_swiss"]["verdict"],
-        rules["o2_character_precision"]["verdict"],
-    ]
+    rules = final_rules(models)
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "git_commit": commit,
         "allow_rerun": args.allow_rerun,
         "attempt": attempt,
@@ -331,11 +372,12 @@ def evaluate(args, work, start_attempt):
             "text_hashes": len(actual.text_sha256),
         },
         "params_sha256": sha256(params_raw).hexdigest(),
-        "release_settings": release,
+        "release_settings_provenance": release,
         "full_selection_sha256": full_sha256,
         "models": models,
+        "smart_rules": smart_rules(),
         "rules": rules,
-        "verdict": "FAIL" if "FAIL" in verdicts else "PASS",
+        "verdict": overall_verdict(rules),
     }
 
 

@@ -147,11 +147,40 @@ def test_wrong_artifact_precedes_text_parsing(sealed, monkeypatch):
     assert not (sealed / final.REPORT).exists()
 
 
-def test_unfrozen_release_precedes_text_parsing(sealed, monkeypatch):
+def test_pinned_release_matches_the_amended_params():
+    params = yaml.safe_load((Path(__file__).parents[1] / "params.yaml").read_text())
+    assert params["quality_gate"]["release"] == final.RELEASE
+    assert params["delivery"]["artifact_sha256"] == final.RELEASE["champion_artifact_sha256"]
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        {"min_swiss_recall": "98/100"},
+        {"min_teacher_recall_ratio": "94/100"},
+        {"min_champion_recall": "950/1080"},
+        {"min_char_precision": "12064/13072"},
+        {"champion_artifact_sha256": "0" * 64},
+        {"max_p95_ratio": "3/4"},
+        {"min_published_recall": "959/1080"},
+    ],
+)
+def test_release_drift_precedes_text_parsing(sealed, monkeypatch, drift):
+    reject_final_read(monkeypatch, sealed)
     monkeypatch.setattr(final, "parse_dataset", reject_parsing)
     params_path = sealed / "params.yaml"
     params = yaml.safe_load(params_path.read_text())
-    params["quality_gate"]["release"]["min_swiss_recall"] = "98/100"
+    params["quality_gate"]["release"].update(drift)
+    params_path.write_text(yaml.safe_dump(params))
+    with pytest.raises(ValueError, match="release settings differ"):
+        final.run(run_args(sealed))
+
+
+def test_missing_release_key_precedes_text_parsing(sealed, monkeypatch):
+    reject_final_read(monkeypatch, sealed)
+    params_path = sealed / "params.yaml"
+    params = yaml.safe_load(params_path.read_text())
+    del params["quality_gate"]["release"]["min_champion_recall"]
     params_path.write_text(yaml.safe_dump(params))
     with pytest.raises(ValueError, match="release settings differ"):
         final.run(run_args(sealed))
@@ -208,7 +237,7 @@ def test_wrong_manifest_digest_precedes_text_parsing(sealed, monkeypatch):
         final.run(run_args(sealed))
 
 
-def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
+def fake_models(monkeypatch):
     models = {
         final.STUDENT: FakeDetector([(0, 1)]),
         final.TEACHER: FakeDetector([(0, 5)]),
@@ -219,11 +248,29 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     monkeypatch.setattr(final, "verify_models", lambda *args: (models, evidence, "full"))
     regex = FakeDetector([(2, 5)])
     monkeypatch.setattr(final, "load_regex", lambda: regex)
+    return models, regex
+
+
+def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
+    models, regex = fake_models(monkeypatch)
     alternate = sealed / "alternate-t1.jsonl"
     alternate.write_bytes((sealed / final.T1).read_bytes())
     assert final.main(["--t1", str(alternate)]) == 0
     report = json.loads((sealed / final.REPORT).read_text())
     assert report["verdict"] == "FAIL"
+    assert report["schema_version"] == 3
+    assert report["release_settings_provenance"] == final.RELEASE
+    assert report["smart_rules"] == {
+        "source": "constants in pii_anonymizer.final_evaluation",
+        "o1_teacher_v1_retention": "95/100",
+        "o1_published_recall": {
+            final.T1.stem: "5867/7275",
+            final.FINAL.stem: "1/1 of the same-run published recall",
+        },
+        "o1_swiss_recall": "99/100",
+        "o2_character_precision": "1/1 of the same-run published character precision",
+    }
+    assert "release" not in json.dumps(report["rules"])
     assert report["git_commit"] == "synthetic-commit"
     assert report["allow_rerun"] is False
     assert report["started_at"] <= report["finished_at"]
@@ -259,9 +306,79 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     assert json.loads(archived.read_text()) == report
 
 
+def test_operational_release_values_cannot_change_scientific_verdicts(sealed, monkeypatch):
+    fake_models(monkeypatch)
+    amended = final.run(run_args(sealed))
+
+    operational = {
+        **final.RELEASE,
+        "min_teacher_recall_ratio": "1/100",
+        "min_champion_recall": "1/1080",
+        "min_char_precision": "1/12683",
+        "min_swiss_recall": "101/100",
+        "max_size_ratio": "1/1",
+        "max_p95_ratio": "10/1",
+    }
+    monkeypatch.setattr(final, "RELEASE", operational)
+    params_path = sealed / "params.yaml"
+    params = yaml.safe_load(params_path.read_text())
+    params["quality_gate"]["release"] = operational
+    params_path.write_text(yaml.safe_dump(params))
+    changed = final.run(run_args(sealed, allow_rerun=True))
+
+    assert changed["release_settings_provenance"] == operational
+    assert changed["rules"] == amended["rules"]
+    assert changed["smart_rules"] == amended["smart_rules"]
+    assert changed["verdict"] == amended["verdict"] == "FAIL"
+    assert (
+        changed["models"][final.COMBINED]["scores"] == amended["models"][final.COMBINED]["scores"]
+    )
+
+
+def scored(protected, gold, correct=90, masked=100):
+    return {
+        "strict_recall": Fraction(protected, gold),
+        "char_precision": Fraction(correct, masked),
+    }
+
+
+def swiss_passes():
+    return {
+        "scores": {
+            final.FINAL.stem: {
+                "per_type": {
+                    label: {"n_protected": 1, "n_entities": 1} for label in ("AVS", "IBAN", "PHONE")
+                },
+                "swiss_identifiers": {"n_protected": 3, "n_entities": 3, "recall": Fraction(1)},
+            }
+        }
+    }
+
+
+def test_champion_tie_one_short_of_the_same_run_published_model_fails():
+    champion = Fraction(final.RELEASE["min_champion_recall"])
+    assert champion == Fraction(951, 1080)
+    t1 = scored(5867, 7275)
+    models = {
+        final.STUDENT: {"scores": {final.T1.stem: t1, final.FINAL.stem: scored(951, 1080)}},
+        final.TEACHER: {"scores": {final.T1.stem: t1, final.FINAL.stem: scored(960, 1080)}},
+        final.PUBLISHED: {"scores": {final.T1.stem: t1, final.FINAL.stem: scored(952, 1080)}},
+        final.COMBINED: swiss_passes(),
+    }
+    rules = final.final_rules(models)
+    checks = rules["o1_model_only"][final.FINAL.stem]
+    assert models[final.STUDENT]["scores"][final.FINAL.stem]["strict_recall"] == champion
+    assert checks["teacher_v1_retention"]["verdict"] == "PASS"
+    assert checks["published_recall"]["minimum"] == Fraction(952, 1080)
+    assert checks["published_recall"]["verdict"] == "FAIL"
+    assert rules["o1_model_only"][final.T1.stem]["published_recall"]["verdict"] == "PASS"
+    assert rules["o1_swiss"]["verdict"] == rules["o2_character_precision"]["verdict"] == "PASS"
+    assert final.overall_verdict(rules) == "FAIL"
+
+
 @pytest.mark.parametrize("one_below", [0, 1])
 def test_all_floors_use_exact_counts_at_the_boundary(monkeypatch, one_below):
-    monkeypatch.setattr(final, "T1_PUBLISHED_RECALL", Fraction(95, 101))
+    monkeypatch.setattr(final, "O1_T1_PUBLISHED_RECALL", "95/101")
 
     def record(protected, correct, *, gold=101, masked=100):
         scores = {
@@ -294,7 +411,8 @@ def test_all_floors_use_exact_counts_at_the_boundary(monkeypatch, one_below):
         }
     }
     verdict = "FAIL" if one_below else "PASS"
-    rules = final.final_rules(models, final.RELEASE)
+    rules = final.final_rules(models)
+    assert final.overall_verdict(rules) == verdict
     for comparisons in rules["o1_model_only"].values():
         assert comparisons["published_recall"]["verdict"] == verdict
         assert comparisons["teacher_v1_retention"]["verdict"] == verdict

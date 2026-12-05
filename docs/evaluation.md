@@ -248,7 +248,18 @@ uv run --no-sync --offline python -m pii_anonymizer.final_evaluation \
   --control-int8-selection "$w5/.pipeline/student-control-int8.json"
 ```
 
-The evaluator checks the clean Git commit, the frozen release settings and T1, and verifies and loads every model before opening the final inputs. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
+The evaluator checks the clean Git commit, the amended release settings and T1, and verifies and loads every model before opening the final inputs. The `quality_gate.release` block in `params.yaml` must equal the amended release gate pinned in the evaluator, value for value, or the run stops before any final text is read. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
+
+T2-final is judged on the frozen SMART rules only. The evaluator pins them as constants and never reads them from `quality_gate.release`:
+
+| Rule | Floor on T2-final | Floor on T1 |
+|---|---|---|
+| O1 teacher v1 retention, model only | 95/100 of teacher v1's recall | 95/100 of teacher v1's recall |
+| O1 published floor, model only | the published GLiNER2-PII recall measured in the same run | 5,867/7,275 |
+| O1 Swiss recall, regex and model, pooled AVS, IBAN and phone | 99/100 | not measured |
+| O2 character precision, model only | the published GLiNER2-PII character precision measured in the same run | not measured |
+
+Every comparison uses exact counts, so equality passes and one count below fails. The report lists these rules under `smart_rules` next to the verdicts. It also stores the release block under `release_settings_provenance`, as provenance only. The champion floors of the release gate apply to T2-dev, so the report gives no release verdict on T2-final.
 
 ## O4 response corruptions
 
