@@ -89,7 +89,7 @@ def channel_store(root: Path):
         blob = data.getvalue()
         offers["latest"] = {
             "channel": "demo",
-            "model": "pii-teacher-demo",
+            "model": "pii-student-demo",
             "version": version,
             "sha256": hashlib.sha256(blob).hexdigest(),
             "size_bytes": len(blob),
@@ -718,7 +718,7 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
     )
     expect(
         "channel: version and hash shown",
-        re.search(r"pii-teacher-demo v1 / [0-9a-f]{7}", version[0]) is not None,
+        re.search(r"pii-student-demo v1 / [0-9a-f]{7}", version[0]) is not None,
     )
     expect("channel: installation enables Send for the waiting draft", not version[1])
     b.run("fill", "#ta", "")
@@ -744,7 +744,7 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
     expect(
         "channel: one warning, still there after a send",
         warning[0]
-        == "The download for v2 could not start, so the app is still using pii-teacher-demo v1.",
+        == "The download for v2 could not start, so the app is still using pii-student-demo v1.",
     )
     if shots:
         b.run("screenshot", str(shots / f"channel-fallback-{MEDIA[0]}.png"))
@@ -765,7 +765,7 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
     expect(
         "channel: fallback version and hash identify the same record",
         b.js("return document.querySelector('#version').textContent")
-        == f"pii-teacher-demo v1 / {earlier.sha256[:7]}",
+        == f"pii-student-demo v1 / {earlier.sha256[:7]}",
     )
     return failures
 

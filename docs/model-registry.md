@@ -5,7 +5,9 @@ gate run ID, and the intended target. Use the tracked pipeline gate record,
 which includes the training run ID. The CLI checks the active, finished PASS in
 the real gate experiment and matches its logged thresholds, frozen T2-dev
 SHA-256 and file SHA-256 against the approved `params.yaml`. The linked,
-finished training run must have logged the same archive SHA-256.
+finished training run must have logged the expected source checkpoint SHA-256.
+For a raw training archive that digest equals the gate archive SHA-256. For a
+locked demo int8 export the two digests are recorded separately.
 
 ## Access
 
@@ -21,10 +23,12 @@ and `MLFLOW_TRACKING_PASSWORD`.
 | `demo` | `demonstration` | `pii-student-demo`, `pii-teacher-demo` |
 | `release` | `release` | `pii-student`, `pii-teacher` |
 
+The demo workflow publishes only the two locked student exports. The registry
+CLI still accepts the teacher target for historical workflows.
+
 The gate and training runs use the same private GCS bucket. On the publishing
 machine, configure Google Application Default Credentials with
-`storage.objects.get` and `storage.objects.create` for archives under the
-training artifact prefix, and `storage.objects.create` under
+`storage.objects.get` and `storage.objects.create` for the exact archives, and `storage.objects.create` under
 `runs/registry-publications/` for reservations. Keep the archive generations
 and reservation objects available. Reserve deletion for administrators. The
 publisher reads and writes archive bytes directly in GCS.
@@ -45,9 +49,8 @@ For a historical gate, extract the Git-tracked `params.yaml` from the approved
 revision with `git show <approved-revision>:params.yaml` and pass that exact
 file with `--params`.
 
-The command prints a `models:/<name>/<version>` registry identifier. The version source is
-`<training run artifact_uri>/models/<sha256>/`, and the archive is
-`model.tar.gz` beneath it. The version records the exact `archive_uri`,
+The command prints a `models:/<name>/<version>` registry identifier. A raw
+training archive lives at `<training run artifact_uri>/models/<sha256>/model.tar.gz`. The version records the exact `archive_uri`,
 `archive_generation` and `model_sha256` plus the gate and training run IDs and
 their respective Git, data and configuration provenance.
 
@@ -55,6 +58,42 @@ Exact retrieval uses `archive_uri` and `archive_generation` together. Read that
 generation directly in GCS with `storage.objects.get` and verify
 `model_sha256` over the raw bytes. Treat a missing generation or hash mismatch
 as a failure. MLflow's ordinary artifact reader resolves the live object.
+
+## Locked demo student exports
+
+The [demonstration workflow](demonstration.md) publishes the distilled and
+gold-label control PTQ int8 exports to `pii-student-demo` following a
+`demonstration` PASS for the same archive SHA-256. The
+[demo student locks](../src/pii_anonymizer/demo_students.py) pin the archive,
+installed files, int8 export, selection report, fp32 source checkpoint, and
+original training run. The gate and registry version record
+`export.artifact_sha256`, `export.selection_sha256` and
+`export.source_checkpoint_sha256`. Publication checks the linked finished
+training run's `model_sha256` against the locked fp32 source digest and
+checks the gate's `model_sha256` against the int8 delivery archive. It also
+checks the locked prompts and cutoff in the gate's operating point.
+
+The delivery archive object is
+`runs/demo-students/models/<archive_sha256>/model.tar.gz` in the common gate
+and training artifact bucket. Its URI and generation identify the converted
+archive. The MLflow version's run ID links back to the original fp32 training
+run. Grant access before publication using the
+[exact-object commands](gcp-setup.md#demo-publication-from-github-actions).
+
+To reproduce the archives from the tracked export directories, pull
+`models/student/student-distilled-int8.dvc` and
+`models/student/student-control-int8.dvc`, then run:
+
+```sh
+uv run --locked --no-sync python -m pii_anonymizer.student_archive student-distilled-int8
+uv run --locked --no-sync python -m pii_anonymizer.student_archive student-control-int8
+```
+
+The packer writes sorted USTAR regular-file entries with mode 0644, zero
+timestamps and owner IDs, and a gzip header with zero timestamp and no
+filename. The locked archives were produced with Python 3.13 and zlib 1.2.12.
+The command verifies the result against the committed SHA-256 before replacing
+a local archive. The workflow fetches the exact gzip bytes by DVC file pointer.
 
 ## Retry
 
@@ -74,7 +113,7 @@ Keep the reservation when the outcome is uncertain or a version exists.
 ## Delivery
 
 Deploy one channel per backend. `PII_MODEL_CHANNEL=release` serves `pii-student`
-and is the backend default. `PII_MODEL_CHANNEL=demo` serves `pii-teacher-demo`
+and is the backend default. `PII_MODEL_CHANNEL=demo` serves `pii-student-demo`
 from a separate service with its own token. Configure the app for the same
 channel and backend. [App setup](../README.md#install-an-approved-model) ·
 [Cloud Run permissions](gcp-setup.md#model-delivery-permissions)
@@ -83,7 +122,8 @@ Send `GET /models/{channel}/latest` with the backend bearer token. The backend
 checks versions in descending version order. It uses the publisher's checks
 against the active, finished gate and training runs and the `params.yaml`
 shipped with the backend. The gate must have a `PASS`, the channel's profile and
-the same archive SHA-256 as the published version and training run. Deploy the
+the same archive SHA-256 as the published version. The linked training run
+must identify the expected source checkpoint. Deploy the
 backend from the approved configuration used to run the gate. An older gate
 using another configuration will need a new pass under the deployed policy.
 
@@ -101,8 +141,11 @@ at 2 GiB and the extracted files at 4 GiB, and checks that the model loads befor
 activating it. When packaging a checkpoint with `tar -czf model.tar.gz -C checkpoint .`
 on macOS, set `COPYFILE_DISABLE=1` to keep AppleDouble metadata files out of the
 archive. The app moves the verified folder into
-`<store>/<channel>/versions/<version>-<sha256>/` and records the installation in
-`<store>/<channel>/installed.sqlite3`. Committing that record activates the
+`<store>/<directory>/versions/<version>-<sha256>/` and records the installation in
+`<store>/<directory>/installed.sqlite3`. The directory is `release` for release
+and `pii-student-demo` for demo, so old teacher demo version numbers cannot
+conflict with student versions. The app identifies int8 exports from the
+installed file digest and applies the locked ordered prompts and cutoff. Committing that record activates the
 version and preserves the earlier entries. The app uses the newest recorded
 model it can load. If the latest folder is unavailable, an earlier usable
 version can still serve prompts. The highest committed version remains the

@@ -206,6 +206,8 @@ class Gliner2Detector:
                 folder,
                 fallback_labels=GLINER2_LABELS,
                 archive_sha256=archive_sha256,
+                # Direct export evaluations identify int8 by its export digest.
+                include_demo_students=int8_dir is None or archive_sha256 is not None,
                 labels=labels,
                 threshold=threshold,
             )
@@ -321,9 +323,13 @@ def checkpoint_operating_point(
     model_file: Path | None = None,
     labels: list[str] | None = None,
     threshold: float | None = None,
+    include_demo_students: bool = True,
 ) -> operating_points.OperatingPoint:
     identity = operating_points.identify_folder(
-        model_dir, archive_sha256=archive_sha256, model_file=model_file
+        model_dir,
+        archive_sha256=archive_sha256,
+        model_file=model_file,
+        include_demo_students=include_demo_students,
     )
     fallback = (
         []
@@ -356,6 +362,14 @@ def load_gliner2_checkpoint(
         labels=labels,
         threshold=threshold,
     )
+    return checkpoint_detector(model_dir, point)
+
+
+def checkpoint_detector(model_dir: Path, point: operating_points.OperatingPoint):
+    if (model_dir / "model-int8.pt").exists() or (model_dir / "quantization.json").exists():
+        if point.archive_sha256 not in operating_points.DEMO_STUDENT_MAPPING:
+            raise ModelArchiveError("Int8 checkpoint differs from the locked demonstration exports")
+        return Gliner2Detector(int8_dir=model_dir, _operating_point=point)
     return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
 
 

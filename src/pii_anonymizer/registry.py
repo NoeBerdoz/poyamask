@@ -22,6 +22,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from pii_anonymizer import operating_points
+from pii_anonymizer.demo_students import BY_ARCHIVE, REGISTRY_MODEL
 from pii_anonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.tracking import (
@@ -206,8 +207,19 @@ def _evidence(
         raise PublicationError("The gate params.yaml SHA-256 differs from the approved file")
 
     training_run_id = gate.data.tags.get("training_run_id", "")
+    student = BY_ARCHIVE.get(digest)
+    export_tags = student.export_tags() if student else {}
+    if student and (
+        policy.profile != "demonstration"
+        or training_run_id != student.training_run_id
+        or any(gate.data.tags.get(key) != value for key, value in export_tags.items())
+    ):
+        raise PublicationError("The gate does not identify the locked export and training run")
     training = _finished_run(client, training_run_id, policy.experiments["training"], "training")
-    if training.data.params.get("model_sha256") != digest:
+    source_digest = student.source_checkpoint_sha256 if student else digest
+    if training.data.params.get("model_sha256") != source_digest:
+        if student:
+            raise PublicationError("The locked training run did not record the source checkpoint")
         raise PublicationError("The linked training run did not record this archive SHA-256")
 
     return (
@@ -220,6 +232,7 @@ def _evidence(
             "benchmark_job": params["benchmark_job"],
             "model_sha256": digest,
             "training_run_id": training_run_id,
+            **export_tags,
             **gate_tags,
             **_provenance(training, "training"),
             **{
@@ -337,7 +350,15 @@ def _archive_location(training_root: str, gate_root: str, digest: str) -> tuple[
     bucket, path = _gcs_path(training_root)
     if _gcs_path(gate_root)[0] != bucket:
         raise PublicationError("The gate and training artifacts need the same GCS bucket")
-    return bucket, f"{path}/models/{digest}/model.tar.gz"
+    student = BY_ARCHIVE.get(digest)
+    return bucket, student.object_name if student else f"{path}/models/{digest}/model.tar.gz"
+
+
+def _check_registry_archive(name: str, digest: str) -> None:
+    if name == REGISTRY_MODEL and digest not in BY_ARCHIVE:
+        raise PublicationError("The student demo registry requires a locked student archive")
+    if name != REGISTRY_MODEL and digest in BY_ARCHIVE:
+        raise PublicationError("Locked demonstration students use the student demo registry")
 
 
 def _verify_published_version(
@@ -348,6 +369,7 @@ def _verify_published_version(
     generation = version.tags.get("archive_generation", "")
     if not re.fullmatch(_SHA256, digest) or not re.fullmatch(_GENERATION, generation):
         raise PublicationError("The registered archive needs a SHA-256 and GCS generation")
+    _check_registry_archive(version.name, digest)
     training_root, gate_root, tags = _evidence(
         client, policy, version.tags.get("gate_run_id", ""), digest
     )
@@ -378,6 +400,7 @@ def _publish(
         except ModelArchiveError as exc:
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
+        _check_registry_archive(name, digest)
         evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
         training_root, gate_root, tags = evidence
         try:

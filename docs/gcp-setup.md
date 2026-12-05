@@ -545,23 +545,39 @@ and revoke the underlying key once its consumers have migrated.
 
 ### Demo publication from GitHub Actions
 
-Run once as an operator after deploying `pii-backend-demo` from the approved `DEMO_REV`.
-Use uniform bucket-level access on both buckets. Set up the demo backend account and
-the `piiModelArchiveReader` role first. [Model delivery permissions](#model-delivery-permissions)
+Run as an operator from the merged revision. Set up the demo backend service
+account, its `delivery-demo` MLflow login and the `piiModelArchiveReader` role
+first. Use uniform bucket-level access on both buckets.
+[Model delivery permissions](#model-delivery-permissions)
 
-**Resolve the two delivery archives first.** Before changing WIF, MLflow or storage,
-read `run_id` and `model_sha256` from `models/teacher-v2/training.json` and
-`models/teacher-v1/training.json`. Fetch each run with
-`GET /api/2.0/mlflow/runs/get?run_id=<run_id>` using an existing MLflow login with read
-access. Check that both runs finished in `tsm-training` with their recorded
-`model_sha256`. Trim the trailing slash from each run's `artifact_uri` and append
-`/models/<model_sha256>/model.tar.gz`. Check that the two resulting names are distinct,
-valid object names under `runs/` in the gate experiment bucket,
-`tsmmachledata-projet-mlflow`. Print them and save them in a local file outside the
-repository, one URI per line. Keep this file for grant removal.
-[Registry archive layout](model-registry.md)
+**Upload the DVC inputs.** Use the local DVC cache containing the three new
+outputs. The Actions jobs fetch the archive file pointers. The control
+directory pointer supports reproducing the archive from its unpacked export.
 
-**Federate the two jobs.** Use the separate pool below. The provider matches immutable
+```bash
+set -euo pipefail
+export DEMO_REV="$(git rev-parse HEAD)"
+uv run --locked --no-sync dvc push \
+  models/student/student-control-int8.dvc \
+  models/student/student-distilled-int8.tar.gz.dvc \
+  models/student/student-control-int8.tar.gz.dvc
+```
+
+**Check the original training runs.** Using an MLflow login with READ on
+`tsm-training`, call `GET /api/2.0/mlflow/runs/get?run_id=<run_id>` for each
+locked run. Check `FINISHED`, the recorded fp32 `model_sha256`, and the
+`tsmmachledata-projet-mlflow` artifact bucket.
+
+| Student | Training run ID | FP32 checkpoint SHA-256 |
+| --- | --- | --- |
+| Delivered | `68b15592b8674cc29f3685e9321796c0` | `a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a` |
+| Control | `3e8bb10357ba48f09fb9f188b7ad020e` | `45cd092b53e61c77c6eb37e6f84368ec19de4feeede7fffa658e6fa72eac5ea3` |
+
+The int8 archive object names are `runs/demo-students/models/<archive_sha256>/model.tar.gz`.
+Use the int8 archive hashes in the grant block below to grant access before
+publication. [Registry archive layout](model-registry.md#locked-demo-student-exports)
+
+**Federate the two jobs.** Reuse the existing demo WIF setup or create the separate pool below. The provider matches immutable
 repository and owner IDs, `demo-publish.yml` on `main`, the dispatch event and the two
 environments. Bind each environment to its own service account.
 
@@ -595,28 +611,152 @@ bind_demo_wif add-iam-policy-binding "$GATE" training-gate
 bind_demo_wif add-iam-policy-binding "$PUBLISH" demo-publish
 ```
 
-**Grant object access.** Use the exact-object condition from the delivery setup for
-each named object. For a DVC pointer's committed MD5, the cache name is
-`dvcstore/files/md5/<first two>/<rest>` in `tsm-machledata-anonymizer-dvc`. The workflow
-downloads each named object directly and checks its size and MD5 before the gate or
-publication checks its SHA-256.
+**Grant object access.** Use the following commands even if the WIF setup
+already exists. For a fresh setup, run the one-time role creation command in
+the block.
+Keep the grant block with the rehearsal evidence so you can remove the same
+conditions later.
 
-| Account | Role | Object scope |
-| --- | --- | --- |
-| `github-demo-gate` | `piiModelArchiveReader` | DVC objects for T2-dev, epoch 1 and both final teacher archives |
-| `github-demo-publisher` | `piiModelArchiveReader` | DVC objects for both final teachers and both derived delivery archives |
-| `github-demo-publisher` | Custom `piiDemoObjectCreator` with only `storage.objects.create` | Both derived delivery archives and a separate `resource.name.startsWith('projects/_/buckets/tsmmachledata-projet-mlflow/objects/runs/registry-publications/pii-teacher-demo/')` condition for reservation markers |
-| `pii-backend-demo` | `piiModelArchiveReader` | Both derived delivery archives, pre-granted before publication |
+```bash
+gc() { gcloud --configuration=tsm-machledata "$@"; }
+P=tsmmachledata-projet R=europe-west4
+CACHE_BUCKET=tsm-machledata-anonymizer-dvc
+ARCHIVE_BUCKET=tsmmachledata-projet-mlflow
+GATE="github-demo-gate@$P.iam.gserviceaccount.com"
+PUBLISH="github-demo-publisher@$P.iam.gserviceaccount.com"
+BACKEND="pii-backend-demo@$P.iam.gserviceaccount.com"
+DELIVERED_SHA=a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11
+CONTROL_SHA=2adadd6ea3e4a848b484f31c8646806d89f32c6442e7966f79840facc6c79599
+READER="projects/$P/roles/piiModelArchiveReader"
+CREATOR="projects/$P/roles/piiDemoObjectCreator"
+# Once, if the role does not yet exist:
+# gc iam roles create piiDemoObjectCreator --project="$P" --stage=GA \
+#   --title='Demo publication object creator' --permissions=storage.objects.create
 
-Create the custom role with `gc iam roles create piiDemoObjectCreator --project="$P" --stage=GA --title='Demo publication object creator' --permissions=storage.objects.create`.
-Check inherited policies for broader access. Only the operator edits bucket policies. Demo
-identities need no storage overwrite, deletion, bucket policy or training permissions.
-[Exact-object condition and grant command](#model-delivery-permissions)
+demo_binding() {
+  local action=$1 bucket=$2 member=$3 role=$4 title=$5 expression=$6
+  gc storage buckets "${action}-iam-policy-binding" "gs://$bucket" --project="$P" \
+    --member="serviceAccount:$member" --role="$role" --condition="title=$title,expression=$expression"
+}
+demo_object() {
+  local action=$1 bucket=$2 member=$3 role=$4 title=$5 object=$6
+  demo_binding "$action" "$bucket" "$member" "$role" "$title" \
+    "resource.name == 'projects/_/buckets/$bucket/objects/$object'"
+}
+dvc_object() {
+  local digest
+  digest=$(awk '$2 == "md5:" {print $3}' "$1") || return
+  [[ $digest =~ ^[0-9a-f]{32}$ ]] || return 1
+  printf 'dvcstore/files/md5/%s/%s\n' "${digest:0:2}" "${digest:2}"
+}
+demo_student_bindings() {
+  local action=$1 variant digest object
+  for variant in distilled control; do
+    object=$(dvc_object "models/student/student-$variant-int8.tar.gz.dvc") || return
+    demo_object "$action" "$CACHE_BUCKET" "$GATE" "$READER" "demo-student-$variant-dvc" "$object"
+    demo_object "$action" "$CACHE_BUCKET" "$PUBLISH" "$READER" "demo-student-$variant-dvc" "$object"
+  done
+  for digest in "$DELIVERED_SHA" "$CONTROL_SHA"; do
+    object="runs/demo-students/models/$digest/model.tar.gz"
+    demo_object "$action" "$ARCHIVE_BUCKET" "$PUBLISH" "$READER" "demo-student-archive-read" "$object"
+    demo_object "$action" "$ARCHIVE_BUCKET" "$PUBLISH" "$CREATOR" "demo-student-archive-create" "$object"
+    demo_object "$action" "$ARCHIVE_BUCKET" "$BACKEND" "$READER" "demo-student-archive-serve" "$object"
+  done
+  demo_binding "$action" "$ARCHIVE_BUCKET" "$PUBLISH" "$CREATOR" demo-student-reservations \
+    "resource.name.startsWith('projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/registry-publications/pii-student-demo/')"
+}
+demo_student_bindings add
+```
 
-**Create the MLflow login and configure GitHub.** Apply the MLflow admin procedure
-in the delivery setup to create the non-admin `actions-demo-publisher`. Grant `READ`
-on `tsm-gates` and `tsm-training` and `EDIT` on the pre-created `pii-teacher-demo`
-only. Keep the gate login `actions` and the backend reader `delivery-demo`.
+On a fresh demo setup grant GET on the three existing gate inputs as well.
+
+```bash
+for pointer in data/test/t2-dev.jsonl.dvc models/teacher-v1/epoch-1.tar.gz.dvc \
+               models/teacher-v2/model.tar.gz.dvc; do
+  object=$(dvc_object "$pointer")
+  demo_object add "$CACHE_BUCKET" "$GATE" "$READER" demo-gate-input "$object"
+done
+```
+
+Check inherited policies for broader access.
+
+**Create the registered model and grant permissions.** The existing
+`actions-demo-publisher` and `delivery-demo` accounts both need READ on
+`tsm-gates` and `tsm-training`. Follow the
+[MLflow login procedure](#model-delivery-permissions) if either account is new.
+Set `MLFLOW_URI` to the HTTPS tracking origin and run this block as the MLflow
+admin. Enter the admin password at the prompt.
+
+```bash
+demo_model_acl() {
+python3 - "$MLFLOW_URI" "$@" <<'PY'
+import base64
+import getpass
+import json
+import sys
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+uri, action, model = sys.argv[1:]
+if action not in ("grant", "revoke", "check"):
+    raise SystemExit("Use grant, revoke, or check.")
+if model not in ("pii-student-demo", "pii-teacher-demo") or (
+    action == "grant" and model != "pii-student-demo"
+):
+    raise SystemExit("Choose the demo registry for this action.")
+try:
+    origin = urlsplit(uri)
+    port = origin.port
+except ValueError:
+    raise SystemExit("Set MLFLOW_URI to the tracking server's HTTPS origin.") from None
+if (
+    origin.scheme != "https" or not origin.hostname or port == 0 or origin.username is not None
+    or origin.path not in ("", "/") or origin.query or origin.fragment or "\\" in uri
+    or any(char.isspace() for char in uri)
+):
+    raise SystemExit("Set MLFLOW_URI to the tracking server's HTTPS origin.")
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+opener = build_opener(NoRedirect())
+admin = getpass.getpass("MLflow admin password: ")
+auth = "Basic " + base64.b64encode(f"admin:{admin}".encode()).decode()
+
+def request_json(path, data=None):
+    url = f"https://{origin.netloc}/api/{path}"
+    body = None if data is None else json.dumps(data).encode()
+    request = Request(url, body, {"Content-Type": "application/json"})
+    request.add_unredirected_header("Authorization", auth)
+    with opener.open(request, timeout=20) as reply:
+        raw = reply.read()
+        return json.loads(raw) if raw else {}
+
+if action == "grant":
+    try:
+        request_json("2.0/mlflow/registered-models/create", {"name": model})
+    except HTTPError as error:
+        if json.load(error).get("error_code") != "RESOURCE_ALREADY_EXISTS":
+            raise
+for login, permission in (("actions-demo-publisher", "EDIT"), ("delivery-demo", "READ")):
+    payload = {"username": login, "resource_type": "registered_model", "resource_id": model}
+    if action == "check":
+        result = request_json("3.0/mlflow/users/permissions/get?" + urlencode(payload))
+        expected = "NO_PERMISSIONS" if model == "pii-teacher-demo" else permission
+        if result.get("permission") != expected:
+            raise SystemExit(f"{login} on {model}: expected {expected}, got {result!r}")
+        print(f"{login} on {model}: {expected}")
+        continue
+    if action == "grant":
+        payload["permission"] = permission
+    request_json(f"3.0/mlflow/users/permissions/{action}", payload)
+PY
+}
+demo_model_acl grant pii-student-demo
+```
+
 Restrict both GitHub environments to the `main` branch with no tag rules. Require a
 deployment approval on `demo-publish`, set the repository owner as the required
 reviewer, and turn off **Prevent self-review** so the owner can explicitly approve
@@ -629,6 +769,52 @@ shared with `training.yml`. Set the demo-specific entries below.
 | `training-gate` | `DEMO_GATE_SERVICE_ACCOUNT` = `$GATE`, `DEMO_REV` = full deployed main SHA | Existing `MLFLOW_GATE_PASSWORD` for `actions` |
 | `demo-publish` | `DEMO_PUBLISH_SERVICE_ACCOUNT` = `$PUBLISH`, `DEMO_BACKEND_URL` = demo Cloud Run origin | `MLFLOW_DEMO_PUBLISH_PASSWORD`, `DEMO_BACKEND_TOKEN` from Secret Manager's `pii-backend-demo-token` |
 
+**Deploy and pin the merged revision.** Deploy from the repository root.
+The existing demo service keeps its runtime settings and token.
+
+```bash
+gc run deploy pii-backend-demo --project="$P" --region="$R" --source . \
+  --service-account="$BACKEND" \
+  --build-service-account="projects/$P/serviceAccounts/pii-backend-build@$P.iam.gserviceaccount.com"
+gh variable set DEMO_REV --repo NoeBerdoz/tsm-machledata-anonymizer \
+  --env training-gate --body "$DEMO_REV"
+```
+
+**Migrate an existing teacher demo.** After deploying the student revision,
+revoke the old registered-model grants. Remove the publisher's GET on both
+final teacher DVC objects and the gate's GET on teacher v1 final. Keep the
+gate's three exact input grants on T2-dev, teacher v1 epoch 1 and teacher v2
+run 2 for the two refusal scenarios.
+
+```bash
+demo_model_acl revoke pii-teacher-demo
+demo_object remove "$CACHE_BUCKET" "$GATE" "$READER" demo-gate-input \
+  dvcstore/files/md5/91/c273c657759469077982e11433d87c
+demo_object remove "$CACHE_BUCKET" "$PUBLISH" "$READER" demo-publish-input \
+  dvcstore/files/md5/91/c273c657759469077982e11433d87c
+demo_object remove "$CACHE_BUCKET" "$PUBLISH" "$READER" demo-publish-input \
+  dvcstore/files/md5/df/1cfc5cf033a2a494532f5fd96206de
+```
+
+Use the saved teacher archive URIs and the live bucket policy to identify the
+old publisher's GET and CREATE bindings and the demo backend's GET bindings
+for the two teacher delivery objects. Also locate the publisher's CREATE
+binding for `runs/registry-publications/pii-teacher-demo/`. Export the policy
+and copy each original `condition` object to a JSON file. For each teacher
+binding, set `OLD_MEMBER` to its original service account email, `OLD_ROLE`
+to the role in the policy, and `OLD_CONDITION_FILE` to that JSON file.
+
+```bash
+gc storage buckets get-iam-policy "gs://$ARCHIVE_BUCKET" --project="$P" --format=json
+# Once per old teacher binding, using its original values from the policy.
+gc storage buckets remove-iam-policy-binding "gs://$ARCHIVE_BUCKET" --project="$P" \
+  --member="serviceAccount:$OLD_MEMBER" --role="$OLD_ROLE" \
+  --condition-from-file="$OLD_CONDITION_FILE"
+```
+
+Only remove the bindings for the demo accounts and exact teacher resources.
+Keep the teacher registry versions, objects and reservation records.
+
 **Check effective access.** Expect HTTP 403 on `pii-student` as the publisher. From
 each environment run an auth-only probe at the same demo workflow ref. Before each
 denial check, require a successful access token acquisition for the environment's
@@ -637,7 +823,28 @@ account through the demo provider, the training account through the demo provide
 and the training account through the training provider. Require failure for each
 denial attempt.
 
-For the demo backend check, choose an existing object outside the two archive grants.
+```bash
+demo_model_acl check pii-student-demo
+# After migrating an existing teacher setup:
+demo_model_acl check pii-teacher-demo
+gc storage buckets get-iam-policy "gs://$CACHE_BUCKET" --project="$P" --format=json
+gc storage buckets get-iam-policy "gs://$ARCHIVE_BUCKET" --project="$P" --format=json
+```
+
+After migration, confirm that the policies no longer grant the gate GET on
+teacher v1 final, the publisher GET on either final teacher DVC object, the
+publisher or backend access to the teacher delivery objects, or the publisher
+CREATE under the old reservation prefix. Check inherited grants for the same
+permissions. Verify that the gate can still read the three refusal inputs
+and both new student DVC archives.
+Run the two refusal dispatches, then approve and publish both students in
+order. Each publication exercises the publisher's exact archive permissions,
+the reservation grant and the backend's read and signing path. Check that each
+offer matches the new version, gate run and archive digest.
+
+For the demo backend check, choose one of the old teacher delivery objects
+that still exists after migration. For a fresh setup, use an existing object
+outside the two archive grants.
 Obtain the `pii-backend-demo` access token in a separate checked
 `gc auth print-access-token --impersonate-service-account=...` step. Confirm the
 object exists via `gc storage objects describe` as the operator. Use the backend
@@ -645,13 +852,29 @@ token for a Cloud Storage JSON API `GET /storage/v1/b/<bucket>/o/<encoded object
 metadata request. Capture the HTTP status without `curl --fail` and require 403.
 Treat a failed token acquisition, missing object, transport error, or any other
 status as a failed check. [Demo rehearsal](demonstration.md)
+Use the gate's own WIF access token in the same metadata check for
+`dvcstore/files/md5/91/c273c657759469077982e11433d87c` on the DVC bucket.
+On migration, require HTTP 403 for that object.
 
-**Remove access.** Use the saved archive names to remove the exact storage grants.
-Remove both WIF bindings using the same roles, members and conditions. Delete the
-demo pool, its two service accounts and the creator role. Delete the publishing
-login, the `demo-publish` environment,
-the repository provider variable, and the two demo variables in `training-gate`.
-Keep the shared gate environment and credentials, and preserve the rehearsal evidence.
+With the publisher's own WIF access token from the `demo-publish` environment,
+run the same metadata GET against both final teacher DVC objects listed in
+the migration block. Confirm each object exists as the operator and require
+HTTP 403 for each publisher request. Using the same publisher identity, read
+both student archives in the DVC bucket, using the exact names from
+`dvc_object models/student/student-distilled-int8.tar.gz.dvc` and
+`dvc_object models/student/student-control-int8.tar.gz.dvc`. Require HTTP 200
+on each metadata GET and a successful content fetch with size and MD5 checks
+in each student publication job.
+
+**Remove access.** Run `demo_student_bindings remove` using the saved Bash
+block from the same revision. Run `demo_model_acl revoke pii-student-demo` to
+remove both student registered-model grants. Keep the registered
+versions and reservations with the rehearsal evidence. For a full teardown,
+remove the three gate input grants with their original conditions, remove both
+WIF bindings using the same role and member, and delete the demo pool, its two
+GitHub service accounts, the creator role, the publishing login, the
+`demo-publish` environment, the repository provider variable and the two demo
+variables in `training-gate`. Keep the shared gate environment and credentials.
 
 ## Backend on Cloud Run
 
@@ -716,7 +939,7 @@ CHANNEL=release                       # Set to demo for the rehearsal service.
 MLFLOW_URI='https://<tracking host>'  # Use the HTTPS URL from the MLflow setup.
 case "$CHANNEL" in
   release) SERVICE=pii-backend; REGISTRY_MODEL=pii-student ;;
-  demo) SERVICE=pii-backend-demo; REGISTRY_MODEL=pii-teacher-demo ;;
+  demo) SERVICE=pii-backend-demo; REGISTRY_MODEL=pii-student-demo ;;
 esac
 SA="$SERVICE@$P.iam.gserviceaccount.com"
 LOGIN="delivery-$CHANNEL" SECRET="pii-model-mlflow-$CHANNEL-password"
@@ -737,7 +960,7 @@ For each version you intend to deliver, copy its `archive_uri` tag from the
 selected channel's registered model after checking its gate approval. The two
 channels share a bucket and the publisher derives object names from training
 runs, so grant the channel's service account access to that exact object. This
-also scopes the rehearsal account to the published teacher archive. Add the
+also scopes the rehearsal account to the approved student archive. Add the
 new version's grant before delivery and retain grants for versions the backend
 may still offer.
 

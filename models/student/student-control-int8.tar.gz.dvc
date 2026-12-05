@@ -1,0 +1,5 @@
+outs:
+- md5: a5799466458e528798cce465b6e420b2
+  size: 126274666
+  hash: md5
+  path: student-control-int8.tar.gz
