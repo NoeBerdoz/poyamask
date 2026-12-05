@@ -69,9 +69,9 @@ def gate_inputs(tmp_path, monkeypatch):
         "n_protected": "950",
         "n_entities": "1000",
         "strict_recall": "0.9500",
-        "correct_chars": "12052",
-        "predicted_chars": "12724",
-        "char_precision": "0.9472",
+        "correct_chars": "12032",
+        "predicted_chars": "12683",
+        "char_precision": "0.9487",
         "latency_p95_ms_raw": "20.0000",
         "latency_p95_ms": "20.00",
         "size_bytes": "155555553",
@@ -168,7 +168,7 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
     ]
     assert "champion recall: PASS - candidate 950/1000 vs champion 950/1000" in output
     assert (
-        "champion character precision: PASS - candidate 12052/12724 vs champion 12052/12724"
+        "champion character precision: PASS - candidate 12032/12683 vs champion 12032/12683"
         in output
     )
     assert output.count(f"artifact SHA-256 {champion}") == 2
@@ -275,7 +275,7 @@ def test_release_accepts_mapped_reference_from_folder(
         ("champion recall", "student", "n_protected", ""),
         ("champion recall", "student", "n_entities", "999"),
         ("Swiss recall", "swiss", "n_protected", "8"),
-        ("champion character precision", "student", "correct_chars", "12051"),
+        ("champion character precision", "student", "correct_chars", "12031"),
         ("champion character precision", "student", "predicted_chars", ""),
         ("model size", "student", "size_bytes", "155555554"),
         ("p95 latency", "student", "latency_p95_ms_raw", "20.00001"),

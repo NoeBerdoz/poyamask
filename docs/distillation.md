@@ -154,9 +154,11 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   936/1,080.
 - **5 December 2026. Champion rule.** The project owner designated the
   locked distilled PTQ int8 student with ordered `POLICY31` at 0.40 as the
-  founding release champion. Its model-only T2-dev scores set the initial
-  release floors at 954/1,080 for strict recall and 12,052/12,724 for character
-  precision. The previous character-precision floor was 12,064/13,072.
+  founding release champion. Its W5 model-only T2-dev scores of 954/1,080
+  for strict recall and 12,052/12,724 for character precision first set the
+  release floors. The release measurement platform entry below replaces them
+  with the champion's CI counts. The previous character-precision floor was
+  12,064/13,072.
   Every release candidate, teacher or student, must match or exceed both
   exact ratios on the same frozen T2-dev set and clear the teacher retention,
   Swiss recall, size and paired p95 checks. Release requires a fresh passing
@@ -165,6 +167,39 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   counts, gate run and policy revision. Its scores become the next floors.
   The final SMART evaluation applies the frozen seminar rules. The release
   policy was implemented in commit `8c58fb7f870f5ff5577906103c6ddc461a3291bf`.
+- **5 December 2026. Release measurement platform.** The app release gate
+  compares every candidate with the current champion on frozen T2-dev in the
+  CI job that applies the gate. We adopted this clarification after the
+  old-policy evidence run. The locked founding champion protected 954/1,080
+  entities with character precision 12,052/12,724 on the Apple M5 Max with
+  QNNPACK in W5. On hosted x86_64 CI it protected 951/1,080 with precision
+  12,032/12,683. Against the published recall floor of 959/1,080, the
+  shortfalls were five and eight entities respectively. The CI gate recorded
+  FAIL. Both measurements and the original verdict stand.
+  [Actions run 47450043902, MLflow run `8aee0a76d980459f84ec246e0f0f0986`](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47450043902)
+
+  The two CI fractions set the founding release floors. Compare exact
+  fractions for model-only strict recall and character precision
+  independently. Equality passes each check. Every candidate must also meet
+  teacher retention of 95/100, pooled Swiss recall of 99/100, size ratio at
+  most 1/8 and paired p95 ratio at most 2/3. The demonstration recall floor
+  stays at 837/1,080. Only a fresh passing gate on the approved artifact and
+  amended configuration qualifies it for release. A promoted challenger sets
+  both floors for its successor from its passing CI record. W5 and the final
+  SMART O1/O2 evaluation retain their original comparators. Official O3
+  timing uses the reference laptop.
+
+  Record the runner image, architecture, PyTorch version and engine actually
+  selected by the loader alongside the artifact digest, operating point,
+  dataset hash and gate run. For the founding run, the Actions log
+  establishes x86_64, Ubuntu image 20261129.15.1 and PyTorch 2.15.0+cpu. Its
+  evaluation record does not supply the engine, so the historical engine is
+  unknown. The delivered-student release job now logs the selected engine and
+  records it in MLflow. Confirm both founding fractions in the fresh champion
+  run. If either differs, resolve the discrepancy before promotion. For a
+  future change of engine or scoring runtime, measure the locked incumbent on
+  the replacement platform and version both reference fractions before
+  scoring challengers there.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 

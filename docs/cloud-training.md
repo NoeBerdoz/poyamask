@@ -347,15 +347,17 @@ runner and pulls T2-dev, the locked int8 export and the pinned teacher v1
 archive from DVC.
 
 The summary shows the measured recall and character-precision counts, size,
-each release check, and the MLflow evaluation and gate run IDs. The expected
-verdict is **PASS**. In W5 the student scored 954/1,080 model-only recall
-and 12,052/12,724 character precision on T2-dev, tying the champion floors.
-The old release policy would reject that recall because it is five entities
-below the published floor of 959/1,080. The W5 shortfall triggered QAT.
-Release requires a fresh passing gate under the amended policy. The student
-previously protected 954 entities to teacher v1's 865, about 110.3% of teacher
-recall. The job measures the counts and times both models on the same CPU
-using the same 30 snippets.
+each release check, and the MLflow evaluation and gate run IDs. It also logs
+the runner image, architecture, PyTorch version and int8 engine selected by
+the loader, and records them in MLflow. PASS is expected: the champion floors
+are the student's own CI counts, 951/1,080 model-only recall and
+12,032/12,683 character precision on T2-dev, from Actions run 47450043902.
+That run applied the old release policy and failed it by eight entities
+against the published floor of 959/1,080. In W5 on the Apple M5 Max the
+student scored 954/1,080, five entities short, and the shortfall triggered
+QAT. Only a fresh passing gate under the amended policy confirms release.
+The job measures the counts and times both models on the same CPU using the
+same 30 snippets.
 The summary lists measured threshold misses first, then passed checks and
 missing evidence. It labels the timing ratio **CI p95 (hosted runner)**.
 Official O3 timing requires the reference laptop. The final verdict step

@@ -385,11 +385,11 @@ def student_pipeline(locked_runs, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("protected", "teacher_latency", "precision_evidence", "verdict"),
     [
-        (954, True, True, "PASS"),
-        (955, True, True, "PASS"),
-        (953, True, True, "FAIL"),
-        (954, False, True, "FAIL"),
-        (954, True, False, "FAIL"),
+        (951, True, True, "PASS"),
+        (952, True, True, "PASS"),
+        (950, True, True, "FAIL"),
+        (951, False, True, "FAIL"),
+        (951, True, False, "FAIL"),
     ],
 )
 def test_delivered_student_evaluation_and_release_gate(
@@ -410,6 +410,11 @@ def test_delivered_student_evaluation_and_release_gate(
         return SimpleNamespace(
             files=list(folder.iterdir()),
             runtime="fixture int8",
+            model=SimpleNamespace(
+                quantization_runtime=SimpleNamespace(
+                    engine="onednn", activation_range="full", float_activation_layers=6
+                )
+            ),
             operating_point=point,
             detect=lambda text, lang=None: spans[:protected] if text.startswith("x ") else [],
         )
@@ -462,6 +467,11 @@ def test_delivered_student_evaluation_and_release_gate(
     assert evaluated.data.params["artifact_sha256"] == config["delivery"]["artifact_sha256"]
     assert evaluated.data.params["teacher_archive_sha256"] == operating_points.TEACHER_V1_SHA256
     assert evaluated.data.metrics["teacher_n_protected"] == 865
+    assert evaluated.data.params["quantized_engine"] == "onednn"
+    assert evaluated.data.params["activation_range"] == "full"
+    assert evaluated.data.params["float_activation_layers"] == "6"
+    assert evaluated.data.params["torch_version"]
+    assert evaluated.data.params["machine"]
     rows = gate._job_rows(results / "results.csv", evaluated.info.run_id)
     student = gate._one_row(rows, "model", pipeline.STUDENT)
     reference = gate._one_row(rows, "model", "teacher")
@@ -480,7 +490,7 @@ def test_delivered_student_evaluation_and_release_gate(
     gate_params = client.get_run(evidence["run_id"]).data.params
     assert "model_sha256" not in gate_params
     checks = {check["name"]: check for check in evidence["checks"]}
-    assert checks["champion recall"]["passed"] == (protected >= 954)
+    assert checks["champion recall"]["passed"] == (protected >= 951)
     assert checks["champion character precision"]["passed"] == precision_evidence
     assert checks["teacher recall"]["passed"]
     latency_status = "PASS" if teacher_latency else "MISSING EVIDENCE"
@@ -490,14 +500,14 @@ def test_delivered_student_evaluation_and_release_gate(
     content = summary.read_text()
     assert f"**Gate result:** {verdict}" in content
     assert f"({protected}/1080)" in content
-    assert f"candidate {protected}/1080 vs champion 954/1080" in content
+    assert f"candidate {protected}/1080 vs champion 951/1080" in content
     assert f"artifact SHA-256 {config['quality_gate']['release']['champion_artifact_sha256']}" in (
         content
     )
     assert f"{protected}/865" in content
     assert f"CI p95 (hosted runner): {latency_status}" in content
     assert "Official O3 on the reference laptop: not measured here" in content
-    if protected == 953:
+    if protected == 950:
         assert content.index("champion recall: FAIL") < content.index("teacher recall: PASS")
     if not teacher_latency:
         assert content.index("teacher recall: PASS") < content.index(
@@ -593,8 +603,8 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch, precision_
     monkeypatch.setattr(w5, "T2_DEV_PUBLISHED_PRECISION", Fraction(precision_floor))
     w5.PARAMS.write_text(
         f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}\n"
-        '  release:\n    min_champion_recall: "954/1080"\n'
-        '    min_char_precision: "12052/12724"\n'
+        '  release:\n    min_champion_recall: "951/1080"\n'
+        '    min_char_precision: "12032/12683"\n'
         '    min_swiss_recall: "99/100"\n'
     )
     ids = tmp_path / "ids.txt"
