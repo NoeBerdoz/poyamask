@@ -129,7 +129,7 @@ def load_model(
     """
     if not model_dir.is_dir():
         raise FileNotFoundError(f"No model folder at {model_dir}")
-    from pii_anonymizer.baselines import Gliner2Detector, checkpoint_operating_point
+    from pii_anonymizer.baselines import checkpoint_detector, checkpoint_operating_point
     from pii_anonymizer.teacher_labels import TARGETS
 
     point = checkpoint_operating_point(
@@ -144,7 +144,7 @@ def load_model(
 
     # The model runs on this device: never ask the Hugging Face Hub for its files.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    return Gliner2Detector(checkpoint_dir=model_dir, _operating_point=point)
+    return checkpoint_detector(model_dir, point)
 
 
 @functools.cache

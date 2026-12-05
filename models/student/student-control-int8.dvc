@@ -1,0 +1,6 @@
+outs:
+- md5: 362016a1bd504c9359a05a00f8a2cea0.dir
+  size: 154172536
+  nfiles: 7
+  hash: md5
+  path: student-control-int8

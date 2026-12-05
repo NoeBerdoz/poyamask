@@ -22,9 +22,10 @@ from urllib.error import HTTPError
 from pydantic import BaseModel, Field
 
 from pii_anonymizer import client
+from pii_anonymizer.demo_students import REGISTRY_MODEL
 
 Channel = Literal["demo", "release"]
-CHANNEL_MODELS = {"demo": "pii-teacher-demo", "release": "pii-student"}
+CHANNEL_MODELS = {"demo": REGISTRY_MODEL, "release": "pii-student"}
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 _MAX_EXTRACTED_BYTES = 4 * 1024**3
 _CHUNK = 1024**2
@@ -208,7 +209,9 @@ class ModelStore:
         if root is None:
             root = Path(os.environ.get("PII_MODEL_STORE") or Path.home() / ".pii-anonymizer/models")
         self.channel = channel
-        self.directory = root.expanduser().resolve() / channel
+        # Keep model version numbers separate from the former teacher demo registry.
+        store_name = REGISTRY_MODEL if channel == "demo" else channel
+        self.directory = root.expanduser().resolve() / store_name
         self.database = self.directory / "installed.sqlite3"
 
     def path(self, model: InstalledModel) -> Path:
