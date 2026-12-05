@@ -1,11 +1,18 @@
 name: Train and evaluate
-run-name: Train and evaluate (${{ inputs.synthetic_proof && 'synthetic proof' || 'T2-dev' }})
+run-name: Train and evaluate (${{ inputs.evaluate == 'delivered-student' && 'delivered student release gate' || inputs.synthetic_proof && 'synthetic proof' || 'T2-dev' }})
 
 on:
   workflow_dispatch:
     inputs:
+      evaluate:
+        description: Choose training or the CPU-only delivered student release gate
+        type: choice
+        default: train
+        options:
+          - train
+          - delivered-student
       synthetic_proof:
-        description: Use the synthetic fixture and proof-only MLflow login
+        description: Use the synthetic fixture and proof-only MLflow login for training
         type: boolean
         default: false
   push:
@@ -35,12 +42,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: training-gpu
+  group: ${{ inputs.evaluate == 'delivered-student' && 'delivered-student-release-gate' || 'training-gpu' }}
   cancel-in-progress: false
 
 jobs:
   train-and-evaluate:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TRAINING_ON_PUSH == 'true')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && inputs.evaluate != 'delivered-student' || github.event_name == 'push' && vars.TRAINING_ON_PUSH == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: training-gate
@@ -101,3 +108,63 @@ jobs:
       - name: Require a passing gate
         if: ${{ steps.repro.outcome == 'success' }}
         run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+
+  delivered-student:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.evaluate == 'delivered-student'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: training-gate
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HF_HUB_OFFLINE: '1'
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
+      MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
+    steps:
+      - name: Validate dispatch inputs
+        env:
+          SYNTHETIC_PROOF: ${{ inputs.synthetic_proof }}
+        run: |
+          if [[ "$SYNTHETIC_PROOF" == true ]]; then
+            echo "::error::Leave synthetic_proof unchecked for the delivered student."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Sync CPU dependencies
+        run: uv sync --locked --group gliner2-tests
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: tsmmachledata-projet
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+      - name: Pull T2-dev, the locked student export and teacher v1
+        run: |
+          uv run --locked --no-sync dvc pull --remote data \
+            data/test/t2-dev.jsonl.dvc models/student/student-distilled-int8.dvc \
+            models/teacher-v1/model.tar.gz.dvc
+      - name: Evaluate on T2-dev and record the release gate
+        id: release-gate
+        env:
+          MLFLOW_TRACKING_USERNAME: actions
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_GATE_PASSWORD }}
+        run: |
+          test -n "$MLFLOW_TRACKING_URI" && test -n "$MLFLOW_TRACKING_PASSWORD" ||
+            { echo "::error::Configure the training-gate MLflow credentials."; exit 1; }
+          uv run --locked --no-sync python -m pii_anonymizer.training_pipeline evaluate --delivered-student
+          uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate --delivered-student
+      - name: Summarize the release gate
+        if: ${{ always() }}
+        run: |
+          if [[ -x .venv/bin/python ]]; then
+            .venv/bin/python -m pii_anonymizer.training_pipeline summary --delivered-student
+          else
+            printf '## Delivered student release gate\n\n**Gate result:** NOT RUN\n\nOfficial O3 on the reference laptop: not measured here\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Require a passing release gate
+        if: ${{ steps.release-gate.outcome == 'success' }}
+        run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict --delivered-student

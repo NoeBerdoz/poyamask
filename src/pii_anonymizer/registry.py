@@ -22,6 +22,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from pii_anonymizer import operating_points
+from pii_anonymizer.demo_students import BY_ARCHIVE, REGISTRY_MODEL
 from pii_anonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
 from pii_anonymizer.results import sha256_file
 from pii_anonymizer.tracking import (
@@ -170,9 +171,14 @@ def _provenance(run: Run, kind: str) -> dict[str, str]:
 
 
 def _evidence(
-    client: MlflowClient, policy: _Policy, gate_run_id: str, identity: ModelIdentity
+    client: MlflowClient,
+    policy: _Policy,
+    gate_run_id: str,
+    digest: str,
+    *,
+    identity: ModelIdentity | None = None,
 ) -> tuple[str, str, dict[str, str]]:
-    digest = identity.archive_sha256
+    """Check the gate record, comparing it with the archive contents during publication."""
     gate = _finished_run(client, gate_run_id, policy.experiments["gate"], "gate")
     params = gate.data.params
     if params.get("gate_status") != "PASS":
@@ -201,8 +207,19 @@ def _evidence(
         raise PublicationError("The gate params.yaml SHA-256 differs from the approved file")
 
     training_run_id = gate.data.tags.get("training_run_id", "")
+    student = BY_ARCHIVE.get(digest)
+    export_tags = student.export_tags() if student else {}
+    if student and (
+        policy.profile != "demonstration"
+        or training_run_id != student.training_run_id
+        or any(gate.data.tags.get(key) != value for key, value in export_tags.items())
+    ):
+        raise PublicationError("The gate does not identify the locked export and training run")
     training = _finished_run(client, training_run_id, policy.experiments["training"], "training")
-    if training.data.params.get("model_sha256") != digest:
+    source_digest = student.source_checkpoint_sha256 if student else digest
+    if training.data.params.get("model_sha256") != source_digest:
+        if student:
+            raise PublicationError("The locked training run did not record the source checkpoint")
         raise PublicationError("The linked training run did not record this archive SHA-256")
 
     return (
@@ -215,6 +232,7 @@ def _evidence(
             "benchmark_job": params["benchmark_job"],
             "model_sha256": digest,
             "training_run_id": training_run_id,
+            **export_tags,
             **gate_tags,
             **_provenance(training, "training"),
             **{
@@ -328,6 +346,40 @@ def _verify_version(
     return version
 
 
+def _archive_location(training_root: str, gate_root: str, digest: str) -> tuple[str, str]:
+    bucket, path = _gcs_path(training_root)
+    if _gcs_path(gate_root)[0] != bucket:
+        raise PublicationError("The gate and training artifacts need the same GCS bucket")
+    student = BY_ARCHIVE.get(digest)
+    return bucket, student.object_name if student else f"{path}/models/{digest}/model.tar.gz"
+
+
+def _check_registry_archive(name: str, digest: str) -> None:
+    if name == REGISTRY_MODEL and digest not in BY_ARCHIVE:
+        raise PublicationError("The student demo registry requires a locked student archive")
+    if name != REGISTRY_MODEL and digest in BY_ARCHIVE:
+        raise PublicationError("Locked demonstration students use the student demo registry")
+
+
+def _verify_published_version(
+    client: MlflowClient, version: ModelVersion, policy: _Policy
+) -> tuple[str, str, int]:
+    """Recheck the publication against its authoritative gate and archive location."""
+    digest = version.tags.get("model_sha256", "")
+    generation = version.tags.get("archive_generation", "")
+    if not re.fullmatch(_SHA256, digest) or not re.fullmatch(_GENERATION, generation):
+        raise PublicationError("The registered archive needs a SHA-256 and GCS generation")
+    _check_registry_archive(version.name, digest)
+    training_root, gate_root, tags = _evidence(
+        client, policy, version.tags.get("gate_run_id", ""), digest
+    )
+    bucket, object_name = _archive_location(training_root, gate_root, digest)
+    uri = f"gs://{bucket}/{object_name}"
+    tags.update(archive_uri=uri, archive_generation=generation)
+    _verify_version(client, version, uri.removesuffix("/model.tar.gz"), tags)
+    return bucket, object_name, int(generation)
+
+
 def _publish(
     client: MlflowClient,
     archive: Path,
@@ -348,7 +400,8 @@ def _publish(
         except ModelArchiveError as exc:
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
-        evidence = _evidence(client, policy, gate_run_id, identity)
+        _check_registry_archive(name, digest)
+        evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -357,11 +410,8 @@ def _publish(
                 raise PublicationError(f"Ask the MLflow admin to provision {name}") from None
             raise
 
-        bucket_name, path = _gcs_path(training_root)
-        if _gcs_path(gate_root)[0] != bucket_name:
-            raise PublicationError("The gate and training artifacts need the same GCS bucket")
+        bucket_name, object_name = _archive_location(training_root, gate_root, digest)
         bucket = storage.Client().bucket(bucket_name)
-        object_name = f"{path}/models/{digest}/model.tar.gz"
         archive_uri = f"gs://{bucket_name}/{object_name}"
         source = archive_uri.removesuffix("/model.tar.gz")
         verified = snapshot.with_name("verified.tar.gz")
@@ -372,7 +422,7 @@ def _publish(
             else _stage_archive(bucket, object_name, snapshot)
         )
         _verify_archive(bucket, object_name, generation, verified, digest)
-        if _evidence(client, policy, gate_run_id, identity) != evidence:
+        if _evidence(client, policy, gate_run_id, digest, identity=identity) != evidence:
             raise PublicationError("Run provenance changed during publication")
         version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
 

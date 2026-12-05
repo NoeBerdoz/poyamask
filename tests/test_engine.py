@@ -434,6 +434,97 @@ def test_checkpoint_without_packaged_labels_uses_training_labels(
     assert detector_loader.call_args.kwargs["_operating_point"].prompts == tuple(TARGETS)
 
 
+def test_mask_gives_the_spans_of_the_same_pass_as_detect(model):
+    calls = model(("PERSON", "Marie Dupont"))
+    texts = ["Marie Dupont, marie@example.ch", "Lettre de Marie Dupont"]
+    masked = engine.mask(texts)
+    assert masked.model_calls == len(calls) == 2
+    assert masked.texts == pseudonymize(texts)[0]
+    for text, out, spans in zip(texts, masked.texts, masked.spans, strict=True):
+        assert [(s.start, s.end, s.label) for s in spans] == [
+            (s.start, s.end, s.label) for s in detect(text)
+        ]
+        # Each placeholder stands where its value stood.
+        position = shift = 0
+        for span in spans:
+            position = span.start + shift
+            assert out[position : position + len(span.placeholder)] == span.placeholder
+            shift += len(span.placeholder) - (span.end - span.start)
+    assert [(s.placeholder, s.by) for s in masked.spans[0]] == [
+        ("<PERSON_1>", "model"),
+        ("<EMAIL_1>", "rule"),
+    ]
+
+
+def test_a_value_found_by_a_rule_and_the_model_counts_as_a_rule(model):
+    model(("EMAIL", "marie@example.ch"))
+    [span] = engine.mask(["marie@example.ch"]).spans[0]
+    assert (span.label, span.by) == ("EMAIL", "rule")
+
+
+def test_mask_counts_one_model_call_per_chunk(model):
+    calls = model()
+    masked = engine.mask([" ".join(["mot"] * (CHUNK_WORDS + 10))])
+    assert masked.model_calls == len(calls) == 2
+
+
+def test_a_conversation_keeps_its_placeholders_and_numbers(model):
+    model(("PERSON", "Marie Dupont"), ("PERSON", "Hans Müller"))
+    first = engine.mask(["Marie Dupont"])
+    second = engine.mask(["Hans Müller écrit à marie dupont"], first.mapping, first.reserved)
+    assert second.texts == ["<PERSON_2> écrit à <PERSON_3>"]
+    assert second.mapping == {
+        "<PERSON_1>": "Marie Dupont",
+        "<PERSON_2>": "Hans Müller",
+        "<PERSON_3>": "marie dupont",
+    }
+    # A value of an earlier message is searched without the model.
+    again = engine.mask(["Bonjour Marie Dupont"], second.mapping, use_model=False)
+    assert again.texts == ["Bonjour <PERSON_1>"]
+    assert again.model_calls == 0
+
+
+def test_a_placeholder_typed_after_it_was_given_is_replaced_too(model):
+    model(("PERSON", "Marie Dupont"))
+    first = engine.mask(["Marie Dupont"])
+    second = engine.mask(["Que veut dire <PERSON_1> ?"], first.mapping, first.reserved)
+    assert second.texts == ["Que veut dire <PERSON_2> ?"]
+    restored, unknown = restore("<PERSON_2> et <PERSON_1>", second.mapping, second.texts)
+    assert (restored, unknown) == ("<PERSON_1> et Marie Dupont", [])
+
+
+def test_a_placeholder_typed_first_reserves_its_number(model):
+    model(("PERSON", "Marie Dupont"))
+    first = engine.mask(["Que veut dire <PERSON_1> ?"])
+    assert first.texts == ["Que veut dire <PERSON_1> ?"] and first.mapping == {}
+    second = engine.mask(["Marie Dupont"], first.mapping, first.reserved)
+    assert second.texts == ["<PERSON_2>"]
+    assert restore("<PERSON_1>, <PERSON_2>", second.mapping, ["<PERSON_1>"]) == (
+        "<PERSON_1>, Marie Dupont",
+        [],
+    )
+
+
+def test_keep_issued_leaves_the_placeholders_of_masked_text(model):
+    model(("PERSON", "Léa"), ("PERSON", "PERSON"))
+    first = engine.mask(["Léa"])
+    answer = engine.mask(["Bonjour <PERSON_1>, et Léa."], first.mapping, keep_issued=True)
+    assert answer.texts == ["Bonjour <PERSON_1>, et <PERSON_1>."]
+
+
+@pytest.mark.parametrize(
+    "response",
+    ["Bonjour <PERSON_1>", "<PERSON_1><PERSON_1> <PERSON_3> PERSON_1", "", "rien"],
+)
+def test_restore_parts_join_to_restore(response):
+    mapping = {"<PERSON_1>": "Marie <PERSON_2>"}
+    parts, unknown = engine.restore_parts(response, mapping, ["<PERSON_1>"])
+    assert ("".join(text for text, _ in parts), unknown) == restore(
+        response, mapping, ["<PERSON_1>"]
+    )
+    assert all(token in (None, "<PERSON_1>") for _, token in parts)
+
+
 def test_app_model_uses_verified_archive_identity(
     tmp_path, monkeypatch, detector_loader, map_model_folder
 ):

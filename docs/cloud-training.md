@@ -337,3 +337,31 @@ The 90-minute Actions job reserves at least 10 minutes for runner setup, 20 for 
 15 for cancellation, evaluation and reporting. The largest training cap is 45 minutes, and
 slow runner setup reduces the time available. GitHub shows the cap or failure reason in the summary.
 Record the actual cost of the new proof after the run.
+
+## Run the delivered student gate
+
+In GitHub, open **Actions → Train and evaluate → Run workflow**. Select the
+`main` branch, set **evaluate** to `delivered-student`, leave **synthetic_proof**
+unchecked and click **Run workflow**. The 30-minute student job uses a CPU
+runner and pulls T2-dev, the locked int8 export and the pinned teacher v1
+archive from DVC.
+
+The summary shows the measured recall and character-precision counts, size,
+each release check, and the MLflow evaluation and gate run IDs. It also logs
+the runner image, architecture, PyTorch version and int8 engine selected by
+the loader, and records them in MLflow. PASS is expected: the champion floors
+are the student's own CI counts, 951/1,080 model-only recall and
+12,032/12,683 character precision on T2-dev, from Actions run 47450043902.
+That run applied the old release policy and failed it by eight entities
+against the published floor of 959/1,080. In W5 on the Apple M5 Max the
+student scored 954/1,080, five entities short, and the shortfall triggered
+QAT. Only a fresh passing gate under the amended policy confirms release.
+The job measures the counts and times both models on the same CPU using the
+same 30 snippets.
+The summary lists measured threshold misses first, then passed checks and
+missing evidence. It labels the timing ratio **CI p95 (hosted runner)**.
+Official O3 timing requires the reference laptop. The final verdict step
+makes the job red after the summary if any release check fails or lacks evidence.
+
+See [evaluation and provenance](evaluation.md#delivered-student-ci) and
+[training identity and storage access](gcp-setup.md#evaluate-the-delivered-student).

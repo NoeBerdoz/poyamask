@@ -50,11 +50,13 @@ HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 delivered-student 
 
 This command verifies the export and selection report in `params.yaml` and uses ordered `POLICY31` at 0.40. Set `PII_MODEL_DIR` if the export has been relocated.
 
-The harness drives the Streamlit app with the fixture uploads and runs the real file extraction, regex rules, masking and restoration. It supplies the selected model's spans in place of the app's own model. The harness maps model labels to placeholder types with the app's table (`engine.PLACEHOLDER_TYPES`), using `PERSON` as a fallback for a label the table does not have. The adapter keeps every span's original offsets. The harness captures the client request, forwards it through the backend route in process, and captures the backend's payload to the LLM. A fake reply echoes every placeholder occurrence, including literal placeholder text, so the harness can compare each displayed value with the local mapping after normalizing whitespace. The Sentry capture is reserved for the monitoring integration.
+The harness posts each request to the app's own route (`POST /api/messages`, with FastAPI's `TestClient`), the prompt and the fixture files as a multipart upload, as the page does. It reads the masked texts and the displayed answer from the events that the page receives, and checks that the values the page highlights are the values that were masked. It runs the real upload parsing, file extraction, regex rules, masking and restoration. It supplies the selected model's spans in place of the app's own model. The harness maps model labels to placeholder types with the app's table (`engine.PLACEHOLDER_TYPES`), using `PERSON` as a fallback for a label the table does not have. The adapter keeps every span's original offsets. The harness captures the client request, forwards it through the backend route in process, and captures the backend's payload to the LLM. A fake reply echoes every placeholder occurrence, including literal placeholder text, so the harness can compare each displayed value with the local mapping after normalizing whitespace. The Sentry capture is reserved for the monitoring integration.
 
 The JSON report traces occurrences and mask spans by source and offset. A planted ID is detected when all its occurrences meet the coverage rule below. The harness checks every planted ID against the captures from the entire run and compares IBANs without whitespace within each decoded field. Each detected ID whose full value appears in any capture counts once as an app leak. The overall leak count includes all detector misses, including partial matches. `restored` and `intact` give the restoration counts for generated placeholders. Changed literal tokens appear in the per-request restoration failures.
 
-Published GLiNER2-PII with the app rules detected 100 of 100 planted IDs, recorded zero app leaks and detector misses, and restored all 112 intact placeholders. See the [O4 results](../results/o4.md).
+Add `--monitoring` to run the app with Sentry as with `SENTRY_DSN` set: a test transport keeps every envelope, and the harness decodes them into the `sentry` capture before it scans the captures. Without the flag, the `sentry` capture stays empty.
+
+Published GLiNER2-PII with the app rules detected 100 of 100 planted IDs, recorded zero app leaks and detector misses, and restored all 112 intact placeholders. The chat interface of #123 gives the same figures, with and without `--monitoring` (6 decoded Sentry items per request, none with a planted value). See the [O4 results](../results/o4.md).
 
 ## O2 test prompts
 
@@ -161,7 +163,7 @@ The script writes three files into the output folder. A rerun replaces rows for 
 | `latency_p50_ms_per_100_words`, `latency_p95_ms_per_100_words` | latency per 100 words |
 | `cpu` | the CPU model name, read from the operating system |
 | `os`, `python`, `date` | the OS, the Python version and the day of the measurement |
-| `benchmark_job`, `model_sha256` | evaluation job ID and SHA-256 of the model archive, when supplied |
+| `benchmark_job`, `model_sha256` | evaluation job ID and SHA-256 of the supplied model archive or locked student export |
 
 An empty cell means "not measured" or "undefined", never zero.
 
@@ -183,7 +185,45 @@ uv run python -m pii_anonymizer.gate student --model-file model.tar.gz \
 
 The gate matches evaluation rows to the frozen T2-dev SHA-256 from `params.yaml` and records the T2-dev DVC pointer in MLflow. Release checks use exact counts and compare p95 latencies from the same job and sample, with 30 inputs and 300 timed calls per detector. The `demonstration` profile uses its own model-only recall floor. Missing evidence or an unset threshold fails the gate. The command exits with 0 after recording PASS and 1 for a failed gate or tracking error.
 
+Every release candidate must match or exceed the champion's model-only recall
+of 951/1,080 and character precision of 12,032/12,683 on frozen T2-dev, as
+measured by the CI release job that applies the gate. Recall
+also requires the same gold entity count. The report shows both sets of
+counts and identifies the champion by its artifact SHA-256. Teacher retention,
+pooled Swiss recall, model size and paired p95 are required for release.
+
 For publishing, look up a finished run in the gate experiment by the immutable parameters `model_sha256` (the SHA-256 of the exact archive bytes), `gate_profile` (`release` or `demonstration`) and `gate_status = 'PASS'`. The Git SHA, DVC hash and parameter file SHA-256 are recorded by the tracked run.
+
+### Delivered student CI
+
+The [manual CPU dispatch](cloud-training.md#run-the-delivered-student-gate)
+uses the same scorer and release gate. It verifies the export against the
+delivery lock and selection report, checks ordered `POLICY31` and the 0.40
+cutoff, then runs the int8 model alone and with the Swiss regex rules on
+frozen T2-dev. The same benchmark job verifies the teacher v1 archive and
+scores it with ordered `TARGETS` at its recorded 0.50 cutoff. Both models
+use the [CI latency protocol](benchmark-protocol.md) with the frozen
+30-snippet sample and 300 timed calls per model. The evaluation run in
+`tsm-gates` records the Git SHA, T2-dev SHA-256, `params.yaml` SHA-256, the
+export's `artifact_sha256` and the teacher's `teacher_archive_sha256`.
+The MLflow evaluation run ID is the benchmark job ID used by the release gate.
+Archive publication requires gate evidence keyed to the SHA-256 of the
+archive bytes.
+
+PASS is expected at the CI counts. The champion floors are the locked
+student's own counts from the CI release job (Actions run 47450043902),
+which applied the old policy and failed it by eight entities. Its W5 recall
+of 954/1,080 on T2-dev was five entities below the old published floor of
+959/1,080. The W5 shortfall triggered QAT. Only a fresh passing gate under
+the amended policy confirms release, with teacher recall and latency from the
+same benchmark job. The evaluation run records the runner image,
+architecture, PyTorch version and int8 engine selected by the loader. The Actions
+summary and MLflow distinguish measured threshold misses from missing
+evidence. Either outcome blocks release. The summary labels the timing ratio
+**CI p95 (hosted runner)**.
+Official O3 timing requires the reference laptop. See the
+[distillation results](distillation.md#development-recall-and-precision) for the
+development measurement of 954/1,080.
 
 ## Final evaluation
 

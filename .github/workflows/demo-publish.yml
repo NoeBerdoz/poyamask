@@ -1,0 +1,214 @@
+name: Demo gate and publish
+run-name: Demo gate and publish (${{ inputs.scenario }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Demonstration scenario
+        type: choice
+        required: true
+        options:
+          - degraded-epoch-1
+          - missing-evaluation
+          - publish-delivered-student
+          - publish-control-student
+
+permissions: {}
+
+concurrency:
+  group: demo-model-publish
+  cancel-in-progress: false
+
+env:
+  SCENARIO: ${{ inputs.scenario }}
+  GCP_PROJECT: tsmmachledata-projet
+  PROVIDER_VAR: DEMO_WIF_PROVIDER
+  GATE_ACCOUNT_VAR: DEMO_GATE_SERVICE_ACCOUNT
+  PUBLISH_ACCOUNT_VAR: DEMO_PUBLISH_SERVICE_ACCOUNT
+  REVISION_VAR: DEMO_REV
+  BACKEND_URL_VAR: DEMO_BACKEND_URL
+  TRACKING_URI_SECRET: MLFLOW_TRACKING_URI
+  GATE_PASSWORD_SECRET: MLFLOW_GATE_PASSWORD
+  PUBLISH_PASSWORD_SECRET: MLFLOW_DEMO_PUBLISH_PASSWORD
+  BACKEND_TOKEN_SECRET: DEMO_BACKEND_TOKEN
+  GATE_LOGIN: actions
+  PUBLISH_LOGIN: actions-demo-publisher
+  MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
+  MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
+
+# Action steps show elapsed time in the Actions UI. Log it for shell steps too.
+defaults:
+  run:
+    shell: time bash --noprofile --norc -eo pipefail {0}
+
+jobs:
+  refuse-ref:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "::error::Dispatch this workflow from main."
+          exit 1
+
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: training-gate
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
+      archive_sha256: ${{ steps.gate.outputs.archive_sha256 }}
+      gate_run_id: ${{ steps.gate.outputs.gate_run_id }}
+      verdict: ${{ steps.gate.outputs.verdict }}
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - name: Log runner disk space
+        working-directory: .
+        run: df -h
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the deployed revision
+        id: revision
+        working-directory: workflow
+        env:
+          DEMO_REV: ${{ vars[env.REVISION_VAR] }}
+        run: |
+          if ! [[ "$DEMO_REV" =~ ^[0-9a-f]{40}$ ]] ||
+              ! git merge-base --is-ancestor "$DEMO_REV" "$GITHUB_SHA"; then
+            echo "::error::Set DEMO_REV to the approved full commit SHA on main."
+            exit 1
+          fi
+          printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          path: approved
+          persist-credentials: false
+      - name: Select the archive and verify the policy
+        id: select
+        run: PYTHONPATH=../workflow/src python3 -m pii_anonymizer.demo_publish "$SCENARIO" select
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync CPU dependencies
+        run: uv sync --locked --group gliner2-tests --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.GATE_ACCOUNT_VAR] }}
+      - name: Fetch T2-dev and the selected archive
+        run: |
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
+            "$SCENARIO" fetch --with-dataset
+          df -h
+      - name: Stage the archive and reproduce the selected DVC stage
+        env:
+          TARGET: ${{ steps.select.outputs.target }}
+        run: |
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" stage
+          uv run --locked --no-sync dvc repro "$TARGET" >/dev/null 2>&1 ||
+            { echo "::error::The selected DVC stage failed."; exit 1; }
+          df -h
+      - name: Record the gate and verify the expected verdict
+        id: gate
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.GATE_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
+        run: uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" record
+      - name: Upload sanitized gate evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: demo-gate-evidence
+          path: approved/.pipeline/demo-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    needs: gate
+    if: >-
+      github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
+      (inputs.scenario == 'publish-delivered-student' || inputs.scenario == 'publish-control-student')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - name: Log runner disk space
+        working-directory: .
+        run: df -h
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.revision }}
+          path: approved
+          persist-credentials: false
+      - name: Select the archive and verify the policy
+        id: select
+        run: PYTHONPATH=../workflow/src python3 -m pii_anonymizer.demo_publish "$SCENARIO" select
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync publication dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Fetch the archive and verify the gate hash
+        env:
+          EXPECTED_SHA256: ${{ needs.gate.outputs.archive_sha256 }}
+        run: |
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$SCENARIO" fetch
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
+            "$SCENARIO" verify-archive "$EXPECTED_SHA256"
+          df -h
+      - name: Publish the approved student to demo
+        env:
+          ARCHIVE: ${{ steps.select.outputs.archive }}
+          GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_anonymizer.registry \
+            --archive "$ARCHIVE" --gate-run-id "$GATE_RUN_ID" --model student --target demo \
+            > "$RUNNER_TEMP/demo-publication.txt" 2> "$RUNNER_TEMP/demo-publication-error.txt" ||
+            { echo "::error::Demo registry publication failed. Inspect the registry for this gate run."; exit 1; }
+          df -h
+      - name: Verify the new offer from the demo backend
+        env:
+          GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+          DEMO_BACKEND_URL: ${{ vars[env.BACKEND_URL_VAR] }}
+          DEMO_BACKEND_TOKEN: ${{ secrets[env.BACKEND_TOKEN_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_anonymizer.demo_publish \
+            "$SCENARIO" verify-publication "$RUNNER_TEMP/demo-publication.txt" "$GATE_RUN_ID"

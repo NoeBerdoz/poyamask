@@ -15,9 +15,10 @@ import secrets
 import urllib.request
 
 import sentry_sdk
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel
 
+from pii_anonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
 from pii_anonymizer.monitoring import init_sentry
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
@@ -118,6 +119,28 @@ def answer(prompt: Prompt, authorization: str | None = Header(None)) -> Answer:
         # the logs only ever get this fixed text. Sentry gets the error without its message.
         sentry_sdk.capture_exception()
         raise HTTPException(502, "The LLM could not answer.") from None
+
+
+@app.get("/models/{channel}/latest")
+def approved_model(
+    channel: str, response: Response, authorization: str | None = Header(None)
+) -> ApprovedModel:
+    """Offer a signed download only for the backend's configured channel."""
+    _check_token(authorization)
+    if channel not in CHANNEL_MODELS or channel != os.environ.get("PII_MODEL_CHANNEL", "release"):
+        raise HTTPException(404, "Model channel unavailable.")
+    from pii_anonymizer.delivery_service import NoApprovedModel, latest_model
+
+    headers = {"Cache-Control": "no-store"}
+    try:
+        offer = latest_model(channel)
+    except NoApprovedModel:
+        raise HTTPException(404, "No approved model is available.", headers=headers) from None
+    except Exception:
+        # Cloud client exceptions can carry credentials or signed URLs.
+        raise HTTPException(503, "Model delivery is unavailable.", headers=headers) from None
+    response.headers.update(headers)
+    return offer
 
 
 if __name__ == "__main__":

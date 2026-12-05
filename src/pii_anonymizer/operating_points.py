@@ -1,12 +1,13 @@
 """Inference settings keyed by the SHA-256 of the original checkpoint archive."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 
+from pii_anonymizer.demo_students import BY_ARCHIVE
 from pii_anonymizer.model_identity import (
     ModelArchiveError,
     ModelIdentity,
@@ -25,7 +26,8 @@ class Settings:
 
 
 MAPPING_VERSION = "2"
-MAPPING = MappingProxyType(
+TEACHER_V1_SHA256 = "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b"
+TEACHER_MAPPING = MappingProxyType(
     {
         "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712": Settings(
             "v2-aug-run2-e1",
@@ -33,7 +35,7 @@ MAPPING = MappingProxyType(
             0.40,
             "f4427ea22bf5e942517000059f10813545c5a1f617f8b584fdeb26e5588d8176",
         ),
-        "5911bc56afd95c3884401550ceee1deb39cb8f088ddab598518a015b503bc65b": Settings(
+        TEACHER_V1_SHA256: Settings(
             "teacher-v1",
             tuple(TARGETS),
             0.50,
@@ -47,18 +49,34 @@ MAPPING = MappingProxyType(
         ),
     }
 )
-MAPPING_SHA256 = sha256(
-    json.dumps(
-        {digest: asdict(settings) for digest, settings in MAPPING.items()},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-).hexdigest()
+
+
+def _mapping_sha256(mapping: Mapping[str, Settings]) -> str:
+    return sha256(
+        json.dumps(
+            {digest: asdict(settings) for digest, settings in mapping.items()},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
+MAPPING_SHA256 = _mapping_sha256(TEACHER_MAPPING)
+DEMO_STUDENT_MAPPING = {
+    digest: Settings(student.name, tuple(POLICY31), student.threshold, student.files_sha256)
+    for digest, student in BY_ARCHIVE.items()
+}
+DEMO_STUDENT_MAPPING_SHA256 = _mapping_sha256(DEMO_STUDENT_MAPPING)
+MAPPING = MappingProxyType(TEACHER_MAPPING | DEMO_STUDENT_MAPPING)
 DEFAULT_THRESHOLD = 0.50
 
 
 def identify_folder(
-    folder: Path, *, archive_sha256: str | None = None, model_file: Path | None = None
+    folder: Path,
+    *,
+    archive_sha256: str | None = None,
+    model_file: Path | None = None,
+    include_demo_students: bool = True,
 ) -> ModelIdentity:
     """Recognise the model files, or verify them against an available archive."""
     if not folder.is_dir():
@@ -70,8 +88,9 @@ def identify_folder(
             raise ModelArchiveError("Model files do not match the mapped archive")
     else:
         digest = folder_digest(folder)
+        mapping = MAPPING if include_demo_students else TEACHER_MAPPING
         archive = next(
-            (sha for sha, point in MAPPING.items() if point.files_sha256 == digest), None
+            (sha for sha, point in mapping.items() if point.files_sha256 == digest), None
         )
         identity = ModelIdentity(digest, archive)
     if archive_sha256 is not None and archive_sha256 != identity.archive_sha256:
@@ -90,9 +109,10 @@ class OperatingPoint:
     threshold_source: str
 
     def provenance(self) -> dict:
+        student = self.archive_sha256 in DEMO_STUDENT_MAPPING
         return {
-            "mapping_version": MAPPING_VERSION,
-            "mapping_sha256": MAPPING_SHA256,
+            "mapping_version": "demo-student-1" if student else MAPPING_VERSION,
+            "mapping_sha256": DEMO_STUDENT_MAPPING_SHA256 if student else MAPPING_SHA256,
             **asdict(self),
             "prompts": list(self.prompts),
         }
