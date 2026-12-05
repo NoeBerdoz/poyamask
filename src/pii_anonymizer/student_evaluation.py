@@ -72,6 +72,8 @@ DEVELOPMENT = (T1, SWISS, T2_DEV)
 T1_SHA256 = "435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca"
 SWISS_SHA256 = "1b644b1f5518fd79d852710751e06e7cd9bc6bafd49e32811d9b2767d991cb9e"
 T1_PUBLISHED_RECALL = Fraction(5867, 7275)
+T2_DEV_PUBLISHED_RECALL = Fraction(959, 1080)
+T2_DEV_PUBLISHED_PRECISION = Fraction(12064, 13072)
 LATENCY_CONTEXT = "local CPU, not the reference laptop"
 TEACHER_V1_SHA256 = next(
     sha for sha, point in operating_points.MAPPING.items() if point.name == "teacher-v1"
@@ -481,8 +483,8 @@ def development(args):
         raise ValueError("The O3 teacher points require the frozen full vocabulary")
     gate = yaml.safe_load(PARAMS.read_bytes())["quality_gate"]
     release = gate["release"]
-    recall_floor = Fraction(release["min_published_recall"])
-    precision_floor = Fraction(release["min_char_precision"])
+    recall_floor = T2_DEV_PUBLISHED_RECALL
+    precision_floor = T2_DEV_PUBLISHED_PRECISION
     swiss_floor = Fraction(release["min_swiss_recall"])
 
     with TemporaryDirectory() as temp:

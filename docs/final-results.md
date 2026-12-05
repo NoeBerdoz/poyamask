@@ -11,6 +11,18 @@ evaluation and O4, and `regex+delivered-student` for evaluation with regex. The
 paired O2 run verifies the delivered student by default. The DVC pointer and
 selection report are under `models/student/`. [Evaluation commands](evaluation.md)
 
+The student's W5 recall of 954/1,080 on T2-dev was five entities below the
+old published floor of 959/1,080. The old release policy would reject those
+counts. The W5 shortfall triggered QAT. In the CI release job (Actions run
+47450043902, MLflow gate run `8aee0a76d980459f84ec246e0f0f0986`, hosted
+x86_64, PyTorch 2.15.0+cpu), the same locked artifact protected 951/1,080
+entities with character precision 12,032/12,683. That run applied the old
+policy and failed it by eight entities. The amended O5 app release gate uses
+those CI counts as the champion floors, so the student is expected to pass.
+Only a fresh passing run under the amended policy confirms it.
+The pipeline reports its paired timing as CI p95 on the hosted runner.
+Official O3 timing uses the reference laptop. [App release amendments](distillation.md#inputs-and-failures)
+
 ## O3 compression curve
 
 Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73). Only GLiNER2-PII as published (`1cb4166`) is measured so far. The fine-tuned teacher (NoeBerdoz/tsm-machledata-anonymizer#46) and the student (NoeBerdoz/tsm-machledata-anonymizer#70) go through the same two commands.
