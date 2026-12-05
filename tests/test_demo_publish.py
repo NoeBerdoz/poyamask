@@ -2,6 +2,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -66,6 +67,7 @@ def test_record_uses_the_expected_gate_and_sanitizes_evidence(name, tmp_path, mo
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
     monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
     monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
+    monkeypatch.setattr(demo, "T2_DEV_SHA256", hashlib.sha256(DATASET).hexdigest())
     demo.PIPELINE.mkdir()
     if not scenario.student:
         record = scenario.archive.with_name("training.json")
@@ -111,6 +113,157 @@ def test_record_uses_the_expected_gate_and_sanitizes_evidence(name, tmp_path, mo
     assert scenario.sha256 in summary
     assert demo.PARAMS_SHA256 in summary
     assert scenario.verdict in summary
+
+
+STUDENTS = ["publish-delivered-student", "publish-control-student"]
+
+
+def student_report(name, count):
+    scenario = demo.SCENARIOS[name]
+    point = operating_points.MAPPING[scenario.sha256]
+    return {
+        "profile": "demonstration",
+        "synthetic_proof": False,
+        "verdict": "PASS",
+        "model_sha256": scenario.sha256,
+        "dataset_sha256": demo.T2_DEV_SHA256,
+        "run_id": RUN_ID,
+        "git_sha": REVISION,
+        "metrics": {"n_protected": str(count), "n_entities": "1080", "strict_recall": "0.8"},
+        "operating_point": operating_points.resolve(
+            scenario.sha256, point.prompts, files_sha256=point.files_sha256
+        ).provenance(),
+        "checks": [
+            {
+                "name": "demonstration recall",
+                "passed": True,
+                "detail": f"{count}/1080 >= 31/40",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("name", STUDENTS)
+@pytest.mark.parametrize("count", [837, 889, 951, 1080])
+def test_student_pass_is_accepted_at_any_count_above_the_floor(name, count):
+    scenario = demo.SCENARIOS[name]
+    check = demo.check_outcome(scenario, student_report(name, count), 0, 0, "")
+    assert check == f"demonstration recall: PASS - {count}/1080 >= 31/40"
+
+
+@pytest.mark.parametrize("name", STUDENTS)
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda r: r["metrics"].pop("n_protected"), "missing or invalid"),
+        (lambda r: r["metrics"].update(n_protected=""), "missing or invalid"),
+        (lambda r: r["metrics"].update(n_entities="1079"), "missing or invalid"),
+        (lambda r: r["metrics"].update(n_protected="836"), "below the demonstration floor"),
+        (lambda r: r["metrics"].update(n_protected="1081"), "below the demonstration floor"),
+        (lambda r: r.update(dataset_sha256="f" * 64), "frozen T2-dev"),
+        (lambda r: r.update(dataset_sha256=None), "frozen T2-dev"),
+        (lambda r: r.update(model_sha256="f" * 64), "identity or verdict"),
+        (lambda r: r.update(verdict="FAIL"), "identity or verdict"),
+        (lambda r: r["checks"][0].update(passed=False), "expected check"),
+        (lambda r: r["checks"][0].update(detail="836/1080 >= 31/40"), "expected check"),
+        (lambda r: r["checks"].append(r["checks"][0]), "expected check"),
+    ],
+)
+def test_student_without_complete_pass_evidence_is_refused(name, change, message):
+    report = student_report(name, 889)
+    change(report)
+    with pytest.raises(demo.DemoError, match=message):
+        demo.check_outcome(demo.SCENARIOS[name], report, 0, 0, "")
+
+
+@pytest.mark.parametrize("name", STUDENTS)
+def test_student_gate_failure_or_refusal_is_not_a_success(name):
+    scenario = demo.SCENARIOS[name]
+    report = student_report(name, 889)
+    with pytest.raises(demo.DemoError, match="unexpected exit"):
+        demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL)
+    with pytest.raises(demo.DemoError, match="unexpected exit"):
+        demo.check_outcome(scenario, report, 1, 0, "")
+    with pytest.raises(demo.DemoError, match="unexpected exit"):
+        demo.check_outcome(scenario, report, 0, 0, "could not record the gate")
+
+
+def test_degraded_refusal_still_needs_its_exact_count(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    dataset = demo.DATA_POINTER.with_suffix("")
+    dataset.parent.mkdir(parents=True)
+    dataset.write_bytes(DATASET)
+    scenario = demo.SCENARIOS["degraded-epoch-1"]
+    report = report_for(scenario)
+    assert demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL) == (
+        "demonstration recall: FAIL - 806/1080 >= 31/40"
+    )
+    report["metrics"]["n_protected"] = "805"
+    report["checks"][0]["detail"] = "805/1080 >= 31/40"
+    with pytest.raises(demo.DemoError, match="differ from the expected counts"):
+        demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL)
+
+
+def test_floor_and_dataset_match_params():
+    import yaml
+
+    settings = yaml.safe_load((ROOT / "params.yaml").read_bytes())["quality_gate"]
+    assert demo.T2_DEV_SHA256 == settings["t2_dev_sha256"]
+    assert demo.FLOOR == Fraction(settings["demonstration"]["min_recall"])
+
+
+@pytest.mark.parametrize(
+    ("runtime", "engine"),
+    [
+        ("torch 2.9.1 int8 onednn activation_range=reduced", "onednn"),
+        ("torch 2.9.1 int8 qnnpack activation_range=full", "qnnpack"),
+        ("torch 2.9.1 int8 `unknown` activation_range=full", "not recorded"),
+        (None, "not recorded"),
+    ],
+)
+def test_student_record_writes_measured_count_and_engine(runtime, engine, tmp_path, monkeypatch):
+    name = "publish-control-student"
+    scenario = demo.SCENARIOS[name]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("GITHUB_SHA", REVISION)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
+    monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
+    monkeypatch.setattr(demo, "T2_DEV_SHA256", hashlib.sha256(DATASET).hexdigest())
+    demo.DATA_POINTER.parent.mkdir(parents=True)
+    demo.DATA_POINTER.with_suffix("").write_bytes(DATASET)
+    training_pipeline.RESULTS.mkdir(parents=True)
+    if runtime:
+        (training_pipeline.RESULTS / "results.csv").write_text(
+            "model,model_sha256,runtime\n"
+            f"teacher,{scenario.sha256},torch int8 fbgemm x\n"
+            f"checkpoint,{scenario.sha256},{runtime}\n"
+        )
+    Path("dvc.yaml").write_text(demo.DVC_PIPELINE)
+    Path("dvc.lock").write_text("stages: {}\n")
+    report = student_report(name, 889)
+
+    def run(command, **kwargs):
+        if command[-1] != "verdict":
+            training_pipeline.REPORT.write_text(json.dumps(report))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(demo.subprocess, "run", run)
+    demo.record(scenario)
+
+    summary = Path("summary").read_text()
+    assert "Measured recall on this runner: `889/1080`" in summary
+    assert "floor `837/1080`" in summary
+    assert "Apple M5 Max reference `895/1080`" in summary
+    assert f"int8 quantized engine: `{engine}`" in summary
+    evidence = json.loads((demo.EVIDENCE / "gate.json").read_text())
+    assert evidence["measured_recall"] == "889/1080"
+    assert evidence["demonstration_floor"] == "837/1080"
+    assert evidence["quantized_engine"] == engine
+    log = (demo.EVIDENCE / "gate.log").read_text()
+    assert "demonstration recall: PASS - 889/1080 >= 31/40" in log
 
 
 @pytest.mark.parametrize("name", ["degraded-epoch-1", "missing-evaluation"])
