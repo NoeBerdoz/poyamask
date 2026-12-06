@@ -6,7 +6,7 @@ clicks: 4
 source: 'A simulation of our app. Real: archive size (DVC pointer), version, masking time (docs/distillation.md). Illustration: speed, CPU, memory.'
 ---
 
-# Our app replaces the personal data it finds *before* it leaves the laptop
+# Our app replaces personal data *before* it leaves the laptop
 
 <AppDemo />
 
@@ -18,6 +18,8 @@ Here is a replay of our app. Speed, CPU and memory are an illustration.
 [click] We type a made-up name and AVS number. The student finds the name, a rule the number.
 [click] Only this text, with placeholders, goes to the cloud AI.
 [click] The answer comes back, with the real values put back.
+
+If asked: the model alone hides 954 of 1,080 test values. Rules add AVS numbers, IBANs, phones and e-mails. A missed value is a leak, and we count it.
 
 Facts behind the slide, not to read aloud:
 - Marie Dupont and the AVS number are made up, the same as on the recap slide.
