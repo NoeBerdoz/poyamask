@@ -18,7 +18,11 @@ from torch import nn
 from transformers import AutoConfig
 
 from pii_anonymizer.model_identity import files_digest as _artifact_sha256
-from pii_anonymizer.quantization import load_quantized_weights, quantize_weights
+from pii_anonymizer.quantization import (
+    ActivationRange,
+    load_quantized_weights,
+    quantize_weights,
+)
 
 WEIGHTS_FILE = "model-int8.pt"
 MANIFEST_FILE = "quantization.json"
@@ -139,7 +143,7 @@ def write_int8_model(source: Path, destination: Path) -> None:
         folder.rename(destination)
 
 
-def load_int8_model(folder: Path) -> nn.Module:
+def load_int8_model(folder: Path, *, activation_range: ActivationRange | None = None) -> nn.Module:
     """Construct a GLiNER2 model from local configs and load only its int8 checkpoint."""
     weights = folder / WEIGHTS_FILE
     if not weights.is_file():
@@ -159,6 +163,7 @@ def load_int8_model(folder: Path) -> nn.Module:
         model.encoder.get_input_embeddings(),
         weights,
         float_activation_pattern=FLOAT_ACTIVATION_PATTERN,
+        activation_range=activation_range,
     )
     model.encoder.config.vocab_size = model.encoder.get_input_embeddings().num_embeddings
     return model

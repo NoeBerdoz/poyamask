@@ -191,19 +191,51 @@ def delivered_student_config() -> tuple[dict, dict[str, str]]:
     return config["delivery"], provenance
 
 
+CPUINFO = Path("/proc/cpuinfo")
+VNNI_FLAGS = ("avx512_vnni", "avx_vnni")
+
+
+def cpu_description() -> tuple[str, str]:
+    """Return the CPU model name and the VNNI flags it advertises."""
+    model, flags = "", set()
+    try:
+        lines = CPUINFO.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        key, _, value = line.partition(":")
+        key = key.strip()
+        if key == "model name" and not model:
+            model = value.strip()
+        elif key == "flags" and not flags:
+            flags = set(value.split())
+    vnni = [flag for flag in VNNI_FLAGS if flag in flags]
+    return model or platform.processor() or "unknown", " ".join(vnni) or "none"
+
+
 def release_platform(policy) -> dict[str, str]:
     """Describe the runner and the int8 engine the loader selected for the release job."""
     import torch
 
+    cpu_model, cpu_vnni = cpu_description()
     return {
         "quantized_engine": policy.engine,
         "activation_range": policy.activation_range,
         "float_activation_layers": str(policy.float_activation_layers),
         "torch_version": str(torch.__version__),
         "machine": platform.machine(),
+        "cpu_model": cpu_model,
+        "cpu_vnni": cpu_vnni,
         "runner_os": os.environ.get("ImageOS", "") or platform.platform(),
         "runner_image_version": os.environ.get("ImageVersion", "unknown"),
     }
+
+
+def release_activation_range() -> str | None:
+    """Force onednn reduced range on x86 so the CPU a hosted runner gets cannot move counts."""
+    from pii_anonymizer.quantization import is_x86
+
+    return "reduced" if is_x86(platform.machine()) else None
 
 
 def run_student_evaluation() -> None:
@@ -230,8 +262,23 @@ def run_student_evaluation() -> None:
         artifact_hash = provenance["artifact_sha256"]
         mlflow.log_param("artifact_sha256", artifact_hash, synchronous=True)
         mlflow.log_param("teacher_archive_sha256", teacher_hash, synchronous=True)
-        detector = Gliner2Detector(int8_dir=folder, labels=POLICY31, threshold=cutoff)
-        platform_params = release_platform(detector.model.quantization_runtime)
+        activation_range = release_activation_range()
+        detector = Gliner2Detector(
+            int8_dir=folder,
+            labels=POLICY31,
+            threshold=cutoff,
+            activation_range=activation_range,
+        )
+        policy = detector.model.quantization_runtime
+        if activation_range and (policy.engine, policy.activation_range) != (
+            "onednn",
+            activation_range,
+        ):
+            raise RuntimeError(
+                f"Release evaluation needs onednn {activation_range} range, "
+                f"got {policy.engine} {policy.activation_range}"
+            )
+        platform_params = release_platform(policy)
         print(
             "Release platform: " + ", ".join(f"{k}={v}" for k, v in platform_params.items()),
             flush=True,
