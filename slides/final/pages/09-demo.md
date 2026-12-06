@@ -1,57 +1,31 @@
 ---
 part: 4
+eyebrow: Live demo
 band: 9
+clicks: 4
+source: 'A simulation of our app. Real: archive size (DVC pointer), version, masking time (docs/distillation.md). Illustration: speed, CPU, memory.'
 ---
 
-# Our student, live *in the app*
+# In our app, personal data stays on the laptop
 
-<div class="demo">
-  <div class="watch">
-    <div class="eyebrow">Watch for three things</div>
-    <ol>
-      <li><span class="mono">01</span> The app installs the approved model and shows its version.</li>
-      <li><span class="mono">02</span> We send a prompt with made-up personal data.</li>
-      <li><span class="mono">03</span> The app sends this prompt with the name and AVS number replaced. It puts them back on the laptop when the reply arrives.</li>
-    </ol>
-  </div>
-</div>
-
-<style>
-.demo {
-  margin-top: 40px;
-  max-width: 900px;
-}
-.demo .watch .eyebrow {
-  color: var(--ink);
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--ink);
-}
-.demo ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.demo li {
-  margin: 0;
-  display: grid;
-  grid-template-columns: 56px 1fr;
-  align-items: baseline;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--hair);
-  font-size: 26px;
-  line-height: 1.3;
-}
-.demo li .mono {
-  font-size: 13px;
-  letter-spacing: 0.12em;
-  color: var(--muted-2);
-}
-</style>
+<AppDemo />
 
 <!--
-Target time 0:30. [speaker] Block 3 ends here. Switch to the app on the laptop.
+Target time 0:30. [speaker] Block 3 continues. The live demo on the laptop comes right after this slide.
 
-Now the real thing. Here is our app, on this laptop. It installs pii-student-demo, the version the gate passed. We type a prompt with made-up data. The app sends it with the name and AVS number replaced, and puts them back on the laptop when the reply arrives.
+Here is a replay of our app. The speed, the CPU and the memory are only an illustration.
+[click] We install the approved student, 126 megabytes. The app checks the file and loads it.
+[click] We type a made-up name and AVS number. The student finds the name, a rule finds the number.
+[click] The app sends placeholders. Only this text goes to the cloud AI.
+[click] The answer comes back. The app puts the real values back.
+Now the real app. Switch to the laptop.
 
-If the demo fails: open the backup still. In the presenter view, press G, type 14, press Enter. Then go back with G and 10.
+Facts behind the slide, not to read aloud:
+- Marie Dupont and the AVS number are made up, the same as on the recap slide.
+- 126 MB is the compressed archive the app downloads (models/student/student-distilled-int8.tar.gz.dvc, 126,190,785 bytes). Unpacked, the student is 154 MB, the size on the other slides.
+- pii-student-demo v1 and a450a8c are the published version and its archive hash (data/app.ts).
+- 332 ms is our student's median on an Intel Core i7-1355U (docs/distillation.md, line 501). The real app measures its own time on the laptop it runs on.
+- The AVS number is found by a rule with its checksum, as are IBANs, phone numbers and e-mails (src/pii_anonymizer/rules.py). Our student finds names, addresses and the rest. The app marks each value with what found it.
+- Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. During the live demo the app shows the real values.
+- If the live demo fails, stay on this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 17 today). In the presenter view, press G, type its number, press Enter.
 -->
