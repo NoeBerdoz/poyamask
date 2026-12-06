@@ -1,15 +1,17 @@
 <script setup lang="ts">
-// Slide 12: what we learned. Three rows: the number, a short lead, one plain sentence.
+// The lesson slides: <Lessons set="model" /> or <Lessons set="mlops" />. Three rows: the number, a short lead, one plain sentence.
 // The first row is there when the slide opens; each click adds the next one.
 // The one red idea is the miss we keep on record (lesson 2), so the headline's emphasis is
 // only a slot: slide 12 drops it (see 12-learned.md).
 // Words and numbers: data/lessons.ts.
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
-import { LESSONS } from '../data/lessons'
+import { MODEL_LESSONS, MLOPS_LESSONS } from '../data/lessons'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
+const props = defineProps<{ set: 'model' | 'mlops' }>()
+const LESSONS = computed(() => (props.set === 'model' ? MODEL_LESSONS : MLOPS_LESSONS))
 </script>
 
 <template>

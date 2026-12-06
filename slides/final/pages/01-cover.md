@@ -6,9 +6,9 @@ art: true
 
 <p class="eyebrow">On-device PII pseudonymizer</p>
 
-<h1>From the alp to <em>the laptop</em></h1>
+<h1>Personal data stays <em>on the laptop</em></h1>
 
-<p>Shipping a small PII model only when it has earned it</p>
+<p>How we train, check and ship a small PII model</p>
 
 <p class="eyebrow cover-team">Raul Santos Barreira / Michael Strefeler / Noé Berdoz / Nicolas Hertling</p>
 
@@ -17,7 +17,7 @@ art: true
 <CoverBand />
 
 <!--
-Target time 0:15. [speaker] Block 1 starts here.
+Target time 0:10. [speaker] Block 1 starts here.
 
-Hello. Every autumn, the herd comes down from the alp to the village. Our models do the same: trained in the cloud, they come down to the laptop, but only when they have earned it.
+Hello. Our app keeps personal data on the laptop. Today: how we train, check and ship its small model. Like the herd in autumn, a model comes down only when it has earned it.
 -->

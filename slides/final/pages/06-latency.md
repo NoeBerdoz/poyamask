@@ -12,11 +12,11 @@ p95: 95 of 100 calls are faster than this time.
 <LatencyBars />
 
 <!--
-Target time 0:35. [speaker] Block 2 ends here.
+Target time 0:20. [speaker] Block 2 continues.
 
-Speed is the second half of O3. On an Intel Core i7-1355U, a laptop CPU, the teacher needs about 1,083 milliseconds at p95. Our student needs 484. That is 2.2 times faster. The goal is 1.5 times.
-[click] But this is not our reference laptop. The official number comes from the Intel Core i5-1130G7, still to measure. On a Mac, int8 was even slower than the teacher.
+Speed. On an Intel Core i7-1355U laptop CPU, the teacher needs 1,083 milliseconds at p95, our student 484. That is 2.2 times faster. The goal is 1.5.
+[click] But the official number comes from our reference laptop, the Intel Core i5-1130G7. We still have to measure it there.
 
-If asked: why slower on the Mac? Its int8 engine, QNNPACK, is slow for our model. On Intel, PyTorch uses oneDNN.
-If asked: the ratio is 0.447, so the student needs less than half of the teacher's time.
+If asked: on a Mac, int8 was even slower than the teacher. Its int8 engine, QNNPACK, is slow for our model.
+If asked: the ratio is 0.447, less than half of the teacher's time.
 -->

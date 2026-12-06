@@ -63,7 +63,7 @@ const limitX = w(O3_LIMIT_BYTES)
 <style scoped>
 .size {
   position: relative;
-  margin-top: 30px;
+  margin-top: 22px;
   --cols: 300px 560px 1fr 170px;
 }
 .head,
@@ -84,7 +84,7 @@ const limitX = w(O3_LIMIT_BYTES)
   text-align: right;
 }
 .row {
-  height: 74px;
+  height: 60px;
   border-bottom: 1px solid var(--hair);
   opacity: 0;
   transition: opacity var(--t-mid) var(--ease);

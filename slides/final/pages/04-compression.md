@@ -1,7 +1,7 @@
 ---
 part: 3
-band: 4
-clicks: 2
+band: 5.5
+clicks: 3
 source: 'Sizes in exact bytes, every file counted. Recall on T2-dev, our development set, model alone.'
 ---
 
@@ -11,13 +11,44 @@ Recall: how many of the 1,080 personal values in our test texts are fully hidden
 
 <SizeSteps />
 
+<div class="distill-line beat" :class="{ on: $clicks >= 3 }">
+  <span class="eyebrow">Did the teacher help?</span>
+  <span>After int8, our student hides <b class="figure-num">{{ DISTILLED.int8.recall.n }}</b>, a control without the teacher <b class="figure-num">{{ CONTROL.int8.recall.n }}</b>.</span>
+</div>
+
+<script setup>
+import { DISTILLED, CONTROL } from '../data/distillation'
+</script>
+
+<style>
+.distill-line {
+  margin-top: 40px;
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  font-size: 22px;
+  border-left: 3px solid var(--ink);
+  padding-left: 16px;
+}
+.distill-line .eyebrow {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.distill-line b {
+  font-weight: 500;
+  font-size: 26px;
+}
+</style>
+
 <!--
-Target time 0:45. [speaker] Block 2 starts here: a new speaker.
+Target time 0:35. [speaker] Block 2 continues.
 
-What did compression buy us? Our fine-tuned teacher weighs 1,244 megabytes. It hides 991 of the 1,080 personal values in our test texts.
-[click] A smaller dictionary keeps the tokens of our training texts. Then int8 stores most weights in 1 byte instead of 4. Now 197 megabytes, and 964 values.
-[click] Last, the student: 6 layers instead of 12, also int8. 154 megabytes, 8.07 times smaller. Our goal was 8 times. It still hides 954 values.
+What did training and compression give us? Our fine-tuned teacher weighs 1,244 megabytes and hides 991 of the 1,080 test values.
+[click] A smaller dictionary and int8 bring it to 197 megabytes. Most weights now use 1 byte instead of 4.
+[click] The student, 6 layers instead of 12: 154 megabytes, 8.07 times smaller. Our goal was 8. It still hides 954.
+[click] Did the teacher help? After int8, our student hides 954. A control student without the teacher's scores fell to 895.
 
-If asked: O1 asks for 95 percent of teacher v1, the first teacher, on T1 and on the final set. On T1 the student keeps 99.3 percent of teacher v1. The teacher in this figure is v2, which the student learned from.
-If asked: the limit is one eighth of 1,244,444,426 bytes, so 155,555,553 bytes. The student is 1.4 megabytes under it.
+If asked: O1 asks for 95 percent of teacher v1, the first teacher, on T1 and on the final set. On T1 the student keeps 99.3 percent of teacher v1.
+If asked: before int8, the control found more, 992, but it masked too much: its precision failed our floor.
+If asked: we also tried quantization-aware training. It gave 936, fewer than plain int8.
 -->

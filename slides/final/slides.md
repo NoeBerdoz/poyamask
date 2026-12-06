@@ -1,6 +1,6 @@
 ---
 theme: default
-title: From the alp to the laptop
+title: Personal data stays on the laptop
 info: Final talk, TSM_MachLeData, December 2026. 8 minutes plus 3 minutes of questions, the four of us presenting.
 exportFilename: final
 canvasWidth: 1280
@@ -17,11 +17,15 @@ src: ./pages/01-cover.md
 
 <!--
 The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
-  block 1  slides 1 to 3   cover, recap, the MLOps loop          about 1:45
-  block 2  slides 4 to 6   compression, distillation, latency    about 1:55
-  block 3  slides 7 to 9   gate, champion, live demo             about 1:55
-  block 4  slides 10 to 13 T2-final, goals, lessons, questions   about 1:50
-  total about 7:25 (targets in each slide's notes)
+  block 1  cover, recap, laptop, data and training                       about 1:50
+  block 2  MLflow, compression, latency, how the gate is made            about 2:05
+  block 3  the gate and the champion, registry to the app, live demo     about 1:45
+  block 4  T2-final, goals, the two lesson slides, questions             about 1:40
+Targets: 0:10, 0:30, 0:30, 0:40 / 0:30, 0:35, 0:20, 0:40 / 0:45, 0:30, 0:30 /
+0:10, 0:30, 0:25, 0:30, 0:05. Total about 7:20.
+The order tells one story: what we built, how we train it, what training gave us, how a model
+reaches the laptop, and what came out. MLOps is the core (data and training, MLflow, the gate,
+the registry, the demo).
 Every number comes from data/*.ts, which names the source file and line of each one.
 The pages after Questions are a reader appendix: not presented.
 -->
@@ -31,7 +35,15 @@ src: ./pages/02-recap.md
 ---
 
 ---
-src: ./pages/03-mlops-loop.md
+src: ./pages/02b-laptop.md
+---
+
+---
+src: ./pages/03a-cloud.md
+---
+
+---
+src: ./pages/03b-mlflow.md
 ---
 
 ---
@@ -39,11 +51,11 @@ src: ./pages/04-compression.md
 ---
 
 ---
-src: ./pages/05-distillation.md
+src: ./pages/06-latency.md
 ---
 
 ---
-src: ./pages/06-latency.md
+src: ./pages/03c-gate-rules.md
 ---
 
 ---
@@ -51,7 +63,7 @@ src: ./pages/07-gate.md
 ---
 
 ---
-src: ./pages/08-champion.md
+src: ./pages/03d-registry.md
 ---
 
 ---
@@ -67,7 +79,11 @@ src: ./pages/11-goals.md
 ---
 
 ---
-src: ./pages/12-learned.md
+src: ./pages/12a-learned-model.md
+---
+
+---
+src: ./pages/12b-learned-mlops.md
 ---
 
 ---
@@ -76,6 +92,10 @@ src: ./pages/13-questions.md
 
 ---
 src: ./pages/appendix-backup-app.md
+---
+
+---
+src: ./pages/appendix-mlops.md
 ---
 
 ---
