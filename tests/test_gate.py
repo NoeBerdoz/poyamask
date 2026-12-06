@@ -12,15 +12,60 @@ from pii_anonymizer.benchmark import Latency
 from pii_anonymizer.model_identity import folder_digest, verify_archive
 from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
 from pii_anonymizer.spans import Span
+from pii_anonymizer.teacher_labels import POLICY31
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 DATASET_HASH = "b" * 64
 JOB = "gate-job-1"
+SETTINGS = {
+    "quantized_engine": "onednn",
+    "activation_range": "reduced",
+    "float_activation_layers": "6",
+    "torch_version": "2.15.0+cpu",
+}
+
+
+def int8_runtime(settings, sha):
+    return (
+        f"torch {settings['torch_version']} int8 {settings['quantized_engine']} "
+        f"activation_range={settings['activation_range']} "
+        f"float_activation_layers={settings['float_activation_layers']} source=test sha256:{sha}"
+    )
 
 
 @pytest.fixture
-def gate_inputs(tmp_path, monkeypatch):
+def champion():
+    """The champion's model-only row from the same release job."""
+    release = yaml.safe_load((REPO / "params.yaml").read_text())["quality_gate"]["release"]
+    point = operating_points.resolve(
+        None,
+        POLICY31,
+        files_sha256=release["champion_files_sha256"],
+        prompts=POLICY31,
+        threshold=release["champion_threshold"],
+    )
+    return {
+        "dataset": "t2-dev",
+        "dataset_sha256": DATASET_HASH,
+        "benchmark_job": JOB,
+        "model": "champion",
+        "model_sha256": release["champion_artifact_sha256"],
+        "operating_point": json.dumps(point.provenance()),
+        "size_bytes": str(release["champion_artifact_bytes"]),
+        "cpu": "Test CPU",
+        "runtime": int8_runtime(SETTINGS, release["champion_artifact_sha256"]),
+        "n_protected": "950",
+        "n_entities": "1000",
+        "strict_recall": "0.9500",
+        "correct_chars": "12032",
+        "predicted_chars": "12683",
+        "char_precision": "0.9487",
+    }
+
+
+@pytest.fixture
+def gate_inputs(tmp_path, monkeypatch, champion):
     monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
     monkeypatch.setenv("MLFLOW_TRACKING_URI", (tmp_path / "mlruns").as_uri())
     client = tracking.MlflowClient()
@@ -41,9 +86,6 @@ def gate_inputs(tmp_path, monkeypatch):
     params = tmp_path / "params.yaml"
     config = yaml.safe_load((REPO / "params.yaml").read_text())
     config["quality_gate"]["t2_dev_sha256"] = DATASET_HASH
-    config["quality_gate"]["release"].update(
-        min_champion_recall="950/1000",
-    )
     config["quality_gate"]["demonstration"]["min_recall"] = "94/100"
     params.write_text(yaml.safe_dump(config))
 
@@ -75,6 +117,7 @@ def gate_inputs(tmp_path, monkeypatch):
         "latency_p95_ms_raw": "20.0000",
         "latency_p95_ms": "20.00",
         "size_bytes": "155555553",
+        "runtime": int8_runtime(SETTINGS, "f" * 64),
     }
     teacher = {
         **common,
@@ -101,9 +144,20 @@ def gate_inputs(tmp_path, monkeypatch):
         for label, protected, total in [("AVS", 9, 10), ("IBAN", 25, 25), ("PHONE", 65, 65)]
     ]
 
-    def run(profile="release", model="student", *, use_fixture_results=True, report=None):
+    def run(
+        profile="release",
+        model="student",
+        *,
+        use_fixture_results=True,
+        report=None,
+        extra_rows=(),
+        extra_args=(),
+    ):
+        if run.runtime is not None:
+            (tmp_path / gate.RUNTIME_EVIDENCE).write_text(json.dumps(run.runtime))
         if use_fixture_results:
-            replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, [student, teacher])
+            rows = [student, teacher, champion, *extra_rows]
+            replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, rows)
             replace_rows(tmp_path / "recall_per_type.csv", PER_TYPE_COLUMNS, swiss)
         argv = [
             model,
@@ -124,6 +178,7 @@ def gate_inputs(tmp_path, monkeypatch):
         ]
         if report:
             argv.extend(["--report", str(report)])
+        argv.extend(extra_args)
         exit_code = 0
         try:
             gate.main(argv)
@@ -134,6 +189,13 @@ def gate_inputs(tmp_path, monkeypatch):
         assert exit_code == (0 if report or runs[0].data.params["gate_status"] == "PASS" else 1)
         return runs[0]
 
+    runtime = {
+        "benchmark_job": JOB,
+        "cpu": "Test CPU",
+        "platform": {"machine": "x86_64", "cpu_model": "Test CPU", "cpu_vnni": "avx512_vnni"},
+        "models": {"student": dict(SETTINGS), "champion": dict(SETTINGS)},
+    }
+    run.runtime = runtime
     return student, teacher, swiss, params, run
 
 
@@ -166,7 +228,7 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
     champion = yaml.safe_load(params.read_bytes())["quality_gate"]["release"][
         "champion_artifact_sha256"
     ]
-    assert "champion recall: PASS - candidate 950/1000 vs champion 950/1000" in output
+    assert "champion recall: PASS - candidate 950/1000 vs champion 950/1000 (same job" in output
     assert (
         "champion character precision: PASS - candidate 12032/12683 vs champion 12032/12683"
         in output
@@ -189,7 +251,7 @@ def test_release_accepts_exact_boundaries_and_indexes_archive_hash(gate_inputs, 
 
 
 def test_release_accepts_mapped_reference_from_folder(
-    gate_inputs, tmp_path, monkeypatch, map_model_folder
+    gate_inputs, champion, tmp_path, monkeypatch, map_model_folder
 ):
     student, _, swiss, params, run_gate = gate_inputs
     folder = tmp_path / "reference"
@@ -243,8 +305,14 @@ def test_release_accepts_mapped_reference_from_folder(
     assert point["files_sha256"] == mapped.files_sha256
     config = yaml.safe_load(params.read_bytes())
     config["quality_gate"]["t2_dev_sha256"] = teacher["dataset_sha256"]
-    config["quality_gate"]["release"]["min_champion_recall"] = "30/30"
     params.write_text(yaml.safe_dump(config))
+    champion.update(
+        dataset_sha256=teacher["dataset_sha256"],
+        n_protected="30",
+        n_entities="30",
+        cpu=teacher["cpu"],
+    )
+    run_gate.runtime["cpu"] = teacher["cpu"]
     student.update(
         {
             key: teacher[key]
@@ -262,7 +330,7 @@ def test_release_accepts_mapped_reference_from_folder(
     )
     for row in swiss:
         row["dataset_sha256"] = teacher["dataset_sha256"]
-    replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, [student])
+    replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, [student, champion])
     replace_rows(tmp_path / "recall_per_type.csv", PER_TYPE_COLUMNS, swiss)
     assert run_gate(use_fixture_results=False).data.params["gate_status"] == "PASS"
 
@@ -274,6 +342,8 @@ def test_release_accepts_mapped_reference_from_folder(
         ("champion recall", "student", "n_protected", "949"),
         ("champion recall", "student", "n_protected", ""),
         ("champion recall", "student", "n_entities", "999"),
+        ("champion recall", "champion", "n_protected", "951"),
+        ("champion character precision", "champion", "correct_chars", "12033"),
         ("Swiss recall", "swiss", "n_protected", "8"),
         ("champion character precision", "student", "correct_chars", "12031"),
         ("champion character precision", "student", "predicted_chars", ""),
@@ -283,9 +353,10 @@ def test_release_accepts_mapped_reference_from_folder(
         ("p95 latency", "teacher", "latency_ids_sha256", "e" * 64),
     ],
 )
-def test_release_fails_a_missed_check(gate_inputs, capsys, check, row, key, value):
+def test_release_fails_a_missed_check(gate_inputs, champion, capsys, check, row, key, value):
     student, teacher, swiss, _, run_gate = gate_inputs
-    {"student": student, "teacher": teacher, "swiss": swiss[0]}[row][key] = value
+    rows = {"student": student, "teacher": teacher, "swiss": swiss[0], "champion": champion}
+    rows[row][key] = value
     run = run_gate()
     assert run.data.params["gate_status"] == "FAIL"
     assert f"{check}: FAIL" in capsys.readouterr().out
@@ -416,22 +487,246 @@ def test_missing_results_are_logged_with_archive_hash(gate_inputs, capsys):
 
 
 @pytest.mark.parametrize(
-    ("key", "invalid", "check"),
+    ("student_counts", "champion_counts", "recall", "precision"),
     [
-        ("min_char_precision", None, "champion character precision"),
-        ("min_champion_recall", "0.95", "champion recall"),
-        ("champion_artifact_sha256", None, "champion recall"),
-        ("champion_artifact_sha256", "A" * 64, "champion character precision"),
+        # The champion ties itself when its counts are the candidate's.
+        ({}, {}, "PASS", "PASS"),
+        ({"n_protected": "951"}, {}, "PASS", "PASS"),
+        ({"n_protected": "949"}, {}, "FAIL", "PASS"),
+        ({"correct_chars": "12031"}, {}, "PASS", "FAIL"),
+        # Unequal precision denominators compare as exact fractions.
+        ({"correct_chars": "24064", "predicted_chars": "25366"}, {}, "PASS", "PASS"),
+        ({"correct_chars": "24063", "predicted_chars": "25365"}, {}, "PASS", "FAIL"),
+        ({"correct_chars": "12033", "predicted_chars": "12684"}, {}, "PASS", "PASS"),
+        ({}, {"correct_chars": "12033", "predicted_chars": "12684"}, "PASS", "FAIL"),
     ],
 )
-def test_invalid_champion_policy_fails(gate_inputs, capsys, key, invalid, check):
+def test_release_compares_with_the_same_job_champion(
+    gate_inputs, champion, capsys, student_counts, champion_counts, recall, precision
+):
+    student, _, _, _, run_gate = gate_inputs
+    student.update(student_counts)
+    champion.update(champion_counts)
+    run = run_gate()
+    output = capsys.readouterr().out
+    assert f"champion recall: {recall} - candidate {student['n_protected']}/1000 vs champion" in (
+        output
+    )
+    assert (
+        f"champion character precision: {precision} - candidate "
+        f"{student['correct_chars']}/{student['predicted_chars']} vs champion "
+        f"{champion['correct_chars']}/{champion['predicted_chars']}"
+    ) in output
+    verdict = "PASS" if recall == precision == "PASS" else "FAIL"
+    assert run.data.params["gate_status"] == verdict
+
+
+def test_release_report_records_the_champion(gate_inputs, champion, tmp_path):
+    student, _, _, params, run_gate = gate_inputs
+    student["n_protected"] = "951"
+    report = tmp_path / "report.json"
+    run = run_gate(report=report)
+    evidence = json.loads(report.read_text())
+    release = yaml.safe_load(params.read_bytes())["quality_gate"]["release"]
+    assert evidence["verdict"] == "PASS"
+    recorded = evidence["champion"]
+    assert recorded["artifact_sha256"] == release["champion_artifact_sha256"]
+    assert recorded["archive_sha256"] == release["champion_archive_sha256"]
+    assert recorded["model_sha256"] == champion["model_sha256"]
+    assert recorded["dataset_sha256"] == DATASET_HASH
+    assert recorded["metrics"]["n_protected"] == "950"
+    assert recorded["operating_point"] == json.loads(champion["operating_point"])
+    assert run.data.params["champion_artifact_sha256"] == release["champion_artifact_sha256"]
+    assert run.data.metrics["champion_n_protected"] == 950
+    assert run.data.metrics["champion_predicted_chars"] == 12683
+    assert json.loads(run.data.tags["champion_operating_point"]) == recorded["operating_point"]
+
+
+PROVENANCE = "champion evaluation has missing or mismatched operating point provenance"
+
+
+def _point(champion, **change):
+    return json.dumps(json.loads(champion["operating_point"]) | change)
+
+
+@pytest.mark.parametrize(
+    ("defect", "reason"),
+    [
+        ("missing", "no T2-dev evaluation results for champion in this job"),
+        ("duplicate", "multiple T2-dev evaluation rows for champion in this job"),
+        ("stale", "no T2-dev evaluation results for champion in this job"),
+        ("model_sha256", "champion evaluation has a missing or mismatched model_sha256"),
+        ("dataset_sha256", "champion evaluation has a missing or mismatched dataset_sha256"),
+        ("size_bytes", "champion evaluation size differs from the champion lock"),
+        ("files_sha256", PROVENANCE),
+        ("threshold", "champion evaluation does not use the locked champion settings"),
+        ("prompts", "champion evaluation does not use the locked champion settings"),
+        ("operating_point", PROVENANCE),
+        ("n_entities", "champion and candidate evaluations differ in n_entities"),
+        ("n_protected", "missing or invalid n_protected/n_entities"),
+    ],
+)
+def test_release_fails_closed_on_bad_champion_evidence(
+    gate_inputs, champion, capsys, defect, reason
+):
+    _, _, _, _, run_gate = gate_inputs
+    extra_rows, extra_args = [], []
+    if defect == "missing":
+        champion["model"] = "not-the-champion"
+    elif defect == "duplicate":
+        extra_rows.append(dict(champion))
+    elif defect == "stale":
+        champion["benchmark_job"] = "an-earlier-job"
+    elif defect in ("model_sha256", "dataset_sha256"):
+        champion[defect] = "d" * 64
+    elif defect == "size_bytes":
+        champion[defect] = str(int(champion[defect]) + 1)
+    elif defect == "files_sha256":
+        champion["operating_point"] = _point(champion, files_sha256="e" * 64)
+    elif defect == "threshold":
+        champion["operating_point"] = _point(champion, threshold=0.5)
+    elif defect == "prompts":
+        champion["operating_point"] = _point(champion, prompts=["person"])
+    elif defect == "operating_point":
+        champion["operating_point"] = ""
+    elif defect == "n_entities":
+        champion["n_entities"] = "999"
+    else:
+        champion["n_protected"] = ""
+    run = run_gate(extra_rows=extra_rows, extra_args=extra_args)
+    output = capsys.readouterr().out
+    assert run.data.params["gate_status"] == "FAIL"
+    assert f"champion recall: FAIL - {reason}" in output
+    if defect != "n_protected":
+        assert f"champion character precision: FAIL - {reason}" in output
+    assert "teacher recall: PASS" in output
+
+
+@pytest.mark.parametrize(
+    ("defect", "reason", "verdict"),
+    [
+        ("champion-row-runtime", "champion runtime differs from the recorded runtime", "FAIL"),
+        ("candidate-row-runtime", "student runtime differs from the recorded runtime", "FAIL"),
+        ("champion-settings", "champion and candidate runtimes differ", "FAIL"),
+        ("full-range-x86", "the release runtime must be onednn reduced on x86_64", "FAIL"),
+        ("champion-cpu", "champion CPU differs from the recorded runtime", "FAIL"),
+        ("other-job", "release runtime evidence is from another job", "FAIL"),
+        ("missing-file", "missing or invalid release runtime evidence", "FAIL"),
+        ("missing-champion", "release runtime evidence is missing champion", "FAIL"),
+        ("full-range-arm", None, "PASS"),
+        ("distinct-exports", None, "PASS"),
+    ],
+)
+def test_release_requires_the_recorded_runtime(
+    gate_inputs, champion, tmp_path, capsys, defect, reason, verdict
+):
+    student, _, _, _, run_gate = gate_inputs
+    runtime = run_gate.runtime
+    full = dict(SETTINGS, activation_range="full")
+    if defect == "champion-row-runtime":
+        champion["runtime"] = "other"
+    elif defect == "candidate-row-runtime":
+        student["runtime"] = int8_runtime(full, "f" * 64)
+    elif defect == "champion-settings":
+        runtime["models"]["champion"] = full
+        champion["runtime"] = int8_runtime(full, champion["model_sha256"])
+    elif defect in ("full-range-x86", "full-range-arm"):
+        runtime["models"] = {"student": full, "champion": dict(full)}
+        student["runtime"] = int8_runtime(full, "f" * 64)
+        champion["runtime"] = int8_runtime(full, champion["model_sha256"])
+        if defect == "full-range-arm":
+            runtime["platform"]["machine"] = "arm64"
+    elif defect == "champion-cpu":
+        champion["cpu"] = "Other CPU"
+    elif defect == "other-job":
+        runtime["benchmark_job"] = "an-earlier-job"
+    elif defect == "missing-file":
+        runtime = None
+        (tmp_path / gate.RUNTIME_EVIDENCE).unlink(missing_ok=True)
+    elif defect == "missing-champion":
+        del runtime["models"]["champion"]
+    else:
+        # A different export at the same settings competes normally.
+        champion["runtime"] = int8_runtime(SETTINGS, "e" * 64)
+    if runtime is None:
+        run_gate.runtime = None
+    run = run_gate()
+    output = capsys.readouterr().out
+    assert run.data.params["gate_status"] == verdict
+    if reason:
+        assert f"champion recall: FAIL - {reason}" in output
+        assert f"champion character precision: FAIL - {reason}" in output
+
+
+def test_malformed_counts_keep_the_recorded_fail(gate_inputs, champion, tmp_path, capsys):
+    _, _, _, _, run_gate = gate_inputs
+    champion["correct_chars"] = "invalid"
+    report = tmp_path / "report.json"
+    run = run_gate(report=report)
+    evidence = json.loads(report.read_text())
+    assert evidence["verdict"] == "FAIL"
+    assert evidence["benchmark_job"] == JOB
+    assert evidence["champion"]["metrics"]["correct_chars"] == "invalid"
+    assert evidence["runtime"]["models"]["champion"] == SETTINGS
+    checks = {check["name"]: check for check in evidence["checks"]}
+    assert checks["champion character precision"]["detail"] == (
+        "missing or invalid correct_chars/predicted_chars"
+    )
+    assert run.data.params["gate_status"] == "FAIL"
+    assert "champion_correct_chars" not in run.data.metrics
+    assert run.data.metrics["champion_n_protected"] == 950
+
+
+@pytest.mark.parametrize(
+    ("key", "invalid", "reason"),
+    [
+        ("champion_artifact_sha256", None, "missing or invalid champion_artifact_sha256"),
+        ("champion_artifact_sha256", "A" * 64, "missing or invalid champion_artifact_sha256"),
+        ("champion_archive_sha256", "a" * 63, "missing or invalid champion_archive_sha256"),
+        ("champion_files_sha256", None, "missing or invalid champion_files_sha256"),
+        ("champion_selection_sha256", None, "missing or invalid champion_selection_sha256"),
+        ("champion_artifact_bytes", "154172538", "missing or invalid champion_artifact_bytes"),
+        ("champion_prompts", "TARGETS", "champion_prompts must be POLICY31"),
+        ("champion_threshold", None, "missing or invalid champion_threshold"),
+        ("champion_threshold", 1.5, "missing or invalid champion_threshold"),
+        ("champion_dvc_pointer", "/tmp/champion.dvc", "missing or invalid champion_dvc_pointer"),
+        ("champion_dvc_pointer", "models/x.tar.gz", "missing or invalid champion_dvc_pointer"),
+        ("champion_selection_path", "../x.json", "missing or invalid champion_selection_path"),
+    ],
+)
+def test_invalid_champion_lock_fails(gate_inputs, capsys, key, invalid, reason):
     _, _, _, params, run_gate = gate_inputs
     config = yaml.safe_load(params.read_text())
     config["quality_gate"]["release"][key] = invalid
     params.write_text(yaml.safe_dump(config))
     run = run_gate()
+    output = capsys.readouterr().out
     assert run.data.params["gate_status"] == "FAIL"
-    assert f"{check}: FAIL - missing or invalid {key}" in capsys.readouterr().out
+    assert f"champion recall: FAIL - {reason}" in output
+    assert f"champion character precision: FAIL - {reason}" in output
+
+
+def test_static_champion_floors_are_retired():
+    release = yaml.safe_load((REPO / "params.yaml").read_text())["quality_gate"]["release"]
+    assert "min_champion_recall" not in release
+    assert "min_char_precision" not in release
+    lock = gate.champion_lock(release)
+    assert (lock.prompts, lock.threshold) == ("POLICY31", 0.40)
+    assert (REPO / lock.dvc_pointer).is_file()
+    assert hashlib.sha256((REPO / lock.selection_path).read_bytes()).hexdigest() == (
+        lock.selection_sha256
+    )
+    pointer = yaml.safe_load((REPO / lock.dvc_pointer).read_text())["outs"][0]
+    assert pointer["path"] == Path(lock.dvc_pointer).with_suffix("").name
+    workflow = yaml.load(
+        (REPO / ".github/workflows/training.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    pull = next(
+        step["run"]
+        for step in workflow["jobs"]["delivered-student"]["steps"]
+        if "dvc pull" in step.get("run", "")
+    )
+    assert '["champion_dvc_pointer"]' in pull and '"$CHAMPION_POINTER"' in pull
 
 
 @pytest.fixture
