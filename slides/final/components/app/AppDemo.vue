@@ -9,10 +9,13 @@
 //   4  the answer comes back with placeholders; the app puts the real values back
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show click 4.
+// The window sits in a laptop (./AppLaptop.vue), scaled to 0.9 so the prompt and the answer
+// stay above 16 px on the slide.
 // Use: <AppDemo /> in a page with clicks: 4. Texts and curves: ./sim.ts. Numbers: data/app.ts.
 import { computed } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
 import Window from '../Window.vue'
+import AppLaptop from './AppLaptop.vue'
 import AppSide from './AppSide.vue'
 import AppChat from './AppChat.vue'
 import AppPanel from './AppPanel.vue'
@@ -212,24 +215,30 @@ const panel = computed(() => {
 
 <template>
   <div class="ad-demo" :style="{ opacity: fade }">
-    <Window class="ad-win" title="127.0.0.1:8501" tag="simulation">
-      <template #bar><span class="todo-chip ad-illus">Speed, CPU, memory: illustration</span></template>
-      <div class="ad-app">
-        <AppSide :v="side" />
-        <AppChat :v="chat" />
-        <AppPanel :v="panel" />
-      </div>
-    </Window>
+    <AppLaptop :w="1136" :h="432" :scale="0.9">
+      <Window class="ad-win" title="127.0.0.1:8501" tag="simulation">
+        <template #bar><span class="todo-chip ad-illus">Speed, CPU, memory: illustration</span></template>
+        <div class="ad-app">
+          <AppSide :v="side" />
+          <AppChat :v="chat" />
+          <AppPanel :v="panel" />
+        </div>
+      </Window>
+    </AppLaptop>
   </div>
 </template>
 
 <style scoped>
 .ad-demo {
-  margin-top: 18px;
+  margin-top: 14px;
 }
+/* the browser window fills the laptop screen: no corners, border or shadow of its own */
 .ad-win {
   --win-bar: 32px;
   height: 432px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 /* the honesty label, in the deck's dashed chip for what is not measured */
 .ad-illus {
