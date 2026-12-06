@@ -102,6 +102,17 @@ The kickoff requires three things: model training or fine-tuning, deployment in 
   the old release policy failed it by eight entities. The final O1 result is
   judged on T1 and T2-final under the frozen seminar rules. [Release decision, champion rule and measurement platform](distillation.md#inputs-and-failures)
 
+  **Paired champion scoring, 6 December 2026.** With the reduced range forced,
+  the champion still gave different counts on two CPU models (Actions runs
+  47679087504 and 47682085708 on one model, 47680488755 on the other), so we
+  dropped the planned re-base of the floors. O5 app eligibility now requires
+  model-only strict recall and character precision each to equal or exceed
+  the locked champion's fraction measured in the same release job, on the
+  same runner and runtime. The founding counts of 951/1,080 and 12,032/12,683
+  stay as history. The other four release checks keep their thresholds. Every
+  verdict is kept, and a passing rerun is never selected after a valid
+  failure. SMART O1 stays frozen, with its recorded misses. [Paired champion scoring](distillation.md#inputs-and-failures)
+
 - **M.** The 0 is a count. Every model version the app installs must have a passing gate record in MLflow for the same file hash. We count the installed versions without one, over the whole project: the target is 0. The final student does not exist on 7 December: v2 and v3 come around 10 December. So the demonstration uses demonstration thresholds, written in `params.yaml` before the demonstration. On 7 December, five scenarios must all pass:
   1. A degraded model fails the frozen recall threshold, and its recall on T2-dev is at least 3 points below the good model's (for example an earlier checkpoint).
   2. A model without evaluation results is refused.

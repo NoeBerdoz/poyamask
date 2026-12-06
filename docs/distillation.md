@@ -200,6 +200,55 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   future change of engine or scoring runtime, measure the locked incumbent on
   the replacement platform and version both reference fractions before
   scoring challengers there.
+- **6 December 2026. Paired champion scoring.** With oneDNN forced to reduced
+  range (NoeBerdoz/tsm-machledata-anonymizer#153), the locked founding
+  champion gave identical counts twice on the same CPU model and different
+  counts on another one. On the Xeon 6975P-C it protected 958/1,080 entities
+  with character precision 12,083/12,735 in both runs. On the Xeon Platinum
+  8573C it protected 957/1,080 with precision 12,082/12,818, which fails the
+  static precision floor of 12,032/12,683. Earlier reduced-range runs on
+  unlogged CPUs gave 956/1,080 and 12,063/12,754. The planned re-base of the
+  floors on those counts required exact reproduction across runners. That
+  condition failed, so we dropped the re-base and the floors were never
+  changed.
+  [Actions run 47679087504](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47679087504),
+  [run 47680488755](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47680488755),
+  [run 47682085708](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47682085708)
+
+  The release job now scores the locked champion and the candidate in the
+  same job, on the same runner, with the same frozen T2-dev, ordered
+  `POLICY31` prompts, locked cutoff and forced oneDNN reduced runtime. The
+  candidate passes each champion check if its exact model-only strict recall,
+  and separately its exact character precision, is at least the champion's
+  fraction from that job. Equality passes. The champion is always scored as
+  its own row, even when its digest equals the candidate's, so the champion
+  ties itself and passes. Its timing is not measured. The job fetches the
+  champion through its own DVC pointer, pinned apart from the delivery lock.
+  Before loading it, the job verifies the archive SHA-256, the archive's file
+  inventory, the export digest and size, the selection report digest, ordered
+  `POLICY31` and the 0.40 cutoff. All of these are locked in
+  `quality_gate.release`. The gate fails closed as missing evidence when the
+  champion row is missing, duplicated, from another job, or disagrees with the
+  lock on digest, dataset, operating point or gold entity count. Both rows, the
+  CPU model and the resolved runtime are recorded in MLflow and the gate report.
+  The static floors `min_champion_recall` (951/1,080) and
+  `min_char_precision` (12,032/12,683) are removed and kept here as history.
+  Teacher retention of 95/100, pooled Swiss recall of 99/100, size ratio of
+  1/8 and paired p95 ratio of 2/3 are unchanged. A promoted challenger
+  replaces every champion pin together, after it passes every check against
+  the previous champion.
+
+  We keep every verdict. After a valid failure, a passing rerun is never
+  selected. The rule's reason does not depend on which model wins. Each
+  candidate must match the incumbent under the conditions of its own release
+  measurement.
+
+  Paired scoring does not cover everything. A challenger within one or two
+  entities or characters of the champion can still change rank on another CPU
+  model, and absolute counts still vary between runners. A claim about
+  several CPU models needs a passing gate on each of them. SMART O1 and O2 on
+  T2-final and the official O3 laptop timing keep their frozen rules. O1's
+  development misses stay recorded.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
