@@ -26,5 +26,5 @@ Facts behind the slide, not to read aloud:
 - 332 ms is our student's median on an Intel Core i7-1355U (docs/distillation.md, line 501). The real app measures its own time on the laptop it runs on.
 - The AVS number is found by a rule with its checksum, as are IBANs, phone numbers and e-mails (src/pii_anonymizer/rules.py). Our student finds names, addresses and the rest. The app marks each value with what found it.
 - Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. The real app, shown in the questions, measures its own values.
-- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 17 today). In the presenter view, press G, type its number, press Enter.
+- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 14 today). In the presenter view, press G, type its number, press Enter.
 -->

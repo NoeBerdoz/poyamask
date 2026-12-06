@@ -10,11 +10,13 @@ source: 'Status on 6 December. docs/smart-goals.md, docs/final-results.md, resul
 import { GOALS } from '../data/goals'
 import { OLD_FLOOR, CHAMPION_ON_MAC } from '../data/champion'
 
-type Line = { text: string; kind: 'pass' | 'miss' }
+type Line = { text: string; kind: 'pass' | 'miss' | 'todo' }
 const goals = GOALS.map((g) => {
   const lines: Line[] = []
   // the parts already measured, printed as they are (data/goals.ts keeps them short)
   for (const d of [g.done ?? []].flat()) lines.push({ text: d, kind: 'pass' })
+  // the parts still to measure, drawn with an empty box
+  for (const t of [g.todo ?? []].flat()) lines.push({ text: t, kind: 'todo' })
   // O1's development check stays on record (data/goals.ts note, data/champion.ts)
   if (g.id === 'O1') lines.push({ text: `Dev set: ${CHAMPION_ON_MAC.recall.n} hidden, target ${OLD_FLOOR.n}`, kind: 'miss' })
   return { id: g.id, name: g.name, status: g.status, lines }

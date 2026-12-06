@@ -23,6 +23,7 @@ export type Goal = {
   status: GoalStatus
   note: string // why this status, one short line
   done?: string | string[] // parts already measured, if any, one line each
+  todo?: string | string[] // parts still to measure, drawn with an empty box
 }
 
 export const GOALS: Goal[] = [
@@ -61,7 +62,8 @@ export const GOALS: Goal[] = [
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'pending',
     note: 'Speed on the reference laptop to measure.',
-    done: ['Size passed: 8.07x', '2.2x faster on an i7-1355U'],
+    done: 'Size passed: 8.07x',
+    todo: '2.2x faster on an i7-1355U, reference laptop to measure',
   },
   {
     // docs/smart-goals.md:79-82; results/o4.md:7-11: 0 app leaks and 112/112 restored with

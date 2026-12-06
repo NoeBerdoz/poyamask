@@ -28,9 +28,9 @@ const kept = [
 ]
 </script>
 
-# Storing weights in 1 byte made it *8 times smaller*
+# Our int8 student is *8 times smaller* than the teacher
 
-After training, most weights use 1 byte instead of 4.
+Half the layers, a smaller dictionary, and most weights in 1 byte instead of 4.
 
 <div class="build-cols q">
   <div>
@@ -57,7 +57,7 @@ After training, most weights use 1 byte instead of 4.
 <!--
 Target time 0:40. [speaker] Block 2 continues.
 
-Step 3, quantization. After training, we store most weights in 1 byte instead of 4. The teacher weighs 1,244 megabytes, our student 154. 8 times smaller.
+Step 3, quantization. After training, we store most weights in 1 byte instead of 4. With half the layers and a smaller dictionary, our student weighs 154 megabytes. The teacher weighs 1,244. That is 8 times smaller.
 [click] It still hides 954. Training with the rounding kept less, 936, so we dropped it. And the control fell to 895: the teacher's help shows after int8.
 [click] One surprise: int8 counts depend on the CPU. The same file found 951 to 958. So our gate scores the new model and the current one in the same run, on one machine.
 
