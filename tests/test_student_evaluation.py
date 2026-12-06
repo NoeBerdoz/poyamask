@@ -22,9 +22,15 @@ from pii_anonymizer import (
 from pii_anonymizer import student_evaluation as w5
 from pii_anonymizer import student_selection as selection
 from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
-from pii_anonymizer.model_identity import ModelArchiveError, files_digest, folder_digest
+from pii_anonymizer.model_identity import (
+    ModelArchiveError,
+    files_digest,
+    folder_digest,
+    verify_archive,
+)
 from pii_anonymizer.results import RESULT_COLUMNS, replace_rows, sha256_file
 from pii_anonymizer.spans import Example, Span
+from pii_anonymizer.student_archive import write_archive
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 
 
@@ -312,6 +318,36 @@ def test_default_loader_requires_the_pinned_selection(locked_runs, monkeypatch):
         delivery.load_delivered_student()
 
 
+def install_champion(params, export, selection):
+    """Lock a champion archive with its own DVC pointer and selection copy, as in the repo."""
+    root = Path("models/champion")
+    root.mkdir(parents=True, exist_ok=True)
+    archive = root / "champion-int8.tar.gz"
+    write_archive(export, archive)
+    copy = root / "champion-int8.json"
+    copy.write_bytes(selection.read_bytes())
+    pointer = root / "champion-int8.tar.gz.dvc"
+    digest = md5(archive.read_bytes(), usedforsecurity=False).hexdigest()
+    output = {"md5": digest, "hash": "md5", "path": archive.name}
+    pointer.write_text(yaml.safe_dump({"outs": [output]}))
+    report = json.loads(selection.read_bytes())
+    identity = verify_archive(archive)
+    config = json.loads(params.read_bytes())
+    config["quality_gate"]["release"].update(
+        champion_archive_sha256=identity.archive_sha256,
+        champion_files_sha256=identity.files_sha256,
+        champion_artifact_sha256=report["artifact_sha256"],
+        champion_artifact_bytes=report["artifact_bytes"],
+        champion_dvc_pointer=pointer.as_posix(),
+        champion_selection_path=copy.as_posix(),
+        champion_selection_sha256=sha256_file(copy),
+        champion_prompts="POLICY31",
+        champion_threshold=report["choice"]["threshold"],
+    )
+    write_json(params, config)
+    return archive, config
+
+
 @pytest.fixture
 def student_pipeline(locked_runs, tmp_path, monkeypatch):
     pipeline = training_pipeline
@@ -361,6 +397,8 @@ def student_pipeline(locked_runs, tmp_path, monkeypatch):
     )
     config["quality_gate"]["t2_dev_sha256"] = sha256_file(pipeline.DATASET)
     write_json(params, config)
+    # The champion is the same export, fetched and verified through its own pins.
+    _, config = install_champion(params, folder, selection)
     write_json(
         pipeline.POINTER,
         {
@@ -382,18 +420,29 @@ def student_pipeline(locked_runs, tmp_path, monkeypatch):
     return folder, config, client, experiment
 
 
+CHAMPION_PROTECTED = 951
+
+
 @pytest.mark.parametrize(
-    ("protected", "teacher_latency", "precision_evidence", "verdict"),
+    ("protected", "teacher_latency", "precision_evidence", "verdict", "champion_evidence"),
     [
-        (951, True, True, "PASS"),
-        (952, True, True, "PASS"),
-        (950, True, True, "FAIL"),
-        (951, False, True, "FAIL"),
-        (951, True, False, "FAIL"),
+        (951, True, True, "PASS", True),
+        (952, True, True, "PASS", True),
+        (950, True, True, "FAIL", True),
+        (951, False, True, "FAIL", True),
+        (951, True, False, "FAIL", True),
+        (951, True, True, "FAIL", False),
     ],
 )
 def test_delivered_student_evaluation_and_release_gate(
-    student_pipeline, monkeypatch, tmp_path, protected, teacher_latency, precision_evidence, verdict
+    student_pipeline,
+    monkeypatch,
+    tmp_path,
+    protected,
+    teacher_latency,
+    precision_evidence,
+    verdict,
+    champion_evidence,
 ):
     pipeline = training_pipeline
     folder, config, client, experiment = student_pipeline
@@ -401,23 +450,35 @@ def test_delivered_student_evaluation_and_release_gate(
         Span(2 * idx, 2 * idx + 1, gate.SWISS_LABELS[idx % len(gate.SWISS_LABELS)])
         for idx in range(1080)
     ]
-    point = operating_points.resolve(
-        None, POLICY31, files_sha256=folder_digest(folder), prompts=POLICY31, threshold=0.4
-    )
+    loaded = []
 
     def load_student(*, int8_dir, labels, threshold, activation_range):
-        assert (int8_dir, labels, threshold) == (folder, POLICY31, 0.4)
+        assert (labels, threshold) == (POLICY31, 0.4)
         assert activation_range == "reduced"
+        loaded.append(int8_dir)
+        found = protected if int8_dir == folder else CHAMPION_PROTECTED
+        if int8_dir != folder:
+            # The champion export is the unpacked archive, never the candidate's folder.
+            assert (
+                folder_digest(int8_dir)
+                == config["quality_gate"]["release"]["champion_files_sha256"]
+            )
         return SimpleNamespace(
-            files=list(folder.iterdir()),
+            files=list(int8_dir.iterdir()),
             runtime="fixture int8",
             model=SimpleNamespace(
                 quantization_runtime=SimpleNamespace(
                     engine="onednn", activation_range="reduced", float_activation_layers=6
                 )
             ),
-            operating_point=point,
-            detect=lambda text, lang=None: spans[:protected] if text.startswith("x ") else [],
+            operating_point=operating_points.resolve(
+                None,
+                POLICY31,
+                files_sha256=folder_digest(int8_dir),
+                prompts=POLICY31,
+                threshold=0.4,
+            ),
+            detect=lambda text, lang=None: spans[:found] if text.startswith("x ") else [],
         )
 
     def load_teacher(*, checkpoint_dir, _operating_point):
@@ -460,6 +521,8 @@ def test_delivered_student_evaluation_and_release_gate(
         pipeline.main()
 
     cli("evaluate")
+    assert len(loaded) == 2 and loaded[0] == folder and loaded[1] != folder
+    assert not loaded[1].exists()
     work = pipeline.OUTPUT / pipeline.STUDENT
     results = work / "evaluation"
     (evaluated,) = client.search_runs([experiment])
@@ -477,9 +540,20 @@ def test_delivered_student_evaluation_and_release_gate(
     assert evaluated.data.params["machine"] == "x86_64"
     assert evaluated.data.params["cpu_model"] == "Fixture CPU"
     assert evaluated.data.params["cpu_vnni"] == "avx512_vnni"
+    release = config["quality_gate"]["release"]
+    assert evaluated.data.params["champion_artifact_sha256"] == release["champion_artifact_sha256"]
+    assert evaluated.data.params["champion_archive_sha256"] == release["champion_archive_sha256"]
+    assert evaluated.data.params["champion_quantized_engine"] == "onednn"
+    assert evaluated.data.params["champion_activation_range"] == "reduced"
+    assert evaluated.data.metrics["champion_n_protected"] == CHAMPION_PROTECTED
+    assert evaluated.data.metrics["champion_n_entities"] == 1080
     rows = gate._job_rows(results / "results.csv", evaluated.info.run_id)
     student = gate._one_row(rows, "model", pipeline.STUDENT)
     reference = gate._one_row(rows, "model", "teacher")
+    champion = gate._one_row(rows, "model", pipeline.CHAMPION)
+    assert champion["model_sha256"] == release["champion_artifact_sha256"]
+    assert champion["n_protected"] == str(CHAMPION_PROTECTED)
+    assert champion["latency_calls"] == champion["latency_p95_ms_raw"] == ""
     assert reference["model_sha256"] == operating_points.TEACHER_V1_SHA256
     assert reference["n_protected"] == "865"
     for row in (student, reference) if teacher_latency else (student,):
@@ -488,6 +562,9 @@ def test_delivered_student_evaluation_and_release_gate(
     if not precision_evidence:
         student["predicted_chars"] = ""
         replace_rows(results / "results.csv", RESULT_COLUMNS, [student])
+    if not champion_evidence:
+        champion["model_sha256"] = "0" * 64
+        replace_rows(results / "results.csv", RESULT_COLUMNS, [champion])
     cli("gate")
     evidence = json.loads((work / "gate.json").read_bytes())
     assert evidence["verdict"] == verdict
@@ -495,7 +572,14 @@ def test_delivered_student_evaluation_and_release_gate(
     gate_params = client.get_run(evidence["run_id"]).data.params
     assert "model_sha256" not in gate_params
     checks = {check["name"]: check for check in evidence["checks"]}
-    assert checks["champion recall"]["passed"] == (protected >= 951)
+    assert evidence["champion"]["metrics"]["n_protected"] == str(CHAMPION_PROTECTED)
+    if not champion_evidence:
+        for name in ("champion recall", "champion character precision"):
+            assert checks[name]["status"] == "MISSING EVIDENCE"
+            assert "mismatched model_sha256" in checks[name]["detail"]
+        assert checks["teacher recall"]["passed"]
+        return
+    assert checks["champion recall"]["passed"] == (protected >= CHAMPION_PROTECTED)
     assert checks["champion character precision"]["passed"] == precision_evidence
     assert checks["teacher recall"]["passed"]
     latency_status = "PASS" if teacher_latency else "MISSING EVIDENCE"
@@ -505,10 +589,10 @@ def test_delivered_student_evaluation_and_release_gate(
     content = summary.read_text()
     assert f"**Gate result:** {verdict}" in content
     assert f"({protected}/1080)" in content
-    assert f"candidate {protected}/1080 vs champion 951/1080" in content
-    assert f"artifact SHA-256 {config['quality_gate']['release']['champion_artifact_sha256']}" in (
-        content
-    )
+    assert f"candidate {protected}/1080 vs champion 951/1080 (same job" in content
+    assert f"artifact SHA-256 {release['champion_artifact_sha256']}" in content
+    assert "Champion strict recall (same job): " in content
+    assert f"Champion archive SHA-256: `{release['champion_archive_sha256']}`" in content
     assert f"{protected}/865" in content
     assert f"CI p95 (hosted runner): {latency_status}" in content
     assert "Official O3 on the reference laptop: not measured here" in content
@@ -554,6 +638,170 @@ def test_student_pipeline_requires_onednn_reduced_on_x86(
     assert requests == ["reduced"]
 
 
+def _stub_release_scoring(monkeypatch, runtimes):
+    """Load each export with the runtime named for it and score it without a model."""
+    requests = []
+
+    def load_student(*, int8_dir, labels, threshold, activation_range=None):
+        requests.append((int8_dir, activation_range))
+        engine, resolved, *layers = runtimes[len(requests) - 1]
+        runtime = SimpleNamespace(
+            engine=engine, activation_range=resolved, float_activation_layers=(layers or [6])[0]
+        )
+        return SimpleNamespace(model=SimpleNamespace(quantization_runtime=runtime))
+
+    def score(model, detector, dataset, results, **kwargs):
+        return {
+            "model_sha256": kwargs.get("artifact_sha256", ""),
+            "dataset_sha256": sha256_file(dataset),
+            "n_protected": "1",
+            "n_entities": "1",
+            "correct_chars": "1",
+            "predicted_chars": "1",
+        }
+
+    monkeypatch.setattr(training_pipeline.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(training_pipeline, "Gliner2Detector", load_student)
+    monkeypatch.setattr(training_pipeline.evaluate, "evaluate", score)
+    monkeypatch.setattr(training_pipeline, "load_regex", lambda: SimpleNamespace())
+    monkeypatch.setattr(training_pipeline, "UnionDetector", lambda *a, **k: SimpleNamespace())
+    return requests
+
+
+@pytest.mark.parametrize(
+    ("champion", "message"),
+    [
+        (("x86", "reduced"), "Release evaluation needs onednn reduced range"),
+        (("onednn", "full"), "Release evaluation needs onednn reduced range"),
+    ],
+)
+def test_champion_is_scored_with_the_forced_runtime(
+    student_pipeline, monkeypatch, champion, message
+):
+    folder = student_pipeline[0]
+    requests = _stub_release_scoring(monkeypatch, [("onednn", "reduced"), champion])
+    with pytest.raises(RuntimeError, match=message):
+        training_pipeline.run_student_evaluation()
+    assert [request[1] for request in requests] == ["reduced", "reduced"]
+    assert requests[0][0] == folder and requests[1][0] != folder
+
+
+def test_champion_runtime_must_match_the_candidate(student_pipeline, monkeypatch):
+    runtimes = [("onednn", "reduced", 6), ("onednn", "reduced", 5)]
+    requests = _stub_release_scoring(monkeypatch, runtimes)
+    with pytest.raises(RuntimeError, match="same int8 runtime"):
+        training_pipeline.run_student_evaluation()
+    assert len(requests) == 2
+
+
+def test_release_scores_a_distinct_champion_export(
+    student_pipeline, locked_runs, monkeypatch, tmp_path
+):
+    folder = student_pipeline[0]
+    export = tmp_path / "champion-export"
+    export.mkdir()
+    write_json(export / "labels.json", POLICY31)
+    (export / "model-int8.pt").write_bytes(b"other champion weights")
+    digests = {path.name: sha256(path.read_bytes()).digest() for path in export.iterdir()}
+    write_json(
+        export / "quantization.json",
+        {
+            "source_model": export.name,
+            "artifact_sha256": files_digest(digests),
+            "weights_sha256": digests["model-int8.pt"].hex(),
+            "files": [*digests, "quantization.json"],
+        },
+    )
+    report = json.loads(locked_runs.distilled_int8_selection.read_bytes())
+    report["artifact_sha256"] = files_digest(digests)
+    report["artifact_bytes"] = sum(path.stat().st_size for path in export.iterdir())
+    selection = write_json(tmp_path / "champion-export.json", report)
+    _, config = install_champion(training_pipeline.PARAMS, export, selection)
+    release = config["quality_gate"]["release"]
+    assert release["champion_artifact_sha256"] != config["delivery"]["artifact_sha256"]
+    scored = []
+    _stub_release_scoring(monkeypatch, [("onednn", "reduced")] * 2)
+    score = training_pipeline.evaluate.evaluate
+
+    def record(model, detector, dataset, results, **kwargs):
+        scored.append((model, kwargs.get("artifact_sha256"), kwargs.get("latency_ids")))
+        return score(model, detector, dataset, results, **kwargs)
+
+    monkeypatch.setattr(training_pipeline.evaluate, "evaluate", record)
+    load = training_pipeline.Gliner2Detector
+    exports = []
+
+    def capture(**kwargs):
+        exports.append(folder_digest(kwargs["int8_dir"]))
+        return load(**kwargs)
+
+    monkeypatch.setattr(training_pipeline, "Gliner2Detector", capture)
+
+    def stop(*args, **kwargs):
+        raise LookupError("stop before the teacher")
+
+    # Stop at the teacher: both students have been scored by then.
+    monkeypatch.setattr(training_pipeline, "load_gliner2_checkpoint", stop)
+    with pytest.raises(LookupError, match="stop before the teacher"):
+        training_pipeline.run_student_evaluation()
+    assert exports == [folder_digest(folder), release["champion_files_sha256"]]
+    assert exports[0] != exports[1]
+    assert scored[0][:2] == (training_pipeline.STUDENT, config["delivery"]["artifact_sha256"])
+    assert scored[2] == (training_pipeline.CHAMPION, release["champion_artifact_sha256"], None)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("missing", "No such file"),
+        ("pointer-md5", "does not match its DVC pointer"),
+        ("pointer-path", "pointer names another file"),
+        ("archive", "archive SHA-256 differs"),
+        ("files", "Champion files differ"),
+        ("selection", "Champion selection SHA-256 mismatch"),
+        ("bytes", "Champion size mismatch"),
+        ("artifact", "Champion SHA-256 mismatch"),
+        ("threshold", "Champion cutoff differs"),
+        ("lock", "Champion lock: missing or invalid champion_archive_sha256"),
+    ],
+)
+def test_champion_is_verified_before_loading(student_pipeline, monkeypatch, defect, message):
+    _, _, client, experiment = student_pipeline
+    params = training_pipeline.PARAMS
+    config = json.loads(params.read_bytes())
+    release = config["quality_gate"]["release"]
+    archive = Path(release["champion_dvc_pointer"]).with_suffix("")
+    pointer = Path(release["champion_dvc_pointer"])
+    if defect == "missing":
+        archive.unlink()
+    elif defect == "pointer-md5":
+        digest = md5(archive.read_bytes(), usedforsecurity=False).hexdigest()
+        pointer.write_text(pointer.read_text().replace(digest, "f" * 32))
+    elif defect == "pointer-path":
+        pointer.write_text(pointer.read_text().replace("champion-int8.tar.gz", "other.tar.gz"))
+    elif defect == "archive":
+        release["champion_archive_sha256"] = "0" * 64
+    elif defect == "files":
+        release["champion_files_sha256"] = "0" * 64
+    elif defect == "selection":
+        release["champion_selection_sha256"] = "0" * 64
+    elif defect == "bytes":
+        release["champion_artifact_bytes"] += 1
+    elif defect == "artifact":
+        release["champion_artifact_sha256"] = "0" * 64
+    elif defect == "threshold":
+        release["champion_threshold"] = 0.5
+    else:
+        release["champion_archive_sha256"] = None
+    write_json(params, config)
+    monkeypatch.setattr(
+        training_pipeline, "Gliner2Detector", lambda **_: pytest.fail("Unverified champion loaded")
+    )
+    with pytest.raises((ValueError, OSError), match=message):
+        training_pipeline.run_student_evaluation()
+    assert client.search_runs([experiment]) == []
+
+
 def test_student_pipeline_keeps_automatic_selection_off_x86(student_pipeline, monkeypatch):
     requests = []
 
@@ -586,7 +834,7 @@ def test_only_the_release_evaluation_forces_an_activation_range():
                 if name in loaders and any(k.arg == "activation_range" for k in call.keywords):
                     forced.add((path.stem, function.name, name))
     assert forced == {
-        ("training_pipeline", "run_student_evaluation", "Gliner2Detector"),
+        ("training_pipeline", "load_release_int8", "Gliner2Detector"),
         ("baselines", "__init__", "load_int8_model"),
         ("quantize_gliner2", "load_int8_model", "load_quantized_weights"),
     }
@@ -709,9 +957,7 @@ def test_locked_development_chain(locked_runs, tmp_path, monkeypatch, precision_
     monkeypatch.setattr(w5, "T2_DEV_PUBLISHED_PRECISION", Fraction(precision_floor))
     w5.PARAMS.write_text(
         f"quality_gate:\n  t2_dev_sha256: {sha256_file(w5.T2_DEV)}\n"
-        '  release:\n    min_champion_recall: "951/1080"\n'
-        '    min_char_precision: "12032/12683"\n'
-        '    min_swiss_recall: "99/100"\n'
+        '  release:\n    min_swiss_recall: "99/100"\n'
     )
     ids = tmp_path / "ids.txt"
     ids.write_text("sample\n")

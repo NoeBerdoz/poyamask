@@ -49,6 +49,74 @@ class GateInputError(ValueError):
 
 
 @dataclass(frozen=True)
+class ChampionLock:
+    """Identity of the locked champion that every release candidate is scored against."""
+
+    archive_sha256: str
+    files_sha256: str
+    artifact_sha256: str
+    artifact_bytes: int
+    dvc_pointer: str
+    selection_path: str
+    selection_sha256: str
+    prompts: str
+    threshold: float
+
+    def export_lock(self) -> dict:
+        """Return the fields delivery._verify_export checks on the unpacked export."""
+        return {
+            "artifact_sha256": self.artifact_sha256,
+            "artifact_bytes": self.artifact_bytes,
+            "selection_sha256": self.selection_sha256,
+            "threshold": self.threshold,
+            "prompts": self.prompts,
+        }
+
+
+def _locked_path(release: dict, key: str, suffix: str) -> str:
+    value = release.get(key)
+    if (
+        not isinstance(value, str)
+        or not value.endswith(suffix)
+        or Path(value).is_absolute()
+        or ".." in Path(value).parts
+    ):
+        raise GateInputError(f"missing or invalid {key}")
+    return value
+
+
+def champion_lock(release: dict) -> ChampionLock:
+    """Read and validate the champion identity in quality_gate.release."""
+    digests = {}
+    for key in (
+        "champion_archive_sha256",
+        "champion_files_sha256",
+        "champion_artifact_sha256",
+        "champion_selection_sha256",
+    ):
+        value = release.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise GateInputError(f"missing or invalid {key}")
+        digests[key.removeprefix("champion_")] = value
+    size = release.get("champion_artifact_bytes")
+    if type(size) is not int or size <= 0:
+        raise GateInputError("missing or invalid champion_artifact_bytes")
+    if release.get("champion_prompts") != "POLICY31":
+        raise GateInputError("champion_prompts must be POLICY31")
+    threshold = release.get("champion_threshold")
+    if type(threshold) not in (int, float) or not 0 < threshold < 1:
+        raise GateInputError("missing or invalid champion_threshold")
+    return ChampionLock(
+        **digests,
+        artifact_bytes=size,
+        dvc_pointer=_locked_path(release, "champion_dvc_pointer", ".dvc"),
+        selection_path=_locked_path(release, "champion_selection_path", ".json"),
+        prompts="POLICY31",
+        threshold=float(threshold),
+    )
+
+
+@dataclass(frozen=True)
 class Check:
     name: str
     passed: bool
@@ -238,31 +306,31 @@ def _evaluate_gate(
         floor = Fraction(protected, total) * ratio_floor
         return _minimum("teacher recall", counts, floor)
 
-    def champion_check(
-        name: str,
-        key: str,
-        numerator: str,
-        denominator: str,
-        *,
-        match_total: bool = False,
-    ) -> Check:
-        champion = config.get("champion_artifact_sha256")
-        if not isinstance(champion, str) or not re.fullmatch(r"[0-9a-f]{64}", champion):
-            raise GateInputError("missing or invalid champion_artifact_sha256")
-        raw = config.get(key)
-        match = re.fullmatch(r"([0-9]+)/([0-9]+)", raw) if isinstance(raw, str) else None
-        if not match:
-            raise GateInputError(f"missing or invalid {key}")
-        champion_top, champion_total = map(int, match.groups())
-        if champion_total == 0 or champion_top > champion_total:
-            raise GateInputError(f"invalid {key}")
+    def champion_row() -> tuple[dict[str, str], ChampionLock]:
+        lock = champion_lock(config)
+        if args.champion == args.model:
+            raise GateInputError("champion and candidate evaluation names must differ")
+        champion = _one_row(rows, "model", args.champion)
+        _matching_hash(champion, "dataset_sha256", dataset_hash)
+        _matching_hash(champion, "model_sha256", lock.artifact_sha256)
+        if champion.get("size_bytes") != str(lock.artifact_bytes):
+            raise GateInputError("champion evaluation size differs from the champion lock")
+        packaged = ModelIdentity(lock.files_sha256, packaged_prompts=tuple(POLICY31))
+        point = _operating_point(champion, None, identity=packaged)
+        if point["prompts"] != POLICY31 or point["threshold"] != lock.threshold:
+            raise GateInputError("champion evaluation does not use the locked champion settings")
+        if _counts(champion, "n_protected", "n_entities")[1] != recall()[1]:
+            raise GateInputError("champion and candidate evaluations differ in n_entities")
+        return champion, lock
+
+    def champion_check(name: str, numerator: str, denominator: str) -> Check:
+        champion, lock = champion_row()
+        champion_top, champion_total = _counts(champion, numerator, denominator)
         top, total = _counts(student, numerator, denominator)
         detail = (
             f"candidate {top}/{total} vs champion {champion_top}/{champion_total} "
-            f"(T2-dev model-only, artifact SHA-256 {champion})"
+            f"(same job, T2-dev model-only, champion artifact SHA-256 {lock.artifact_sha256})"
         )
-        if match_total and total != champion_total:
-            raise GateInputError(f"{detail}. The gold entity counts differ")
         passed = Fraction(top, total) >= Fraction(champion_top, champion_total)
         return Check(name, passed, detail)
 
@@ -326,27 +394,41 @@ def _evaluate_gate(
         _check("teacher recall", teacher_recall),
         _check(
             "champion recall",
-            lambda: champion_check(
-                "champion recall",
-                "min_champion_recall",
-                "n_protected",
-                "n_entities",
-                match_total=True,
-            ),
+            lambda: champion_check("champion recall", "n_protected", "n_entities"),
         ),
         _check("Swiss recall", swiss_recall),
         _check(
             "champion character precision",
             lambda: champion_check(
-                "champion character precision",
-                "min_char_precision",
-                "correct_chars",
-                "predicted_chars",
+                "champion character precision", "correct_chars", "predicted_chars"
             ),
         ),
         _check("model size", size),
         _check("p95 latency", latency),
     ]
+
+
+def _champion_evidence(
+    args: argparse.Namespace, rows: list[dict[str, str]], config: dict
+) -> dict | None:
+    """Return the champion's same-job counts and identity for the record, if present."""
+    try:
+        lock = champion_lock(config)
+        row = _one_row(rows, "model", args.champion)
+    except GateInputError:
+        return None
+    try:
+        point = json.loads(row.get("operating_point") or "null")
+    except json.JSONDecodeError:
+        point = None
+    return {
+        "archive_sha256": lock.archive_sha256,
+        "artifact_sha256": lock.artifact_sha256,
+        "model_sha256": row.get("model_sha256", ""),
+        "dataset_sha256": row.get("dataset_sha256", ""),
+        "metrics": {key: row[key] for key in BENCHMARK_METRICS if row.get(key)},
+        "operating_point": point,
+    }
 
 
 def _pipeline_tags(lock_path: Path, training_path: Path) -> dict[str, str]:
@@ -371,6 +453,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--benchmark-job", required=True, help="job ID in the evaluation results")
     parser.add_argument("--git-sha", required=True, help="full Git commit SHA")
     parser.add_argument("--teacher", default="teacher", help="fine-tuned teacher detector name")
+    parser.add_argument("--champion", default="champion", help="champion detector name")
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument("--params", type=Path, default=Path("params.yaml"))
     parser.add_argument("--data-pointer", type=Path, default=Path("data/test/t2-dev.jsonl.dvc"))
@@ -421,6 +504,7 @@ def main(argv: list[str] | None = None) -> None:
             metrics = {}
             dataset_hash = None
             point = None
+            champion = None
             try:
                 if delivered and run.data.tags["params_sha256"] != params_hash:
                     raise GateInputError(
@@ -443,6 +527,8 @@ def main(argv: list[str] | None = None) -> None:
                     tags.update(student.export_tags())
                 metrics = {key: row[key] for key in BENCHMARK_METRICS if row.get(key)}
                 checks = _evaluate_gate(args, rows, row, dataset_hash, config, identity, point)
+                if args.thresholds == "release":
+                    champion = _champion_evidence(args, rows, config)
             except GateInputError as exc:
                 checks = [Check("T2-dev evaluation", False, str(exc), missing_evidence=True)]
             verdict = "PASS" if all(c.passed for c in checks) else "FAIL"
@@ -450,10 +536,32 @@ def main(argv: list[str] | None = None) -> None:
                 mlflow.set_tag(
                     "operating_point", json.dumps(point, separators=(",", ":")), synchronous=True
                 )
+            if champion:
+                mlflow.log_params(
+                    {
+                        "champion_archive_sha256": champion["archive_sha256"],
+                        "champion_artifact_sha256": champion["artifact_sha256"],
+                    },
+                    synchronous=True,
+                )
+                if champion["operating_point"]:
+                    mlflow.set_tag(
+                        "champion_operating_point",
+                        json.dumps(champion["operating_point"], separators=(",", ":")),
+                        synchronous=True,
+                    )
             if args.report:
                 if metrics:
                     mlflow.log_metrics(
                         {key: float(value) for key, value in metrics.items()}, synchronous=True
+                    )
+                if champion and champion["metrics"]:
+                    mlflow.log_metrics(
+                        {
+                            f"champion_{key}": float(value)
+                            for key, value in champion["metrics"].items()
+                        },
+                        synchronous=True,
                     )
                 if args.proof:
                     tags["synthetic_proof"] = "true"
@@ -500,6 +608,7 @@ def main(argv: list[str] | None = None) -> None:
             "dataset_sha256": dataset_hash,
             "metrics": metrics,
             "operating_point": point,
+            **({"champion": champion} if args.thresholds == "release" else {}),
             "git_sha": args.git_sha,
             "run_id": run.info.run_id,
         }

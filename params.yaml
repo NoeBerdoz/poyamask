@@ -161,16 +161,26 @@ quality_gate:
   # The frozen data/test/t2-dev.jsonl (#60, docs/test-set-decision.md).
   t2_dev_sha256: 17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a
   release:
-    # Founding champion: locked distilled PTQ int8, ordered POLICY31 at 0.40.
-    # Model-only counts on frozen T2-dev from the delivered-student release job.
-    # Actions 47450043902, MLflow 8aee0a76d980459f84ec246e0f0f0986 (old-policy FAIL).
-    # Hosted x86_64, ubuntu-26.04 image 20261129.15.1, torch 2.15.0+cpu.
-    # The Actions log does not identify the selected int8 engine.
-    # A promoted challenger sets the recall and character precision floors for its successor.
+    # Champion: the founding locked distilled PTQ int8, ordered POLICY31 at 0.40.
+    # Paired scoring (6 December 2026, docs/distillation.md): the release job fetches the
+    # champion by its own DVC pointer, verifies every pin below before loading it, and scores
+    # it on frozen T2-dev in the same job and runtime as the candidate. The candidate needs
+    # model-only recall and character precision each at least the champion's same-job fraction.
+    # A promoted challenger replaces every champion pin together.
+    # History: the static floors were min_champion_recall "951/1080" and min_char_precision
+    # "12032/12683" (Actions 47450043902, MLflow 8aee0a76d980459f84ec246e0f0f0986).
+    champion_archive_sha256: a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11
+    # SHA-256 of the archive's file inventory, quantization.json included.
+    champion_files_sha256: 9e26f5444bbe5431be9639103795111da17b9b5a7178c363bd1c8e60ae9a9125
+    # SHA-256 of the int8 export's file inventory, excluding quantization.json from the digest.
     champion_artifact_sha256: 442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560
+    champion_artifact_bytes: 154172538
+    champion_dvc_pointer: models/champion/champion-int8.tar.gz.dvc
+    champion_selection_path: models/champion/champion-int8.json
+    champion_selection_sha256: 47f8066fc47de3f4a5310176865fd5e5706f58f0181bee876514549c3d638c82
+    champion_prompts: POLICY31
+    champion_threshold: 0.40
     min_teacher_recall_ratio: "95/100"
-    min_champion_recall: "951/1080"
-    min_char_precision: "12032/12683"
     min_swiss_recall: "99/100"
     teacher_size_bytes: 1244444426
     max_size_ratio: "1/8"
