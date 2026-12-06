@@ -227,10 +227,26 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   Before loading it, the job verifies the archive SHA-256, the archive's file
   inventory, the export digest and size, the selection report digest, ordered
   `POLICY31` and the 0.40 cutoff. All of these are locked in
-  `quality_gate.release`. The gate fails closed as missing evidence when the
-  champion row is missing, duplicated, from another job, or disagrees with the
-  lock on digest, dataset, operating point or gold entity count. Both rows, the
-  CPU model and the resolved runtime are recorded in MLflow and the gate report.
+  `quality_gate.release`. The gate reads only the dedicated model-only row
+  named `champion`. No option can point it at another row, such as the
+  candidate's regex union. It fails closed as missing evidence when that row
+  is missing, duplicated, from another job, or disagrees with the lock on
+  digest, size, dataset, operating point or gold entity count.
+
+  After both verified loads, the release evaluation writes
+  `release-runtime.json` next to the results. It holds the evaluation run ID,
+  the CPU name, the platform (CPU model, VNNI flags, architecture, PyTorch
+  version, runner image) and, for each of the two models, the int8 engine,
+  activation range, number of float activation layers and PyTorch version.
+  The gate requires the same settings for both models, oneDNN reduced range on
+  x86_64, and both result rows to match that record in runtime and CPU. The
+  settings carry no digest, so a different export can compete. The evaluation
+  run in MLflow records both digests, the champion's counts, the runtime and
+  the CPU. The gate report `gate.json` copies the runtime record, the
+  evaluation run ID as `benchmark_job`, and the champion's digests, raw counts
+  and operating point. Counts that are not numbers keep the FAIL and stay in
+  the report as written; only valid numbers go to MLflow. The Actions step
+  summary shows both rows' counts, the runtime, the CPU and the evaluation run.
   The static floors `min_champion_recall` (951/1,080) and
   `min_char_precision` (12,032/12,683) are removed and kept here as history.
   Teacher retention of 95/100, pooled Swiss recall of 99/100, size ratio of
