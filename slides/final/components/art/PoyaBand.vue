@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The procession band: one window of the long paper cut, with the herd placed in it.
-// The scenes (cover, gate, champion, goals, arrival) say which window to frame, where each
-// figure stands, how far the gate is open and how each house's heart is filled; this
-// component only draws. Two slots: the default one draws inside the picture, in band units,
+// The scenes (cover, workflow, goals, arrival) say which window to frame, where each figure
+// stands, how far the gate is open and what each house shows in the round window of its
+// gable (a goal's box, or a heart); this component only draws. Two slots: the default one draws inside the picture, in band units,
 // over the figures (badges, the flying crown); "labels" is an HTML layer over the picture,
 // where px() and py() turn band units into pixels of that layer.
 //
@@ -19,6 +19,9 @@ const props = withDefaults(
     gate?: number // 0 the leaf is shut, 1 it is swung open
     // one per house: the fill of its heart, and v, the pop of the heart (0 to 1, see below)
     hearts?: ({ fill: string; v?: number } | null)[]
+    // one per house: its goal's box, which takes the place of the heart. 'met' fills with an
+    // ink tick, 'missed' with a red cross, 'pending' stays empty; v pops it (0 to 1, see below)
+    boxes?: ({ status: 'met' | 'missed' | 'pending'; v?: number } | null)[]
     border?: boolean
     width?: number // the drawing's width in px
     ink?: string
@@ -62,6 +65,30 @@ const hearts = computed(() =>
     return { d: h.heart, fill: s.fill, t: `translate(${h.x} ${BAND.GY + h.hy}) scale(${k.toFixed(3)}) translate(0 ${-h.hy})`, ring, cx: h.x, cy: BAND.GY + h.hy - 1 }
   }),
 )
+
+// A goal's box, for a value v from 0 to 1 moved at an even pace: the box swells a little and
+// settles, a thin ring rings out round the window, and the tick or the cross is drawn in one
+// stroke. At v = 0 the box waits, empty; at v = 1 it rests with its mark.
+const BOX = 9 // half the side of the box, in band units: it sits inside the round window
+function boxSwell(v: number) {
+  if (v < 0.2) return 1 + 0.32 * outCubic(v / 0.2)
+  if (v < 0.45) return 1.32 - 0.38 * inOutSine(part(v, 0.2, 0.45))
+  return 0.94 + 0.06 * inOutSine(part(v, 0.45, 0.65))
+}
+const boxes = computed(() =>
+  HOUSES.map((h, i) => {
+    const s = props.boxes?.[i]
+    if (!s) return null
+    const v = s.v ?? 1
+    const pop = v > 0 && v < 1
+    const k = pop ? boxSwell(v) : 1
+    const u = part(v, 0.2, 0.95)
+    const colour = s.status === 'missed' ? 'var(--red, #da291c)' : 'var(--pa-ink, #161616)'
+    const ring = pop && u > 0 && u < 1 ? { r: h.hr + 4 + 20 * outCubic(u), w: 3 - 2 * u, o: 1 - u * u } : null
+    const draw = s.status === 'pending' ? 0 : outCubic(part(v, 0.35, 0.8))
+    return { status: s.status, colour, ring, draw, cx: h.x, cy: BAND.GY + h.hy - 1, t: `translate(${h.x} ${BAND.GY + h.hy - 1}) scale(${k.toFixed(3)})` }
+  }),
+)
 </script>
 
 <template>
@@ -73,6 +100,19 @@ const hearts = computed(() =>
         <g v-if="h">
           <circle v-if="h.ring" :cx="h.cx" :cy="h.cy" :r="h.ring.r" fill="none" :stroke="h.fill" :stroke-width="h.ring.w" :opacity="h.ring.o" />
           <path :d="h.d" :fill="h.fill" :transform="h.t" />
+        </g>
+      </template>
+      <template v-for="(b, i) in boxes" :key="'b' + i">
+        <g v-if="b">
+          <circle v-if="b.ring" :cx="b.cx" :cy="b.cy" :r="b.ring.r" fill="none" :stroke="b.colour" :stroke-width="b.ring.w" :opacity="b.ring.o" />
+          <g :transform="b.t">
+            <rect :x="-BOX" :y="-BOX" :width="2 * BOX" :height="2 * BOX" rx="2.6" fill="var(--pa-hole)" stroke="var(--pa-ink)" stroke-width="2.2" />
+            <path v-if="b.status === 'met' && b.draw > 0" d="M-5.2 0.4 L-1.7 3.9 L5.4 -4.4" pathLength="1" fill="none" :stroke="b.colour" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1" :stroke-dashoffset="(1 - b.draw).toFixed(3)" />
+            <template v-if="b.status === 'missed' && b.draw > 0">
+              <path d="M-4.6 -4.6 L4.6 4.6" pathLength="1" fill="none" :stroke="b.colour" stroke-width="2.7" stroke-linecap="round" stroke-dasharray="1" :stroke-dashoffset="(1 - part(b.draw, 0, 0.55)).toFixed(3)" />
+              <path d="M4.6 -4.6 L-4.6 4.6" pathLength="1" fill="none" :stroke="b.colour" stroke-width="2.7" stroke-linecap="round" stroke-dasharray="1" :stroke-dashoffset="(1 - part(b.draw, 0.45, 1)).toFixed(3)" />
+            </template>
+          </g>
         </g>
       </template>
       <g :transform="leafT"><use href="#pb-gateLeaf" /></g>

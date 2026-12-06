@@ -1,22 +1,25 @@
 <script setup lang="ts">
 // The five SMART goals, set in the village at the end of the descent: each house is one goal,
-// its heart in the round window of the gable.
-//   on entry  the camera comes along the street; every house waits: shutters closed, a grey heart
-//   click n   goal n is read out and its house changes:
-//             met       its heart turns ink, all shutters swing open, geraniums grow in the
+// with its box in the round window of the gable, as on a checklist.
+//   on entry  the camera comes along the street; every house waits: shutters closed, its box empty
+//   click n   goal n is read out: its box pops, its label lights up and each part of it gets its
+//             own small box, filled with a tick (passed), a cross (missed) or left empty (still
+//             to measure). Then the house changes:
+//             met       its box fills with a tick, all shutters swing open, geraniums grow in the
 //                       window boxes and on the gallery, a flag goes up the ridge
-//             missed    a crack runs down the roof, a shutter falls, the heart breaks in red
-//             pending   the heart stays grey; for each part already passed a window opens on
-//                       a box of geraniums, and a part missed leaves one shutter hanging loose
+//             missed    its box fills with a red cross, a crack runs down the roof, a shutter falls
+//             pending   its box stays empty; for each part already passed a window opens on a
+//                       box of geraniums, and a part missed leaves one shutter hanging loose
 // The words and statuses come in as props; the flowers take the look of flowers.ts.
-import { computed, useId } from 'vue'
+// A part's kind: 'pass' (a tick), 'miss' (a red cross), 'todo' (an empty box, still to measure).
+import { computed } from 'vue'
 import PoyaBand from './PoyaBand.vue'
 import { BAND, HOUSES, type House } from './band-data'
 import { flowerColours } from './flowers'
 import { useBeats, linear, outCubic, type Channels, type Seg } from '../lib/beats'
 
 type Status = 'met' | 'missed' | 'pending'
-type Line = { text: string; kind: 'pass' | 'miss' }
+type Line = { text: string; kind: 'pass' | 'miss' | 'todo' }
 const props = defineProps<{ goals: { id: string; name: string; status: Status; lines?: Line[] }[] }>()
 
 // the camera comes close on the five houses, so the shutters and the flowers read from the back
@@ -41,12 +44,11 @@ const view = computed(() => ({ x: WIN.x + ch.pan * 0.4, w: WIN.w }))
 
 const part = (v: number, a: number, b: number) => Math.max(0, Math.min(1, (v - a) / (b - a)))
 const outBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2
-const GREY = 'color-mix(in srgb, var(--ink) 30%, var(--paper))'
 const OPEN_ORDER = [2, 3, 0, 1] // the windows a pending goal opens first: low left, low right, then upstairs
 
 // what each house shows at v (0 waiting, 1 its final state)
 type Leaf = { t: string }
-type Look = { leaves: Leaf[]; boxes: { t: string; grow: number }[]; gallery: number; flag: number; crack: number; heart: { fill: string; v: number; broken: number } }
+type Look = { leaves: Leaf[]; boxes: { t: string; grow: number }[]; gallery: number; flag: number; crack: number }
 function lookOf(h: House, g: (typeof props.goals)[number], v: number): Look {
   const pass = (g.lines ?? []).filter((l) => l.kind === 'pass').length
   const miss = (g.lines ?? []).some((l) => l.kind === 'miss')
@@ -65,23 +67,22 @@ function lookOf(h: House, g: (typeof props.goals)[number], v: number): Look {
     else leaves.push({ t: `translate(${w.x + w.w} ${w.y}) scale(${(-sx).toFixed(3)} 1)` })
   })
   const boxes = h.windows.map((w, i) => ({ t: `translate(${w.x} ${w.y + w.h + 2.4})`, grow: open[i] > 0 ? grow : 0 })).filter((b) => b.grow > 0)
-  const heartFill = v <= 0 ? GREY : g.status === 'missed' ? 'var(--red)' : g.status === 'met' ? 'var(--ink)' : GREY
   return {
     leaves,
     boxes,
     gallery: g.status === 'met' ? part(v, 0.5, 0.95) : 0,
     flag: g.status === 'met' ? part(v, 0.55, 1) : 0,
     crack: g.status === 'missed' ? part(v, 0.1, 0.55) : 0,
-    heart: { fill: heartFill, v: Math.min(1, v / 0.75), broken: g.status === 'missed' ? part(v, 0.35, 0.75) : 0 },
   }
 }
 const looks = computed(() => props.goals.map((g, i) => lookOf(HOUSES[i], g, ch['v' + i] ?? 0)))
-// PoyaBand pops the whole hearts; a broken heart is drawn here instead, in two halves
-const hearts = computed(() => looks.value.map((l) => (l.heart.broken > 0 ? null : { fill: l.heart.fill, v: l.heart.v })))
+// the goal's box in the round window of each gable; PoyaBand pops it as the goal is read
+const goalBoxes = computed(() => props.goals.map((g, i) => ({ status: g.status, v: Math.min(1, (ch['v' + i] ?? 0) / 0.75) })))
+// a part's small box is ticked or crossed after the house starts to change, one part after the other
+const mark = (i: number, k: number) => outCubic(part(ch['v' + i] ?? 0, 0.4 + 0.12 * k, 0.72 + 0.12 * k))
 const geraT = (grow: number, dx: number) => `translate(${dx} 0) scale(${(0.15 + 0.85 * outBack(grow)).toFixed(3)})`
 const crackLen = 140
 const crackPts = (h: House) => h.crack.map((p) => p.join(',')).join(' ')
-const uid = useId()
 const lit = (i: number) => Math.min(1, (ch['v' + i] ?? 0) * 2.4)
 const flowers = flowerColours()
 // the labels stand in one row over the houses, each growing downward toward its roof
@@ -90,13 +91,7 @@ const ROW = 155
 
 <template>
   <div class="goals-scene" :style="{ opacity: fade, ...flowers }">
-    <PoyaBand :view="view" :top="TOP" :hearts="hearts" label="The five houses of the village, one goal each: a house opens, flowers or breaks as its goal is read">
-      <defs>
-        <template v-for="(h, i) in HOUSES" :key="'c' + i">
-          <clipPath :id="`${uid}-hl${i}`"><polygon :points="`${-30},${h.hy - 30} 1,${h.hy - 30} -2,${h.hy - 8} 3,${h.hy - 2} -1,${h.hy + 6} 2,${h.hy + 30} ${-30},${h.hy + 30}`" /></clipPath>
-          <clipPath :id="`${uid}-hr${i}`"><polygon :points="`1,${h.hy - 30} 30,${h.hy - 30} 30,${h.hy + 30} 2,${h.hy + 30} -1,${h.hy + 6} 3,${h.hy - 2} -2,${h.hy - 8}`" /></clipPath>
-        </template>
-      </defs>
+    <PoyaBand :view="view" :top="TOP" :boxes="goalBoxes" label="The five houses of the village, one goal each: as its goal is read, a house fills its box with a tick or a cross or leaves it empty, and opens, flowers or breaks">
       <g v-for="(h, i) in HOUSES" :key="'h' + i" :transform="`translate(${h.x} ${GY})`">
         <!-- the crack down the roof, cut through to the paper -->
         <polyline v-if="looks[i].crack > 0" :points="crackPts(h)" fill="none" stroke="var(--pa-hole)" stroke-width="2.2" stroke-linejoin="bevel" :stroke-dasharray="crackLen" :stroke-dashoffset="(crackLen * (1 - looks[i].crack)).toFixed(1)" />
@@ -117,21 +112,20 @@ const ROW = 155
         <g v-if="looks[i].gallery > 0">
           <use v-for="dx in [-42, -28, -14, 0, 14, 28, 42]" :key="dx" href="#pb-gera" :transform="`translate(${dx} ${h.gallery.y}) scale(${(0.15 + 0.85 * outBack(looks[i].gallery)).toFixed(3)})`" />
         </g>
-        <!-- a broken heart, in two halves -->
-        <g v-if="looks[i].heart.broken > 0">
-          <path :d="h.heart" fill="var(--red)" :clip-path="`url(#${uid}-hl${i})`" :transform="`translate(${-3 * looks[i].heart.broken} ${1.5 * looks[i].heart.broken}) rotate(${-9 * looks[i].heart.broken} 0 ${h.hy})`" />
-          <path :d="h.heart" fill="var(--red)" :clip-path="`url(#${uid}-hr${i})`" :transform="`translate(${3 * looks[i].heart.broken} ${1.5 * looks[i].heart.broken}) rotate(${9 * looks[i].heart.broken} 0 ${h.hy})`" />
-        </g>
       </g>
       <template #labels="{ px, py }">
         <div v-for="(g, i) in goals" :key="g.id" class="goal" :class="g.status" :style="{ left: px(HOUSES[i].x) + 'px', top: py(ROW) + 'px' }">
           <div class="name" :style="{ opacity: 0.4 + 0.6 * lit(i) }"><span class="id">{{ g.id }}</span> {{ g.name }}</div>
-          <div class="status" :style="{ opacity: 0.4 + 0.6 * lit(i) }">
-            <svg v-if="g.status === 'met'" class="icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.4 4.8 9 10 3" /></svg>{{ g.status }}
-          </div>
-          <div v-for="l in g.lines ?? []" :key="l.text" class="part" :class="l.kind" :style="{ opacity: lit(i), transform: `translateY(${(1 - lit(i)) * 6}px)` }">
-            <svg v-if="l.kind === 'pass'" class="icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.4 4.8 9 10 3" /></svg>
-            <svg v-else class="icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3 9 9 M9 3 3 9" /></svg>{{ l.text }}
+          <div class="status" :style="{ opacity: 0.4 + 0.6 * lit(i) }">{{ g.status }}</div>
+          <div v-for="(l, k) in g.lines ?? []" :key="l.text" class="part" :class="l.kind" :style="{ opacity: lit(i), transform: `translateY(${(1 - lit(i)) * 6}px)` }">
+            <svg class="cb" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1" y="1" width="14" height="14" rx="3" class="cb-box" />
+              <path v-if="l.kind === 'pass'" d="M4.3 8.2 7 10.9 12 5.2" pathLength="1" class="cb-mark" :style="{ strokeDashoffset: 1 - mark(i, k) }" />
+              <template v-else-if="l.kind === 'miss'">
+                <path d="M5 5 11 11" pathLength="1" class="cb-mark" :style="{ strokeDashoffset: 1 - part(mark(i, k), 0, 0.55) }" />
+                <path d="M11 5 5 11" pathLength="1" class="cb-mark" :style="{ strokeDashoffset: 1 - part(mark(i, k), 0.45, 1) }" />
+              </template>
+            </svg>{{ l.text }}
           </div>
         </div>
       </template>
@@ -191,16 +185,32 @@ const ROW = 155
 .part.miss {
   color: var(--red);
 }
-.icon {
+.part.todo {
+  color: var(--muted);
+}
+/* a part's small box: ticked in ink, crossed in red, or left empty */
+.cb {
   display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin-right: 5px;
-  vertical-align: -1px;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  overflow: visible;
+}
+.cb-box {
+  fill: var(--card);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.part.todo .cb-box {
+  stroke: var(--muted-2);
+}
+.cb-mark {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: 1;
 }
 </style>

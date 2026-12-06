@@ -5,7 +5,10 @@
 // The queen's crown carries the slide's touch of colour: red paper roses, and leaves in the
 // look of flowers.ts. When the slide opens in the main view, the herd takes its last steps
 // in; print and reduced motion show it at rest.
-// hearts: the fills of the five goal hearts, as on the goals slide.
+// hearts: one entry per goal, as the closing page gives them: 'var(--red)' for a missed goal,
+// 'var(--ink)' for a met one, anything else for a goal still pending. The houses show them as
+// on the goals slide: a box in the round window of the gable, with a red cross, an ink tick, or
+// empty. Only the last house stands in this window.
 import { computed } from 'vue'
 import PoyaBand from './PoyaBand.vue'
 import { WINDOWS, type Fig } from './band-data'
@@ -28,13 +31,13 @@ const figures = computed<Fig[]>(() => [
   { n: 'goatW', x: walk(5916) },
   { n: 'cowD2', x: walk(6066) },
 ])
-const fills = computed(() => props.hearts.map((f) => ({ fill: f })))
+const boxes = computed(() => props.hearts.map((f) => ({ status: f === 'var(--red)' ? ('missed' as const) : f === 'var(--ink)' ? ('met' as const) : ('pending' as const) })))
 const colours = { ...flowerColours(), '--pa-crown': 'var(--red)' }
 </script>
 
 <template>
   <div class="arrival-scene" :style="colours">
-    <PoyaBand :view="VIEW" :top="120" :figures="figures" :hearts="fills" label="The herd has arrived in the village: the queen at the fountain, the cows before the houses" />
+    <PoyaBand :view="VIEW" :top="120" :figures="figures" :boxes="boxes" label="The herd has arrived in the village: the queen at the fountain, the cows before the houses" />
   </div>
 </template>
 
