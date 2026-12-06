@@ -1,7 +1,6 @@
 ---
 part: 2
 eyebrow: Step 1 of 3, fine-tuning
-band: 4
 clicks: 2
 ---
 

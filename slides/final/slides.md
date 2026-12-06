@@ -18,11 +18,12 @@ src: ./pages/01-cover.md
 <!--
 The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
   block 1  cover, recap, the big picture                                about 1:25
-  block 2  how we built the model: fine-tune, distill, quantize         about 2:10
-  block 3  the MLOps workflow with the gate, our app (the demo)         about 1:45
-  block 4  T2-final, goals, the two lesson slides, questions            about 1:50
-Targets: 0:10, 0:30, 0:45 / 0:45, 0:45, 0:40 / 1:15, 0:30 / 0:10, 0:40, 0:25, 0:30, 0:05.
-Total 7:10, the demo slide included. The simulation on the demo slide is the demo inside the
+  block 2  how we built the model: fine-tune, the calf learns from the
+           cow (distillation), the big cow becomes small (quantization)  about 2:05
+  block 3  the MLOps workflow one step per click, our app (the demo)    about 1:50
+  block 4  T2-final, goals, the two lesson slides, questions            about 1:55
+Targets: 0:10, 0:30, 0:45 / 0:45, 0:45, 0:35 / 1:20, 0:30 / 0:10, 0:40, 0:30, 0:30, 0:05.
+Total 7:15, the demo slide included. The simulation on the demo slide is the demo inside the
 talk. The real app is shown only in the questions.
 The order tells one story: what we built, the big picture, how we built the model step by step
 (each step as MLOps: versioned data, a cloud job, MLflow, a check), how a model reaches the

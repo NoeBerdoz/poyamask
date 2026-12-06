@@ -6,8 +6,7 @@
 //             (source:) shows only on the reader appendix (pages without part:); on the
 //             presented slides the sources live in the speaker notes and the appendix.
 // The procession band no longer runs at the foot of the content slides, to keep them
-// light; the cover and the closing keep their own art. band: n in a page's
-// frontmatter is still read by the doc layout, which keeps the body clear of the footer.
+// light; the cover and the closing keep their own art.
 // The cover and the closing set their own masthead. chrome: false hides everything.
 import { computed, unref, watchEffect } from 'vue'
 import { useNav, useSlideContext } from '@slidev/client'

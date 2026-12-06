@@ -1,7 +1,6 @@
 ---
 part: 2
 eyebrow: The big picture
-band: 3
 clicks: 4
 ---
 

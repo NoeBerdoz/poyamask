@@ -1,6 +1,5 @@
 ---
 part: 5
-band: 12.5
 clicks: 2
 ---
 

@@ -1,6 +1,5 @@
 ---
 part: 5
-band: 10
 ---
 
 # T2-final results, to come

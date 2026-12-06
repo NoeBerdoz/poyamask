@@ -328,12 +328,6 @@
 
 /* 7. Per-slide helpers */
 
-/* A data slide with the thin procession band at its foot (frontmatter band: n). The band
-   itself is drawn by slide-top.vue; the slide body keeps clear of it. */
-.slidev-layout.doc.has-band {
-  padding-bottom: 128px;
-}
-
 /* A click reveal for a beat that has no figure of its own */
 .beat {
   opacity: 0;

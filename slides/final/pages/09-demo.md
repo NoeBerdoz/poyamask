@@ -1,7 +1,6 @@
 ---
 part: 4
 eyebrow: Live demo
-band: 9
 clicks: 4
 ---
 
