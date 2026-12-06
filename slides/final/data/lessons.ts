@@ -1,6 +1,5 @@
 // The two lesson slides: what we learned about building the model, and about running it.
-// Chosen from .review/lessons-merged.md and .review/lessons-neon.md (review notes, not
-// shipped); every number comes from the public files named in each comment.
+// Every number comes from the public files named in each comment.
 
 export type Lesson = { lead: string; number: string; text: string; source: string; alert?: boolean }
 

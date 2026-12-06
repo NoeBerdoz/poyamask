@@ -1,6 +1,6 @@
 ---
 theme: default
-title: Personal data stays on the laptop
+title: Keeping personal data on the laptop
 info: Final talk, TSM_MachLeData, December 2026. 8 minutes plus 3 minutes of questions, the four of us presenting.
 exportFilename: final
 canvasWidth: 1280
@@ -17,12 +17,13 @@ src: ./pages/01-cover.md
 
 <!--
 The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
-  block 1  cover, recap, laptop, data and training                       about 1:50
+  block 1  cover, recap, laptop, data and training                       about 1:40
   block 2  MLflow, compression, latency, how the gate is made            about 2:05
-  block 3  the gate and the champion, registry to the app, live demo     about 1:45
-  block 4  T2-final, goals, the two lesson slides, questions             about 1:40
-Targets: 0:10, 0:30, 0:30, 0:40 / 0:30, 0:35, 0:20, 0:40 / 0:45, 0:30, 0:30 /
-0:10, 0:30, 0:25, 0:30, 0:05. Total about 7:20.
+  block 3  the gate and the champion, registry to the app, demo          about 1:55
+  block 4  T2-final, goals, the two lesson slides, questions             about 1:45
+Targets: 0:10, 0:30, 0:20, 0:40 / 0:30, 0:30, 0:20, 0:45 / 0:55, 0:30, 0:30 /
+0:10, 0:35, 0:25, 0:30, 0:05. Total 7:25, the demo slide included. The simulation on the
+demo slide is the demo inside the talk. The real app is shown only in the questions.
 The order tells one story: what we built, how we train it, what training gave us, how a model
 reaches the laptop, and what came out. MLOps is the core (data and training, MLflow, the gate,
 the registry, the demo).

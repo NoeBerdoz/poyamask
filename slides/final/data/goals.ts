@@ -69,7 +69,7 @@ export const GOALS: Goal[] = [
     name: 'No app leak',
     rule: '0 leaks added by the app, exact restoration, no silent failure',
     status: 'pending',
-    note: 'The published model passed the two checks we captured. The student, monitoring events and provider payload still need checks.',
+    note: 'The public GLiNER2-PII model passed both checks: 0 leaks, 112 of 112 restored. Our student still needs them.',
   },
   {
     // docs/smart-goals.md:116-126: 0 installs without a passing gate, five scenarios by 7 Dec.

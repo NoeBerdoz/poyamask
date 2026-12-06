@@ -10,7 +10,7 @@ const GREY = 'color-mix(in srgb, var(--ink) 30%, var(--paper))'
 const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status === 'met' ? 'var(--ink)' : GREY))
 </script>
 
-<p class="eyebrow">Personal data stays on the laptop</p>
+<p class="eyebrow">Keeping personal data on the laptop</p>
 
 # Thank you. Questions?
 

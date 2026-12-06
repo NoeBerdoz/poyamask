@@ -30,8 +30,8 @@ const c = computed(() => Number(unref($clicks) ?? 0))
     <div class="col beat" :class="{ on: c >= 1 }">
       <div class="gh eyebrow">Our development set, T2-dev</div>
       <div class="big"><span class="figure-num n">{{ T2_DEV.values.toLocaleString('en-US') }}</span><span class="u">values in {{ T2_DEV.texts }} texts</span></div>
-      <p class="label">Prompts, e-mails, PDF, Word and CSV files. Frozen {{ T2_DEV.frozen }}.</p>
-      <p class="label">A GitHub Actions job counts them on a CPU. The rule is written before the score, and exact counts decide.</p>
+      <p class="label"><b>Why our own set:</b> public data does not look like what users send, and has almost no Swiss numbers. Frozen {{ T2_DEV.frozen }}.</p>
+      <p class="label">A GitHub Actions job counts them on a CPU. The bar is in our settings file before the run.</p>
     </div>
 
     <div class="col beat" :class="{ on: c >= 2 }">
@@ -41,7 +41,7 @@ const c = computed(() => Number(unref($clicks) ?? 0))
         <p>Review the gate result</p>
         <span class="btn">Approve and deploy</span>
       </div>
-      <p class="label">Nothing is published before a person reads the result and says yes. GitHub logs who approved, next to the gate run.</p>
+      <p class="label"><b>Why a person:</b> a test cannot see everything. Someone checks the result and the file before anything reaches users. GitHub logs who approved.</p>
     </div>
   </div>
 </template>
@@ -145,5 +145,8 @@ const c = computed(() => Number(unref($clicks) ?? 0))
 }
 .approve + .label {
   margin-top: 10px;
+}
+.col b {
+  font-weight: 500;
 }
 </style>

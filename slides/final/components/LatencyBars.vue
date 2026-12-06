@@ -5,7 +5,7 @@
 // Numbers: data/latency.ts (docs/distillation.md lines 433 to 439).
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
-import { INTEL, INTEL_CPU, MAC, O3_MAX_P95_RATIO, REFERENCE_CPU, REFERENCE_P95 } from '../data/latency'
+import { INTEL, INTEL_CPU, O3_MAX_P95_RATIO, REFERENCE_CPU, REFERENCE_P95 } from '../data/latency'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
@@ -36,9 +36,8 @@ const ms = (v: number) => Math.round(v).toLocaleString('en-US')
     </div>
     <div class="right beat" :class="{ on: c >= 1 }">
       <div class="eyebrow">The official number</div>
-      <div class="label">This CPU is not our reference laptop. O3 is judged there.</div>
+      <div class="label">This CPU is not our reference laptop. Our speed goal is judged there.</div>
       <div v-if="!REFERENCE_P95" class="todo-chip">Reference laptop, {{ REFERENCE_CPU }}: to measure</div>
-      <div class="mac label muted">On a Mac, int8 was slower: {{ ms(MAC.studentP95) }} ms against {{ ms(MAC.teacherP95) }} ms.</div>
     </div>
   </div>
 </template>

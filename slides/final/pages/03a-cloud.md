@@ -17,9 +17,9 @@ DVC gives each data set and model a version. Vertex AI runs the training.
 <!--
 Target time 0:40. [speaker] Block 1 continues.
 
-First, data and training. DVC versions our data, our test sets and our models. Git keeps a small pointer, and the exact file sits in a cloud bucket. So every version can come back, byte for byte.
-[click] Training runs as a Vertex AI job, one GPU per job. The teacher took 2 hours 39 minutes on a T4. A student took about an hour on a Spot L4. Two days of student runs cost 7.36 dollars, paid by our education credits.
-[click] The surprise: we waited longer for a free GPU than we computed. So a job that gets no GPU is retried, and logged apart from real failures.
+First, data and training. DVC versions our data, test sets and models. Git keeps a small pointer, the exact file sits in a cloud bucket.
+[click] Training runs as a Vertex AI job, one GPU each. The teacher took 2 hours 39 on a T4, a student about an hour on a Spot L4. The student phase cost 7.36 dollars, paid by credits.
+[click] The surprise: we waited longer for a GPU than we computed. So we retry, and log it apart.
 
 If asked: Spot means a cheaper GPU that Google can take back. Our runs finished on their first Spot worker.
 -->

@@ -28,12 +28,12 @@ One house per goal. A grey heart waits. Flowers mark a part that passed.
 <GoalsScene :goals="goals" />
 
 <!--
-Target time 0:40. [speaker] Block 4 continues.
+Target time 0:35. [speaker] Block 4 continues.
 
-Our five goals, one house each. A goal met would bring flowers and a flag; a goal missed would break the house. None is decided yet: some wait for the final test set, some for one last measurement. Each part already passed opens a window on flowers.
-[click] Protection. T1 passed. On our development set, the student hid 954 values. Our target was 959. That miss stays in our report: one shutter hangs loose.
-[click] Utility. Precision passed. The run through the app is to come.
-[click] Compression. Size met: 8.07 times smaller. Speed still to measure.
-[click] No app leak. The published model passed the two checks we captured. The rest is to come.
-[click] MLOps. 0 of 2 installs without a passing gate. The alert is still to do.
+Our five goals. None is decided yet. Each part that passed brings flowers.
+[click] Protection. T1 passed. On our development set, 954 hidden, target 959: a miss we keep in the report.
+[click] Utility. Precision passed. The app run is to come.
+[click] Compression. Size met, speed still to measure.
+[click] No app leak. With the public model, nothing leaked. Our student still needs this test.
+[click] MLOps. 0 of 2 installs without a passing gate. The alert is to do.
 -->

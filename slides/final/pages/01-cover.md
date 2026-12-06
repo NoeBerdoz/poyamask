@@ -6,7 +6,7 @@ art: true
 
 <p class="eyebrow">On-device PII pseudonymizer</p>
 
-<h1>Personal data stays <em>on the laptop</em></h1>
+<h1>Keeping personal data <em>on the laptop</em></h1>
 
 <p>How we train, check and ship a small PII model</p>
 
@@ -19,5 +19,5 @@ art: true
 <!--
 Target time 0:10. [speaker] Block 1 starts here.
 
-Hello. Our app keeps personal data on the laptop. Today: how we train, check and ship its small model. Like the herd in autumn, a model comes down only when it has earned it.
+Hello. Every autumn, the herd comes down from the alp. Our models do the same: from the cloud to the laptop, only when they have earned it.
 -->

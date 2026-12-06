@@ -3,7 +3,7 @@ part: 5
 band: 10
 ---
 
-# T2-final results, *to come*
+# T2-final results, to come
 
 We kept these texts out of training and model selection.
 
@@ -22,7 +22,7 @@ We kept these texts out of training and model selection.
 </style>
 
 <!--
-Target time 0:15. [speaker] Block 4 starts here: a new speaker.
+Target time 0:10. [speaker] Block 4 starts here: a new speaker.
 
-Placeholder. The T2-final results come here. T2-final is the part of our test set we never used to choose anything. We read it once, at the end.
+Placeholder. The T2-final results come here.
 -->

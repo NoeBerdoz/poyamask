@@ -41,12 +41,12 @@ import { DISTILLED, CONTROL } from '../data/distillation'
 </style>
 
 <!--
-Target time 0:35. [speaker] Block 2 continues.
+Target time 0:30. [speaker] Block 2 continues.
 
-What did training and compression give us? Our fine-tuned teacher weighs 1,244 megabytes and hides 991 of the 1,080 test values.
-[click] A smaller dictionary and int8 bring it to 197 megabytes. Most weights now use 1 byte instead of 4.
-[click] The student, 6 layers instead of 12: 154 megabytes, 8.07 times smaller. Our goal was 8. It still hides 954.
-[click] Did the teacher help? After int8, our student hides 954. A control student without the teacher's scores fell to 895.
+What did training give us? Our teacher weighs 1,244 megabytes and hides 991 of 1,080 values.
+[click] A smaller dictionary and int8: 197 megabytes.
+[click] The student: 154 megabytes, 8.07 times smaller. It still hides 954, so about 1 value in 9 is missed. That is why every model must pass the gate.
+[click] Without the teacher's scores, a control student fell to 895.
 
 If asked: O1 asks for 95 percent of teacher v1, the first teacher, on T1 and on the final set. On T1 the student keeps 99.3 percent of teacher v1.
 If asked: before int8, the control found more, 992, but it masked too much: its precision failed our floor.

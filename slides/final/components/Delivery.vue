@@ -33,7 +33,7 @@ const BEAT = [0, 1, 1, 1]
     </div>
     <div class="fail beat" :class="{ on: c >= 2 }">
       <div class="eyebrow">If the download fails</div>
-      <p>The app keeps the last good version. In our demo, the {{ KEEPS_LAST_GOOD.failed }} download was blocked on purpose: the app kept {{ KEEPS_LAST_GOOD.kept }} and still masked with it.</p>
+      <p>The app keeps the last good version. Tested: {{ KEEPS_LAST_GOOD.failed }} blocked, {{ KEEPS_LAST_GOOD.kept }} kept.</p>
     </div>
   </div>
 </template>

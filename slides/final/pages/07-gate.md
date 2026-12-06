@@ -28,7 +28,7 @@ const example = [
 ]
 const captions: [string, string, string, string] = [
   'Two test values. A value counts as found only when it is fully hidden.',
-  'The weaker model misses the AVS number here.',
+  'For example, a weaker model can miss the AVS number.',
   'Our student hides both values.',
   'The next model gets the same texts, in the same run as the champion.',
 ]
@@ -41,16 +41,15 @@ The gate tests each new model on our {{ DEMO_FLOOR.of.toLocaleString('en-US') }}
 <GateScene :example="example" :captions="captions" :weaker="weaker" :student="student" champion="Champion" :next="next" :bar="bar" />
 
 <!--
-Target time 1:10. [speaker] Block 3 starts here: a new speaker.
+Target time 0:55. [speaker] Block 3 starts here: a new speaker.
 
-Now the gate at work. Each cow is one model. The gate tests a model on our 1,080 test values. A test value is one name or number in a test text, like these two. It counts as found only when it is fully hidden. For our demo, the bar was 837.
-[click] A weaker model, our teacher after one epoch, finds 806. Here it misses the AVS number. 806 is under the bar, so the gate refuses it. It stays in the cloud.
-[click] Our int8 student finds 954. It hides both values. The gate opens. A person approves it, and the app installs it.
-[click] Now it is our champion, the model in the app. And the bar moves up: for a release, a new model must be at least as good as the champion.
-[click] The next model is scored in the same run, on the same machine, as the champion. So the gate never accepts a model worse than the one in the app.
+Now the gate at work. Each cow is one model, tested on our 1,080 values. For our demo, the bar was 837.
+[click] A weaker model, our teacher after one epoch, finds 806. The gate refuses it.
+[click] Our int8 student finds 954. The gate opens, a person approves, the app installs it.
+[click] Now it is the champion. For a release, a new model must score at least the champion.
+[click] Both are scored in the same run, on one machine. Our demo channel only checks the 837 floor. That is how the control, with 890, could pass as version 2.
 
-If asked: 837 was the floor for our demonstration channel only. A release follows the champion rule.
 If asked: each run is a public GitHub Actions run, linked from issue 67. The refused model was never published.
-If asked: the example text is made up. In this example the weaker model misses the AVS number. That is an illustration. The counts are real.
+If asked: the example text is made up, and the missed AVS number is an illustration. The counts are real.
 If asked: across cloud runs, the champion found 951 to 958 values. That is why both models are scored on one machine, in one run.
 -->

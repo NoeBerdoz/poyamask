@@ -11,9 +11,9 @@ So we trained a big model in the cloud and made a small copy of it.
 <LaptopModel />
 
 <!--
-Target time 0:30. [speaker] Block 1 continues.
+Target time 0:20. [speaker] Block 1 continues.
 
 The model runs on the user's laptop, on its CPU, before every request. Our reference is an ordinary laptop with an Intel Core i5-1130G7.
-[click] So we fine-tuned a big teacher model in the cloud: 1,244 megabytes, 12 layers.
-[click] The teacher taught a small student: 6 layers, int8, 154 megabytes. 8 times smaller. The student is what our app runs.
+[click] So we fine-tuned a big teacher model in the cloud.
+[click] The teacher taught a small student, 8 times smaller. Our app runs the student.
 -->

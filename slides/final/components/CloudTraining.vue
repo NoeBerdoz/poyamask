@@ -6,7 +6,7 @@
 // Numbers: data/cloud.ts.
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
-import { DVC_EXAMPLE, GPU_RUNS, GPU_TIME, STUDENT_PHASE_BILL, PLACEMENT } from '../data/cloud'
+import { DVC_EXAMPLE, GPU_RUNS, GPU_TIME, STUDENT_PHASE_BILL } from '../data/cloud'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
@@ -32,7 +32,6 @@ const cw = (W * GPU_TIME.computeH) / total
           <div class="label muted">the exact data or model</div>
         </div>
       </div>
-      <p class="label note">Data, test sets and models: each version can be fetched again, byte for byte.</p>
     </div>
 
     <div class="col">
@@ -43,7 +42,7 @@ const cw = (W * GPU_TIME.computeH) / total
           <span class="w">{{ r.what }}</span>
           <span class="t figure-num">{{ r.time }}</span>
         </div>
-        <p class="label note">Two days of student runs: {{ STUDENT_PHASE_BILL.gross }}, paid by education credits.</p>
+        <p class="label note">Our cloud bill for the student phase, 2 to 3 December: {{ STUDENT_PHASE_BILL.gross }}, paid by education credits.</p>
       </div>
       <div class="beat wait" :class="{ on: c >= 2 }">
         <div class="bar">
@@ -54,7 +53,7 @@ const cw = (W * GPU_TIME.computeH) / total
           <span><b class="figure-num">{{ GPU_TIME.computeH }} h</b> computing</span>
           <span><b class="figure-num">{{ GPU_TIME.waitH }} h</b> waiting for a GPU</span>
         </div>
-        <p class="label note">No GPU free? The job is retried, up to {{ PLACEMENT.maxSubmissions }} times, and logged apart from real failures.</p>
+        <p class="label note">No GPU free? We retry and log it apart.</p>
       </div>
     </div>
   </div>

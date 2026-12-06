@@ -6,19 +6,18 @@ clicks: 4
 source: 'A simulation of our app. Real: archive size (DVC pointer), version, masking time (docs/distillation.md). Illustration: speed, CPU, memory.'
 ---
 
-# In our app, personal data stays on the laptop
+# Our app replaces personal data *before* it leaves the laptop
 
 <AppDemo />
 
 <!--
-Target time 0:30. [speaker] Block 3 continues. The live demo on the laptop comes right after this slide.
+Target time 0:30. [speaker] Block 3 continues. This simulation is the demo inside the 8 minutes. The real app on the laptop is shown only in the questions, if someone asks.
 
-Here is a replay of our app. The speed, the CPU and the memory are only an illustration.
-[click] We install the approved student, 126 megabytes. The app checks the file and loads it.
-[click] We type a made-up name and AVS number. The student finds the name, a rule finds the number.
-[click] The app sends placeholders. Only this text goes to the cloud AI.
-[click] The answer comes back. The app puts the real values back.
-Now the real app. Switch to the laptop.
+Here is a replay of our app. Speed, CPU and memory are an illustration.
+[click] We install the approved student. The app checks the file and loads it.
+[click] We type a made-up name and AVS number. The student finds the name, a rule the number.
+[click] Only this text, with placeholders, goes to the cloud AI.
+[click] The answer comes back, with the real values put back.
 
 Facts behind the slide, not to read aloud:
 - Marie Dupont and the AVS number are made up, the same as on the recap slide.
@@ -26,6 +25,6 @@ Facts behind the slide, not to read aloud:
 - pii-student-demo v1 and a450a8c are the published version and its archive hash (data/app.ts).
 - 332 ms is our student's median on an Intel Core i7-1355U (docs/distillation.md, line 501). The real app measures its own time on the laptop it runs on.
 - The AVS number is found by a rule with its checksum, as are IBANs, phone numbers and e-mails (src/pii_anonymizer/rules.py). Our student finds names, addresses and the rest. The app marks each value with what found it.
-- Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. During the live demo the app shows the real values.
-- If the live demo fails, stay on this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 17 today). In the presenter view, press G, type its number, press Enter.
+- Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. The real app, shown in the questions, measures its own values.
+- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 17 today). In the presenter view, press G, type its number, press Enter.
 -->

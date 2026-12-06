@@ -15,7 +15,7 @@ source: 'docs/model-registry.md (Delivery), NoeBerdoz/tsm-machledata-anonymizer#
 <!--
 Target time 0:30. [speaker] Block 3 continues.
 
-How does a version reach the laptop? The backend looks in the registry. It offers a version only if the gate passed for the same file hash.
-[click] It sends a signed link, valid 15 minutes. The app downloads the file, checks its size and its SHA-256, and checks that the model loads. Then it installs it, and records the version, the hash and the gate run.
-[click] If the download fails, the app keeps the last good version. We tested this in our demo: version 2 was blocked, and the app kept version 1.
+How does a version reach the laptop? The backend offers it only if the gate passed for the same file hash.
+[click] It sends a signed link, valid 15 minutes. The app checks the size, the SHA-256 and that the model loads, then installs it.
+[click] If the download fails, the app keeps the last good version. We tested it.
 -->
