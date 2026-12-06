@@ -1,37 +1,56 @@
 ---
 part: 4
 eyebrow: Quality gate
-clicks: 3
-source: 'Demonstration runs of 5 and 6 December, public on NoeBerdoz/tsm-machledata-anonymizer#67.'
+clicks: 4
+source: 'Demo runs: NoeBerdoz/tsm-machledata-anonymizer#67. Champion rule: NoeBerdoz/tsm-machledata-anonymizer#154.'
 ---
 
 <script setup lang="ts">
-// Every number of this slide comes from data/gate.ts (and its sources).
+// Every number of this slide comes from data/gate.ts and data/champion.ts (and their sources).
 import { DEMO_FLOOR, GATE_CASES } from '../data/gate'
+import { NEXT_MODEL } from '../data/champion'
 import { fmtCount } from '../data/util'
 
-const cases = GATE_CASES.map((c) => ({
-  label: c.model.split(' (')[0], // "Weaker model (teacher, after 1 epoch)": the words before the brackets
-  value: c.recall ? fmtCount(c.recall) : c.why.split(',')[0], // a count, or "no results"
-}))
-const refused = [cases[0], cases[1]]
-const passed = cases[2]
+const weakerCase = GATE_CASES.find((c) => c.id === 'degraded')!
+const studentCase = GATE_CASES.find((c) => c.id === 'student')!
+const weaker = { label: weakerCase.model.split(' (')[0], value: fmtCount(weakerCase.recall!) } // "Weaker model", 806/1,080
+const student = { label: studentCase.model, value: fmtCount(studentCase.recall!) } // "Our int8 student", 954/1,080
+const next = { label: NEXT_MODEL.name, need: 'at least the champion' }
+const bar = { floor: fmtCount(DEMO_FLOOR), floorLabel: 'demo floor', floorNote: 'demo channel only', champLabel: 'the champion', champNote: 'scored in the same run' }
+// A made-up person and AVS number, as on the recap slide. Nothing here is real data. In this
+// example the weaker model misses the AVS number: an illustration, not a logged result.
+const example = [
+  { t: 'Write a contract reminder to ' },
+  { t: 'Marie Dupont', ph: '<PERSON_1>' },
+  { t: ', AVS ' },
+  { t: '756.1234.5678.97', ph: '<AVS_1>', missedByWeaker: true },
+  { t: '.' },
+]
+const captions: [string, string, string, string] = [
+  'Two test values. A value counts as found only when it is fully hidden.',
+  'The weaker model misses the AVS number here.',
+  'Our student hides both values.',
+  'The next model gets the same texts, in the same run as the champion.',
+]
 </script>
 
-# Only a model that passes the gate goes down to the laptop
+# Only a model that passes the gate goes down
 
-In our demo, a model had to find at least {{ DEMO_FLOOR.n }} of our {{ DEMO_FLOOR.of.toLocaleString('en-US') }} test values.
+The gate tests each new model on our {{ DEMO_FLOOR.of.toLocaleString('en-US') }} test values.
 
-<GateScene :floor="fmtCount(DEMO_FLOOR)" :refused="refused" :passed="passed" />
+<GateScene :example="example" :captions="captions" :weaker="weaker" :student="student" champion="Champion" :next="next" :bar="bar" />
 
 <!--
-Target time 0:40. [speaker] Block 3 starts here: a new speaker.
+Target time 1:10. [speaker] Block 3 starts here: a new speaker.
 
-Now the gate at work, with real runs from our demo. Each cow is one model. A model goes down to the laptop only if it finds at least 837 of our 1,080 test values.
-[click] A weaker model, our teacher after one epoch, finds 806. The gate refuses it. It stays in the cloud.
-[click] A model without test results. No results, no release.
-[click] Our int8 student finds 954. The gate opens. A person approves it, and the app installs it.
+Now the gate at work. Each cow is one model. The gate tests a model on our 1,080 test values. A test value is one name or number in a test text, like these two. It counts as found only when it is fully hidden. For our demo, the bar was 837.
+[click] A weaker model, our teacher after one epoch, finds 806. Here it misses the AVS number. 806 is under the bar, so the gate refuses it. It stays in the cloud.
+[click] Our int8 student finds 954. It hides both values. The gate opens. A person approves it, and the app installs it.
+[click] Now it is our champion, the model in the app. And the bar moves up: for a release, a new model must be at least as good as the champion.
+[click] The next model is scored in the same run, on the same machine, as the champion. So the gate never accepts a model worse than the one in the app.
 
-If asked: each run is a public GitHub Actions run, linked from issue 67. The refused models were never published.
-If asked: an int8 count can change by a few values from one CPU to another. So the demo gate accepts a pass at or over the floor for the exact file.
+If asked: 837 was the floor for our demonstration channel only. A release follows the champion rule.
+If asked: each run is a public GitHub Actions run, linked from issue 67. The refused model was never published.
+If asked: the example text is made up. In this example the weaker model misses the AVS number. That is an illustration. The counts are real.
+If asked: across cloud runs, the champion found 951 to 958 values. That is why both models are scored on one machine, in one run.
 -->

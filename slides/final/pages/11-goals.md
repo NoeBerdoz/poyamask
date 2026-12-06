@@ -23,15 +23,15 @@ const goals = GOALS.map((g) => {
 
 # Our five goals, met or not
 
-Each heart is one goal. Grey means not decided yet.
+One house per goal. A grey heart waits. Flowers mark a part that passed.
 
 <GoalsScene :goals="goals" />
 
 <!--
 Target time 0:40. [speaker] Block 4 continues.
 
-Our five goals. None is decided yet: some wait for the final test set, some for one last measurement.
-[click] Protection. T1 passed. On our development set, the student hid 954 values. Our target was 959. That miss stays in our report.
+Our five goals, one house each. A goal met would bring flowers and a flag; a goal missed would break the house. None is decided yet: some wait for the final test set, some for one last measurement. Each part already passed opens a window on flowers.
+[click] Protection. T1 passed. On our development set, the student hid 954 values. Our target was 959. That miss stays in our report: one shutter hangs loose.
 [click] Utility. Precision passed. The run through the app is to come.
 [click] Compression. Size met: 8.07 times smaller. Speed still to measure.
 [click] No app leak. The published model passed the two checks we captured. The rest is to come.
