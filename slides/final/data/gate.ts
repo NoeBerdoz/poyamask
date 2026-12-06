@@ -27,7 +27,7 @@ export const GATE_CASES: GateCase[] = [
   { id: 'no-results', model: 'Model without test results', result: 'refused', recall: null, why: 'no results, no release', run: '47456065842' },
   // Scenario 3, run 47454069327: "delivered student (a450a8ca...), PASS - 954/1080, approved,
   // published as pii-student-demo v1. The app installed it and masks with it."
-  { id: 'student', model: 'Our int8 student', result: 'passed', recall: { n: 954, of: 1080 }, why: 'passed, approved, installed', run: '47454069327' },
+  { id: 'student', model: 'Our int8 student', result: 'passed', recall: { n: 954, of: 1080 }, why: 'approved, published, installed', run: '47454069327' },
 ]
 
 // Scenario 4, run 47675775444: the gold-label control passed (890/1080 on the hosted runner)
