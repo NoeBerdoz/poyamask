@@ -85,7 +85,7 @@ const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.m
   line-height: 1.2;
 }
 .s {
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1.3;
   color: var(--muted);
 }
@@ -122,7 +122,7 @@ const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.m
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  font-size: 16px;
+  font-size: 18px;
 }
 .st svg {
   width: 13px;

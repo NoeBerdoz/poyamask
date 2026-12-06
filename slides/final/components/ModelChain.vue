@@ -298,7 +298,7 @@ const card = (i: number) => {
   color: var(--muted-2);
 }
 .hid .of {
-  font-size: 16px;
+  font-size: 18px;
   color: var(--muted);
 }
 .foot {

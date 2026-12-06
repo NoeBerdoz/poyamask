@@ -13,7 +13,7 @@ import { T2_DEV } from '../data/testset'
 
 const OF = T2_DEV.values.toLocaleString('en-US')
 const ran = [
-  { k: 'Data', v: `${TEACHER_V1.rows} labelled rows, one exact version in DVC` },
+  { k: 'Data', v: `${TEACHER_V1.rows} labelled rows` },
   { k: 'Training', v: `A Vertex AI job on one ${TEACHER_V1.gpu} GPU, ${TEACHER_V1.time.replace(/ /g, '\u00a0')} for v1` },
   { k: 'Tracking', v: 'MLflow keeps its settings, scores and model file' },
   { k: 'Check', v: `T2-dev, our ${OF} test values` },

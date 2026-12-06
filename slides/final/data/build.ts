@@ -48,9 +48,11 @@ export const DISTILL = {
   // data/train/teacher-v2-targets.sqlite, versioned with DVC (docs/cloud-training.md:271-272).
   rows: '50,000',
   // docs/distillation.md:86-87: loss = alpha x (match the teacher's character scores) +
-  // (1 - alpha) x (match the gold labels). docs/distillation.md:370: alpha 0.7 chosen.
+  // (1 - alpha) x (match the gold labels). Alpha 0.7 (docs/distillation.md:370) was the
+  // teacher-v1 screens. The teacher-v2 screens locked student-first-full-a5 (docs/distillation.md:372-394,
+  // table "Screens using teacher v2") and the full run used alpha 0.5 (docs/distillation.md:472, :882).
   // docs/distillation.md:96-97: alpha 0 for the gold-only control, same start, data and steps.
-  alpha: 0.7,
+  alpha: 0.5,
   // docs/distillation.md:399-408: both full runs completed on their first placement, an L4 Spot
   // worker in us-central1; 2 epochs; distilled 3,694.1 s, control 3,540.9 s (about 62 and 59 min).
   gpu: 'Spot L4',

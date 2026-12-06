@@ -6,7 +6,7 @@ clicks: 4
 source: 'A simulation of our app. Real: archive size (DVC pointer), version, masking time (docs/distillation.md). Illustration: speed, CPU, memory.'
 ---
 
-# Our app replaces personal data *before* it leaves the laptop
+# Our app replaces the personal data it finds *before* it leaves the laptop
 
 <AppDemo />
 
