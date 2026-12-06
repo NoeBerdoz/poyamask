@@ -46,6 +46,11 @@ def is_x86(machine: str) -> bool:
     return machine.lower() in X86_MACHINES
 
 
+def is_x86_64(machine: str) -> bool:
+    """Only 64-bit x86 qualifies for the forced release mode, never 32-bit x86."""
+    return machine.lower() in ("x86_64", "amd64")
+
+
 def _engine_preferences(machine: str, supported: Sequence[str]) -> tuple[str, ...]:
     machine = machine.lower()
     if machine in X86_MACHINES:
@@ -94,7 +99,7 @@ def _supports_full_range(engine: str) -> bool:
 
 def _select_reduced_onednn(machine: str, supported: Sequence[str]) -> tuple[str, bool]:
     # A fixed engine and range keep int8 counts independent of the runner's CPU generation.
-    if not is_x86(machine):
+    if not is_x86_64(machine):
         raise RuntimeError(f"Forced reduced activation range requires x86_64, not {machine!r}")
     if "onednn" not in supported:
         raise RuntimeError(f"Forced reduced activation range requires onednn, not in {supported}")

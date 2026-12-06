@@ -385,6 +385,9 @@ def test_forced_reduced_range_uses_onednn_without_probe(tmp_path, monkeypatch, m
     [
         ("arm64", ("qnnpack", "onednn"), "requires x86_64"),
         ("aarch64", ("onednn",), "requires x86_64"),
+        ("x86", ("onednn", "x86", "qnnpack"), "requires x86_64"),
+        ("i386", ("onednn", "x86", "qnnpack"), "requires x86_64"),
+        ("i686", ("onednn", "x86", "qnnpack"), "requires x86_64"),
         ("x86_64", ("x86", "fbgemm", "qnnpack"), "requires onednn"),
     ],
 )
@@ -445,3 +448,5 @@ def test_forced_reduced_range_on_real_onednn(tmp_path, monkeypatch):
     assert torch.backends.quantized.engine == before
     assert _dynamic_ranges(loaded) == [True]
     torch.testing.assert_close(loaded(tokens), expected, rtol=0, atol=0.001)
+    # Reduced range saturates the 255 input, so the head output stays below the crossing.
+    assert _head_crossing(loaded) <= 0.5

@@ -594,9 +594,18 @@ def test_only_the_release_evaluation_forces_an_activation_range():
 
 @pytest.mark.parametrize(
     ("machine", "expected"),
-    [("x86_64", "reduced"), ("AMD64", "reduced"), ("arm64", None), ("aarch64", None)],
+    [
+        ("x86_64", "reduced"),
+        ("AMD64", "reduced"),
+        ("amd64", "reduced"),
+        ("x86", None),
+        ("i386", None),
+        ("i686", None),
+        ("arm64", None),
+        ("aarch64", None),
+    ],
 )
-def test_release_activation_range_forces_reduced_only_on_x86(monkeypatch, machine, expected):
+def test_release_activation_range_forces_reduced_only_on_x86_64(monkeypatch, machine, expected):
     monkeypatch.setattr(training_pipeline.platform, "machine", lambda: machine)
     assert training_pipeline.release_activation_range() == expected
 

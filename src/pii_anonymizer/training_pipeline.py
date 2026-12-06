@@ -232,10 +232,10 @@ def release_platform(policy) -> dict[str, str]:
 
 
 def release_activation_range() -> str | None:
-    """Force onednn reduced range on x86 so the CPU a hosted runner gets cannot move counts."""
-    from pii_anonymizer.quantization import is_x86
+    """Force onednn reduced range on x86_64 so the CPU a hosted runner gets cannot move counts."""
+    from pii_anonymizer.quantization import is_x86_64
 
-    return "reduced" if is_x86(platform.machine()) else None
+    return "reduced" if is_x86_64(platform.machine()) else None
 
 
 def run_student_evaluation() -> None:
