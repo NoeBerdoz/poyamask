@@ -112,7 +112,7 @@ jobs:
   delivered-student:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.evaluate == 'delivered-student'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: training-gate
     permissions:
       contents: read
@@ -142,11 +142,16 @@ jobs:
           project_id: tsmmachledata-projet
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
-      - name: Pull T2-dev, the locked student export and teacher v1
+      - name: Pull T2-dev, the locked student export, the locked champion and teacher v1
         run: |
+          # The champion has its own pointer in quality_gate.release, pinned apart from delivery.
+          CHAMPION_POINTER="$(uv run --locked --no-sync python -c \
+            'import yaml; print(yaml.safe_load(open("params.yaml"))["quality_gate"]["release"]["champion_dvc_pointer"])')"
+          test -f "$CHAMPION_POINTER" ||
+            { echo "::error::Set quality_gate.release.champion_dvc_pointer to a committed pointer."; exit 1; }
           uv run --locked --no-sync dvc pull --remote data \
             data/test/t2-dev.jsonl.dvc models/student/student-distilled-int8.dvc \
-            models/teacher-v1/model.tar.gz.dvc
+            "$CHAMPION_POINTER" models/teacher-v1/model.tar.gz.dvc
       - name: Evaluate on T2-dev and record the release gate
         id: release-gate
         env:

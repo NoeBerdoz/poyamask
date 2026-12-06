@@ -1,0 +1,5 @@
+outs:
+- md5: f73ec434dd20888c7c3923830f0b9f4d
+  size: 126190785
+  hash: md5
+  path: champion-int8.tar.gz

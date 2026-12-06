@@ -24,10 +24,12 @@ from pii_anonymizer.baselines import (
     load_gliner2_checkpoint,
     load_regex,
 )
-from pii_anonymizer.benchmark import set_thread_variables
-from pii_anonymizer.delivery import verify_delivery, verify_demo_export
+from pii_anonymizer.benchmark import cpu_name, set_thread_variables
+from pii_anonymizer.delivery import verify_champion_export, verify_delivery, verify_demo_export
 from pii_anonymizer.demo_students import BY_ARCHIVE
+from pii_anonymizer.model_identity import verify_archive
 from pii_anonymizer.results import sha256_file
+from pii_anonymizer.t2_holdout import guard_student_paths
 from pii_anonymizer.teacher_labels import POLICY31, TARGETS
 from pii_anonymizer.tracking import _data_provenance, tracked_run
 
@@ -44,6 +46,7 @@ PREFLIGHT_STATUS = OUTPUT / "preflight-status.txt"
 LOCK = Path("dvc.lock")
 MODEL = "checkpoint"
 STUDENT = "delivered-student"
+CHAMPION = gate.CHAMPION
 TEACHER_V1 = Path("models/teacher-v1/model.tar.gz")
 
 
@@ -115,7 +118,9 @@ def prepare(proof: bool) -> None:
     validate_dataset(validate_gate_inputs(config))
 
 
-def unpack_checkpoint(archive_path: Path, destination: Path) -> None:
+def unpack_checkpoint(
+    archive_path: Path, destination: Path, *, required: str | None = "config.json"
+) -> None:
     with tarfile.open(archive_path, "r:gz") as archive:
         members = archive.getmembers()
         names = set()
@@ -130,8 +135,8 @@ def unpack_checkpoint(archive_path: Path, destination: Path) -> None:
             ):
                 raise ValueError(f"Invalid checkpoint archive entry: {member.name}")
             names.add(path)
-        if Path("config.json") not in names:
-            raise ValueError("The checkpoint archive has no config.json")
+        if required and Path(required) not in names:
+            raise ValueError(f"The checkpoint archive has no {required}")
         archive.extractall(destination, members=members, filter="data")
 
 
@@ -182,13 +187,47 @@ def delivered_student_config() -> tuple[dict, dict[str, str]]:
         raise ValueError("Use the frozen T2-dev dataset for the delivered student")
     dataset_hash = validate_gate_inputs(config)
     validate_dataset(dataset_hash)
+    release = config["quality_gate"].get("release") or {}
     provenance = {
         "git_sha": git_sha(),
         "dataset_sha256": dataset_hash,
         "params_sha256": hashlib.sha256(raw).hexdigest(),
         "artifact_sha256": config["delivery"]["artifact_sha256"],
+        "champion_archive_sha256": release.get("champion_archive_sha256", ""),
+        "champion_artifact_sha256": release.get("champion_artifact_sha256", ""),
     }
     return config["delivery"], provenance
+
+
+def verify_champion(destination: Path, params_sha256: str) -> tuple[Path, "gate.ChampionLock"]:
+    """Verify the locked champion archive and unpack its export before anything loads it."""
+    raw = PARAMS.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != params_sha256:
+        raise ValueError("params.yaml changed after verifying the delivered student")
+    try:
+        lock = gate.champion_lock(yaml.safe_load(raw)["quality_gate"]["release"])
+    except gate.GateInputError as exc:
+        raise ValueError(f"Champion lock: {exc}") from None
+    repository = PARAMS.parent
+    pointer = repository / lock.dvc_pointer
+    archive = pointer.with_suffix("")
+    selection = repository / lock.selection_path
+    guard_student_paths(pointer, archive, selection, repository=repository)
+    recorded = _data_provenance(pointer)
+    if recorded["dvc_path"] != archive.name:
+        raise ValueError("The champion DVC pointer names another file")
+    with archive.open("rb") as handle:
+        algorithm = hashlib.new(recorded["dvc_hash_algorithm"], usedforsecurity=False)
+        if hashlib.file_digest(handle, lambda: algorithm).hexdigest() != recorded["dvc_hash"]:
+            raise ValueError("The champion archive does not match its DVC pointer")
+    if sha256_file(archive) != lock.archive_sha256:
+        raise ValueError("Champion archive SHA-256 differs from the champion lock")
+    unpack_checkpoint(archive, destination, required="quantization.json")
+    identity = verify_archive(archive, [destination])
+    if (identity.archive_sha256, identity.files_sha256) != (lock.archive_sha256, lock.files_sha256):
+        raise ValueError("Champion files differ from the champion lock")
+    verify_champion_export(destination, selection, lock.export_lock(), params=PARAMS)
+    return destination, lock
 
 
 CPUINFO = Path("/proc/cpuinfo")
@@ -238,19 +277,70 @@ def release_activation_range() -> str | None:
     return "reduced" if is_x86_64(platform.machine()) else None
 
 
+def load_release_int8(folder: Path, cutoff: float, activation_range: str | None):
+    """Load a locked int8 export at ordered POLICY31 and check the forced release runtime."""
+    detector = Gliner2Detector(
+        int8_dir=folder,
+        labels=POLICY31,
+        threshold=cutoff,
+        activation_range=activation_range,
+    )
+    policy = detector.model.quantization_runtime
+    if activation_range and (policy.engine, policy.activation_range) != (
+        "onednn",
+        activation_range,
+    ):
+        raise RuntimeError(
+            f"Release evaluation needs onednn {activation_range} range, "
+            f"got {policy.engine} {policy.activation_range}"
+        )
+    return detector, policy
+
+
+def runtime_settings(policy) -> dict[str, str]:
+    """The int8 runtime a verified load resolved, without anything specific to the export."""
+    import torch
+
+    return {
+        "quantized_engine": str(policy.engine),
+        "activation_range": str(policy.activation_range),
+        "float_activation_layers": str(policy.float_activation_layers),
+        "torch_version": str(torch.__version__),
+    }
+
+
 def run_student_evaluation() -> None:
     results = OUTPUT / STUDENT / "evaluation"
     results.mkdir(parents=True, exist_ok=True)
     origin = results / "origin.json"
     origin.unlink(missing_ok=True)
     (results.parent / "gate.json").unlink(missing_ok=True)
+    (results / gate.RUNTIME_EVIDENCE).unlink(missing_ok=True)
     lock, provenance = delivered_student_config()
-    dataset_hash = provenance["dataset_sha256"]
     folder, cutoff = verify_delivery(PARAMS.parent / lock["artifact_path"], params=PARAMS)
     teacher_hash = operating_points.TEACHER_V1_SHA256
     if sha256_file(TEACHER_V1) != teacher_hash:
         raise ValueError("Teacher v1 archive SHA-256 differs from the pinned operating point")
+    with TemporaryDirectory() as temp:
+        champion_folder, champion_lock = verify_champion(
+            Path(temp) / CHAMPION, provenance["params_sha256"]
+        )
+        if champion_folder.resolve() == folder.resolve():
+            raise ValueError("The champion must be scored from its own export")
+        run_id = _score_release(provenance, folder, cutoff, champion_folder, champion_lock)
+    origin.write_text(json.dumps({**provenance, "run_id": run_id}) + "\n", encoding="utf-8")
 
+
+def _score_release(
+    provenance: dict[str, str],
+    folder: Path,
+    cutoff: float,
+    champion_folder: Path,
+    champion_lock: "gate.ChampionLock",
+) -> str:
+    results = OUTPUT / STUDENT / "evaluation"
+    dataset_hash = provenance["dataset_sha256"]
+    teacher_hash = operating_points.TEACHER_V1_SHA256
     set_thread_variables()
     with tracked_run("gate", POINTER, PARAMS, provenance["git_sha"]) as run:
         if run.data.tags["params_sha256"] != provenance["params_sha256"]:
@@ -262,22 +352,15 @@ def run_student_evaluation() -> None:
         artifact_hash = provenance["artifact_sha256"]
         mlflow.log_param("artifact_sha256", artifact_hash, synchronous=True)
         mlflow.log_param("teacher_archive_sha256", teacher_hash, synchronous=True)
-        activation_range = release_activation_range()
-        detector = Gliner2Detector(
-            int8_dir=folder,
-            labels=POLICY31,
-            threshold=cutoff,
-            activation_range=activation_range,
+        mlflow.log_params(
+            {
+                "champion_archive_sha256": champion_lock.archive_sha256,
+                "champion_artifact_sha256": champion_lock.artifact_sha256,
+            },
+            synchronous=True,
         )
-        policy = detector.model.quantization_runtime
-        if activation_range and (policy.engine, policy.activation_range) != (
-            "onednn",
-            activation_range,
-        ):
-            raise RuntimeError(
-                f"Release evaluation needs onednn {activation_range} range, "
-                f"got {policy.engine} {policy.activation_range}"
-            )
+        activation_range = release_activation_range()
+        detector, policy = load_release_int8(folder, cutoff, activation_range)
         platform_params = release_platform(policy)
         print(
             "Release platform: " + ", ".join(f"{k}={v}" for k, v in platform_params.items()),
@@ -304,6 +387,47 @@ def run_student_evaluation() -> None:
             artifact_sha256=artifact_hash,
         )
         del combined, detector
+        # The champion is always scored here, even when its digest equals the candidate's.
+        champion, champion_policy = load_release_int8(
+            champion_folder, champion_lock.threshold, activation_range
+        )
+        settings = {STUDENT: runtime_settings(policy), CHAMPION: runtime_settings(champion_policy)}
+        if settings[STUDENT] != settings[CHAMPION]:
+            raise RuntimeError("The champion and the candidate must use the same int8 runtime")
+        evidence = {
+            "benchmark_job": run_id,
+            "cpu": cpu_name(),
+            "platform": platform_params,
+            "models": settings,
+        }
+        (results / gate.RUNTIME_EVIDENCE).write_text(
+            json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+        )
+        mlflow.log_params(
+            {
+                "champion_quantized_engine": champion_policy.engine,
+                "champion_activation_range": champion_policy.activation_range,
+            },
+            synchronous=True,
+        )
+        champion_row = evaluate.evaluate(
+            CHAMPION,
+            champion,
+            DATASET,
+            results,
+            latency_ids=None,
+            benchmark_job=run_id,
+            artifact_sha256=champion_lock.artifact_sha256,
+        )
+        del champion
+        print(
+            f"Champion (same job): recall {champion_row['n_protected']}/"
+            f"{champion_row['n_entities']}, character precision "
+            f"{champion_row['correct_chars']}/{champion_row['predicted_chars']}; "
+            f"candidate: recall {row['n_protected']}/{row['n_entities']}, character precision "
+            f"{row['correct_chars']}/{row['predicted_chars']}",
+            flush=True,
+        )
         with TemporaryDirectory() as temp:
             checkpoint = Path(temp)
             unpack_checkpoint(TEACHER_V1, checkpoint)
@@ -321,15 +445,23 @@ def run_student_evaluation() -> None:
             )
         if teacher_row["model_sha256"] != teacher_hash:
             raise ValueError("Teacher v1 archive changed during evaluation")
-        if any(item["dataset_sha256"] != dataset_hash for item in (row, union_row, teacher_row)):
+        if champion_row["model_sha256"] != champion_lock.artifact_sha256:
+            raise ValueError("The champion export changed during evaluation")
+        if any(
+            item["dataset_sha256"] != dataset_hash
+            for item in (row, union_row, champion_row, teacher_row)
+        ):
             raise ValueError("T2-dev changed during evaluation")
         metrics = {key: float(row[key]) for key in gate.BENCHMARK_METRICS if row[key]}
+        for key in ("n_protected", "n_entities", "correct_chars", "predicted_chars"):
+            if champion_row[key]:
+                metrics[f"champion_{key}"] = float(champion_row[key])
         for name, item in (("student", row), ("teacher", teacher_row)):
             if item["latency_p95_ms_raw"]:
                 metrics[f"{name}_p95_ms"] = float(item["latency_p95_ms_raw"])
         metrics["teacher_n_protected"] = float(teacher_row["n_protected"])
         mlflow.log_metrics(metrics, synchronous=True)
-    origin.write_text(json.dumps({**provenance, "run_id": run_id}) + "\n", encoding="utf-8")
+    return run_id
 
 
 def run_gate() -> None:
@@ -467,6 +599,30 @@ def summary(proof: bool, *, student: bool = False) -> None:
                 f"- Model size: {size} bytes",
             ]
         )
+    if student and (runtime := report.get("runtime")):
+        recorded = runtime.get("platform", {})
+        settings = runtime.get("models", {}).get(CHAMPION, {})
+        lines.extend(
+            [
+                f"- Runtime (candidate and champion): {settings.get('quantized_engine', '?')} "
+                f"{settings.get('activation_range', '?')} range, "
+                f"{settings.get('float_activation_layers', '?')} float activation layers, "
+                f"torch {settings.get('torch_version', '?')}",
+                f"- CPU: {recorded.get('cpu_model', '?')} (VNNI: {recorded.get('cpu_vnni', '?')}, "
+                f"{recorded.get('machine', '?')})",
+            ]
+        )
+    if student and (champion := report.get("champion")) and champion.get("metrics"):
+        values = champion["metrics"]
+        lines.extend(
+            [
+                f"- Champion strict recall (same job): {values.get('strict_recall', '?')} "
+                f"({values.get('n_protected', '?')}/{values.get('n_entities', '?')})",
+                f"- Champion character precision (same job): "
+                f"{values.get('char_precision', '?')} "
+                f"({values.get('correct_chars', '?')}/{values.get('predicted_chars', '?')})",
+            ]
+        )
     if training:
         lines.extend(
             [
@@ -487,8 +643,11 @@ def summary(proof: bool, *, student: bool = False) -> None:
             ("T2-dev", "dataset_sha256"),
             ("params.yaml", "params_sha256"),
             ("Student artifact", "artifact_sha256"),
+            ("Champion archive", "champion_archive_sha256"),
+            ("Champion artifact", "champion_artifact_sha256"),
         ]:
-            lines.append(f"- {label} SHA-256: `{evaluation[key]}`")
+            if evaluation.get(key):
+                lines.append(f"- {label} SHA-256: `{evaluation[key]}`")
     current = git_sha()
     for label, record in [("Training", training), ("Evaluation", evaluation), ("Gate", report)]:
         if origin := record.get("git_sha"):

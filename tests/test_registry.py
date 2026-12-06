@@ -390,7 +390,7 @@ def test_demo_cli_refuses_teacher_with_an_actual_gate_pass(
         ({"extra_tags": {"params_sha256": ""}}, "release", "needs Git and params"),
         ({"extra_tags": {"data.0.dvc_hash": ""}}, "release", "Invalid run DVC"),
         (
-            {"extra_params": {"quality_gate.release.min_char_precision": "1/10"}},
+            {"extra_params": {"quality_gate.release.champion_threshold": "0.5"}},
             "release",
             "gate thresholds differ",
         ),
@@ -534,8 +534,8 @@ def test_concurrent_publishers_share_one_registry_creation(publication, monkeypa
 @pytest.mark.parametrize(
     ("key", "new_value"),
     [
-        ("min_champion_recall", "99/100"),
-        ("min_char_precision", "99/100"),
+        ("champion_threshold", 0.5),
+        ("champion_files_sha256", "f" * 64),
         ("champion_artifact_sha256", "f" * 64),
     ],
 )
