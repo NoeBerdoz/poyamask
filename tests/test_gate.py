@@ -18,6 +18,20 @@ REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 DATASET_HASH = "b" * 64
 JOB = "gate-job-1"
+SETTINGS = {
+    "quantized_engine": "onednn",
+    "activation_range": "reduced",
+    "float_activation_layers": "6",
+    "torch_version": "2.15.0+cpu",
+}
+
+
+def int8_runtime(settings, sha):
+    return (
+        f"torch {settings['torch_version']} int8 {settings['quantized_engine']} "
+        f"activation_range={settings['activation_range']} "
+        f"float_activation_layers={settings['float_activation_layers']} source=test sha256:{sha}"
+    )
 
 
 @pytest.fixture
@@ -39,6 +53,8 @@ def champion():
         "model_sha256": release["champion_artifact_sha256"],
         "operating_point": json.dumps(point.provenance()),
         "size_bytes": str(release["champion_artifact_bytes"]),
+        "cpu": "Test CPU",
+        "runtime": int8_runtime(SETTINGS, release["champion_artifact_sha256"]),
         "n_protected": "950",
         "n_entities": "1000",
         "strict_recall": "0.9500",
@@ -101,6 +117,7 @@ def gate_inputs(tmp_path, monkeypatch, champion):
         "latency_p95_ms_raw": "20.0000",
         "latency_p95_ms": "20.00",
         "size_bytes": "155555553",
+        "runtime": int8_runtime(SETTINGS, "f" * 64),
     }
     teacher = {
         **common,
@@ -136,6 +153,8 @@ def gate_inputs(tmp_path, monkeypatch, champion):
         extra_rows=(),
         extra_args=(),
     ):
+        if run.runtime is not None:
+            (tmp_path / gate.RUNTIME_EVIDENCE).write_text(json.dumps(run.runtime))
         if use_fixture_results:
             rows = [student, teacher, champion, *extra_rows]
             replace_rows(tmp_path / "results.csv", RESULT_COLUMNS, rows)
@@ -170,6 +189,13 @@ def gate_inputs(tmp_path, monkeypatch, champion):
         assert exit_code == (0 if report or runs[0].data.params["gate_status"] == "PASS" else 1)
         return runs[0]
 
+    runtime = {
+        "benchmark_job": JOB,
+        "cpu": "Test CPU",
+        "platform": {"machine": "x86_64", "cpu_model": "Test CPU", "cpu_vnni": "avx512_vnni"},
+        "models": {"student": dict(SETTINGS), "champion": dict(SETTINGS)},
+    }
+    run.runtime = runtime
     return student, teacher, swiss, params, run
 
 
@@ -280,7 +306,13 @@ def test_release_accepts_mapped_reference_from_folder(
     config = yaml.safe_load(params.read_bytes())
     config["quality_gate"]["t2_dev_sha256"] = teacher["dataset_sha256"]
     params.write_text(yaml.safe_dump(config))
-    champion.update(dataset_sha256=teacher["dataset_sha256"], n_protected="30", n_entities="30")
+    champion.update(
+        dataset_sha256=teacher["dataset_sha256"],
+        n_protected="30",
+        n_entities="30",
+        cpu=teacher["cpu"],
+    )
+    run_gate.runtime["cpu"] = teacher["cpu"]
     student.update(
         {
             key: teacher[key]
@@ -523,7 +555,6 @@ def _point(champion, **change):
         ("missing", "no T2-dev evaluation results for champion in this job"),
         ("duplicate", "multiple T2-dev evaluation rows for champion in this job"),
         ("stale", "no T2-dev evaluation results for champion in this job"),
-        ("same-name", "champion and candidate evaluation names must differ"),
         ("model_sha256", "champion evaluation has a missing or mismatched model_sha256"),
         ("dataset_sha256", "champion evaluation has a missing or mismatched dataset_sha256"),
         ("size_bytes", "champion evaluation size differs from the champion lock"),
@@ -546,8 +577,6 @@ def test_release_fails_closed_on_bad_champion_evidence(
         extra_rows.append(dict(champion))
     elif defect == "stale":
         champion["benchmark_job"] = "an-earlier-job"
-    elif defect == "same-name":
-        extra_args = ["--champion", "student"]
     elif defect in ("model_sha256", "dataset_sha256"):
         champion[defect] = "d" * 64
     elif defect == "size_bytes":
@@ -571,6 +600,81 @@ def test_release_fails_closed_on_bad_champion_evidence(
     if defect != "n_protected":
         assert f"champion character precision: FAIL - {reason}" in output
     assert "teacher recall: PASS" in output
+
+
+@pytest.mark.parametrize(
+    ("defect", "reason", "verdict"),
+    [
+        ("champion-row-runtime", "champion runtime differs from the recorded runtime", "FAIL"),
+        ("candidate-row-runtime", "student runtime differs from the recorded runtime", "FAIL"),
+        ("champion-settings", "champion and candidate runtimes differ", "FAIL"),
+        ("full-range-x86", "the release runtime must be onednn reduced on x86_64", "FAIL"),
+        ("champion-cpu", "champion CPU differs from the recorded runtime", "FAIL"),
+        ("other-job", "release runtime evidence is from another job", "FAIL"),
+        ("missing-file", "missing or invalid release runtime evidence", "FAIL"),
+        ("missing-champion", "release runtime evidence is missing champion", "FAIL"),
+        ("full-range-arm", None, "PASS"),
+        ("distinct-exports", None, "PASS"),
+    ],
+)
+def test_release_requires_the_recorded_runtime(
+    gate_inputs, champion, tmp_path, capsys, defect, reason, verdict
+):
+    student, _, _, _, run_gate = gate_inputs
+    runtime = run_gate.runtime
+    full = dict(SETTINGS, activation_range="full")
+    if defect == "champion-row-runtime":
+        champion["runtime"] = "other"
+    elif defect == "candidate-row-runtime":
+        student["runtime"] = int8_runtime(full, "f" * 64)
+    elif defect == "champion-settings":
+        runtime["models"]["champion"] = full
+        champion["runtime"] = int8_runtime(full, champion["model_sha256"])
+    elif defect in ("full-range-x86", "full-range-arm"):
+        runtime["models"] = {"student": full, "champion": dict(full)}
+        student["runtime"] = int8_runtime(full, "f" * 64)
+        champion["runtime"] = int8_runtime(full, champion["model_sha256"])
+        if defect == "full-range-arm":
+            runtime["platform"]["machine"] = "arm64"
+    elif defect == "champion-cpu":
+        champion["cpu"] = "Other CPU"
+    elif defect == "other-job":
+        runtime["benchmark_job"] = "an-earlier-job"
+    elif defect == "missing-file":
+        runtime = None
+        (tmp_path / gate.RUNTIME_EVIDENCE).unlink(missing_ok=True)
+    elif defect == "missing-champion":
+        del runtime["models"]["champion"]
+    else:
+        # A different export at the same settings competes normally.
+        champion["runtime"] = int8_runtime(SETTINGS, "e" * 64)
+    if runtime is None:
+        run_gate.runtime = None
+    run = run_gate()
+    output = capsys.readouterr().out
+    assert run.data.params["gate_status"] == verdict
+    if reason:
+        assert f"champion recall: FAIL - {reason}" in output
+        assert f"champion character precision: FAIL - {reason}" in output
+
+
+def test_malformed_counts_keep_the_recorded_fail(gate_inputs, champion, tmp_path, capsys):
+    _, _, _, _, run_gate = gate_inputs
+    champion["correct_chars"] = "invalid"
+    report = tmp_path / "report.json"
+    run = run_gate(report=report)
+    evidence = json.loads(report.read_text())
+    assert evidence["verdict"] == "FAIL"
+    assert evidence["benchmark_job"] == JOB
+    assert evidence["champion"]["metrics"]["correct_chars"] == "invalid"
+    assert evidence["runtime"]["models"]["champion"] == SETTINGS
+    checks = {check["name"]: check for check in evidence["checks"]}
+    assert checks["champion character precision"]["detail"] == (
+        "missing or invalid correct_chars/predicted_chars"
+    )
+    assert run.data.params["gate_status"] == "FAIL"
+    assert "champion_correct_chars" not in run.data.metrics
+    assert run.data.metrics["champion_n_protected"] == 950
 
 
 @pytest.mark.parametrize(

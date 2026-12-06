@@ -24,7 +24,7 @@ from pii_anonymizer.baselines import (
     load_gliner2_checkpoint,
     load_regex,
 )
-from pii_anonymizer.benchmark import set_thread_variables
+from pii_anonymizer.benchmark import cpu_name, set_thread_variables
 from pii_anonymizer.delivery import verify_champion_export, verify_delivery, verify_demo_export
 from pii_anonymizer.demo_students import BY_ARCHIVE
 from pii_anonymizer.model_identity import verify_archive
@@ -46,7 +46,7 @@ PREFLIGHT_STATUS = OUTPUT / "preflight-status.txt"
 LOCK = Path("dvc.lock")
 MODEL = "checkpoint"
 STUDENT = "delivered-student"
-CHAMPION = "champion"
+CHAMPION = gate.CHAMPION
 TEACHER_V1 = Path("models/teacher-v1/model.tar.gz")
 
 
@@ -297,8 +297,16 @@ def load_release_int8(folder: Path, cutoff: float, activation_range: str | None)
     return detector, policy
 
 
-def _runtime(policy) -> tuple[str, str, str]:
-    return policy.engine, policy.activation_range, str(policy.float_activation_layers)
+def runtime_settings(policy) -> dict[str, str]:
+    """The int8 runtime a verified load resolved, without anything specific to the export."""
+    import torch
+
+    return {
+        "quantized_engine": str(policy.engine),
+        "activation_range": str(policy.activation_range),
+        "float_activation_layers": str(policy.float_activation_layers),
+        "torch_version": str(torch.__version__),
+    }
 
 
 def run_student_evaluation() -> None:
@@ -307,6 +315,7 @@ def run_student_evaluation() -> None:
     origin = results / "origin.json"
     origin.unlink(missing_ok=True)
     (results.parent / "gate.json").unlink(missing_ok=True)
+    (results / gate.RUNTIME_EVIDENCE).unlink(missing_ok=True)
     lock, provenance = delivered_student_config()
     folder, cutoff = verify_delivery(PARAMS.parent / lock["artifact_path"], params=PARAMS)
     teacher_hash = operating_points.TEACHER_V1_SHA256
@@ -382,8 +391,18 @@ def _score_release(
         champion, champion_policy = load_release_int8(
             champion_folder, champion_lock.threshold, activation_range
         )
-        if _runtime(champion_policy) != _runtime(policy):
+        settings = {STUDENT: runtime_settings(policy), CHAMPION: runtime_settings(champion_policy)}
+        if settings[STUDENT] != settings[CHAMPION]:
             raise RuntimeError("The champion and the candidate must use the same int8 runtime")
+        evidence = {
+            "benchmark_job": run_id,
+            "cpu": cpu_name(),
+            "platform": platform_params,
+            "models": settings,
+        }
+        (results / gate.RUNTIME_EVIDENCE).write_text(
+            json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+        )
         mlflow.log_params(
             {
                 "champion_quantized_engine": champion_policy.engine,
@@ -578,6 +597,19 @@ def summary(proof: bool, *, student: bool = False) -> None:
                 f"- Strict recall: {recall} ({protected}/{entities})",
                 f"- Character precision: {precision} ({correct}/{predicted})",
                 f"- Model size: {size} bytes",
+            ]
+        )
+    if student and (runtime := report.get("runtime")):
+        recorded = runtime.get("platform", {})
+        settings = runtime.get("models", {}).get(CHAMPION, {})
+        lines.extend(
+            [
+                f"- Runtime (candidate and champion): {settings.get('quantized_engine', '?')} "
+                f"{settings.get('activation_range', '?')} range, "
+                f"{settings.get('float_activation_layers', '?')} float activation layers, "
+                f"torch {settings.get('torch_version', '?')}",
+                f"- CPU: {recorded.get('cpu_model', '?')} (VNNI: {recorded.get('cpu_vnni', '?')}, "
+                f"{recorded.get('machine', '?')})",
             ]
         )
     if student and (champion := report.get("champion")) and champion.get("metrics"):

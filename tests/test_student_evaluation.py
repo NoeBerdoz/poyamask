@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import tarfile
@@ -8,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import torch
 import yaml
 
 from pii_anonymizer import (
@@ -426,12 +428,14 @@ CHAMPION_PROTECTED = 951
 @pytest.mark.parametrize(
     ("protected", "teacher_latency", "precision_evidence", "verdict", "champion_evidence"),
     [
-        (951, True, True, "PASS", True),
-        (952, True, True, "PASS", True),
-        (950, True, True, "FAIL", True),
-        (951, False, True, "FAIL", True),
-        (951, True, False, "FAIL", True),
-        (951, True, True, "FAIL", False),
+        (951, True, True, "PASS", "ok"),
+        (952, True, True, "PASS", "ok"),
+        (950, True, True, "FAIL", "ok"),
+        (951, False, True, "FAIL", "ok"),
+        (951, True, False, "FAIL", "ok"),
+        (951, True, True, "FAIL", "mismatch"),
+        # Without the champion row, the regex union of the candidate must not stand in for it.
+        (952, True, True, "FAIL", "union"),
     ],
 )
 def test_delivered_student_evaluation_and_release_gate(
@@ -465,7 +469,10 @@ def test_delivered_student_evaluation_and_release_gate(
             )
         return SimpleNamespace(
             files=list(int8_dir.iterdir()),
-            runtime="fixture int8",
+            runtime=(
+                f"torch {torch.__version__} int8 onednn activation_range=reduced "
+                f"float_activation_layers=6 source=fixture sha256:{folder_digest(int8_dir)}"
+            ),
             model=SimpleNamespace(
                 quantization_runtime=SimpleNamespace(
                     engine="onednn", activation_range="reduced", float_activation_layers=6
@@ -562,9 +569,51 @@ def test_delivered_student_evaluation_and_release_gate(
     if not precision_evidence:
         student["predicted_chars"] = ""
         replace_rows(results / "results.csv", RESULT_COLUMNS, [student])
-    if not champion_evidence:
+    recorded = json.loads((results / gate.RUNTIME_EVIDENCE).read_bytes())
+    settings = {
+        "quantized_engine": "onednn",
+        "activation_range": "reduced",
+        "float_activation_layers": "6",
+        "torch_version": str(torch.__version__),
+    }
+    assert recorded["benchmark_job"] == evaluated.info.run_id
+    assert recorded["models"] == {pipeline.STUDENT: settings, pipeline.CHAMPION: settings}
+    assert recorded["platform"]["cpu_model"] == "Fixture CPU"
+    assert recorded["cpu"] == student["cpu"] == champion["cpu"]
+    if champion_evidence == "mismatch":
         champion["model_sha256"] = "0" * 64
         replace_rows(results / "results.csv", RESULT_COLUMNS, [champion])
+    if champion_evidence == "union":
+        with (results / "results.csv").open(newline="") as handle:
+            kept = [row for row in csv.DictReader(handle) if row["model"] != pipeline.CHAMPION]
+        with (results / "results.csv").open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=RESULT_COLUMNS)
+            writer.writeheader()
+            writer.writerows(kept)
+        union = f"regex+{pipeline.STUDENT}"
+        assert (
+            gate._one_row(kept, "model", union)["model_sha256"]
+            == release["champion_artifact_sha256"]
+        )
+        with pytest.raises(SystemExit) as probe:
+            gate.main(
+                [
+                    pipeline.STUDENT,
+                    "--delivered-student",
+                    str(folder),
+                    "--thresholds",
+                    "release",
+                    "--benchmark-job",
+                    evaluated.info.run_id,
+                    "--git-sha",
+                    "a" * 40,
+                    "--results-dir",
+                    str(results),
+                    "--champion",
+                    union,
+                ]
+            )
+        assert probe.value.code == 2
     cli("gate")
     evidence = json.loads((work / "gate.json").read_bytes())
     assert evidence["verdict"] == verdict
@@ -572,13 +621,19 @@ def test_delivered_student_evaluation_and_release_gate(
     gate_params = client.get_run(evidence["run_id"]).data.params
     assert "model_sha256" not in gate_params
     checks = {check["name"]: check for check in evidence["checks"]}
-    assert evidence["champion"]["metrics"]["n_protected"] == str(CHAMPION_PROTECTED)
-    if not champion_evidence:
+    assert evidence["benchmark_job"] == evaluated.info.run_id
+    assert evidence["runtime"] == recorded
+    if champion_evidence != "ok":
+        detail = {
+            "mismatch": "mismatched model_sha256",
+            "union": "no T2-dev evaluation results for champion in this job",
+        }[champion_evidence]
         for name in ("champion recall", "champion character precision"):
             assert checks[name]["status"] == "MISSING EVIDENCE"
-            assert "mismatched model_sha256" in checks[name]["detail"]
+            assert detail in checks[name]["detail"]
         assert checks["teacher recall"]["passed"]
         return
+    assert evidence["champion"]["metrics"]["n_protected"] == str(CHAMPION_PROTECTED)
     assert checks["champion recall"]["passed"] == (protected >= CHAMPION_PROTECTED)
     assert checks["champion character precision"]["passed"] == precision_evidence
     assert checks["teacher recall"]["passed"]
@@ -593,6 +648,11 @@ def test_delivered_student_evaluation_and_release_gate(
     assert f"artifact SHA-256 {release['champion_artifact_sha256']}" in content
     assert "Champion strict recall (same job): " in content
     assert f"Champion archive SHA-256: `{release['champion_archive_sha256']}`" in content
+    assert (
+        "Runtime (candidate and champion): onednn reduced range, 6 float activation layers, "
+        f"torch {torch.__version__}"
+    ) in content
+    assert "CPU: Fixture CPU (VNNI: avx512_vnni, x86_64)" in content
     assert f"{protected}/865" in content
     assert f"CI p95 (hosted runner): {latency_status}" in content
     assert "Official O3 on the reference laptop: not measured here" in content
