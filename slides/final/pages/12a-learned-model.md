@@ -11,7 +11,7 @@ clicks: 2
 <!--
 Target time 0:25. [speaker] Block 4 continues.
 
-Three lessons about the model. First: distillation paid off after int8. Our student hid 954, the control 895.
-[click] Second: real formats beat more training. Two epochs on synthetic rows gave 865 on our test texts. Adding tables and document extracts, with better labels, gave 991 in one epoch.
-[click] Third: simple rounding won. Plain int8 kept 954, training with the rounding kept 936.
+Three lessons about the model, one per step. First: real document formats helped more than a second epoch, 865 then 991.
+[click] Second: the teacher's help showed after int8. Our student kept 954, the control fell to 895.
+[click] Third: simple rounding after training kept more than training with the rounding, 954 against 936.
 -->

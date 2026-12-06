@@ -467,3 +467,15 @@
 .slidev-layout .appx li {
   line-height: 1.4;
 }
+
+/* The three build slides: how a step ran (left), what came out (right) */
+.build-cols {
+  display: grid;
+  grid-template-columns: 470px 1fr;
+  column-gap: 40px;
+  align-items: start;
+  margin-top: 34px;
+}
+.build-note {
+  margin-top: 26px;
+}

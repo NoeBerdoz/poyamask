@@ -1,0 +1,68 @@
+// How we built the model: the big picture and the three build slides (fine-tune, distill,
+// quantize). Sizes and T2-dev counts not repeated here come from data/size.ts and
+// data/distillation.ts. T2-dev counts are exact strict recall on our development set
+// (1,080 personal values in 100 texts, data/testset.ts), model alone.
+import type { Count } from './util'
+
+// GLiNER2-PII as published, the model we started from. 12 layers.
+// Size: params.yaml:185 teacher_size_bytes 1244444426 (data/size.ts O3_TEACHER_BYTES).
+// T2-dev: docs/teacher.md:241 "T2-dev (1,080) | 88.80 % (959)"; docs/teacher.md:52 "959/1,080".
+// What it lacks: docs/baselines.md:126, the model card has no label for titles, ages, sex,
+// gender and times.
+export const PUBLISHED = { name: 'GLiNER2-PII', layers: 12, t2dev: { n: 959, of: 1080 } as Count }
+
+// Step 1, fine-tuning the teacher.
+export const TEACHER_V1 = {
+  // docs/teacher.md:213: trained 2026-11-28 by cloud_training --full (a Vertex AI custom job),
+  // MLflow run dae301b6953445f3b756dccfa1995ba6, 50,000 rows, 2 epochs, 12,359 updates in 2 h 39.
+  // The GPU: docs/cloud-training.md:202-207, one NVIDIA T4, 165.4 min running time.
+  gpu: 'T4',
+  time: '2 h 39',
+  rows: '50,000',
+  epochs: 2,
+  mlflowRun: 'dae301b6',
+  // docs/teacher.md:241 "80.09 % (865)"
+  t2dev: { n: 865, of: 1080 } as Count,
+}
+export const TEACHER_V2 = {
+  // docs/teacher.md:7: the 50,000-row subset kept 45,000 rows and replaced 5,000 with 3,000
+  // tables, 1,500 extracts and 500 short prose examples; tracked by
+  // data/train/teacher-v2-aug.jsonl.dvc. docs/teacher.md:9: one epoch.
+  tables: '3,000',
+  extracts: '1,500',
+  prose: '500',
+  epochs: 1,
+  // docs/teacher.md:52 "T2-dev strict recall | 991/1,080"
+  t2dev: { n: 991, of: 1080 } as Count,
+}
+// docs/teacher.md:195: the training worker checks the subset MD5 and logs the recipe, learning
+// rates, subset hash, row count, epochs, machine and scheduling to MLflow and training.json.
+// docs/architecture.md:74: MLflow tracks each run, parameters, metrics and artifacts.
+
+// Step 2, distillation.
+export const DISTILL = {
+  // docs/distillation.md:9: the student keeps 6 of the teacher's 12 encoder layers.
+  layers: 6,
+  // docs/distillation.md:36-38: the student and its control train on the same 50,000 rows
+  // (data/train/teacher-v2-aug.jsonl); the teacher's scores are cached in
+  // data/train/teacher-v2-targets.sqlite, versioned with DVC (docs/cloud-training.md:271-272).
+  rows: '50,000',
+  // docs/distillation.md:86-87: loss = alpha x (match the teacher's character scores) +
+  // (1 - alpha) x (match the gold labels). docs/distillation.md:370: alpha 0.7 chosen.
+  // docs/distillation.md:96-97: alpha 0 for the gold-only control, same start, data and steps.
+  alpha: 0.7,
+  // docs/distillation.md:399-408: both full runs completed on their first placement, an L4 Spot
+  // worker in us-central1; 2 epochs; distilled 3,694.1 s, control 3,540.9 s (about 62 and 59 min).
+  gpu: 'Spot L4',
+  minutes: '62',
+  epochs: 2,
+  // docs/distillation.md:301 and 355: eight screens first, 1 epoch each on a T4, 48 to 52 min.
+  screens: 8,
+}
+
+// Step 3, quantization. int8 after training (PTQ): most weights in 1 byte instead of 4, with
+// the int8 CPU loader (docs/distillation.md:895-899). Sizes: data/size.ts. Counts:
+// data/distillation.ts (DISTILLED.int8 954, CONTROL.int8 895, QAT_INT8 936).
+// The same int8 file on different cloud CPUs: 951 to 958 (data/champion.ts CLOUD_RANGE), so the
+// release gate scores the champion in the same job, on the same machine, since
+// NoeBerdoz/tsm-machledata-anonymizer#154 (docs/distillation.md:218-234).

@@ -23,12 +23,12 @@ const goals = GOALS.map((g) => {
 
 # Our five goals, met or not
 
-One house per goal. A grey heart waits. Flowers mark a part that passed.
+One house per goal. Flowers mark a part that passed.
 
 <GoalsScene :goals="goals" />
 
 <!--
-Target time 0:35. [speaker] Block 4 continues.
+Target time 0:40. [speaker] Block 4 continues.
 
 Our five goals. None is decided yet. Each part that passed brings flowers.
 [click] Protection. T1 passed. On our development set, 954 hidden, target 959: a miss we keep in the report.
