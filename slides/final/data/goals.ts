@@ -22,7 +22,7 @@ export type Goal = {
   rule: string // the rule in one short line
   status: GoalStatus
   note: string // why this status, one short line
-  done?: string // a part already measured, if any
+  done?: string | string[] // parts already measured, if any, one line each
 }
 
 export const GOALS: Goal[] = [
@@ -53,13 +53,15 @@ export const GOALS: Goal[] = [
   {
     // docs/smart-goals.md:67-70: at least 8 times smaller AND 1.5 times faster on the reference
     // laptop. Size: 8.07 times (data/size.ts). Speed: reference laptop not measured
-    // (data/latency.ts); 2.2 times on an Intel Core i7-1355U, a non-reference CPU.
+    // (data/latency.ts); 2.2 times faster at p95 on an Intel Core i7-1355U, a non-reference CPU
+    // (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP). The latency slide is gone:
+    // the goals slide says the speed result in one line.
     id: 'O3',
     name: 'Compression',
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'pending',
     note: 'Speed on the reference laptop to measure.',
-    done: 'Size passed: 8.07x',
+    done: ['Size passed: 8.07x', '2.2x faster on an i7-1355U'],
   },
   {
     // docs/smart-goals.md:79-82; results/o4.md:7-11: 0 app leaks and 112/112 restored with

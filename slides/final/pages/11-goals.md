@@ -13,8 +13,8 @@ import { OLD_FLOOR, CHAMPION_ON_MAC } from '../data/champion'
 type Line = { text: string; kind: 'pass' | 'miss' }
 const goals = GOALS.map((g) => {
   const lines: Line[] = []
-  // a part already measured, printed as it is (data/goals.ts keeps it short)
-  if (g.done) lines.push({ text: g.done, kind: 'pass' })
+  // the parts already measured, printed as they are (data/goals.ts keeps them short)
+  for (const d of [g.done ?? []].flat()) lines.push({ text: d, kind: 'pass' })
   // O1's development check stays on record (data/goals.ts note, data/champion.ts)
   if (g.id === 'O1') lines.push({ text: `Dev set: ${CHAMPION_ON_MAC.recall.n} hidden, target ${OLD_FLOOR.n}`, kind: 'miss' })
   return { id: g.id, name: g.name, status: g.status, lines }
@@ -33,7 +33,7 @@ Target time 0:35. [speaker] Block 4 continues.
 Our five goals. None is decided yet. Each part that passed brings flowers.
 [click] Protection. T1 passed. On our development set, 954 hidden, target 959: a miss we keep in the report.
 [click] Utility. Precision passed. The app run is to come.
-[click] Compression. Size met, speed still to measure.
+[click] Compression. 8.07 times smaller, met. 2.2 times faster on an Intel Core i7-1355U. The reference laptop is still to measure.
 [click] No app leak. With the public model, nothing leaked. Our student still needs this test.
 [click] MLOps. 0 of 2 installs without a passing gate. The alert is to do.
 -->

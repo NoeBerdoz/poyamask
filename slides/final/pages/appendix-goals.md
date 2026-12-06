@@ -17,7 +17,7 @@ import { GOALS } from '../data/goals'
     <div>{{ g.id }} {{ g.name }}</div>
     <div>{{ g.rule }}</div>
     <div :class="{ fail: g.status === 'missed' }">{{ g.status }}</div>
-    <div>{{ g.done ? g.note + ' ' + g.done + '.' : g.note }}</div>
+    <div>{{ g.done ? g.note + ' ' + [g.done].flat().join('. ') + '.' : g.note }}</div>
   </template>
 </div>
 
