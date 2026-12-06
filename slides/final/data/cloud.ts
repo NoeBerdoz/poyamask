@@ -1,4 +1,4 @@
-// The MLOps slide "data and training in the cloud".
+// Data and training in the cloud, for the appendix.
 // DVC: Git holds a small pointer file per version; the exact file sits in a Cloud Storage
 // bucket (docs/architecture.md:58 and 73). Example: T2-dev, frozen and tracked by DVC, its
 // SHA-256 written in params.yaml (docs/test-set-decision.md:210 and 230-233, params.yaml:162).

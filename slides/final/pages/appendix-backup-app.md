@@ -23,7 +23,7 @@ source: 'Screenshot of our app from docs/ui/restored-light.png, taken with the p
 </style>
 
 <!--
-Backup for slide 9, shown only if the live demo fails. In the presenter view: G, 14, Enter.
+Backup for slide 8 (the demo), shown only if the live demo fails. In the presenter view: G, 14, Enter.
 
 This is our app after one answer. Red values never left the laptop. The masking panel on the right lists each value and its placeholder. The answer came back with placeholders, and the app put the real values back.
 -->

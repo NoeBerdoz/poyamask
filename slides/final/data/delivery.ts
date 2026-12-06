@@ -1,4 +1,4 @@
-// The MLOps slide "from the registry to the app". docs/model-registry.md:113-153.
+// From the registry to the app, for the MLOps workflow slide and the appendix. docs/model-registry.md:113-153.
 export const DELIVERY_STEPS = [
   // docs/model-registry.md:121-127: the backend checks versions in descending order and needs a
   // gate PASS for the same archive SHA-256 as the published version.

@@ -1,4 +1,4 @@
-// Slide 6: latency (goal O3). p95 = 95 of 100 calls are faster than this time.
+// Latency (goal O3), for the goals slide and the appendix. p95 = 95 of 100 calls are faster than this time.
 // Frozen protocol: 30 T2-dev texts, 10 timed runs each, so 300 calls per model, batch 1,
 // 4 threads (docs/benchmark-protocol.md; docs/final-results.md:65).
 //

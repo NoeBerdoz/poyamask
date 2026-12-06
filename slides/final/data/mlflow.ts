@@ -1,4 +1,4 @@
-// The MLOps slide "MLflow". Experiments: params.yaml:1-6 (tracking.experiments: training
+// MLflow, for the MLOps workflow slide and the appendix. Experiments: params.yaml:1-6 (tracking.experiments: training
 // tsm-training, gate tsm-gates). MLflow runs on a free-tier e2-micro VM; tracking and the
 // registry share one database (docs/architecture.md:74-76). Registered models: docs/model-registry.md:21-24.
 export const MLFLOW_PARTS = [

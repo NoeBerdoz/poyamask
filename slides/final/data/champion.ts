@@ -1,4 +1,4 @@
-// Slide 8: the champion rule for app releases (goal O5 amendments of 4, 5 and 6 December).
+// The champion rule for app releases (goal O5 amendments of 4, 5 and 6 December).
 // A new model ships only if its exact T2-dev recall and, separately, its exact character
 // precision are each at least the champion's, measured in the same release job, on the same
 // runner and runtime. Equality passes. The other release checks keep their thresholds.

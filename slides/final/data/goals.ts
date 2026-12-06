@@ -1,4 +1,4 @@
-// Slide 11: the five SMART goals, met or not, on 6 December 2026.
+// The goals slide (pages/11-goals.md): the five SMART goals, met or not, on 6 December 2026.
 //   'met'      ink check
 //   'missed'   red
 //   'pending'  grey: the verdict needs a measurement we do not have yet
@@ -12,7 +12,7 @@
 // 'missed' with note 'Alert not done by 7 Dec' (and keep the 0 of 2 line). Then show O1's dev
 // line in ink with an x mark, so the missed heart carries the slide's red.
 //
-// `done` is printed on slide 11 as it is, so keep it short and give the number.
+// `done` is printed on the goals slide as it is, so keep it short and give the number.
 
 export type GoalStatus = 'met' | 'missed' | 'pending'
 

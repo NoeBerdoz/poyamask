@@ -1,4 +1,4 @@
-// Slide 4: the size path from the fine-tuned teacher to the int8 student, with what each
+// The quantization slide and the appendix: the size path from the fine-tuned teacher to the int8 student, with what each
 // step kept on T2-dev (our development set, 1,080 personal values, model alone).
 // Source: docs/distillation.md, "O3 development timings", table lines 498 to 501.
 // The student is built from this teacher (teacher v2 run 2): docs/distillation.md line 3.
