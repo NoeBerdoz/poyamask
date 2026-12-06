@@ -4,6 +4,7 @@ import tarfile
 from hashlib import file_digest, md5
 from pathlib import Path
 from shutil import copytree
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -102,6 +103,45 @@ def test_local_checkpoint_runs_through_evaluation_and_gate(tmp_path, monkeypatch
     run = client.get_run(report["run_id"])
     assert run.info.experiment_id == proof_experiment
     assert run.data.tags["dvc.train..pipeline/model.tar.gz.md5"] == "test-train"
+
+
+def test_forced_reduced_range_reaches_the_int8_loader(tmp_path, monkeypatch):
+    import platform
+
+    from pii_anonymizer import baselines, quantization, quantize_gliner2
+
+    source = tmp_path / "fp32"
+    destination = tmp_path / "int8"
+    tiny_model("span").save_pretrained(source)
+    main([str(source), str(destination)])
+    monkeypatch.setenv("GLINER2_INT8_DIR", str(destination))
+    point = DETECTORS["gliner2-int8"]().operating_point
+
+    backend = SimpleNamespace(supported_engines=["x86", "onednn"], engine="x86")
+    monkeypatch.setattr(torch.backends, "quantized", backend)
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(
+        quantization, "_supports_full_range", lambda engine: pytest.fail("probe ran")
+    )
+    requests = []
+    real_loader = quantize_gliner2.load_int8_model
+
+    def recording_loader(folder, **options):
+        requests.append(options)
+        return real_loader(folder, **options)
+
+    monkeypatch.setattr(quantize_gliner2, "load_int8_model", recording_loader)
+    detector = baselines.Gliner2Detector(
+        int8_dir=destination, activation_range="reduced", _operating_point=point
+    )
+    assert requests == [{"activation_range": "reduced"}]
+    policy = detector.model.quantization_runtime
+    assert (policy.engine, policy.activation_range) == ("onednn", "reduced")
+    assert "int8 onednn activation_range=reduced" in detector.runtime
+    assert backend.engine == "x86"
+
+    with pytest.raises(ValueError, match="applies only to an int8 folder"):
+        baselines.Gliner2Detector(checkpoint_dir=source, activation_range="reduced")
 
 
 @pytest.mark.parametrize("architecture", ["span", "boundary"])

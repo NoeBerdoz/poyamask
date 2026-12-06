@@ -203,6 +203,15 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
+On x86_64 the delivered-student release evaluation loads the int8 student with
+oneDNN and reduced activation range, and it skips the full-range activation
+probe. Without this, the probe result depends on the CPU generation of the
+hosted runner, so the same artifact could switch between full and reduced range
+and give different counts from one run to the next. The job fails if oneDNN is
+unavailable or the resolved runtime differs. It also logs the CPU model and its
+VNNI flags. The app, the demonstration gate, the final evaluation and Apple
+silicon runs keep the automatic engine and range selection.
+
 ### Model-only operating point
 
 Before any verdict, reproduce the published GLiNER2 reference at 0.50 on T2-val

@@ -405,14 +405,15 @@ def test_delivered_student_evaluation_and_release_gate(
         None, POLICY31, files_sha256=folder_digest(folder), prompts=POLICY31, threshold=0.4
     )
 
-    def load_student(*, int8_dir, labels, threshold):
+    def load_student(*, int8_dir, labels, threshold, activation_range):
         assert (int8_dir, labels, threshold) == (folder, POLICY31, 0.4)
+        assert activation_range == "reduced"
         return SimpleNamespace(
             files=list(folder.iterdir()),
             runtime="fixture int8",
             model=SimpleNamespace(
                 quantization_runtime=SimpleNamespace(
-                    engine="onednn", activation_range="full", float_activation_layers=6
+                    engine="onednn", activation_range="reduced", float_activation_layers=6
                 )
             ),
             operating_point=point,
@@ -440,6 +441,8 @@ def test_delivered_student_evaluation_and_release_gate(
 
     monkeypatch.setattr(pipeline, "Gliner2Detector", load_student)
     monkeypatch.setattr(baselines, "Gliner2Detector", load_teacher)
+    monkeypatch.setattr(pipeline.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(pipeline, "cpu_description", lambda: ("Fixture CPU", "avx512_vnni"))
     monkeypatch.setattr(pipeline.evaluate, "measure_latency", time_model)
     monkeypatch.setattr(
         pipeline,
@@ -468,10 +471,12 @@ def test_delivered_student_evaluation_and_release_gate(
     assert evaluated.data.params["teacher_archive_sha256"] == operating_points.TEACHER_V1_SHA256
     assert evaluated.data.metrics["teacher_n_protected"] == 865
     assert evaluated.data.params["quantized_engine"] == "onednn"
-    assert evaluated.data.params["activation_range"] == "full"
+    assert evaluated.data.params["activation_range"] == "reduced"
     assert evaluated.data.params["float_activation_layers"] == "6"
     assert evaluated.data.params["torch_version"]
-    assert evaluated.data.params["machine"]
+    assert evaluated.data.params["machine"] == "x86_64"
+    assert evaluated.data.params["cpu_model"] == "Fixture CPU"
+    assert evaluated.data.params["cpu_vnni"] == "avx512_vnni"
     rows = gate._job_rows(results / "results.csv", evaluated.info.run_id)
     student = gate._one_row(rows, "model", pipeline.STUDENT)
     reference = gate._one_row(rows, "model", "teacher")
@@ -527,6 +532,107 @@ def test_delivered_student_evaluation_and_release_gate(
         assert exc.value.code == 1
     else:
         cli("verdict")
+
+
+@pytest.mark.parametrize(("engine", "resolved"), [("x86", "reduced"), ("onednn", "full")])
+def test_student_pipeline_requires_onednn_reduced_on_x86(
+    student_pipeline, monkeypatch, engine, resolved
+):
+    requests = []
+
+    def load_student(*, int8_dir, labels, threshold, activation_range=None):
+        requests.append(activation_range)
+        runtime = SimpleNamespace(
+            engine=engine, activation_range=resolved, float_activation_layers=6
+        )
+        return SimpleNamespace(model=SimpleNamespace(quantization_runtime=runtime))
+
+    monkeypatch.setattr(training_pipeline.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(training_pipeline, "Gliner2Detector", load_student)
+    with pytest.raises(RuntimeError, match="Release evaluation needs onednn reduced range"):
+        training_pipeline.run_student_evaluation()
+    assert requests == ["reduced"]
+
+
+def test_student_pipeline_keeps_automatic_selection_off_x86(student_pipeline, monkeypatch):
+    requests = []
+
+    def load_student(*, int8_dir, labels, threshold, activation_range="unset"):
+        requests.append(activation_range)
+        raise LookupError("stop after loading")
+
+    monkeypatch.setattr(training_pipeline.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(training_pipeline, "Gliner2Detector", load_student)
+    with pytest.raises(LookupError, match="stop after loading"):
+        training_pipeline.run_student_evaluation()
+    assert requests == [None]
+
+
+def test_only_the_release_evaluation_forces_an_activation_range():
+    import ast
+
+    loaders = {"Gliner2Detector", "load_int8_model", "load_quantized_weights"}
+    package = Path(training_pipeline.__file__).parent
+    forced = set()
+    for path in sorted(package.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call):
+                    continue
+                name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+                if name in loaders and any(k.arg == "activation_range" for k in call.keywords):
+                    forced.add((path.stem, function.name, name))
+    assert forced == {
+        ("training_pipeline", "run_student_evaluation", "Gliner2Detector"),
+        ("baselines", "__init__", "load_int8_model"),
+        ("quantize_gliner2", "load_int8_model", "load_quantized_weights"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("machine", "expected"),
+    [
+        ("x86_64", "reduced"),
+        ("AMD64", "reduced"),
+        ("amd64", "reduced"),
+        ("x86", None),
+        ("i386", None),
+        ("i686", None),
+        ("arm64", None),
+        ("aarch64", None),
+    ],
+)
+def test_release_activation_range_forces_reduced_only_on_x86_64(monkeypatch, machine, expected):
+    monkeypatch.setattr(training_pipeline.platform, "machine", lambda: machine)
+    assert training_pipeline.release_activation_range() == expected
+
+
+def test_release_platform_reports_cpu_model_and_vnni(tmp_path, monkeypatch):
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\nmodel name\t: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\n"
+        "flags\t\t: fpu sse avx2 avx512f avx512_vnni\n\n"
+        "processor\t: 1\nmodel name\t: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\n"
+        "flags\t\t: fpu sse avx2 avx512f avx512_vnni\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(training_pipeline, "CPUINFO", cpuinfo)
+    policy = SimpleNamespace(engine="onednn", activation_range="reduced", float_activation_layers=6)
+    params = training_pipeline.release_platform(policy)
+    assert params["cpu_model"] == "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+    assert params["cpu_vnni"] == "avx512_vnni"
+
+    cpuinfo.write_text("model name\t: AMD EPYC 7763\nflags\t: avx2 avx_vnni\n", encoding="utf-8")
+    assert training_pipeline.cpu_description() == ("AMD EPYC 7763", "avx_vnni")
+    cpuinfo.write_text("model name\t: AMD EPYC 7763\nflags\t: avx2\n", encoding="utf-8")
+    assert training_pipeline.cpu_description() == ("AMD EPYC 7763", "none")
+
+    monkeypatch.setattr(training_pipeline, "CPUINFO", tmp_path / "missing")
+    monkeypatch.setattr(training_pipeline.platform, "processor", lambda: "arm")
+    assert training_pipeline.cpu_description() == ("arm", "none")
 
 
 def test_student_pipeline_rejects_mismatched_export_before_loading(student_pipeline, monkeypatch):
