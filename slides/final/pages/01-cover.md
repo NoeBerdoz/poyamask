@@ -14,8 +14,17 @@ art: true
 
 </div>
 
-<!--
-Target time 0:15. [speaker]
+<CoverBand />
 
-Stub of the scaffold: the art builder owns this page.
+<style>
+/* Slidev's default theme sets the cover's subtitle at half opacity; the deck wants it in full */
+.slidev-layout.cover .cover-body h1 + p {
+  opacity: 1;
+}
+</style>
+
+<!--
+Target time 0:15. [speaker] Block 1 starts here.
+
+Hello. Every autumn in the Alps, the herd comes down from the alp to the village. This is the désalpe. Our models make the same trip. They are trained in the cloud, our alp. Then they come down to the laptop, our village. But a model comes down only when it has earned it. Today we show how.
 -->
