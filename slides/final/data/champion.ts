@@ -1,39 +1,57 @@
-// Slide 8: the champion rule for app releases (goal O5 amendment of 4 and 5 December).
-// A new model ships only if its exact T2-dev recall and character precision are each at
-// least the champion's. Equality passes. Sources: docs/smart-goals.md:97-103,
-// docs/distillation.md:147-198, params.yaml:163-177, docs/final-results.md:14-24.
+// Slide 8: the champion rule for app releases (goal O5 amendments of 4, 5 and 6 December).
+// A new model ships only if its exact T2-dev recall and, separately, its exact character
+// precision are each at least the champion's, measured in the same release job, on the same
+// runner and runtime. Equality passes. The other release checks keep their thresholds.
+// Sources: docs/distillation.md:147-243 ("Inputs and failures", entries of 4, 5 and 6 December),
+// docs/smart-goals.md:97-114, params.yaml:163-187 (quality_gate.release), PR #154 (adc1887).
 import type { Count } from './util'
 
-// The founding champion: the locked int8 student (params.yaml:170 champion_artifact_sha256).
-// Its counts in the CI release job (Actions run 47450043902, hosted x86_64) set the floors:
-// params.yaml:172 min_champion_recall "951/1080", params.yaml:173 min_char_precision "12032/12683".
-export const CHAMPION = {
-  name: 'Our int8 student',
+// The champion: the locked int8 student, the model the app installs today. Its pins
+// (archive, file inventory, export digest and size, selection report, POLICY31, cutoff 0.40)
+// are in params.yaml quality_gate.release; the release job verifies them before loading it.
+export const CHAMPION = { name: 'Our int8 student' }
+
+// Paired scoring: the release job scores the locked champion in the same job and runtime as
+// the candidate (docs/distillation.md:218-234). Merged on main in adc1887 (PR #154).
+export const PAIRED_SCORING_MERGED = true
+
+// To confirm: the first release run under the paired rule was still running on 6 December.
+// Flip to true and fill in the run id once a paired PASS of the champion is recorded.
+export const PAIRED_PASS_CONFIRMED = false
+export const PAIRED_PASS_RUN: string | null = null
+
+// History only. The founding static floors were the champion's counts in the CI release job
+// (Actions run 47450043902, MLflow 8aee0a76d980459f84ec246e0f0f0986). Since 6 December they
+// are no longer used: params.yaml:170-171 ("History" comment in quality_gate.release),
+// docs/smart-goals.md:110-111.
+export const FOUNDING_CI = {
   recall: { n: 951, of: 1080 } as Count,
   charPrecision: { n: 12032, of: 12683 } as Count,
   run: '47450043902',
 }
 
-// The same artifact on the Mac (Apple M5 Max, QNNPACK) in W5: 954/1,080 and 12,052/12,724.
+// The same locked file on the Mac (Apple M5 Max, QNNPACK) in W5: 954/1,080 and 12,052/12,724.
 // docs/distillation.md:173-176, docs/final-results.md:7-9.
 export const CHAMPION_ON_MAC = { recall: { n: 954, of: 1080 } as Count, charPrecision: { n: 12052, of: 12724 } as Count }
 
-// The old fixed floor: GLiNER2-PII as published on T2-dev, 959/1,080 (docs/distillation.md:362).
-// In CI it refused our student: 951 measured, 959 needed, eight short (docs/final-results.md:18-20,
-// docs/distillation.md:175-178). On the Mac it was five short, 954 of 959
-// (docs/distillation.md:149-151). Both measurements and the FAIL verdict stand.
+// The champion on cloud CPUs with oneDNN forced to reduced range (docs/distillation.md:203-216):
+//   958/1080, 12083/12735 on Xeon 6975P-C (runs 47679087504 and 47682085708, identical)
+//   957/1080, 12082/12818 on Xeon Platinum 8573C (run 47680488755)
+//   956/1080, 12063/12754 earlier, CPUs not logged
+// With the founding CI count of 951 (run 47450043902): 951 to 958 for the same file.
+export const CLOUD_RANGE = { low: 951, high: 958, of: 1080 }
+
+// The old fixed floor: GLiNER2-PII as published on T2-dev, 959/1,080 (docs/distillation.md:427).
+// It refused our student: 954 on the Mac, five short (docs/distillation.md:149-151), and 951 in
+// CI, eight short (docs/final-results.md:14-20, docs/distillation.md:175-178). Both
+// measurements and the FAIL verdict stand. The slides quote the Mac count (954 of 959), as
+// O1 does.
 export const OLD_FLOOR: Count = { n: 959, of: 1080 }
 export const OLD_FLOOR_SHORT_CI = 8
 export const OLD_FLOOR_SHORT_MAC = 5
 
-// The next model: no challenger has been scored under the champion rule. A slide shows the
-// rule with "must match" placeholders taken from CHAMPION, never an invented count.
-export const NEXT_MODEL = { name: 'Next model', mustMatchRecall: CHAMPION.recall, mustMatchPrecision: CHAMPION.charPrecision }
+// The next model: not trained yet. A slide shows the rule, never an invented count.
+export const NEXT_MODEL = { name: 'Next model' }
 
-// The other release checks every candidate must also clear (params.yaml:171-177):
+// The other release checks every candidate must also clear (params.yaml:183-187):
 // teacher retention 95/100, pooled Swiss recall 99/100, size at most 1/8, p95 ratio at most 2/3.
-
-// Same machine, same run: the CI job scores the candidate against the champion's floors on
-// frozen T2-dev (docs/distillation.md:170-172). Scoring the champion and the candidate side by
-// side in the same job (paired scoring) is proposed, not merged on main (7210c89).
-export const PAIRED_SCORING_MERGED = false

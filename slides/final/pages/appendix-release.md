@@ -1,13 +1,13 @@
 ---
 eyebrow: Appendix for readers
-source: 'Issue #67, comment of 6 December 2026 (rehearsal with the students). docs/demonstration.md. docs/distillation.md, Inputs and failures. params.yaml, quality_gate.'
+source: 'Issue #67, comment of 6 December 2026. docs/demonstration.md. docs/distillation.md, Inputs and failures (PR #154). params.yaml, quality_gate.'
 ---
 
 # The gate and the champion rule, every number
 
 <script setup>
 import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS } from '../data/gate'
-import { CHAMPION, CHAMPION_ON_MAC, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED } from '../data/champion'
+import { FOUNDING_CI, CHAMPION_ON_MAC, CLOUD_RANGE, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED, PAIRED_PASS_CONFIRMED, PAIRED_PASS_RUN } from '../data/champion'
 import { fmtCount, pct } from '../data/util'
 </script>
 
@@ -23,7 +23,7 @@ import { fmtCount, pct } from '../data/util'
   </template>
   <div>{{ DOWNLOAD_FAIL.model }}, download blocked</div>
   <div class="num">{{ fmtCount(DOWNLOAD_FAIL.recall) }}</div>
-  <div>passed; the app kept {{ DOWNLOAD_FAIL.kept }}</div>
+  <div>passed, and the app kept {{ DOWNLOAD_FAIL.kept }}</div>
   <div class="num mono">{{ DOWNLOAD_FAIL.run }}</div>
 </div>
 
@@ -36,9 +36,9 @@ import { fmtCount, pct } from '../data/util'
 </div>
 <div>
 
-- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's on T2-dev, plus the size, speed, Swiss and teacher checks. Equality passes.
-- Founding champion: our int8 student, {{ fmtCount(CHAMPION.recall) }} and {{ fmtCount(CHAMPION.charPrecision) }} in the CI release job (run {{ CHAMPION.run }}); {{ fmtCount(CHAMPION_ON_MAC.recall) }} on our Mac.
-- The old fixed floor, {{ fmtCount(OLD_FLOOR) }}, refused it: {{ OLD_FLOOR_SHORT_CI }} short in CI, {{ OLD_FLOOR_SHORT_MAC }} short on the Mac. That verdict stands. Scoring the champion and the candidate in the same job is {{ PAIRED_SCORING_MERGED ? 'in place' : 'our next step, not merged yet' }}.
+- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's on T2-dev, {{ PAIRED_SCORING_MERGED ? 'scored in the same job, on the same machine' : 'against fixed floors' }}, plus the size, speed, Swiss and teacher checks. Equality passes. First paired pass: {{ PAIRED_PASS_CONFIRMED ? 'run ' + PAIRED_PASS_RUN : 'to confirm' }}.
+- Founding champion: our int8 student. Its first CI floors were {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}), now history. Since 6 December the release job scores the champion in the same job. On cloud CPUs it found {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }}, on our Mac {{ CHAMPION_ON_MAC.recall.n }}.
+- The old fixed floor, {{ fmtCount(OLD_FLOOR) }}, refused it: {{ OLD_FLOOR_SHORT_MAC }} short on the Mac, {{ OLD_FLOOR_SHORT_CI }} short in CI. That verdict stands.
 
 </div>
 </div>

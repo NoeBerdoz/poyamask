@@ -5,13 +5,15 @@ export type Lesson = { lead: string; number: string; text: string; source: strin
 
 export const LESSONS: Lesson[] = [
   {
-    // docs/final-results.md:7-9 and 16-19: 954/1,080 on the Mac (Apple M5 Max), 951/1,080 on
-    // the hosted CI runner, same locked file. Issue #67 comment (issuecomment-7461271732),
-    // last paragraph: the control gave 895 on the Mac, 889 and 890 on two runners.
+    // docs/distillation.md:203-216 (6 December entry): the locked champion gave 958/1080 twice
+    // on Xeon 6975P-C (runs 47679087504, 47682085708), 957/1080 on Xeon Platinum 8573C (run
+    // 47680488755), 956/1080 earlier; 951/1080 in the founding CI run 47450043902
+    // (docs/final-results.md:16-19). Same CPU model, same count. data/champion.ts CLOUD_RANGE.
+    // Paired scoring since PR #154 (docs/distillation.md:218-234).
     lead: 'Same file, different CPU',
-    number: '954 / 951',
-    text: 'One int8 file found 954 values on a Mac, 951 on a cloud runner. A fair gate compares models on one machine.',
-    source: 'docs/final-results.md',
+    number: '951 to 958',
+    text: 'The same int8 file found 951 to 958 values on different cloud CPUs. So our gate now compares two models on one machine.',
+    source: 'docs/distillation.md',
   },
   {
     // docs/smart-goals.md:97-103, docs/distillation.md:147-154: the student missed the frozen
@@ -24,7 +26,7 @@ export const LESSONS: Lesson[] = [
     alert: true,
   },
   {
-    // docs/distillation.md:365-368: fp32 control 992 vs distilled 954, but control precision
+    // docs/distillation.md:430-433: fp32 control 992 vs distilled 954, but control precision
     // 91.9 % fails; after int8 the distilled student keeps 954, the control falls to 895.
     lead: 'Distillation paid off after int8',
     number: '954 / 895',

@@ -5,7 +5,7 @@
 // The same numbers: docs/demonstration.md lines 3, 69, 131 and 185.
 import type { Count } from './util'
 
-// The frozen demonstration floor: params.yaml:180 min_recall "837/1080" (77.50 %,
+// The frozen demonstration floor: params.yaml:190 min_recall "837/1080" (77.50 %,
 // docs/demonstration.md:3). A model passes when its exact T2-dev recall is at least this.
 export const DEMO_FLOOR: Count = { n: 837, of: 1080 }
 

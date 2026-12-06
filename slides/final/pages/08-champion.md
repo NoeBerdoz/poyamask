@@ -2,28 +2,27 @@
 part: 4
 eyebrow: Release rule
 clicks: 3
-source: 'Champion floors: params.yaml, CI release run 47450043902. Rule: docs/distillation.md.'
+source: 'Rule: docs/distillation.md, paired champion scoring, 6 December (PR #154). Old floor: CI run 47450043902.'
 ---
 
 <script setup lang="ts">
 // Every number of this slide comes from data/champion.ts (and its sources).
 import { CHAMPION, NEXT_MODEL, OLD_FLOOR } from '../data/champion'
-import { fmtCount, pct } from '../data/util'
 
-const champion = { label: 'Champion', name: CHAMPION.name, value: fmtCount(CHAMPION.recall), extra: `precision ${pct(CHAMPION.charPrecision)}` }
-const next = { label: NEXT_MODEL.name, name: 'not measured yet', need: `${fmtCount(NEXT_MODEL.mustMatchRecall)} or more`, extra: `precision ${pct(NEXT_MODEL.mustMatchPrecision)} or more` }
+const champion = { label: 'Champion', name: CHAMPION.name, value: 'scored in each run', extra: 'same job, same machine' }
+const next = { label: NEXT_MODEL.name, name: 'not trained yet', need: 'at least the champion', extra: 'recall and precision' }
 </script>
 
 # A new model ships only if it is at least as good as the champion
 
-Our gate measures both on the same {{ CHAMPION.recall.of.toLocaleString('en-US') }} test values.
+Our gate scores both models in the same run, on the same machine.
 
 <ChampionScene :champion="champion" :next="next" />
 
 <div class="honest-slot">
   <div class="honest beat" :class="{ on: $clicks >= 3 }">
     <div class="eyebrow">Before this rule</div>
-    <p>A fixed floor of {{ OLD_FLOOR.n }} refused our student at {{ CHAMPION.recall.n }}.</p>
+    <p>A fixed floor of {{ OLD_FLOOR.n }} refused our student.</p>
     <p>Our goal O1 still reports this as a miss.</p>
   </div>
 </div>
@@ -52,15 +51,14 @@ Our gate measures both on the same {{ CHAMPION.recall.of.toLocaleString('en-US')
 </style>
 
 <!--
-Target time 0:50. [speaker] Block 3 continues.
+Target time 0:45. [speaker] Block 3 continues.
 
-Who may replace the model in the app? The champion is the model the app installs today: our int8 student. Our gate measured 951 of 1,080 for it.
-[click] The next model is not trained yet. To ship, it must find 951 or more, with at least the same precision, on the same 1,080 test values.
-[click] Only then does it take the crown. Only then does it ship.
-[click] Why this rule? Before it, a fixed floor of 959 refused our own student at 951. We changed the rule for releases only. Our goal O1 still reports the miss.
+The champion is our int8 student, the model the app installs today.
+[click] The next model is not trained yet. To ship, it must find at least as many values as the champion, with at least the same precision.
+[click] Our gate scores both in the same run, on the same machine. Only then does the new model take the crown.
+[click] Why this rule? Before it, a fixed floor of 959 refused our own student. We changed the rule for releases only. Our goal O1 still reports the miss.
 
-Only if PR 154 is merged before the talk, add: since PR 154, the gate scores the champion and the new model side by side, on the same machine, in the same run.
-
-If asked: 951 is the count on GitHub's runner, where the gate runs. On our Mac the same file found 954. Both counts stand.
+If asked: the same file found between 951 and 958 values on different cloud CPUs. On one machine, the comparison is fair.
+If asked: has the student passed the paired gate? The first paired run is still to come.
 If asked: the gate also checks the Swiss identifiers, the size and the speed, as before.
 -->

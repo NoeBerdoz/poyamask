@@ -15,9 +15,9 @@ import { BAND, WID, WINDOWS, type Fig } from './band-data'
 import { useBeats, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
 
 const props = defineProps<{
-  // such as Champion / Our int8 student / 951/1,080 / precision 94.9 %
+  // such as Champion / Our int8 student / scored in each run / same job, same machine
   champion: { label: string; name: string; value: string; extra?: string }
-  // such as Next model / not measured yet / 951/1,080 or more / precision 94.9 % or more
+  // such as Next model / not trained yet / at least the champion / recall and precision
   next: { label: string; name: string; need: string; extra?: string }
 }>()
 
