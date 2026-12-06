@@ -6,20 +6,22 @@
 //   1  step 1, fine-tune: the teacher, v1 then v2, the same size
 //   2  step 2, distill: the student, 6 layers, learns from the teacher's scores
 //   3  step 3, quantize: the int8 student crosses to the laptop, 8.07 times smaller
-//   4  the cost of the project on Google Cloud, and the laptop it must run on
-// A model is a card, a step is an arrow with a verb. Every number: data/build.ts, data/size.ts,
-// data/distillation.ts, data/cost.ts and data/laptop.ts, each with its source.
+//   4  the cost of the whole project on Google Cloud, in one line
+// A model is a card, a step is an arrow with a verb. Only the numbers that matter: the share of
+// the 1,080 test values each model hides (a percentage, one decimal; the counts stay in the
+// notes and the appendix) and the size path. Every number: data/build.ts, data/size.ts,
+// data/distillation.ts and data/cost.ts, each with its source.
 // The slide's one red is the headline's emphasis: the figure stays ink.
 import { useBeats, inOutCubic, type Channels, type Seg } from './lib/beats'
 import { PUBLISHED, TEACHER_V1, TEACHER_V2, DISTILL } from '../data/build'
 import { SIZE_PATH, O3_TEACHER_BYTES, STUDENT_TIMES_SMALLER } from '../data/size'
 import { DISTILLED } from '../data/distillation'
 import { PROJECT_COST } from '../data/cost'
-import { REFERENCE_LAPTOP } from '../data/laptop'
+import { pct } from '../data/util'
 
 const W = 1136
 const MB = (b: number) => Math.round(b / 1e6).toLocaleString('en-US')
-const OF = PUBLISHED.t2dev.of.toLocaleString('en-US')
+const P = (n: number) => pct({ n, of: PUBLISHED.t2dev.of }).replace(' ', '\u00a0')
 const student = SIZE_PATH[SIZE_PATH.length - 1]
 
 // ---------- geometry, in figure coordinates ----------
@@ -125,35 +127,30 @@ const card = (i: number) => {
       <div class="tagrow"><span class="eyebrow">As published</span></div>
       <div class="mname">{{ PUBLISHED.name }}</div>
       <div class="spec"><span>{{ PUBLISHED.layers }} layers</span><span class="figure-num">{{ MB(O3_TEACHER_BYTES) }} MB</span></div>
-      <div class="hid"><span class="figure-num big">{{ PUBLISHED.t2dev.n }}</span><span class="of">of {{ OF }} hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(PUBLISHED.t2dev.n) }}</span><span class="of">values hidden</span></div>
     </div>
     <div class="model" :style="card(1)">
       <div class="tagrow"><span class="ver">v1</span><span class="to">then</span><span class="ver">v2</span></div>
       <div class="mname">The teacher</div>
-      <div class="spec"><span>{{ SIZE_PATH[0].layers }} layers</span><span class="figure-num">{{ MB(SIZE_PATH[0].bytes) }} MB</span></div>
-      <div class="hid"><span class="figure-num big"><span class="was">{{ TEACHER_V1.t2dev.n }}</span> &rarr; {{ TEACHER_V2.t2dev.n }}</span><span class="of">of {{ OF }} hidden</span></div>
+      <div class="spec"><span>{{ SIZE_PATH[0].layers }} layers, same size</span><span class="was">v1 hid {{ P(TEACHER_V1.t2dev.n) }}</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">values hidden</span></div>
     </div>
     <div class="model" :style="card(2)">
       <div class="tagrow"><span class="eyebrow">32-bit</span></div>
       <div class="mname">The student</div>
       <div class="spec"><span>{{ DISTILL.layers }} layers</span><span>smaller dictionary</span></div>
-      <div class="hid"><span class="figure-num big">{{ DISTILLED.fp32.recall.n }}</span><span class="of">of {{ OF }} hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">values hidden</span></div>
     </div>
     <div class="model ship" :style="card(3)">
       <div class="tagrow"><span class="eyebrow ink">int8, in our app</span></div>
       <div class="mname">The student we ship</div>
       <div class="spec"><span>{{ student.layers }} layers, <span class="figure-num">{{ MB(student.bytes) }} MB</span></span><span><span class="figure-num">{{ STUDENT_TIMES_SMALLER }}</span> times smaller</span></div>
-      <div class="hid"><span class="figure-num big">{{ DISTILLED.int8.recall.n }}</span><span class="of">of {{ OF }} hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">values hidden</span></div>
     </div>
 
-    <!-- what it cost, and where the last model runs -->
-    <div class="foot cloud" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
-      <span class="eyebrow">The whole project, {{ PROJECT_COST.from }} to {{ PROJECT_COST.to }}</span>
-      <p><span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> on Google Cloud, all paid by {{ PROJECT_COST.coveredBy }}.</p>
-    </div>
-    <div class="foot laptop" :style="{ top: FOOT_Y + 'px', left: LINE_X + 16 + 'px', width: W - LINE_X - 16 + 'px', ...rise(ch.foot) }">
-      <span class="eyebrow">Our reference laptop</span>
-      <p>{{ REFERENCE_LAPTOP.cpu }}, CPU only.</p>
+    <!-- what the whole project cost -->
+    <div class="foot" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
+      <p>The whole project cost <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> on Google Cloud, all paid by {{ PROJECT_COST.coveredBy }}.</p>
     </div>
   </div>
 </template>
@@ -162,7 +159,7 @@ const card = (i: number) => {
 .chain {
   position: relative;
   width: 1136px;
-  margin-top: 30px;
+  margin-top: 44px;
 }
 .ink {
   color: var(--ink);
@@ -294,7 +291,7 @@ const card = (i: number) => {
   line-height: 1.05;
   white-space: nowrap;
 }
-.hid .was {
+.spec .was {
   color: var(--muted-2);
 }
 .hid .of {

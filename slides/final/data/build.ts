@@ -11,6 +11,22 @@ import type { Count } from './util'
 // gender and times.
 export const PUBLISHED = { name: 'GLiNER2-PII', layers: 12, t2dev: { n: 959, of: 1080 } as Count }
 
+// Why we fine-tuned (slide "We fine-tuned the teacher"). The published model misses values we
+// must protect, and distillation needs a teacher stronger than the published model.
+export const WHY_FINETUNE = {
+  // docs/baselines.md:69-70 (T1, OpenPII-1M column of gliner2: TITLE 15 %, AGE 5 %) and :126
+  // "titles (15 %...), ages (5 %...) ... The model card has no label for them, so the model does
+  // not look for them". Restated in docs/smart-goals.md:19 (ages 5 %, titles 15 %).
+  titlesPct: 15,
+  agesPct: 5,
+  // docs/baselines.md:179 "Swiss, all gold types | gliner2 | 4,393 / 5,614 | 78.25 %";
+  // teacher v2: docs/teacher.md:55 "Swiss-set strict recall | 5,122/5,614".
+  swissPublished: { n: 4393, of: 5614 } as Count,
+  swissTeacherV2: { n: 5122, of: 5614 } as Count,
+  // docs/smart-goals.md:13 "We fine-tune a teacher, distill it into a small student, quantize the
+  // student"; :47 a fine-tuned teacher above the published model makes the student's floor reachable.
+}
+
 // Step 1, fine-tuning the teacher.
 export const TEACHER_V1 = {
   // docs/teacher.md:213: trained 2026-11-28 by cloud_training --full (a Vertex AI custom job),
