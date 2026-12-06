@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/cloud-training.md, docs/teacher.md, docs/distillation.md, docs/architecture.md. Cost: Google Cloud billing export, queried 6 December 2026.'
+source: 'docs/baselines.md, docs/cloud-training.md, docs/teacher.md, docs/distillation.md, docs/architecture.md. Cost: Google Cloud billing export, queried 6 December 2026.'
 ---
 
 # Training, tracking and cost, every number
@@ -10,6 +10,8 @@ import { GPU_RUNS, GPU_TIME, STUDENT_PHASE_BILL, PLACEMENT, CREDITS, DVC_EXAMPLE
 import { MLFLOW_PARTS } from '../data/mlflow'
 import { T2_DEV } from '../data/testset'
 import { PROJECT_COST } from '../data/cost'
+import { PUBLISHED, TEACHER_V1, TEACHER_V2, WHY_FINETUNE } from '../data/build'
+import { fmtCount, pct } from '../data/util'
 const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`).join(' ')
 </script>
 
@@ -17,6 +19,7 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 <div>
 
 ### Data and training
+- Why we fine-tuned: on T1 the published GLiNER2-PII found {{ WHY_FINETUNE.titlesPct }} % of titles and {{ WHY_FINETUNE.agesPct }} % of ages (it has no label for them), and {{ fmtCount(WHY_FINETUNE.swissPublished) }} ({{ pct(WHY_FINETUNE.swissPublished) }}) of our Swiss test values. Teacher v2 found {{ fmtCount(WHY_FINETUNE.swissTeacherV2) }} ({{ pct(WHY_FINETUNE.swissTeacherV2) }}). On T2-dev: published {{ fmtCount(PUBLISHED.t2dev) }}, teacher v1 {{ fmtCount(TEACHER_V1.t2dev) }}, teacher v2 {{ fmtCount(TEACHER_V2.t2dev) }}.
 - DVC versions the data, the test sets and the models. Git keeps a small pointer file, such as {{ DVC_EXAMPLE.pointer }}. The exact file sits in a Cloud Storage bucket.
 - Training runs as a Vertex AI custom job with one GPU. {{ GPU_RUNS[0].what }} on a {{ GPU_RUNS[0].gpu }}: {{ GPU_RUNS[0].time }}, {{ GPU_RUNS[0].cost }} before credits. {{ GPU_RUNS[1].what }} on an {{ GPU_RUNS[1].gpu }}: {{ GPU_RUNS[1].time }} of training.
 - From {{ GPU_TIME.from }} to {{ GPU_TIME.to }}: {{ GPU_TIME.computeH }} h computing, {{ GPU_TIME.waitH }} h waiting for a GPU, {{ GPU_TIME.idleWaitH }} h of it with no job computing at all.
@@ -34,5 +37,5 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 </div>
 
 <!--
-Appendix for readers, not presented. Numbers from data/cloud.ts, data/mlflow.ts and data/cost.ts.
+Appendix for readers, not presented. Numbers from data/cloud.ts, data/mlflow.ts, data/cost.ts and data/build.ts.
 -->
