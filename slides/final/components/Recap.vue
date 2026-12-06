@@ -51,7 +51,7 @@ const student = SIZE_PATH[SIZE_PATH.length - 1]
             <span v-else class="ph">{{ p.ph }}</span>
           </template>
         </p>
-        <p class="note label dark-note beat" :class="{ on: c >= 1 }">It sees only placeholders.</p>
+        <p class="note label dark-note beat" :class="{ on: c >= 1 }">It sees placeholders, not the name or number.</p>
       </Window>
     </div>
 
