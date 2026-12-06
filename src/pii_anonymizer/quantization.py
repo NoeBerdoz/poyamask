@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
 import torch
 from torch import nn
@@ -37,11 +38,22 @@ class _ActivationRangeLinear(QuantizedLinear):
 
 
 _ENGINE_LOCK = Lock()
+X86_MACHINES = ("x86_64", "amd64", "x86", "i386", "i686")
+ActivationRange = Literal["reduced"]
+
+
+def is_x86(machine: str) -> bool:
+    return machine.lower() in X86_MACHINES
+
+
+def is_x86_64(machine: str) -> bool:
+    """Only 64-bit x86 qualifies for the forced release mode, never 32-bit x86."""
+    return machine.lower() in ("x86_64", "amd64")
 
 
 def _engine_preferences(machine: str, supported: Sequence[str]) -> tuple[str, ...]:
     machine = machine.lower()
-    if machine in ("x86_64", "amd64", "x86", "i386", "i686"):
+    if machine in X86_MACHINES:
         engines = ("onednn", "x86", "fbgemm", "qnnpack")
     elif machine.startswith(("arm", "aarch64")):
         engines = ("qnnpack", "onednn", "x86", "fbgemm")
@@ -83,6 +95,16 @@ def _supports_full_range(engine: str) -> bool:
     packed = torch.ops.quantized.linear_prepack(weights, None)
     result = torch.ops.quantized.linear_dynamic(inputs, packed, reduce_range=False)
     return abs(result.item() - 2.0) < 0.01
+
+
+def _select_reduced_onednn(machine: str, supported: Sequence[str]) -> tuple[str, bool]:
+    # A fixed engine and range keep int8 counts independent of the runner's CPU generation.
+    if not is_x86_64(machine):
+        raise RuntimeError(f"Forced reduced activation range requires x86_64, not {machine!r}")
+    if "onednn" not in supported:
+        raise RuntimeError(f"Forced reduced activation range requires onednn, not in {supported}")
+    torch.backends.quantized.engine = "onednn"
+    return "onednn", False
 
 
 def _select_load_engine(engines: Sequence[str], mixed: bool) -> tuple[str, bool]:
@@ -171,13 +193,21 @@ def load_quantized_weights(
     path: Path,
     *,
     float_activation_pattern: re.Pattern[str] | None = None,
+    activation_range: ActivationRange | None = None,
 ) -> QuantizationRuntime:
     """Install int8 modules in a new model and restore the saved state.
 
     Load a fresh model from the checkpoint folder instead of copying or pickling the
     loaded model or reloading its state, since repacking uses the caller's engine
     while the modules retain their activation range.
+
+    `activation_range="reduced"` packs with onednn and reduced activations without the
+    full-range probe, and fails on other machines. `None` selects both automatically.
     """
+    if activation_range not in (None, "reduced"):
+        raise ValueError(f"Unsupported activation range {activation_range!r}")
+    if activation_range is not None and float_activation_pattern is None:
+        raise ValueError("A forced activation range needs float activation layers")
     mixed = float_activation_pattern is not None
     embedding_name = _embedding_name(model, embedding)
     state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
@@ -188,8 +218,13 @@ def load_quantized_weights(
         caller = backend.engine
         if not mixed and caller in engines:
             engines = (caller, *(engine for engine in engines if engine != caller))
-        # Probe before replacing modules so the untouched checkpoint can use any candidate.
-        engine, full_range = _select_load_engine(engines, mixed)
+        if activation_range == "reduced":
+            engine, full_range = _select_reduced_onednn(
+                platform.machine(), backend.supported_engines
+            )
+        else:
+            # Probe before replacing modules so the untouched checkpoint can use any candidate.
+            engine, full_range = _select_load_engine(engines, mixed)
         runtime = _pack_weights(
             model, embedding_name, state, engine, full_range, float_activation_pattern
         )

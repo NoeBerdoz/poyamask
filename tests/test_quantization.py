@@ -310,3 +310,143 @@ def test_int8_weights_round_trip(tmp_path):
     load_quantized_weights(reloaded, reloaded[0], path)
     torch.testing.assert_close(reloaded(tokens), model(tokens), rtol=0, atol=0)
     torch.testing.assert_close(reloaded(tokens), expected, rtol=0, atol=0.03)
+
+
+class _FakeBackend:
+    """Stands in for torch.backends.quantized so engine choice can be checked on any CPU."""
+
+    def __init__(self, supported, engine):
+        self.supported_engines = list(supported)
+        self.engine = engine
+        self.selected = []
+
+    def __setattr__(self, name, value):
+        if name == "engine" and "selected" in self.__dict__:
+            self.selected.append(value)
+        super().__setattr__(name, value)
+
+
+def _fake_backend(monkeypatch, machine, supported, caller):
+    backend = _FakeBackend(supported, caller)
+    monkeypatch.setattr(torch.backends, "quantized", backend)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    return backend
+
+
+def _dynamic_ranges(model):
+    return [
+        module.reduce_range
+        for module in model.modules()
+        if isinstance(module, quantization._ActivationRangeLinear)
+    ]
+
+
+def _no_probe(engine):
+    pytest.fail(f"The full-range probe ran for {engine}")
+
+
+@ISOLATE_ENGINE
+def test_default_selection_still_probes_and_may_pick_full_range(tmp_path, monkeypatch):
+    path, _, _ = _outlier_checkpoint(tmp_path)
+    probed = []
+    monkeypatch.setattr(quantization, "_supports_full_range", lambda e: probed.append(e) or True)
+    backend = _fake_backend(monkeypatch, "x86_64", ("onednn", "x86", "qnnpack"), "x86")
+    loaded, runtime = _load_outlier(path)
+    assert (runtime.engine, runtime.activation_range) == ("onednn", "full")
+    assert probed == ["onednn"]
+    assert _dynamic_ranges(loaded) == [False]
+    assert backend.engine == "x86"
+
+
+@ISOLATE_ENGINE
+@pytest.mark.parametrize("machine", ["x86_64", "AMD64"])
+def test_forced_reduced_range_uses_onednn_without_probe(tmp_path, monkeypatch, machine):
+    path, _, _ = _outlier_checkpoint(tmp_path)
+    monkeypatch.setattr(quantization, "_supports_full_range", _no_probe)
+    backend = _fake_backend(monkeypatch, machine, ("x86", "fbgemm", "onednn", "qnnpack"), "x86")
+    loaded = OutlierModel()
+    runtime = load_quantized_weights(
+        loaded,
+        loaded.word,
+        path,
+        float_activation_pattern=re.compile(re.escape(PROJECTION)),
+        activation_range="reduced",
+    )
+    assert runtime == quantization.QuantizationRuntime("onednn", "reduced", 1)
+    # onednn is set before any weights are packed, and the caller's engine comes back after.
+    assert backend.selected == ["onednn", "x86"]
+    assert backend.engine == "x86"
+    assert _dynamic_ranges(loaded) == [True]
+
+
+@ISOLATE_ENGINE
+@pytest.mark.parametrize(
+    ("machine", "supported", "message"),
+    [
+        ("arm64", ("qnnpack", "onednn"), "requires x86_64"),
+        ("aarch64", ("onednn",), "requires x86_64"),
+        ("x86", ("onednn", "x86", "qnnpack"), "requires x86_64"),
+        ("i386", ("onednn", "x86", "qnnpack"), "requires x86_64"),
+        ("i686", ("onednn", "x86", "qnnpack"), "requires x86_64"),
+        ("x86_64", ("x86", "fbgemm", "qnnpack"), "requires onednn"),
+    ],
+)
+def test_forced_reduced_range_fails_closed(tmp_path, monkeypatch, machine, supported, message):
+    path, _, _ = _outlier_checkpoint(tmp_path)
+    monkeypatch.setattr(quantization, "_supports_full_range", _no_probe)
+    backend = _fake_backend(monkeypatch, machine, supported, supported[0])
+    loaded = OutlierModel()
+    with pytest.raises(RuntimeError, match=message):
+        load_quantized_weights(
+            loaded,
+            loaded.word,
+            path,
+            float_activation_pattern=re.compile(re.escape(PROJECTION)),
+            activation_range="reduced",
+        )
+    assert backend.selected == []
+    assert type(loaded.head) is nn.Linear
+
+
+@ISOLATE_ENGINE
+@pytest.mark.parametrize(
+    ("activation_range", "pattern", "message"),
+    [
+        ("full", re.compile("unused"), "Unsupported activation range"),
+        ("reduced", None, "needs float activation layers"),
+    ],
+)
+def test_forced_range_rejects_unsupported_requests(tmp_path, activation_range, pattern, message):
+    path, _, _ = _outlier_checkpoint(tmp_path)
+    loaded = OutlierModel()
+    with pytest.raises(ValueError, match=message):
+        load_quantized_weights(
+            loaded,
+            loaded.word,
+            path,
+            float_activation_pattern=pattern,
+            activation_range=activation_range,
+        )
+
+
+@ISOLATE_ENGINE
+@pytest.mark.skipif("onednn" not in ENGINES, reason="onednn unavailable")
+def test_forced_reduced_range_on_real_onednn(tmp_path, monkeypatch):
+    path, tokens, expected = _outlier_checkpoint(tmp_path)
+    monkeypatch.setattr(quantization, "_supports_full_range", _no_probe)
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    before = torch.backends.quantized.engine
+    loaded = OutlierModel()
+    runtime = load_quantized_weights(
+        loaded,
+        loaded.word,
+        path,
+        float_activation_pattern=re.compile(re.escape(PROJECTION)),
+        activation_range="reduced",
+    )
+    assert (runtime.engine, runtime.activation_range) == ("onednn", "reduced")
+    assert torch.backends.quantized.engine == before
+    assert _dynamic_ranges(loaded) == [True]
+    torch.testing.assert_close(loaded(tokens), expected, rtol=0, atol=0.001)
+    # Reduced range saturates the 255 input, so the head output stays below the crossing.
+    assert _head_crossing(loaded) <= 0.5
