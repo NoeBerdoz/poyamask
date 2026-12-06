@@ -1,60 +1,102 @@
 ---
 theme: default
-title: What compression costs in protection
-info: Final talk, TSM_MachLeData, mid-December 2026. 8 minutes plus 3 minutes of questions.
+title: From the alp to the laptop
+info: Final talk, TSM_MachLeData, December 2026. 8 minutes plus 3 minutes of questions, the four of us presenting.
 exportFilename: final
+canvasWidth: 1280
+aspectRatio: 16/9
+colorSchema: light
+fonts:
+  provider: none
+transition: page-fade
+defaults:
+  layout: doc
+layout: cover
+src: ./pages/01-cover.md
 ---
 
-# What compression costs in protection
-
-Quantitative analysis of a distilled and quantized PII detector
-
-TODO: team names
-
----
-
-# Recap of the method (1 min)
-
-Teacher fine-tuning, distillation with a gold-label control, quantization.
-
-Pseudonymization, not anonymization: the mapping table on the device can put the real values back.
+<!--
+The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
+  block 1  slides 1 to 3   cover, recap, the MLOps loop          about 1:50
+  block 2  slides 4 to 6   compression, distillation, latency    about 2:05
+  block 3  slides 7 to 9   gate, champion, live demo             about 2:05
+  block 4  slides 10 to 13 T2-final, goals, lessons, questions   about 2:00
+Every number comes from data/*.ts, which names the source file and line of each one.
+The pages after Questions are a reader appendix: not presented.
+-->
 
 ---
-
-# The compression curve (2 min)
-
-TODO: recall and character precision against size, one point per step (fp32, pruned vocabulary, int8, distilled int8, then the options)
-
+src: ./pages/02-recap.md
 ---
 
-# Did distillation earn its place? (1.5 min)
-
-TODO: distilled student versus gold-label control at equal size and budget
-
+---
+src: ./pages/03-mlops-loop.md
 ---
 
-# Per-type recall and Swiss identifiers (1 min)
-
-TODO: per-type recall, reported with no threshold
-
+---
+src: ./pages/04-compression.md
 ---
 
-# Latency on the reference CPU (1 min)
-
-TODO: p50 and p95 of every curve point, against the O3 target of 1.5 times faster
-
+---
+src: ./pages/05-distillation.md
 ---
 
-# The app end to end (1 min)
-
-TODO: leaks in what the backend sends to OpenAI, utility through the app, restoration
-
+---
+src: ./pages/06-latency.md
 ---
 
-# SMART goals: met or not (0.5 min)
-
-TODO: one line per goal, with the measured number
-
+---
+src: ./pages/07-gate.md
 ---
 
-# Limits and questions
+---
+src: ./pages/08-champion.md
+---
+
+---
+src: ./pages/09-demo.md
+---
+
+---
+src: ./pages/10-t2final.md
+---
+
+---
+src: ./pages/11-goals.md
+---
+
+---
+src: ./pages/12-learned.md
+---
+
+---
+src: ./pages/13-questions.md
+---
+
+---
+src: ./pages/appendix-backup-app.md
+---
+
+---
+src: ./pages/appendix-size-latency.md
+---
+
+---
+src: ./pages/appendix-distillation.md
+---
+
+---
+src: ./pages/appendix-release.md
+---
+
+---
+src: ./pages/appendix-goals.md
+---
+
+---
+src: ./pages/appendix-definitions.md
+---
+
+---
+src: ./pages/appendix-references.md
+---
