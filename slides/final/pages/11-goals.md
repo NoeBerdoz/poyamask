@@ -29,6 +29,13 @@ One house per goal. Flowers mark a part that passed.
 
 <GoalsScene :goals="goals" />
 
+<style>
+/* lift the labels a little so a three-line part (O3) clears its roof */
+.goals-scene :deep(.goal) {
+  transform: translate(-50%, -24px);
+}
+</style>
+
 <!--
 Target time 0:40. [speaker] Block 4 continues.
 
