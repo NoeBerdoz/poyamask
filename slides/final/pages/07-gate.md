@@ -2,7 +2,7 @@
 part: 4
 eyebrow: Quality gate
 clicks: 3
-source: 'Demonstration runs of 5 and 6 December, public on issue #67.'
+source: 'Demonstration runs of 5 and 6 December, public on NoeBerdoz/tsm-machledata-anonymizer#67.'
 ---
 
 <script setup lang="ts">

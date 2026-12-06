@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/distillation.md, Development recall and precision (lines 360 to 384) and Quantization-aware training.'
+source: 'docs/distillation.md, Development recall and precision (lines 426 to 449) and Quantization-aware training.'
 ---
 
 # Distillation against the control, every number

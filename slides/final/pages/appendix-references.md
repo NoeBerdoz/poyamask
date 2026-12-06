@@ -20,7 +20,7 @@ Regulation (EU) 2016/679, General Data Protection Regulation (GDPR), Article 4(5
 
 Our repository, github.com/NoeBerdoz/tsm-machledata-anonymizer: docs/final-results.md, docs/distillation.md, docs/smart-goals.md, docs/demonstration.md, docs/benchmark-protocol.md, params.yaml, results/o4.md.
 
-Demonstration evidence: issue #67, comment of 6 December 2026, with the public GitHub Actions runs 47454047655, 47456065842, 47454069327 and 47675775444. Old-policy release run: 47450043902.
+Demonstration evidence: NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December 2026, with the public GitHub Actions runs 47454047655, 47456065842, 47454069327 and 47675775444. Old-policy release run: 47450043902. First release run under the paired champion rule (NoeBerdoz/tsm-machledata-anonymizer#154): 47696280393.
 
 Tools: DVC (dvc.org), MLflow (mlflow.org), Vertex AI (cloud.google.com/vertex-ai), GitHub Actions, Sentry (sentry.io), PyTorch (pytorch.org), Slidev (sli.dev).
 

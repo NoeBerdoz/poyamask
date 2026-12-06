@@ -2,7 +2,7 @@
 part: 2
 band: 3
 clicks: 3
-source: 'Demonstration runs of 5 and 6 December, public on issue #67.'
+source: 'Demonstration runs of 5 and 6 December, public on NoeBerdoz/tsm-machledata-anonymizer#67.'
 ---
 
 # Every model takes the same path to the laptop

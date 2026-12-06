@@ -15,10 +15,14 @@ export const CHAMPION = { name: 'Our int8 student' }
 // the candidate (docs/distillation.md:218-234). Merged on main in adc1887 (PR #154).
 export const PAIRED_SCORING_MERGED = true
 
-// To confirm: the first release run under the paired rule was still running on 6 December.
-// Flip to true and fill in the run id once a paired PASS of the champion is recorded.
-export const PAIRED_PASS_CONFIRMED = false
-export const PAIRED_PASS_RUN: string | null = null
+// The first release run under the paired rule PASSED: Actions run 47696280393 on main adc1887,
+// MLflow run af020f9256f14cde920abe203905f92a, AMD EPYC 9V45, oneDNN reduced range. The
+// champion and the candidate (the same locked file) both scored 956/1080 recall and 12072/12712
+// character precision in the same job: a tie, which passes. It proves the paired job runs and
+// the champion ties itself on one machine. No challenger has been tested under this rule.
+export const PAIRED_PASS_CONFIRMED = true
+export const PAIRED_PASS_RUN: string | null = '47696280393'
+export const PAIRED_PASS = { recall: { n: 956, of: 1080 } as Count, charPrecision: { n: 12072, of: 12712 } as Count }
 
 // History only. The founding static floors were the champion's counts in the CI release job
 // (Actions run 47450043902, MLflow 8aee0a76d980459f84ec246e0f0f0986). Since 6 December they
@@ -30,7 +34,7 @@ export const FOUNDING_CI = {
   run: '47450043902',
 }
 
-// The same locked file on the Mac (Apple M5 Max, QNNPACK) in W5: 954/1,080 and 12,052/12,724.
+// The same locked file on the Mac (QNNPACK; docs/distillation.md names its processor) in W5: 954/1,080 and 12,052/12,724.
 // docs/distillation.md:173-176, docs/final-results.md:7-9.
 export const CHAMPION_ON_MAC = { recall: { n: 954, of: 1080 } as Count, charPrecision: { n: 12052, of: 12724 } as Count }
 
@@ -38,7 +42,9 @@ export const CHAMPION_ON_MAC = { recall: { n: 954, of: 1080 } as Count, charPrec
 //   958/1080, 12083/12735 on Xeon 6975P-C (runs 47679087504 and 47682085708, identical)
 //   957/1080, 12082/12818 on Xeon Platinum 8573C (run 47680488755)
 //   956/1080, 12063/12754 earlier, CPUs not logged
-// With the founding CI count of 951 (run 47450043902): 951 to 958 for the same file.
+//   956/1080, 12072/12712 on AMD EPYC 9V45 (run 47696280393, the first paired release run)
+// With the founding CI count of 951 (run 47450043902, engine not recorded): 951 to 958 across
+// runs. With the runtime fixed: one CPU 958 twice, another 957, a third 956.
 export const CLOUD_RANGE = { low: 951, high: 958, of: 1080 }
 
 // The old fixed floor: GLiNER2-PII as published on T2-dev, 959/1,080 (docs/distillation.md:427).

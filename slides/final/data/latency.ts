@@ -22,9 +22,8 @@ export const INTEL: LatencyRow[] = [
 export const INTEL_P95_RATIO = 0.447
 export const INTEL_SPEEDUP = '2.2'
 
-// Apple M5 Max, QNNPACK for int8: the int8 student was slower than the 32-bit teacher here.
+// The Mac of docs/distillation.md, QNNPACK for int8: the int8 student was slower than the 32-bit teacher here.
 // docs/distillation.md:492-493 and table lines 498 and 501 (columns "Apple p50/p95 (ms)").
-export const MAC_CPU = 'Apple M5 Max'
 export const MAC = {
   teacherP95: 109.54, // docs/distillation.md:498
   studentP95: 148.78, // docs/distillation.md:501

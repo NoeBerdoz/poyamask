@@ -17,9 +17,9 @@ export const SIZE_PATH: SizeStep[] = [
   // docs/distillation.md:498 "Teacher v2 fp32 | 1,244,445,146 | ... | 991/1,080 (91.8%)"
   { id: 'teacher', label: 'Teacher', detail: 'fine-tuned, 32-bit floats', layers: 12, bytes: 1_244_445_146, t2dev: { n: 991, of: 1080 } },
   // docs/distillation.md:499 "Teacher v2 pruned fp32 | 719,813,224 | ... | 990/1,080 (91.7%)"
-  { id: 'pruned', label: 'Smaller dictionary', detail: 'only the tokens of our training texts', layers: 12, bytes: 719_813_224, t2dev: { n: 990, of: 1080 } },
+  { id: 'pruned', label: 'Smaller dictionary', detail: 'the tokens of our training texts', layers: 12, bytes: 719_813_224, t2dev: { n: 990, of: 1080 } },
   // docs/distillation.md:500 "Teacher v2 pruned int8 | 196,946,892 | ... | 964/1,080 (89.3%)"
-  { id: 'int8', label: 'int8 weights', detail: 'each weight stored in 1 byte', layers: 12, bytes: 196_946_892, t2dev: { n: 964, of: 1080 } },
+  { id: 'int8', label: 'int8 weights', detail: 'most weights use 1 byte', layers: 12, bytes: 196_946_892, t2dev: { n: 964, of: 1080 } },
   // docs/distillation.md:501 "Distilled PTQ int8 | 154,172,538 | ... | 954/1,080 (88.3%)"
   // = params.yaml:153 delivery.artifact_bytes 154172538
   { id: 'student', label: 'Student', detail: '6 layers instead of 12, int8', layers: 6, bytes: 154_172_538, t2dev: { n: 954, of: 1080 } },

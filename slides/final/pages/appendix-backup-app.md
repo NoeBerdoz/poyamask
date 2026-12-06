@@ -3,7 +3,7 @@ eyebrow: Backup for the live demo
 source: 'Screenshot of our app from docs/ui/restored-light.png, taken with the published GLiNER2-PII model before the student existed.'
 ---
 
-# Backup: the app on the laptop
+# Backup still of the app on the laptop
 
 <div class="still">
   <img src="/app-restored.png" alt="The app after an answer: the prompt with red personal values, the answer with the values put back, and the masking panel listing each value and its placeholder." />

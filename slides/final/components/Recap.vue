@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Slide 2: our project in one sentence, then the teacher and its student. Three states:
 //   0  a prompt on the laptop, its personal values in red
-//   1  the values turn into placeholders on the laptop; the cloud AI receives the placeholders
+//   1  the cloud AI receives the prompt with placeholders; the real values stay on the laptop
 //   2  the model behind it: a big teacher taught a small student, which runs in our app
 // Each click starts its CSS transition at once; going back reverses it; print shows state 2.
 import { computed, unref } from 'vue'
@@ -33,13 +33,10 @@ const student = SIZE_PATH[SIZE_PATH.length - 1]
         <p class="prompt">
           <template v-for="(p, i) in PROMPT" :key="i">
             <span v-if="!p.ph">{{ p.t }}</span>
-            <span v-else class="swap" :class="{ on: c >= 1 }">
-              <span class="val">{{ p.t }}</span>
-              <span class="ph">{{ p.ph }}</span>
-            </span>
+            <span v-else class="val">{{ p.t }}</span>
           </template>
         </p>
-        <p class="note label beat" :class="{ on: c >= 1 }">The real values stay here.</p>
+        <p class="note label beat" :class="{ on: c >= 1 }">The real values stay here, on the laptop.</p>
       </Window>
 
       <svg class="arrow" :class="{ on: c >= 1 }" width="96" height="24" viewBox="0 0 96 24" aria-hidden="true">
@@ -113,37 +110,8 @@ const student = SIZE_PATH[SIZE_PATH.length - 1]
 .dark-note {
   color: var(--on-dark-2);
 }
-/* A value and its placeholder share one slot: the value narrows away while the chip opens,
-   so the sentence closes up with no gap */
-.swap > * {
-  display: inline-block;
-  overflow: hidden;
-  white-space: nowrap;
-  vertical-align: bottom;
-  transition:
-    max-width var(--t-slow) var(--ease),
-    opacity var(--t-mid) var(--ease),
-    padding var(--t-slow) var(--ease);
-}
-.swap .val {
-  max-width: 12em;
+.val {
   color: var(--red);
-}
-.swap .ph {
-  max-width: 0;
-  opacity: 0;
-  padding-left: 0;
-  padding-right: 0;
-}
-.swap.on .val {
-  max-width: 0;
-  opacity: 0;
-}
-.swap.on .ph {
-  max-width: 9em;
-  opacity: 1;
-  padding-left: 0.36em;
-  padding-right: 0.36em;
 }
 .ph {
   font-family: var(--mono);

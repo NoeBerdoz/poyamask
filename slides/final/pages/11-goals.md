@@ -2,7 +2,7 @@
 part: 5
 eyebrow: SMART goals
 clicks: 5
-source: 'Status on 6 December. docs/smart-goals.md, docs/final-results.md, issue #67.'
+source: 'Status on 6 December. docs/smart-goals.md, docs/final-results.md, results/o4.md, NoeBerdoz/tsm-machledata-anonymizer#67.'
 ---
 
 <script setup lang="ts">
@@ -16,7 +16,7 @@ const goals = GOALS.map((g) => {
   // a part already measured, printed as it is (data/goals.ts keeps it short)
   if (g.done) lines.push({ text: g.done, kind: 'pass' })
   // O1's development check stays on record (data/goals.ts note, data/champion.ts)
-  if (g.id === 'O1') lines.push({ text: `Dev set: ${CHAMPION_ON_MAC.recall.n} of ${OLD_FLOOR.n}`, kind: 'miss' })
+  if (g.id === 'O1') lines.push({ text: `Dev set: ${CHAMPION_ON_MAC.recall.n} hidden, target ${OLD_FLOOR.n}`, kind: 'miss' })
   return { id: g.id, name: g.name, status: g.status, lines }
 })
 </script>
@@ -31,9 +31,9 @@ Each heart is one goal. Grey means not decided yet.
 Target time 0:40. [speaker] Block 4 continues.
 
 Our five goals. None is decided yet: some wait for the final test set, some for one last measurement.
-[click] Protection. T1 passed. On our development set, the student found 954 of the 959 needed. That miss stays in our report.
+[click] Protection. T1 passed. On our development set, the student hid 954 values. Our target was 959. That miss stays in our report.
 [click] Utility. Precision passed. The run through the app is to come.
 [click] Compression. Size met: 8.07 times smaller. Speed still to measure.
-[click] No app leak. Passed with the published model. Student run to come.
+[click] No app leak. The published model passed the two checks we captured. The rest is to come.
 [click] MLOps. 0 of 2 installs without a passing gate. The alert is still to do.
 -->

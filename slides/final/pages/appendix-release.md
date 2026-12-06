@@ -1,13 +1,13 @@
 ---
 eyebrow: Appendix for readers
-source: 'Issue #67, comment of 6 December 2026. docs/demonstration.md. docs/distillation.md, Inputs and failures (PR #154). params.yaml, quality_gate.'
+source: 'NoeBerdoz/tsm-machledata-anonymizer#67 (6 December) and NoeBerdoz/tsm-machledata-anonymizer#154. docs/distillation.md, params.yaml.'
 ---
 
 # The gate and the champion rule, every number
 
 <script setup>
 import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS } from '../data/gate'
-import { FOUNDING_CI, CHAMPION_ON_MAC, CLOUD_RANGE, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED, PAIRED_PASS_CONFIRMED, PAIRED_PASS_RUN } from '../data/champion'
+import { FOUNDING_CI, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED, PAIRED_PASS_CONFIRMED, PAIRED_PASS_RUN, PAIRED_PASS } from '../data/champion'
 import { fmtCount, pct } from '../data/util'
 </script>
 
@@ -36,9 +36,9 @@ import { fmtCount, pct } from '../data/util'
 </div>
 <div>
 
-- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's on T2-dev, {{ PAIRED_SCORING_MERGED ? 'scored in the same job, on the same machine' : 'against fixed floors' }}, plus the size, speed, Swiss and teacher checks. Equality passes. First paired pass: {{ PAIRED_PASS_CONFIRMED ? 'run ' + PAIRED_PASS_RUN : 'to confirm' }}.
-- Founding champion: our int8 student. Its first CI floors were {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}), now history. Since 6 December the release job scores the champion in the same job. On cloud CPUs it found {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }}, on our Mac {{ CHAMPION_ON_MAC.recall.n }}.
-- The old fixed floor, {{ fmtCount(OLD_FLOOR) }}, refused it: {{ OLD_FLOOR_SHORT_MAC }} short on the Mac, {{ OLD_FLOOR_SHORT_CI }} short in CI. That verdict stands.
+- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's, {{ PAIRED_SCORING_MERGED ? 'scored in the same job on the same machine' : 'against fixed floors' }}. Equality passes. The size, speed, Swiss and teacher checks still apply.
+- First paired release run: {{ PAIRED_PASS_CONFIRMED ? 'passed (run ' + PAIRED_PASS_RUN + '). The champion tied itself at ' + fmtCount(PAIRED_PASS.recall) + '. No new model tested yet.' : 'to confirm.' }}
+- Founding CI floors, now history: {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}). The old fixed floor of {{ OLD_FLOOR.n }} refused our student, {{ OLD_FLOOR_SHORT_MAC }} short on the Mac and {{ OLD_FLOOR_SHORT_CI }} in CI.
 
 </div>
 </div>

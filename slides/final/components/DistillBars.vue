@@ -21,9 +21,9 @@ const drop = CONTROL.fp32.recall.n - CONTROL.int8.recall.n
 <template>
   <div class="dist">
     <div class="group">
-      <div class="gh eyebrow">Before int8 / 32-bit floats</div>
+      <div class="gh eyebrow">Before int8 / 32-bit floats / values hidden, of 1,080</div>
       <div class="row">
-        <div class="who">Control student<span class="sub">learned from labels only</span></div>
+        <div class="who">Control student<span class="sub">learns from the labels</span></div>
         <div class="track"><div class="fill" :style="{ width: w(CONTROL.fp32.recall.n) + 'px' }" /></div>
         <div class="v figure-num">{{ CONTROL.fp32.recall.n }}</div>
         <div class="p" :class="fails(CONTROL.fp32.charPrecision) ? 'fail' : 'ok'">
@@ -32,7 +32,7 @@ const drop = CONTROL.fp32.recall.n - CONTROL.int8.recall.n
         </div>
       </div>
       <div class="row">
-        <div class="who">Our student<span class="sub">learned from the teacher</span></div>
+        <div class="who">Our student<span class="sub">also from the teacher's scores</span></div>
         <div class="track"><div class="fill" :style="{ width: w(DISTILLED.fp32.recall.n) + 'px' }" /></div>
         <div class="v figure-num">{{ DISTILLED.fp32.recall.n }}</div>
         <div class="p ok">
@@ -43,7 +43,7 @@ const drop = CONTROL.fp32.recall.n - CONTROL.int8.recall.n
     </div>
 
     <div class="group g2" :class="{ on: c >= 1 }">
-      <div class="gh eyebrow">After int8 / 1 byte per weight, both 154 MB</div>
+      <div class="gh eyebrow">After int8 / most weights in 1 byte, both 154 MB</div>
       <div class="row">
         <div class="who">Control student</div>
         <div class="track"><div class="fill shrink" :style="{ width: controlInt8W + 'px' }" /></div>
@@ -56,7 +56,7 @@ const drop = CONTROL.fp32.recall.n - CONTROL.int8.recall.n
         <div class="v figure-num">{{ DISTILLED.int8.recall.n }}</div>
         <div class="p ok">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7.6l3.3 3.2L12.2 3.4" /></svg>
-          no loss
+          same count
         </div>
       </div>
     </div>

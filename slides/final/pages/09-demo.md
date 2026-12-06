@@ -11,7 +11,7 @@ band: 9
     <ol>
       <li><span class="mono">01</span> The app installs the approved model and shows its version.</li>
       <li><span class="mono">02</span> We send a prompt with made-up personal data.</li>
-      <li><span class="mono">03</span> Only placeholders leave the laptop. The answer comes back with the real values.</li>
+      <li><span class="mono">03</span> The app sends this prompt with the name and AVS number replaced. It puts them back on the laptop when the reply arrives.</li>
     </ol>
   </div>
 </div>
@@ -51,7 +51,7 @@ band: 9
 <!--
 Target time 0:30. [speaker] Block 3 ends here. Switch to the app on the laptop.
 
-Now the real thing. Here is our app, on this laptop. It installs pii-student-demo, the version the gate passed. We type a prompt with made-up data. Only placeholders leave the laptop. The answer comes back with the real values.
+Now the real thing. Here is our app, on this laptop. It installs pii-student-demo, the version the gate passed. We type a prompt with made-up data. The app sends it with the name and AVS number replaced, and puts them back on the laptop when the reply arrives.
 
 If the demo fails: open the backup still. In the presenter view, press G, type 14, press Enter. Then go back with G and 10.
 -->

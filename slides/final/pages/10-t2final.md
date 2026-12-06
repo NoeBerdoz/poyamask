@@ -5,7 +5,7 @@ band: 10
 
 # T2-final results, *to come*
 
-We test the chosen models once, on texts no model has seen.
+We kept these texts out of training and model selection.
 
 <div class="t2f">
   <span class="todo-chip">T2-final: to measure</span>

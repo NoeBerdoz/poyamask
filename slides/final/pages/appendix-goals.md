@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/smart-goals.md (frozen at the seminar talk, 16 November 2026). docs/final-results.md. results/o4.md. Issue #67, comment of 6 December 2026.'
+source: 'docs/smart-goals.md (frozen at the seminar talk, 16 November 2026). docs/final-results.md. results/o4.md. NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December 2026.'
 ---
 
 # Our five goals on 6 December

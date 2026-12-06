@@ -35,7 +35,7 @@ export const GOALS: Goal[] = [
     name: 'Protection',
     rule: 'Student keeps 95 % of the teacher, never below the published model',
     status: 'pending',
-    note: 'Development check missed by 5 (954 of 959). Final verdict on T2-final.',
+    note: 'Development check: 954 hidden, target 959. Final verdict on T2-final.',
     done: 'T1 passed',
   },
   {
@@ -69,7 +69,7 @@ export const GOALS: Goal[] = [
     name: 'No app leak',
     rule: '0 leaks added by the app, exact restoration, no silent failure',
     status: 'pending',
-    note: 'Passed with the published model. Run with the student to come.',
+    note: 'The published model passed the two checks we captured. The student, monitoring events and provider payload still need checks.',
   },
   {
     // docs/smart-goals.md:116-126: 0 installs without a passing gate, five scenarios by 7 Dec.
