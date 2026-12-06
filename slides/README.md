@@ -25,3 +25,18 @@ Each slide of the seminar deck lives in its own file in `seminar/pages/`, and `s
 The slides after "Questions?" are an appendix for readers. We do not present them, but they make the PDF explain the theory on its own.
 
 We fill in the numbers in two files. `seminar/data/baseline.ts` holds the v0 baselines, and `seminar/data/goals.ts` holds the short form of the SMART goals.
+
+## Final deck design
+
+The final deck follows the same design rules as the seminar deck (`seminar/THEME.md`): paper, ink, one red, Instrument Sans and Fragment Mono. Its fonts, `style.css`, layouts and basic components are copies in `final/`, so the seminar deck stays unchanged.
+
+Each slide lives in its own file in `final/pages/`, listed in `final/slides.md`. Slides 1, 7, 8, 11 and 13 carry the procession art (`final/components/art/`). A data slide with `band: n` in its frontmatter shows the thin procession band at its foot, placed by `final/slide-top.vue`.
+
+Every number on a slide comes from `final/data/*.ts`. Each value has a comment that names its source file and line, such as `docs/distillation.md` or `params.yaml`. A number we do not have yet stays a visible "to measure" chip.
+
+The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The pages after "Questions?" are a backup still for the live demo and an appendix for readers.
+
+```sh
+npm run dev:final     # live preview
+npm run export:final  # PDF, each slide in its final state
+```
