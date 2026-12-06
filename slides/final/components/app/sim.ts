@@ -38,17 +38,19 @@ export const ARCHIVE_MB = ARCHIVE_BYTES / 1e6
 
 // ---------- the clock (app seconds) ----------
 
+// The download runs in real time (AppDemo.vue tweens these 1.5 app seconds over 1.5 s), so the
+// speed and the time left it shows match what the room sees. The other steps are shortened.
 export const T = {
-  dlEnd: 5.4, // download done
-  verifyEnd: 6.2, // archive checked against the approved SHA-256
-  extractEnd: 6.9,
-  ready: 9.1, // model loaded and installed
-  installed: 10, // end of click 1
-  typed: 15.9, // end of typing, Send
-  checked: 16.55, // the model has read the text (the CPU is busy from Send to here)
-  detected: 16.4, // end of click 2, while the CPU is still busy
-  waiting: 18.4, // end of click 3
-  done: 21.4, // end of click 4
+  dlEnd: 1.5, // download done
+  verifyEnd: 2.3, // archive checked against the approved SHA-256
+  extractEnd: 3.0,
+  ready: 5.2, // model loaded and installed
+  installed: 6.1, // end of click 1
+  typed: 12.0, // end of typing, Send
+  checked: 12.65, // the model has read the text (the CPU is busy from Send to here)
+  detected: 12.5, // end of click 2, while the CPU is still busy
+  waiting: 14.5, // end of click 3
+  done: 17.5, // end of click 4
 }
 
 // The install step the app is on: 0 offer, 1 download, 2 verify, 3 extract, 4 load, 5 installed
@@ -72,7 +74,7 @@ const noise = (k: number) => {
   return s - Math.floor(s) - 0.5
 }
 
-// Download speed in MB/s around the pace that ends the download at T.dlEnd
+// Download speed in MB/s around the pace that ends the download at T.dlEnd (about 84 MB/s)
 const PACE = ARCHIVE_MB / T.dlEnd
 export function speedAt(t: number) {
   const k = Math.floor(t / POLL)
@@ -88,14 +90,14 @@ type Key = [number, number]
 // while it checks and unpacks the file, more while it loads the model, about half while the
 // model reads the text (4 threads), quiet again while it waits for the cloud.
 const CPU: Key[] = [
-  [-60, 1], [0, 1], [0.3, 4], [5.4, 5], [5.5, 12], [6.85, 12], [7.0, 14], [7.3, 31], [8.9, 36], [9.2, 4],
-  [10, 1], [15.9, 1], [15.95, 44], [16.55, 49], [16.7, 3], [17.2, 1], [19.6, 1], [19.7, 6], [20.1, 1], [40, 1],
+  [-60, 1], [0, 1], [0.1, 4], [1.5, 5], [1.6, 12], [2.95, 12], [3.1, 14], [3.4, 31], [5.0, 36], [5.3, 4],
+  [6.1, 1], [12.0, 1], [12.05, 44], [12.65, 49], [12.8, 3], [13.3, 1], [15.7, 1], [15.8, 6], [16.2, 1], [40, 1],
 ]
 // Memory of the app's process, in GB: small before a model exists, about 1.2 GB once the
 // student is loaded. For scale only: the running app showed 1.17 GB with v1 loaded.
 const RAM: Key[] = [
-  [-60, 0.1], [0, 0.1], [5.4, 0.13], [6.9, 0.16], [7.2, 0.31], [8.3, 0.98], [9.1, 1.15], [10, 1.17],
-  [15.95, 1.17], [16.5, 1.19], [40, 1.19],
+  [-60, 0.1], [0, 0.1], [1.5, 0.13], [3.0, 0.16], [3.3, 0.31], [4.4, 0.98], [5.2, 1.15], [6.1, 1.17],
+  [12.05, 1.17], [12.6, 1.19], [40, 1.19],
 ]
 
 function interp(keys: Key[], t: number) {

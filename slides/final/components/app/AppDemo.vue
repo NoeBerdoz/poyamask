@@ -38,16 +38,18 @@ function target(n: number): Channels {
 }
 const at = (k: string, to: number, start: number, dur = 0, ease = linear): Seg => ({ k, to, at: start, dur, ease })
 const beats: Record<number, Seg[]> = {
-  // Install: the button goes down at once, then the clock runs the install steps
+  // Install: the button goes down at once and the card turns into the install panel 40 ms
+  // later. The download runs in real time (T.dlEnd app seconds over as many seconds), so its
+  // speed and time left match the screen; verify, extract and load are shortened.
   1: [
-    at('press', 1, 0, 90),
-    at('press', 0, 150, 260),
-    at('go', 1, 130),
-    at('clock', T.dlEnd, 130, 1200),
-    at('clock', T.verifyEnd, 1330, 280),
-    at('clock', T.extractEnd, 1610, 220),
-    at('clock', T.ready, 1830, 460),
-    at('clock', T.installed, 2290, 200),
+    at('press', 1, 0, 60),
+    at('press', 0, 90, 220),
+    at('go', 1, 40),
+    at('clock', T.dlEnd, 40, T.dlEnd * 1000),
+    at('clock', T.verifyEnd, 1540, 240),
+    at('clock', T.extractEnd, 1780, 180),
+    at('clock', T.ready, 1960, 360),
+    at('clock', T.installed, 2320, 160),
   ],
   // Type, Send, find: the first letter appears at once
   2: [
@@ -193,7 +195,7 @@ const panel = computed(() => {
     version: !started ? 'no model installed' : ready ? PILOT_VERSION : 'installing...',
     live: ready,
     ms: ch.ms > 0.001 ? String(Math.round(ch.ms * MASKING_MS)) : '-',
-    msNote: ch.ms > 0.001 ? `Our student's median on an ${MASKING_CPU}.` : 'Appears after the first message.',
+    msNote: ch.ms > 0.001 ? `Our student's median, ${MASKING_CPU}.` : 'Appears after the first message.',
     gauges: [
       {
         label: 'CPU, this app',
@@ -211,6 +213,7 @@ const panel = computed(() => {
 <template>
   <div class="ad-demo" :style="{ opacity: fade }">
     <Window class="ad-win" title="127.0.0.1:8501" tag="simulation">
+      <template #bar><span class="todo-chip ad-illus">Speed, CPU, memory: illustration</span></template>
       <div class="ad-app">
         <AppSide :v="side" />
         <AppChat :v="chat" />
@@ -227,6 +230,11 @@ const panel = computed(() => {
 .ad-win {
   --win-bar: 32px;
   height: 432px;
+}
+/* the honesty label, in the deck's dashed chip for what is not measured */
+.ad-illus {
+  font-size: 14px;
+  padding: 2px 9px 3px;
 }
 .ad-app {
   position: absolute;

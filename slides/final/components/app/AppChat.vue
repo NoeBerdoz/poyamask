@@ -238,7 +238,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   gap: 5px;
   margin-top: 6px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 11.5px; /* the app's own size: at 12 px the four steps no longer fit one line */
   line-height: 1.3;
   color: var(--muted-2);
 }
@@ -284,7 +284,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 }
 .ad-who {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.35;
   color: var(--muted-2);
   margin: 1px 0 4px;
@@ -323,7 +323,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   gap: 5px;
   margin-top: 3px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 .ad-note svg {

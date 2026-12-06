@@ -119,7 +119,7 @@ const flap = (p: number) => ({
   align-items: center;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted-2);
   white-space: nowrap;
 }
@@ -179,7 +179,7 @@ const flap = (p: number) => ({
   align-items: center;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.05em;
   color: var(--muted-2);
 }
@@ -271,7 +271,7 @@ const flap = (p: number) => ({
   color: var(--muted);
 }
 .ad-note {
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.35;
   color: var(--muted-2);
   margin-bottom: 8px;
