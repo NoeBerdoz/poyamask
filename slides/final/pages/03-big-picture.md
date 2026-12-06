@@ -3,7 +3,6 @@ part: 2
 eyebrow: The big picture
 band: 3
 clicks: 4
-source: 'Hidden: personal values fully masked in T2-dev, our development texts, model alone. Cost: Google Cloud billing export, queried 6 December 2026.'
 ---
 
 # Three steps took our model *from the cloud to the laptop*
@@ -21,4 +20,6 @@ Here is the whole path. We started from GLiNER2-PII, a public model. It hides 95
 
 If asked: the whole project cost 37 dollars 45 on Google Cloud, all paid by education credits. The cost is gross, from 2 November to 6 December. Vertex AI 28.43 dollars, Compute Engine 8.05, the rest under 1 dollar.
 If asked: our reference laptop has an Intel Core i5-1130G7, 4 cores and 16 GB of memory.
+
+Sources: Hidden: personal values fully masked in T2-dev, our development texts, model alone. Cost: Google Cloud billing export, queried 6 December 2026.
 -->

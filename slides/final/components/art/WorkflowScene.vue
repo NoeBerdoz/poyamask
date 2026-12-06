@@ -5,18 +5,22 @@
 // on the road stands under its step: the meadow under the first steps (the alp, where models
 // are trained), the gate under GATE, the armailli who lets a cow through under APPROVAL, the
 // road down to the village under REGISTRY and APP.
-//   0  data, training, tracking: the line runs over the first three steps; one card names what
-//      each of them keeps; the herd walks up to the shut gate
-//   1  the gate: the line runs on to GATE and the gate card comes in, with our test values,
+// One step of the trail per click, so each step has its own moment:
+//   0  data: only the first step is lit; the card names what DVC keeps; the herd walks up to
+//      the shut gate
+//   1  training: the line runs on to the second step, its column comes into the card
+//   2  tracking: the line runs on to the third step, its column comes into the card
+//   3  the gate: the line runs on to GATE and the gate card comes in, with our test values,
 //      an example text and the bar. The weaker model is tested: in the example it misses a
 //      value, its patches turn red, a red cross rises and it turns back to the meadow; our
 //      student steps up to the gate
-//   2  our student is tested: it hides both values, the gate opens, it walks through, a check
+//   4  our student is tested: it hides both values, the gate opens, it walks through, a check
 //      rises over it, the gate shuts behind it
-//   3  approval: a person reviews the gate result, ticks the environment and approves
-//   4  registry and app: the version gets its number, the app checks the file and installs it;
-//      the student walks a few steps on down the road, behind the armailli
-//   5  the gate card comes back: our student takes the queen's crown, the bar rises from the
+//   5  approval: a person reviews the gate result, ticks the environment and approves
+//   6  registry: the version gets its number; the student walks a few steps on down the road,
+//      behind the armailli
+//   7  app: the line reaches the app, which checks the file and installs it
+//   8  the gate card comes back: our student takes the queen's crown, the bar rises from the
 //      demo floor to the champion, the next model (a pale cow, not trained yet) comes to the
 //      gate, and the line closes into a loop from the app back to the data
 // Words and numbers come in as props from the page. The scene's one red is a failure: the
@@ -73,22 +77,26 @@ const HEAD_Y = 100 // a badge sits this far above a cow's ground
 const BADGE_R = 17
 
 // ---------- states ----------
-// i0..i4: the cards (intro, gate, approval, ship); sw: the gate card shows the rule
-const CUR = [2, 3, 3, 4, 6, 7] // the step told on each click (7: past the last step)
+// i0..i4: the cards (intro, gate, approval, ship); c1, c2: the second and third columns of the
+// intro card; app: the app's half of the ship card; sw: the gate card shows the rule
+const CUR = [0, 1, 2, 3, 3, 4, 5, 6, 7] // the step told on each click (7: past the last step)
 const inOutSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2
 const part = (v: number, a: number, b: number) => Math.max(0, Math.min(1, (v - a) / (b - a)))
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 function target(n: number): Channels {
   const c: Channels = {
-    pan: 0, fill: 2, loop: 0, i0: 1, i1: 0, i3: 0, i4: 0, t1: 0, t2: 0, sw: 0,
-    x1: Q1, y1: 0, f1: 1, m1: 0, b1: 0, x3: Q2, b3: 0, gate: 0, ok: 0, reg: 0, xl: L0,
+    pan: 0, fill: 0, loop: 0, i0: 1, c1: 0, c2: 0, i1: 0, i3: 0, i4: 0, t1: 0, t2: 0, sw: 0,
+    x1: Q1, y1: 0, f1: 1, m1: 0, b1: 0, x3: Q2, b3: 0, gate: 0, ok: 0, reg: 0, app: 0, xl: L0,
     cr: 0, bar: 0, xg: N0, go: 0,
   }
-  if (n >= 1) Object.assign(c, { fill: 3, i0: 0, i1: 1, t1: 1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, x3: Q1 })
-  if (n >= 2) Object.assign(c, { t2: 1, x3: P, b3: 1 })
-  if (n >= 3) Object.assign(c, { fill: 4, i1: 0, i3: 1, ok: 1 })
-  if (n >= 4) Object.assign(c, { fill: 6, i3: 0, i4: 1, reg: 1, x3: A, xl: L1 })
-  if (n >= 5) Object.assign(c, { i4: 0, i1: 1, sw: 1, cr: 1, bar: 1, xg: QN, go: 1, loop: 1 })
+  if (n >= 1) Object.assign(c, { fill: 1, c1: 1 })
+  if (n >= 2) Object.assign(c, { fill: 2, c2: 1 })
+  if (n >= 3) Object.assign(c, { fill: 3, i0: 0, i1: 1, t1: 1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, x3: Q1 })
+  if (n >= 4) Object.assign(c, { t2: 1, x3: P, b3: 1 })
+  if (n >= 5) Object.assign(c, { fill: 4, i1: 0, i3: 1, ok: 1 })
+  if (n >= 6) Object.assign(c, { fill: 5, i3: 0, i4: 1, reg: 1, x3: A, xl: L1 })
+  if (n >= 7) Object.assign(c, { fill: 6, app: 1 })
+  if (n >= 8) Object.assign(c, { i4: 0, i1: 1, sw: 1, cr: 1, bar: 1, xg: QN, go: 1, loop: 1 })
   return c
 }
 // One step forward: the card of the past step leaves to the left, the ink line runs on, the
@@ -98,8 +106,15 @@ const step = (from: string, to: string, fill: number, dur = 650): Seg[] => [
   { k: 'fill', to: fill, at: 0, dur, ease: inOutCubic },
   { k: to, to: 1, at: 360, dur: 420 },
 ]
+// the line runs on to the next of the first three steps and its column comes into the card
+const grow = (col: string, fill: number): Seg[] => [
+  { k: 'fill', to: fill, at: 0, dur: 600, ease: inOutCubic },
+  { k: col, to: 1, at: 260, dur: 420 },
+]
 const beats: Record<number, Seg[]> = {
-  1: [
+  1: grow('c1', 1),
+  2: grow('c2', 2),
+  3: [
     ...step('i0', 'i1', 3),
     { k: 't1', to: 1, at: 420, dur: 650, ease: linear },
     { k: 'b1', to: 1, at: 900, dur: 700, ease: linear },
@@ -109,21 +124,25 @@ const beats: Record<number, Seg[]> = {
     { k: 'y1', to: 1, at: 1420, dur: 700, ease: inOutCubic },
     { k: 'x3', to: Q1, at: 1800, dur: 800, ease: inOutCubic },
   ],
-  2: [
+  4: [
     { k: 't2', to: 1, at: 0, dur: 600, ease: linear },
     { k: 'gate', to: 1, at: 420, dur: 380, ease: outCubic },
     { k: 'x3', to: P, at: 580, dur: 1150, ease: inOutCubic },
     { k: 'b3', to: 1, at: 1500, dur: 700, ease: linear },
     { k: 'gate', to: 0, at: 1700, dur: 420, ease: inOutCubic },
   ],
-  3: [...step('i1', 'i3', 4), { k: 'ok', to: 1, at: 820, dur: 700, ease: linear }],
-  4: [
-    ...step('i3', 'i4', 6, 900),
-    { k: 'reg', to: 1, at: 700, dur: 900, ease: linear },
+  5: [...step('i1', 'i3', 4), { k: 'ok', to: 1, at: 820, dur: 700, ease: linear }],
+  6: [
+    ...step('i3', 'i4', 5),
+    { k: 'reg', to: 1, at: 620, dur: 500, ease: linear },
     { k: 'xl', to: L1, at: 0, dur: 1300, ease: inOutCubic },
     { k: 'x3', to: A, at: 160, dur: 1200, ease: inOutCubic },
   ],
-  5: [
+  7: [
+    { k: 'fill', to: 6, at: 0, dur: 600, ease: inOutCubic },
+    { k: 'app', to: 1, at: 200, dur: 900, ease: linear },
+  ],
+  8: [
     { k: 'i4', to: 0, at: 0, dur: 280 },
     { k: 'i1', to: 1, at: 300, dur: 420 },
     { k: 'sw', to: 1, at: 0, dur: 0 },
@@ -134,14 +153,11 @@ const beats: Record<number, Seg[]> = {
     { k: 'loop', to: 1, at: 450, dur: 1300, ease: inOutCubic },
   ],
 }
-// on entry the line runs over the first three steps, the camera comes down the road and the
-// herd walks up to the gate
+// on entry the camera comes down the road and the herd walks up to the gate; only the first
+// step is lit
 const entry = {
-  from: { fill: 0, pan: -150 },
-  segs: [
-    { k: 'fill', to: 2, at: 120, dur: 1100, ease: inOutCubic },
-    { k: 'pan', to: 0, at: 0, dur: 1300, ease: outCubic },
-  ] as Seg[],
+  from: { pan: -150 },
+  segs: [{ k: 'pan', to: 0, at: 0, dur: 1300, ease: outCubic }] as Seg[],
 }
 const { ch, fade, clicks } = useBeats({ target, beats, entry })
 const cur = computed(() => CUR[Math.max(0, Math.min(CUR.length - 1, clicks.value))])
@@ -158,17 +174,17 @@ const LOOP = `M ${sx(6)} ${TRAIL_Y - 10} V ${LOOP_Y + 12} Q ${sx(6)} ${LOOP_Y} $
 // ---------- the cards ----------
 type CardId = 'i0' | 'i1' | 'i3' | 'i4'
 const CARDS: Record<CardId, { left: number; width: number; stems: number[]; shows: number[] }> = {
-  i0: { left: 72, width: 560, stems: [0, 1, 2], shows: [0] },
-  i1: { left: sx(3) - 412, width: 824, stems: [3], shows: [1, 2, 5] },
-  i3: { left: sx(4) - 300, width: 560, stems: [4], shows: [3] },
-  i4: { left: 1208 - 560, width: 560, stems: [5, 6], shows: [4] },
+  i0: { left: 72, width: 560, stems: [0, 1, 2], shows: [0, 1, 2] },
+  i1: { left: sx(3) - 412, width: 824, stems: [3], shows: [3, 4, 8] },
+  i3: { left: sx(4) - 300, width: 560, stems: [4], shows: [5] },
+  i4: { left: 1208 - 560, width: 560, stems: [5, 6], shows: [6, 7] },
 }
 // a card that comes in arrives from the right, except the gate card coming back at the end,
 // which arrives from the left; a card that goes leaves to the left
 const dirOf = (id: CardId) => {
   const n = clicks.value
   if (!CARDS[id].shows.includes(n)) return -1
-  return id === 'i1' && n === 5 ? -1 : 1
+  return id === 'i1' && n === 8 ? -1 : 1
 }
 const cardStyle = (id: CardId) => {
   const v = ch[id]
@@ -217,8 +233,11 @@ const barY = computed(() => gy(floorN.value) + (gy(champN.value) - gy(floorN.val
 const okBox = computed(() => part(ch.ok, 0, 0.45)) // the environment is ticked
 const okPress = computed(() => part(ch.ok, 0.45, 1)) // then the button is pressed
 const press = computed(() => 1 - 0.05 * Math.sin(Math.PI * okPress.value))
-const regTag = computed(() => part(ch.reg, 0, 0.4))
-const regCheck = computed(() => part(ch.reg, 0.45, 1))
+const regTag = computed(() => part(ch.reg, 0, 0.8))
+const appIn = computed(() => part(ch.app, 0, 0.4)) // the app's half of the card comes in
+const regCheck = computed(() => part(ch.app, 0.45, 1)) // then the file check ticks
+// the intro card: the column (and stem) of step i shows once its step is reached
+const colOn = (i: number) => (i === 0 ? 1 : i === 1 ? ch.c1 : ch.c2)
 
 // ---------- the stage ----------
 const view = computed(() => ({ x: X0 + ch.pan, w: VIEW_W }))
@@ -280,8 +299,8 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 
     <!-- 0 data, training, tracking -->
     <div class="card intro" :style="cardStyle('i0')">
-      <span v-for="i in CARDS.i0.stems" :key="i" class="stem" :style="{ left: stemLeft('i0', i) }" />
-      <div v-for="(c, i) in intro" :key="i" class="icol">
+      <span v-for="i in CARDS.i0.stems" :key="i" class="stem" :style="{ left: stemLeft('i0', i), ...on(colOn(i)) }" />
+      <div v-for="(c, i) in intro" :key="i" class="icol" :style="{ ...on(colOn(i)), transform: `translateY(${((1 - colOn(i)) * 8).toFixed(1)}px)` }">
         <p class="iline">{{ c.line }}</p>
         <span class="mono chip">{{ c.chip }}</span>
       </div>
@@ -352,7 +371,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 
     <!-- 4 registry and app -->
     <div class="card ship" :style="cardStyle('i4')">
-      <span v-for="i in CARDS.i4.stems" :key="i" class="stem" :style="{ left: stemLeft('i4', i) }" />
+      <span v-for="i in CARDS.i4.stems" :key="i" class="stem" :style="{ left: stemLeft('i4', i), ...on(i === 6 ? appIn : 1) }" />
       <div class="srow">
         <div class="sblock">
           <div class="eyebrow">{{ ship.registry }}</div>
@@ -361,8 +380,8 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
             <span class="vtag mono" :style="{ ...on(regTag), transform: `scale(${(1.2 - 0.2 * regTag).toFixed(3)})` }">{{ ship.version }}</span>
           </div>
         </div>
-        <svg class="sarrow" width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="28" y2="8" /><path d="M23 3l6 5-6 5" /></svg>
-        <div class="sblock">
+        <svg class="sarrow" :style="on(appIn)" width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="28" y2="8" /><path d="M23 3l6 5-6 5" /></svg>
+        <div class="sblock" :style="{ ...on(appIn), transform: `translateX(${((1 - appIn) * 12).toFixed(1)}px)` }">
           <div class="eyebrow">{{ ship.laptop }}</div>
           <div class="sval ok">
             <span>{{ ship.check }}</span>
@@ -370,7 +389,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
           </div>
         </div>
       </div>
-      <p class="sline">{{ ship.line }}</p>
+      <p class="sline" :style="on(appIn)">{{ ship.line }}</p>
     </div>
 
     <!-- the stage: the gate of the pasture -->

@@ -3,7 +3,6 @@ part: 2
 eyebrow: Step 1 of 3, fine-tuning
 band: 4
 clicks: 2
-source: 'docs/teacher.md (v1 training, results, v2 run 2), docs/cloud-training.md (jobs and costs). Hidden: personal values fully masked in T2-dev, model alone.'
 ---
 
 <script setup lang="ts">
@@ -43,4 +42,6 @@ Training runs as a Vertex AI job on one cloud GPU. The first teacher took 2 hour
 
 If asked: version 2 also added 500 short texts, and replaced 5,000 of the 50,000 rows in total.
 If asked: version 1 is MLflow run dae301b6. It cost 1.85 dollars before credits.
+
+Sources: docs/teacher.md (v1 training, results, v2 run 2), docs/cloud-training.md (jobs and costs). Hidden: personal values fully masked in T2-dev, model alone.
 -->

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // The running chrome of every slide, read from its frontmatter:
-//   masthead  the part on the left ("02 / Model", from part: 2, plus an optional eyebrow:),
+//   masthead  the part on the left ("02 / Training", from part: 2, plus an optional eyebrow:),
 //             the talk on the right, and a hairline under both
-//   footer    a source in small print (source:), the rail of the five parts, the slide number
-//   band      with band: n, the thin procession band at the foot of a data slide. n is the
-//             slide's number in the talk, so the herd stands a little further down on each
-//             slide. <Band> is the art's component (components/art/); this file only places it.
+//   footer    the rail of the five parts and the slide number. A source in small print
+//             (source:) shows only on the reader appendix (pages without part:); on the
+//             presented slides the sources live in the speaker notes and the appendix.
+// The procession band no longer runs at the foot of the content slides, to keep them
+// light; the cover and the closing keep their own art. band: n in a page's
+// frontmatter is still read by the doc layout, which keeps the body clear of the footer.
 // The cover and the closing set their own masthead. chrome: false hides everything.
 import { computed, unref, watchEffect } from 'vue'
 import { useNav, useSlideContext } from '@slidev/client'
@@ -41,16 +43,12 @@ const right = computed(() => {
   if (layout.value === 'cover') return 'Final talk / December 2026'
   return 'On-device PII pseudonymizer'
 })
-const band = computed(() => (fm.value.band === undefined || fm.value.band === false ? null : Number(fm.value.band)))
-const source = computed(() => (fm.value.source ? String(fm.value.source) : ''))
+const source = computed(() => (fm.value.source && !part.value ? String(fm.value.source) : ''))
 const num = computed(() => pad(Number(unref($page))))
 </script>
 
 <template>
   <div v-if="show" class="chrome">
-    <div v-if="band !== null" class="band-slot">
-      <Band :at="band" />
-    </div>
     <div class="masthead">
       <span class="eyebrow">{{ left }}</span>
       <span class="eyebrow">{{ right }}</span>
@@ -69,14 +67,6 @@ const num = computed(() => pad(Number(unref($page))))
   inset: 0;
   z-index: 10;
   pointer-events: none;
-}
-.band-slot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 50px;
-  height: 64px;
-  overflow: hidden;
 }
 .masthead {
   position: absolute;
