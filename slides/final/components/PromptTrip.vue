@@ -1,17 +1,14 @@
 <script setup lang="ts">
-// Slide 2 of the final talk (copied from the seminar deck, without its statistic): the trip
-// of one prompt, told in four states, one per click.
-//   0  someone types a prompt in an AI chat on the laptop; the personal values are red
-//   1  Send: the prompt crosses to the cloud AI, which takes it in, values included
-//   2  replay with our model between the chat and the cloud: it finds each value, our app
-//      keeps the value on the laptop and sends a placeholder in its place
-//   3  the answer comes back with placeholders and is restored on the laptop side
-// Nothing ever travels out of the cloud except the answer with placeholders: between takes,
-// the scene is hidden and the cloud panel simply clears.
+// Slide 2 of the final talk (from the seminar deck, without its statistic and without the take
+// where the prompt goes to the cloud unprotected): the trip of one prompt, in three states.
+//   0  someone types a prompt in an AI chat on the laptop; the personal values are red; our
+//      model waits between the chat and the cloud
+//   1  Send: our model finds each value, our app keeps the value on the laptop and sends a
+//      placeholder in its place; the cloud AI receives placeholders only
+//   2  the answer comes back with placeholders and is restored on the laptop side
 import { computed } from 'vue'
 import { useBeats, inOutCubic, linear, type Channels, type Seg } from './lib/beats'
 import Window from './Window.vue'
-import Callout from './Callout.vue'
 
 type Part = { t: string; v?: boolean; ph?: string }
 const PROMPT: Part[] = [
@@ -28,15 +25,14 @@ const TOTAL = PROMPT.reduce((n, p) => n + p.t.length, 0)
 
 // ---------- states ----------
 const ZERO: Channels = {
-  typed: 1, inputFull: 1, bubble: 0, sendFlash: 0, cloud1: 0, dim: 1,
-  replay: 0, model: 0, rows: 0, swap: 0, cloud2: 0, answer: 0, back: 0, restore: 0, reply: 0, close: 0,
-  chipA: 0, chipB: 0, chipC: 0, chipD: 0, chipE: 0,
+  typed: 1, inputFull: 1, bubble: 0, sendFlash: 0,
+  model: 1, rows: 0, swap: 0, cloud2: 0, answer: 0, back: 0, restore: 0, reply: 0,
+  chipB: 0, chipC: 0, chipD: 0, chipE: 0,
 }
 function target(n: number): Channels {
   const c = { ...ZERO }
-  if (n >= 1) Object.assign(c, { inputFull: 0, bubble: 1, cloud1: 1 })
-  if (n >= 2) Object.assign(c, { cloud1: 0, replay: 1, model: 1, rows: 3, swap: 3, cloud2: 1 })
-  if (n >= 3) Object.assign(c, { answer: 1, back: 1, restore: 1, reply: 1, close: 1 })
+  if (n >= 1) Object.assign(c, { inputFull: 0, bubble: 1, rows: 3, swap: 3, cloud2: 1 })
+  if (n >= 2) Object.assign(c, { answer: 1, back: 1, restore: 1, reply: 1 })
   return c
 }
 // A chip runs 0 to 1 along its lane, then rests at 0, where it is hidden
@@ -47,39 +43,22 @@ const run = (k: string, at: number, dur: number): Seg[] => [
 const beats: Record<number, Seg[]> = {
   1: [
     { k: 'sendFlash', to: 1, at: 0, dur: 120 },
-    { k: 'sendFlash', to: 0, at: 300, dur: 300 },
-    { k: 'inputFull', to: 0, at: 0, dur: 320 },
-    { k: 'bubble', to: 1, at: 60, dur: 380 },
-    ...run('chipA', 300, 800),
-    { k: 'cloud1', to: 1, at: 1000, dur: 420 },
+    { k: 'sendFlash', to: 0, at: 200, dur: 300 },
+    { k: 'inputFull', to: 0, at: 20, dur: 240 },
+    { k: 'bubble', to: 1, at: 50, dur: 300 },
+    ...run('chipB', 60, 330),
+    { k: 'rows', to: 3, at: 350, dur: 400, ease: linear },
+    { k: 'swap', to: 3, at: 600, dur: 400, ease: linear },
+    ...run('chipC', 1000, 340),
+    { k: 'cloud2', to: 1, at: 1300, dur: 320 },
   ],
-  // the scene dips, is reset for the replay, and comes back with our model in it
   2: [
-    { k: 'dim', to: 0, at: 0, dur: 160 },
-    { k: 'cloud1', to: 0, at: 160, dur: 0 },
-    { k: 'bubble', to: 0, at: 160, dur: 0 },
-    { k: 'inputFull', to: 1, at: 160, dur: 0 },
-    { k: 'replay', to: 1, at: 160, dur: 0 },
-    { k: 'dim', to: 1, at: 210, dur: 300 },
-    { k: 'model', to: 1, at: 450, dur: 400 },
-    { k: 'sendFlash', to: 1, at: 800, dur: 120 },
-    { k: 'sendFlash', to: 0, at: 1000, dur: 300 },
-    { k: 'inputFull', to: 0, at: 820, dur: 240 },
-    { k: 'bubble', to: 1, at: 850, dur: 300 },
-    ...run('chipB', 860, 330),
-    { k: 'rows', to: 3, at: 1150, dur: 400, ease: linear },
-    { k: 'swap', to: 3, at: 1400, dur: 400, ease: linear },
-    ...run('chipC', 1800, 340),
-    { k: 'cloud2', to: 1, at: 2100, dur: 320 },
-  ],
-  3: [
     { k: 'answer', to: 1, at: 0, dur: 380 },
     { k: 'back', to: 1, at: 0, dur: 300 },
     ...run('chipD', 360, 480),
     { k: 'restore', to: 1, at: 780, dur: 320 },
     ...run('chipE', 980, 360),
     { k: 'reply', to: 1, at: 1260, dur: 360 },
-    { k: 'close', to: 1, at: 1500, dur: 450 },
   ],
 }
 const { ch, fade } = useBeats({
@@ -120,7 +99,7 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
 
 <template>
   <div class="trip" :style="{ opacity: fade }">
-    <div class="scene" :style="{ opacity: ch.dim, visibility: ch.dim > 0.001 ? 'visible' : 'hidden' }">
+    <div class="scene">
       <!-- where things run -->
       <div class="zone laptop"><span class="eyebrow">Your laptop</span></div>
       <div class="zone cloud"><span class="eyebrow">The cloud</span></div>
@@ -136,7 +115,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
         <line :x1="CHAT_R + 6" :y1="GO_Y" :x2="CLOUD_L - 8" :y2="GO_Y" class="lane" marker-end="url(#trip-ah)" />
         <line :x1="CLOUD_L - 6" :y1="BACK_Y" :x2="CHAT_R + 8" :y2="BACK_Y" class="lane" marker-end="url(#trip-ah)" :style="{ opacity: ch.back }" />
       </svg>
-      <span class="chip red" :style="chip(ch.chipA, CHAT_R, CLOUD_L, GO_Y)" />
       <span class="chip red" :style="chip(ch.chipB, CHAT_R, MODEL_L + 20, GO_Y)" />
       <span class="chip ink" :style="chip(ch.chipC, MODEL_R - 20, CLOUD_L, GO_Y)" />
       <span class="chip ink" :style="chip(ch.chipD, CLOUD_L, MODEL_R - 20, BACK_Y)" />
@@ -144,9 +122,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
 
       <!-- the chat, on the laptop -->
       <Window class="w-chat" title="AI chat">
-        <template #bar>
-          <span class="replay-tag" :style="vis(ch.replay)">Replay</span>
-        </template>
         <div class="convo">
           <div class="bub me" :style="rise(ch.bubble)">
             <template v-for="(p, i) in PROMPT" :key="i"><span :class="{ val: p.v }">{{ p.t }}</span></template>
@@ -179,12 +154,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
       <!-- the cloud AI -->
       <Window class="w-cloud" title="Cloud AI" tone="dark" icon="cloud">
         <div class="cloud-body">
-          <div class="take" :style="vis(ch.cloud1)">
-            <div class="ck">Received</div>
-            <p class="ct" :style="rise(ch.cloud1, 8)">
-              <template v-for="(p, i) in PROMPT" :key="i"><span :class="{ val: p.v }">{{ p.t }}</span></template>
-            </p>
-          </div>
           <div class="take" :style="vis(ch.cloud2)">
             <div class="ck">Received</div>
             <p class="ct" :style="rise(ch.cloud2, 8)">
@@ -195,7 +164,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
         </div>
       </Window>
 
-      <Callout class="close" :style="rise(ch.close, 10)">This time, the cloud AI saw placeholders, not the values.</Callout>
     </div>
 
   </div>
@@ -205,7 +173,7 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
 .trip {
   position: relative;
   width: 1136px;
-  height: 546px;
+  height: 440px;
   margin-top: 10px;
 }
 .val {
@@ -281,16 +249,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
 .w-cloud {
   left: 816px;
   width: 320px;
-}
-.replay-tag {
-  font-family: var(--mono);
-  font-size: 15px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink);
-  border: 1px solid rgba(22, 22, 22, 0.4);
-  border-radius: 4px;
-  padding: 1px 7px;
 }
 .convo {
   position: absolute;
@@ -475,12 +433,6 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-
-.close {
-  position: absolute;
-  left: 0;
-  top: 456px;
-}
 @media (prefers-reduced-motion: reduce) {
   .caret.blink {
     animation: none;

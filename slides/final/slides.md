@@ -36,35 +36,23 @@ src: ./pages/02-recap.md
 ---
 
 ---
-src: ./pages/02b-laptop.md
+src: ./pages/03-big-picture.md
 ---
 
 ---
-src: ./pages/03a-cloud.md
+src: ./pages/04a-finetune.md
 ---
 
 ---
-src: ./pages/03b-mlflow.md
+src: ./pages/04b-distill.md
 ---
 
 ---
-src: ./pages/04-compression.md
+src: ./pages/04c-quantize.md
 ---
 
 ---
-src: ./pages/06-latency.md
----
-
----
-src: ./pages/03c-gate-rules.md
----
-
----
-src: ./pages/07-gate.md
----
-
----
-src: ./pages/03d-registry.md
+src: ./pages/05-workflow.md
 ---
 
 ---
