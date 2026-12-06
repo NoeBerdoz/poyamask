@@ -48,7 +48,7 @@ const drop = CONTROL.fp32.recall.n - CONTROL.int8.recall.n
         <div class="who">Control student</div>
         <div class="track"><div class="fill shrink" :style="{ width: controlInt8W + 'px' }" /></div>
         <div class="v figure-num">{{ CONTROL.int8.recall.n }}</div>
-        <div class="p muted">{{ drop }} fewer</div>
+        <div class="p muted">lost {{ drop }}</div>
       </div>
       <div class="row">
         <div class="who">Our student</div>

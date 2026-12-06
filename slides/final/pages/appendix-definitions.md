@@ -30,7 +30,7 @@ int8 stores each weight in 1 byte instead of 4. PTQ rounds a trained model, with
 T1: 1,000 public texts in four languages. T2: our own snippets of what users send. T2-dev helps us develop and runs in the gate. T2-final is read once, at the end.
 
 ### Quality gate, champion
-The gate is the CI job that tests a model before it can be published. The champion is the model users have today. A new model must be at least as good.
+The gate is the CI job that tests a model before it can be published. The champion is the model the app installs today. A new model must be at least as good.
 
 ### DVC, Vertex AI, MLflow
 DVC versions the data and models. Vertex AI trains them on cloud GPUs. MLflow records every run and holds the registry of published versions.

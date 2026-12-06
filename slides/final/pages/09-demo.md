@@ -3,7 +3,7 @@ part: 4
 band: 9
 ---
 
-# Live demo: our student *in the app*
+# Our student, live *in the app*
 
 <div class="demo">
   <div class="watch">

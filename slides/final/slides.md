@@ -17,10 +17,11 @@ src: ./pages/01-cover.md
 
 <!--
 The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
-  block 1  slides 1 to 3   cover, recap, the MLOps loop          about 1:50
-  block 2  slides 4 to 6   compression, distillation, latency    about 2:05
-  block 3  slides 7 to 9   gate, champion, live demo             about 2:05
-  block 4  slides 10 to 13 T2-final, goals, lessons, questions   about 2:00
+  block 1  slides 1 to 3   cover, recap, the MLOps loop          about 1:45
+  block 2  slides 4 to 6   compression, distillation, latency    about 1:55
+  block 3  slides 7 to 9   gate, champion, live demo             about 1:55
+  block 4  slides 10 to 13 T2-final, goals, lessons, questions   about 1:50
+  total about 7:25 (targets in each slide's notes)
 Every number comes from data/*.ts, which names the source file and line of each one.
 The pages after Questions are a reader appendix: not presented.
 -->

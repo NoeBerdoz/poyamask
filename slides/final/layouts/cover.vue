@@ -31,6 +31,8 @@
 .slidev-layout.cover .cover-body h1 + p {
   margin-top: 18px;
   font-size: 26px;
+  /* Slidev's default theme sets the cover's subtitle at half opacity; the deck wants it in full */
+  opacity: 1;
 }
 .slidev-layout.cover .cover-team {
   margin-top: 30px;

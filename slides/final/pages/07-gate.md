@@ -18,20 +18,20 @@ const refused = [cases[0], cases[1]]
 const passed = cases[2]
 </script>
 
-# Only a model that passes the gate goes down
+# Only a model that passes the gate goes down to the laptop
 
 In our demo, a model had to find at least {{ DEMO_FLOOR.n }} of our {{ DEMO_FLOOR.of.toLocaleString('en-US') }} test values.
 
 <GateScene :floor="fmtCount(DEMO_FLOOR)" :refused="refused" :passed="passed" />
 
 <!--
-Target time 0:45. [speaker] Block 3 starts here: a new speaker.
+Target time 0:40. [speaker] Block 3 starts here: a new speaker.
 
 Now the gate at work, with real runs from our demo. Each cow is one model. A model goes down to the laptop only if it finds at least 837 of our 1,080 test values.
-[click] First, a weaker model: our teacher after only one epoch of training. It finds 806. That is under 837, so the gate refuses it. It stays in the cloud.
-[click] Second, a model that comes without test results. No results, no release. The gate refuses it too.
-[click] Third, our int8 student. It finds 954, well over the floor. The gate opens. A person approves it, and the app installs it.
+[click] A weaker model, our teacher after one epoch, finds 806. The gate refuses it. It stays in the cloud.
+[click] A model without test results. No results, no release.
+[click] Our int8 student finds 954. The gate opens. A person approves it, and the app installs it.
 
 If asked: each run is a public GitHub Actions run, linked from issue 67. The refused models were never published.
-If asked: an int8 count can change by a few values from one CPU to another, because the int8 engine depends on the CPU. So the demo gate accepts a pass at or over the floor for the exact file.
+If asked: an int8 count can change by a few values from one CPU to another. So the demo gate accepts a pass at or over the floor for the exact file.
 -->

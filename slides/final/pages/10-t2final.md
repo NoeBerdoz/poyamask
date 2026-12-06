@@ -22,7 +22,7 @@ We test the chosen models once, on texts no model has seen.
 </style>
 
 <!--
-Target time 0:20. [speaker] Block 4 starts here: a new speaker.
+Target time 0:15. [speaker] Block 4 starts here: a new speaker.
 
-Placeholder. The final results on T2-final come here. T2-final is the part of our test set we never used to choose anything. We read it once, at the end, for the chosen models.
+Placeholder. The T2-final results come here. T2-final is the part of our test set we never used to choose anything. We read it once, at the end.
 -->
