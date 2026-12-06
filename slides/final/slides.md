@@ -44,11 +44,11 @@ src: ./pages/04a-finetune.md
 ---
 
 ---
-src: ./pages/04b-distill.md
+src: ./pages/05a-distill-scene.md
 ---
 
 ---
-src: ./pages/04c-quantize.md
+src: ./pages/05b-quantize-scene.md
 ---
 
 ---
