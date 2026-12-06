@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -48,10 +50,22 @@ stages:
 """
 MISSING = "no T2-dev evaluation results for checkpoint in this job"
 REFUSAL = "The gate did not record PASS"
+# quality_gate in params.yaml, pinned by PARAMS_SHA256.
+T2_DEV_SHA256 = "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a"
+T2_DEV_ENTITIES = 1080
+FLOOR = Fraction(837, 1080)
+QUANTIZED_ENGINES = ("onednn", "x86", "fbgemm", "qnnpack")
 
 
 @dataclass(frozen=True)
 class Scenario:
+    """One demo case.
+
+    `protected` is the exact count a refusal must record. For an int8 student it is the count
+    measured on an Apple M5 Max, shown for reference only: the int8 output depends on the CPU's
+    quantized engine, so a student must record PASS at or above the floor instead.
+    """
+
     archive: Path
     sha256: str
     verdict: str
@@ -209,14 +223,54 @@ def check_outcome(scenario: Scenario, report: dict, gate: int, verdict: int, std
         name, detail = "T2-dev evaluation", MISSING
         if report["metrics"] or report["operating_point"] is not None or report["dataset_sha256"]:
             raise DemoError("Missing-evaluation report contains evaluation evidence")
+    elif scenario.student:
+        name, detail = "demonstration recall", f"{student_count(report)}/1080 >= {FLOOR}"
     else:
-        name, detail = "demonstration recall", f"{scenario.protected}/1080 >= 31/40"
+        name, detail = "demonstration recall", f"{scenario.protected}/1080 >= {FLOOR}"
         metrics = report["metrics"]
         if (metrics["n_protected"], metrics["n_entities"]) != (str(scenario.protected), "1080"):
             raise DemoError("Recorded recall counts differ from the expected counts")
     if report["checks"] != [{"name": name, "passed": passed, "detail": detail}]:
         raise DemoError("Recorded gate check differs from the expected check")
     return f"{name}: {scenario.verdict} - {detail}"
+
+
+def student_count(report: dict) -> int:
+    """Return the int8 student's recorded count once it is complete and above the floor."""
+    if report["dataset_sha256"] != T2_DEV_SHA256:
+        raise DemoError("Gate recorded a dataset other than the frozen T2-dev")
+    metrics = report["metrics"]
+    protected, entities = metrics.get("n_protected"), metrics.get("n_entities")
+    if not (
+        isinstance(protected, str)
+        and re.fullmatch("[0-9]+", protected)
+        and entities == str(T2_DEV_ENTITIES)
+    ):
+        raise DemoError("Recorded recall counts are missing or invalid")
+    count = int(protected)
+    if count > T2_DEV_ENTITIES or Fraction(count, T2_DEV_ENTITIES) < FLOOR:
+        raise DemoError("Recorded recall count is below the demonstration floor")
+    return count
+
+
+def quantized_engine(scenario: Scenario) -> str:
+    """Read the int8 engine the evaluation used from its result row, if recorded."""
+    from pii_anonymizer import training_pipeline as pipeline
+
+    results = pipeline.RESULTS / "results.csv"
+    if not results.is_file():
+        return "not recorded"
+    with results.open(newline="", encoding="utf-8") as handle:
+        rows = [
+            row
+            for row in csv.DictReader(handle)
+            if row.get("model") == pipeline.MODEL and row.get("model_sha256") == scenario.sha256
+        ]
+    if not rows:
+        return "not recorded"
+    engines = "|".join(QUANTIZED_ENGINES)
+    match = re.search(rf"\bint8 ({engines}) ", rows[-1].get("runtime") or "")
+    return match[1] if match else "not recorded"
 
 
 def record(scenario: Scenario) -> None:
@@ -298,6 +352,13 @@ def record(scenario: Scenario) -> None:
     evidence.update(params_sha256=PARAMS_SHA256, training_run_id=training_run_id)
     if scenario.student:
         evidence.update(scenario.student.export_tags())
+        engine = quantized_engine(scenario)
+        evidence.update(
+            measured_recall=f"{metrics['n_protected']}/{metrics['n_entities']}",
+            demonstration_floor=f"{T2_DEV_ENTITIES * FLOOR}/{T2_DEV_ENTITIES}",
+            reference_recall_apple_m5_max=f"{scenario.protected}/{T2_DEV_ENTITIES}",
+            quantized_engine=engine,
+        )
     EVIDENCE.mkdir()
     (EVIDENCE / "gate.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     (EVIDENCE / "gate.log").write_text(
@@ -325,6 +386,13 @@ def record(scenario: Scenario) -> None:
         f"- Evaluation revision: `{git_sha}`",
         f"- Workflow revision: `{os.environ['GITHUB_SHA']}`",
     ]
+    if scenario.student:
+        lines += [
+            f"- Measured recall on this runner: `{metrics['n_protected']}/{metrics['n_entities']}`"
+            f" (floor `{T2_DEV_ENTITIES * FLOOR}/{T2_DEV_ENTITIES}`, Apple M5 Max reference"
+            f" `{scenario.protected}/{T2_DEV_ENTITIES}`)",
+            f"- int8 quantized engine: `{engine}`",
+        ]
     if metrics:
         lines += [f"- {key}: `{value}`" for key, value in sorted(metrics.items())]
         point = report["operating_point"]
