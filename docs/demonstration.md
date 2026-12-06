@@ -1,6 +1,6 @@
 # O5 demonstration, 7 December 2026
 
-The demonstration gate uses strict recall on frozen T2-dev and compares exact fractions against the `837/1080` floor (77.50%) in `params.yaml`. On CPU, teacher v1 epoch 1 protected 806/1,080 spans and failed. The delivered int8 student protected 954/1,080 spans at 0.40, and the int8 control protected 895/1,080 spans at 0.65. Both students use ordered `POLICY31` and pass. Evaluation selects the ordered prompts and cutoff by archive SHA-256 and records both in the gate report. [Teacher operating point](teacher.md#operating-point)
+The demonstration gate uses strict recall on frozen T2-dev and compares exact fractions against the `837/1080` floor (77.50%) in `params.yaml`. On CPU, teacher v1 epoch 1 protected 806/1,080 spans and failed. On an Apple M5 Max, the delivered int8 student protected 954/1,080 spans at 0.40, and the int8 control protected 895/1,080 spans at 0.65. Both students use ordered `POLICY31` and pass. The int8 result depends on the CPU's quantized engine, so the count on GitHub's hosted runner may differ slightly from the Mac count. The workflow accepts a student when the gate records PASS for its exact archive SHA-256 on frozen T2-dev with a count at or above the floor, and it records the measured count and the int8 engine in the Summary and the evidence. The two refusal scenarios still require their exact counts. Evaluation selects the ordered prompts and cutoff by archive SHA-256 and records both in the gate report. [Teacher operating point](teacher.md#operating-point)
 
 ## Prepare the rehearsal
 
@@ -128,7 +128,7 @@ Expect exit status 1 and the missing-evaluation FAIL line. Keep the log and the 
 
 ## 3. Publish the delivered int8 student and install it on the laptop
 
-Dispatch `publish-delivered-student`. Check **PASS**, `954/1080` and `student-distilled-int8` with ordered `POLICY31` at 0.40 in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
+Dispatch `publish-delivered-student`. Check **PASS**, a measured recall of at least `837/1080` and `student-distilled-int8` with ordered `POLICY31` at 0.40 in the Summary. The Mac measured `954/1080`. The hosted count may differ slightly and is recorded in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
 
 ### Local fallback for scenario 3
 
@@ -182,7 +182,7 @@ Click **Install latest approved detection model**, then send a short prompt with
 
 ## 4. A failed download keeps the installed version
 
-Once the laptop installation in scenario 3 is recorded, dispatch `publish-control-student`. Check **PASS**, `895/1080` and `student-control-int8` with ordered `POLICY31` at 0.65 in the Summary. Approve **demo-publish** and wait for the Summary to confirm the backend offers the new version and full archive SHA-256. Continue to the laptop proxy steps below.
+Once the laptop installation in scenario 3 is recorded, dispatch `publish-control-student`. Check **PASS**, a measured recall of at least `837/1080` and `student-control-int8` with ordered `POLICY31` at 0.65 in the Summary. The Mac measured `895/1080`. The hosted count may differ slightly and is recorded in the Summary. Approve **demo-publish** and wait for the Summary to confirm the backend offers the new version and full archive SHA-256. Continue to the laptop proxy steps below.
 
 ### Local fallback for scenario 4
 
@@ -270,7 +270,7 @@ Early in the demo, send three to five short fake requests from the warmed app on
 - [ ] Pin `DEMO_REV` after both PRs merge. Check that the demo backend and each gate use that revision and its unchanged `params.yaml`.
 - [ ] Confirm access to the four DVC archives, frozen T2-dev, MLflow, the demo backend and the app's Sentry project.
 - [ ] Pre-pull the archives, time one install on the presentation network, and warm up the backend.
-- [ ] Rehearse all five scenarios with a fresh foreground store. Check the exact recall counts and that the degraded checkpoint trails by at least 3 percentage points.
+- [ ] Rehearse all five scenarios with a fresh foreground store. Check the exact refusal counts, record the measured student counts, and check that the degraded checkpoint trails by at least 3 percentage points.
 - [ ] Publish the delivered int8 student first and the int8 control second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
 - [ ] Check the refused archive download, unchanged SQLite rows and active hash, and a successful fake prompt after the failure. Match all installs to same-hash PASS runs and record zero unmatched installs.
 - [ ] Check the Sentry rule is resolved before presenting. Warm the separate app, record a dated rehearsal alert as fallback and keep the slow app alive for the flush.
