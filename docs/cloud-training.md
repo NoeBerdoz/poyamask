@@ -342,16 +342,18 @@ Record the actual cost of the new proof after the run.
 
 In GitHub, open **Actions → Train and evaluate → Run workflow**. Select the
 `main` branch, set **evaluate** to `delivered-student`, leave **synthetic_proof**
-unchecked and click **Run workflow**. The 30-minute student job uses a CPU
-runner and pulls T2-dev, the locked int8 export and the pinned teacher v1
-archive from DVC.
+unchecked and click **Run workflow**. The 45-minute student job uses a CPU
+runner and pulls T2-dev, the locked int8 export, the locked champion archive
+and the pinned teacher v1 archive from DVC.
 
 The summary shows the measured recall and character-precision counts, size,
 each release check, and the MLflow evaluation and gate run IDs. It also logs
 the runner image, architecture, PyTorch version and int8 engine selected by
-the loader, and records them in MLflow. PASS is expected: the champion floors
-are the student's own CI counts, 951/1,080 model-only recall and
-12,032/12,683 character precision on T2-dev, from Actions run 47450043902.
+the loader, and records them in MLflow. The job also scores the locked
+champion in the same run, and the candidate must match or exceed its
+same-job recall and character precision. PASS is expected while the
+delivered student is the champion, because it ties itself. The founding
+static floors were 951/1,080 and 12,032/12,683 from Actions run 47450043902.
 That run applied the old release policy and failed it by eight entities
 against the published floor of 959/1,080. In W5 on the Apple M5 Max the
 student scored 954/1,080, five entities short, and the shortfall triggered

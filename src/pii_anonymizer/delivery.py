@@ -56,6 +56,13 @@ def verify_demo_export(student: DemoStudent, folder: Path, *, params: Path = PAR
         raise ModelArchiveError("Selection report differs from the locked source checkpoint")
 
 
+def verify_champion_export(folder: Path, selection: Path, lock: dict, *, params: Path) -> None:
+    """Verify an unpacked champion export against its own lock in quality_gate.release."""
+    repository = params.resolve().parent
+    guard_student_paths(params, repository=repository)
+    _verify_export(folder, selection, lock, repository=repository, name="champion")
+
+
 def _verify_export(
     folder: Path, selection: Path, lock: dict, *, repository: Path, name: str
 ) -> dict:
