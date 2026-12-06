@@ -55,15 +55,16 @@ function lookOf(h: House, g: (typeof props.goals)[number], v: number): Look {
   const opening = part(v, 0.15, 0.5), grow = part(v, 0.4, 0.85)
   const open = h.windows.map((_, w) => (g.status === 'met' || (g.status === 'pending' && OPEN_ORDER.indexOf(w) < pass) ? opening : 0))
   // the shutter that falls (missed) or hangs loose (a part missed): the right leaf upstairs
+  // (outBack(0) is not exactly 0 in floating point, so a leaf counts as swinging only past 0.05 degree)
   // left loses its top hinge and swings down on its low one
   const fall = g.status === 'missed' ? 112 * outBack(part(v, 0.3, 0.8)) : g.status === 'pending' && miss ? 24 * outBack(part(v, 0.3, 0.8)) : 0
   const leaves: Leaf[] = []
   const loose = g.status === 'missed' ? 30 * outBack(part(v, 0.4, 0.85)) : 0
   h.windows.forEach((w, i) => {
     const sx = Math.cos(Math.PI * open[i])
-    if (i === 2 && loose) leaves.push({ t: `translate(${w.x - w.w} ${w.y + w.h}) rotate(${(-loose).toFixed(1)}) translate(0 ${-w.h})` })
+    if (i === 2 && Math.abs(loose) > 0.05) leaves.push({ t: `translate(${w.x - w.w} ${w.y + w.h}) rotate(${(-loose).toFixed(1)}) translate(0 ${-w.h})` })
     else leaves.push({ t: `translate(${w.x - w.w} ${w.y}) scale(${sx.toFixed(3)} 1)` })
-    if (i === 0 && fall) leaves.push({ t: `translate(${w.x + w.w} ${w.y + w.h}) rotate(${fall.toFixed(1)}) translate(0 ${-w.h})` })
+    if (i === 0 && Math.abs(fall) > 0.05) leaves.push({ t: `translate(${w.x + w.w} ${w.y + w.h}) rotate(${fall.toFixed(1)}) translate(0 ${-w.h})` })
     else leaves.push({ t: `translate(${w.x + w.w} ${w.y}) scale(${(-sx).toFixed(3)} 1)` })
   })
   const boxes = h.windows.map((w, i) => ({ t: `translate(${w.x} ${w.y + w.h + 2.4})`, grow: open[i] > 0 ? grow : 0 })).filter((b) => b.grow > 0)
