@@ -19,5 +19,5 @@ art: true
 <!--
 Target time 0:10. [speaker] Block 1 starts here.
 
-Hello. Every autumn, the herd comes down from the alp. Our models do the same: from the cloud to the laptop, only when they have earned it.
+Hello. Every autumn, the herd comes down from the alp. Our models do the same, only when they have earned it.
 -->

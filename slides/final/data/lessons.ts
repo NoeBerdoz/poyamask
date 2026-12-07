@@ -10,7 +10,7 @@ import { PUBLISHED, TEACHER_V1, TEACHER_V2 } from './build'
 import { GPU_TIME } from './cloud'
 import { pct } from './util'
 
-export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village'
+export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two'
 export type Lesson = { lead: string; main: string; versus?: string; ref: string; text: string; pic: LessonPic; source: string; alert?: boolean }
 
 export const MODEL_LESSONS: Lesson[] = [
@@ -19,12 +19,14 @@ export const MODEL_LESSONS: Lesson[] = [
   {
     // docs/teacher.md:241: teacher v1 865/1,080 on T2-dev after 2 epochs on public rows.
     // docs/teacher.md:5-9 and 52: teacher v2 added 3,000 tables, 1,500 extracts and 500 short
-    // prose rows, trained one epoch, and reached 991/1,080 on T2-dev.
-    lead: 'Real formats beat more training',
+    // prose rows, trained one epoch, and reached 991/1,080 on T2-dev. V2 also changed its
+    // supervision, learning-rate schedule and operating point (docs/teacher.md, "Operating
+    // point"), so the lesson states the observed comparison, not a cause.
+    lead: 'Teacher v2 hid more in one epoch',
     main: pct(TEACHER_V2.t2dev), // 991/1,080 = 91.8 %
     versus: pct(TEACHER_V1.t2dev), // 865/1,080 = 80.1 %
     ref: 'values hidden, teacher v2 vs v1',
-    text: 'One epoch with tables and document extracts beat two epochs of public rows.',
+    text: 'The one-epoch v2 recipe, with tables and document extracts, hid more than the two-epoch v1 recipe.',
     pic: 'teacher',
     source: 'docs/teacher.md',
   },
@@ -82,11 +84,11 @@ export const MLOPS_LESSONS: Lesson[] = [
   {
     // NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December: installed versions without a
     // passing gate 0 of 2; every gate run and approval is a public GitHub Actions run.
-    lead: 'Automation made evidence',
+    lead: 'Automation leaves a record',
     main: '0 of 2',
     ref: 'installs without a passing gate',
     text: 'Gate and approval run in GitHub Actions, so every install leaves a public record.',
-    pic: 'village',
+    pic: 'two',
     source: 'NoeBerdoz/tsm-machledata-anonymizer#67',
   },
 ]

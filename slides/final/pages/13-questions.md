@@ -29,5 +29,5 @@ const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status
 <!--
 Target time 0:05. [speaker] Block 4 ends here.
 
-The herd is home. Thank you for listening. We are happy to take your questions.
+The herd is home. Thank you. We are happy to take your questions.
 -->

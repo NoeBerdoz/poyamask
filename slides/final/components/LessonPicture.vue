@@ -4,12 +4,14 @@
 //   pair      the queen cow with a heifer at her side: the teacher and its student
 //   student   the heifer alone, smaller: the int8 student
 //   alp | gate | village   a scenery vignette (components/art/ArtVignette.vue)
+//   two       two houses of the village: two installs
 // It draws in ink, never red, so the lesson's number keeps the slide's one red idea.
 import { computed } from 'vue'
 import ArtVignette from './art/ArtVignette.vue'
+import PoyaBand from './art/PoyaBand.vue'
 import { BAND_SYMBOLS, WID } from './art/band-data'
 
-const props = withDefaults(defineProps<{ kind: 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village'; width?: number }>(), { width: 150 })
+const props = withDefaults(defineProps<{ kind: 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two'; width?: number }>(), { width: 150 })
 
 // figures stand on the ground line y = 0 and rise into negative y; x is the figure's front
 const H = 96
@@ -26,6 +28,7 @@ const style = { '--pa-ink': 'var(--ink)', '--pa-hole': 'var(--paper)', '--pa-red
 <template>
   <div class="lesson-pic" :style="{ width: width + 'px' }">
     <ArtVignette v-if="scene" :scene="scene" :width="width" />
+    <PoyaBand v-else-if="kind === 'two'" :view="{ x: 4530, w: 300 }" :top="220" :width="width * 0.62" :border="false" label="A paper cut: two houses of the village" :style="style" />
     <svg v-else :width="width" :height="(width * H) / 200" :viewBox="`0 ${-H + 4} 200 ${H}`" :style="style" aria-hidden="true">
       <defs v-html="BAND_SYMBOLS" />
       <line x1="6" y1="0.5" x2="194" y2="0.5" class="ground" />

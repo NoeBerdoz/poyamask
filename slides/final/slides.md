@@ -25,6 +25,11 @@ The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the
 Targets: 0:10, 0:30, 0:45 / 0:45, 0:45, 0:35 / 1:20, 0:30 / 0:10, 0:40, 0:30, 0:30, 0:05.
 Total 7:15, the demo slide included. The simulation on the demo slide is the demo inside the
 talk. The real app is shown only in the questions.
+Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran" and
+"Facts" lines): 21, 65, 88 / 83, 84, 51 / 149, 64 / 6, 91, 56, 59, 13, so 830 words. At 120 to
+130 words a minute that is 6:23 to 6:55, which leaves about 20 to 50 seconds for the
+animations. Time one real read-through aloud, with the clicks, and write it here:
+measured read-through: [to measure].
 The order tells one story: what we built, the big picture, how we built the model step by step
 (each step as MLOps: versioned data, a cloud job, MLflow, a check), how a model reaches the
 laptop through the gate, and what came out.
