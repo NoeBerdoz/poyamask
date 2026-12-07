@@ -237,7 +237,7 @@ const caption = computed(() => {
 
 // ---------- the bar: a gauge of values found, from 820 to 970 ----------
 const GAUGE = { lo: 820, hi: 970, top: 14, h: 62 }
-const countOf = (s: string) => Number(s.split('/')[0].replace(/,/g, ''))
+const countOf = (s: string) => Number(s.split('/')[0].replace(/[,’]/g, ''))
 const floorN = computed(() => countOf(props.bar.floor))
 const champN = computed(() => countOf(props.student.value))
 const gy = (n: number) => GAUGE.top + GAUGE.h * (1 - (n - GAUGE.lo) / (GAUGE.hi - GAUGE.lo))
@@ -258,7 +258,7 @@ const colText = (i: number) => (i === 0 ? 1 : part(colOn(i), 0.45, 1))
 // ---------- counts as shares of the test values ----------
 // "954/1,080" prints as "88.3 %" (one decimal); the gauge still places levels by the counts
 function share(s: string) {
-  const m = s.replace(/,/g, '').match(/^(\d+)\/(\d+)$/)
+  const m = s.replace(/[,’]/g, '').match(/^(\d+)\/(\d+)$/)
   return m ? `${((100 * Number(m[1])) / Number(m[2])).toFixed(1)} %` : s
 }
 

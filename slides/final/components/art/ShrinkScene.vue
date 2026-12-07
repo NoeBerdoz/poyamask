@@ -126,7 +126,7 @@ const slivers = computed(() =>
 )
 
 // ---------- the numbers ----------
-const mbNow = computed(() => Math.round(props.from.mb + (props.to.mb - props.from.mb) * ch.run).toLocaleString('en-US'))
+const mbNow = computed(() => Math.round(props.from.mb + (props.to.mb - props.from.mb) * ch.run).toLocaleString('de-CH'))
 // the weights: each 32-bit number rolls up and out while its whole number rolls in, one after
 // the other; the whole number is round(weight / scale), as the int8 converter does
 const minus = (v: number, digits: number) => (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits)

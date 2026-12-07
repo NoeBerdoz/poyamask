@@ -39,7 +39,7 @@ export const TEACHER_V1 = {
   // The GPU: docs/cloud-training.md:202-207, one NVIDIA T4, 165.4 min running time.
   gpu: 'T4',
   time: '2 h 39',
-  rows: '50,000',
+  rows: '50’000',
   epochs: 2,
   mlflowRun: 'dae301b6',
   // docs/teacher.md:241 "80.09 % (865)"
@@ -47,8 +47,8 @@ export const TEACHER_V1 = {
   // The data: docs/teacher.md:143-144 "OpenPII-1M | train | 40,000" (short sentences) and
   // "Gretel | train | 10,000" (finance documents); docs/teacher.md:253 "Our rows are sentences
   // (OpenPII-1M) and financial documents (Gretel)".
-  openPii: '40,000',
-  gretel: '10,000',
+  openPii: '40’000',
+  gretel: '10’000',
 }
 
 // What was wrong with v1, measured on T2-dev (docs/teacher.md "Why the teacher is below
@@ -73,10 +73,10 @@ export const TEACHER_V2 = {
   // docs/teacher.md:7: the 50,000-row subset kept 45,000 rows and replaced 5,000 with 3,000
   // tables, 1,500 extracts and 500 short prose examples; tracked by
   // data/train/teacher-v2-aug.jsonl.dvc. docs/teacher.md:9: one epoch.
-  tables: '3,000',
-  extracts: '1,500',
+  tables: '3’000',
+  extracts: '1’500',
   prose: '500',
-  replaced: '5,000',
+  replaced: '5’000',
   epochs: 1,
   // docs/teacher.md:9: source-aware supervision (each row trains only the labels its source
   // annotates, :264), one epoch with linear learning-rate decay. docs/teacher.md:3 and :18: the
@@ -98,7 +98,7 @@ export const DISTILL = {
   // docs/distillation.md:36-38: the student and its control train on the same 50,000 rows
   // (data/train/teacher-v2-aug.jsonl); the teacher's scores are cached in
   // data/train/teacher-v2-targets.sqlite, versioned with DVC (docs/cloud-training.md:271-272).
-  rows: '50,000',
+  rows: '50’000',
   // docs/distillation.md:86-87: loss = alpha x (match the teacher's character scores) +
   // (1 - alpha) x (match the gold labels). Alpha 0.7 (docs/distillation.md:370) was the
   // teacher-v1 screens. The teacher-v2 screens locked student-first-full-a5 (docs/distillation.md:372-394,
@@ -140,8 +140,8 @@ export const DISTILL_RECIPE = {
   init: "the teacher's layers 0 to 5",
   // docs/distillation.md:22 and 129, params.yaml:147: the full kept-token list, 82,857 of the
   // teacher's 250,112 tokens
-  vocabulary: '82,857',
-  vocabularyFull: '250,112',
+  vocabulary: '82’857',
+  vocabularyFull: '250’112',
 }
 
 // How int8 works in our files (PTQ, dynamic): src/pii_anonymizer/quantization.py:182-185

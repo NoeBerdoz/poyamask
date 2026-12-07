@@ -11,7 +11,7 @@ export const T2_FINAL = {
   // results/t2-final/final-evaluation.json:202-203 "n_texts": 100, "n_entities": 1121 (the student's row)
   texts: 100,
   values: 1121,
-  date: '7 December 2026',
+  date: 'December 7th, 2026',
   report: 'results/t2-final/final-evaluation.json',
 }
 
@@ -64,9 +64,9 @@ export const T1_FINAL = {
 // The SMART verdicts of the run, :1176-1234. Overall "verdict": "FAIL" (:1234).
 export const T2F_VERDICTS = [
   // :1180-1185 actual 7158/7211, minimum 19/20
-  { goal: 'O1', rule: 'T1: student keeps 95 % of teacher v1', actual: '7,158/7,211', verdict: 'PASS' },
+  { goal: 'O1', rule: 'T1: student keeps 95 % of teacher v1', actual: '7’158/7’211', verdict: 'PASS' },
   // :1186-1191 student 7158 vs published 5867
-  { goal: 'O1', rule: 'T1: student at least the published model', actual: '7,158 vs 5,867', verdict: 'PASS' },
+  { goal: 'O1', rule: 'T1: student at least the published model', actual: '7’158 vs 5’867', verdict: 'PASS' },
   // :1194-1198 905/820 against 19/20
   { goal: 'O1', rule: 'T2-final: student keeps 95 % of teacher v1', actual: '905 vs 820', verdict: 'PASS' },
   // :1199-1204 actual 905/1121, minimum 951/1121
@@ -74,7 +74,7 @@ export const T2F_VERDICTS = [
   // :1206-1213 266/266, minimum 99/100
   { goal: 'O1', rule: 'Swiss AVS, IBAN, phone with regex at least 99 %', actual: '266/266', verdict: 'PASS' },
   // :1227-1232 actual 11723/12898, minimum 12051/13120
-  { goal: 'O2', rule: 'T2-final: character precision at least the published model', actual: '11,723/12,898 vs 12,051/13,120', verdict: 'FAIL' },
+  { goal: 'O2', rule: 'T2-final: character precision at least the published model', actual: '11’723/12’898 vs 12’051/13’120', verdict: 'FAIL' },
 ]
 
 // Context, measured, no causal claim. T2-dev (our development set, 1,080 values): student int8

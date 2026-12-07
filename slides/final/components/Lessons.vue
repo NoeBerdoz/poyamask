@@ -1,19 +1,17 @@
 <script setup lang="ts">
-// The lesson slides: <Lessons set="model" /> or <Lessons set="mlops" />. Three rows, each with a
+// The lesson slide: <Lessons />. Three rows, each with a
 // small paper-cut picture, the number that carries the lesson against what it is compared with,
 // a reference that says what both numbers are, a short lead and one plain sentence.
 // The first row is there when the slide opens; each click adds the next one.
-// The one red idea is the miss we keep on record (the second MLOps lesson).
+// The one red idea is the miss we keep on record (the last lesson).
 // Words and numbers: data/lessons.ts.
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
-import { MODEL_LESSONS, MLOPS_LESSONS } from '../data/lessons'
+import { LESSONS } from '../data/lessons'
 import LessonPicture from './LessonPicture.vue'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
-const props = defineProps<{ set: 'model' | 'mlops' }>()
-const LESSONS = computed(() => (props.set === 'model' ? MODEL_LESSONS : MLOPS_LESSONS))
 </script>
 
 <template>

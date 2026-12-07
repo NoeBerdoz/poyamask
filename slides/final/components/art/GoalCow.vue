@@ -191,6 +191,13 @@ const tick = (k: number) => outCubic(clamp01((ms.value - lineAt(k) - 120) / 260)
             <g :transform="headT">
               <use v-if="isMet" href="#pg-ribbons" :opacity="f3(ribbons)" :visibility="vis(ribbons)" />
               <use :href="'#pb-' + look.head" />
+              <!-- a goal met: she smiles, her eye closed in a happy arc (head frame, cow-shape.ts EYE and MOUTH) -->
+              <g v-if="isMet" class="happy" :opacity="f3(collar)" :visibility="vis(collar)">
+                <ellipse class="ink" cx="87.2" cy="-50.8" rx="2.5" ry="1.9" />
+                <path class="ink-line" d="M98.4 -32.4 L103 -32.8" />
+                <path class="smile" d="M85.1 -50.1 Q87.2 -53.4 89.5 -50.5" />
+                <path class="smile" d="M97.8 -33.6 Q100.5 -30.9 103.3 -33.3" />
+              </g>
               <g v-if="isMet" :transform="crownT" :visibility="vis(garland)">
                 <g :transform="garlandT"><use href="#pg-crown" /></g>
                 <use :visibility="vis(bouquet)" href="#pg-qBloom" :transform="bouquetT" />
@@ -258,6 +265,19 @@ const tick = (k: number) => outCubic(clamp01((ms.value - lineAt(k) - 120) / 260)
 }
 .lit {
   --pg-storm: #f3f2ec;
+}
+.happy .ink {
+  fill: var(--ink);
+}
+.happy .ink-line {
+  stroke: var(--ink);
+  stroke-width: 1.8;
+}
+.happy .smile {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 0.9;
+  stroke-linecap: round;
 }
 .rain line {
   stroke: var(--pg-rain);
