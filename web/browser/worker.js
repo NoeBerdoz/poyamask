@@ -136,6 +136,13 @@ async function detect({ text }) {
   };
 }
 
+/** engine.mask for a conversation: the placeholders of earlier messages are kept. */
+async function mask({ texts, known = {}, reserved = [], useModel = true, keepIssued = false }) {
+  if (useModel && !student) throw new Error('The model is not loaded.');
+  const masked = await engine.mask(texts, { known, reserved, useModel, keepIssued, predict });
+  return { ...masked, reserved: [...masked.reserved] };
+}
+
 const quantile = (sorted, q) => {
   // numpy's default (linear) quantile, as the Python benchmark computes it.
   const position = (sorted.length - 1) * q;
@@ -169,7 +176,7 @@ async function forget() {
   return { forgotten: true };
 }
 
-const handlers = { load, detect, bench, forget };
+const handlers = { load, detect, mask, bench, forget };
 
 self.onmessage = async ({ data }) => {
   try {

@@ -1069,15 +1069,19 @@
       const reply = await api('/api/metrics')
       if (reply.ok) {
         const m = await reply.json()
-        state.cpu.push(m.cpu_percent); state.cpu.shift()
-        state.ram.push(m.rss_bytes / 1024 ** 3); state.ram.shift()
+        // null: a figure this runtime cannot measure (the browser version has no CPU figure).
+        const cpu = m.cpu_percent, rss = m.rss_bytes
+        state.cpu.push(cpu ?? 0); state.cpu.shift()
+        state.ram.push((rss ?? 0) / 1024 ** 3); state.ram.shift()
         state.totalBytes = m.total_bytes
-        $('#cpuFig').textContent = m.cpu_percent.toFixed(0)
-        $('#ramFig').textContent = (m.rss_bytes / 1024 ** 3).toFixed(2)
+        $('#cpuFig').textContent = cpu == null ? '-' : cpu.toFixed(0)
+        $('#ramFig').textContent = rss == null ? '-' : (rss / 1024 ** 3).toFixed(2)
         spark($('#cpuSpark'), state.cpu, 100)
         spark($('#ramSpark'), state.ram, Math.max(2, ...state.ram) * 1.1)
-        $('#cpuCap').textContent = { masking: 'high while it checks your text', loading: 'high while the model loads' }[m.phase] || (m.cpu_percent < 20 ? 'quiet, last 30 s' : 'last 30 s')
-        $('#ramCap').textContent = `of ${Math.round(m.total_bytes / 1024 ** 3)} GB, last 30 s`
+        $('#cpuCap').textContent = cpu == null ? 'not available here'
+          : { masking: 'high while it checks your text', loading: 'high while the model loads' }[m.phase] || (cpu < 20 ? 'quiet, last 30 s' : 'last 30 s')
+        $('#ramCap').textContent = rss == null ? 'not available here'
+          : m.total_bytes == null ? 'this page, last 30 s' : `of ${Math.round(m.total_bytes / 1024 ** 3)} GB, last 30 s`
         if (!state.masking && m.masking.count) showStats(m.masking, false)
       }
     } catch { /* the status poll says when the app is gone */ }

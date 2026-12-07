@@ -1,8 +1,13 @@
 // Usage: node web/stage-hosting.mjs <PASS archive> <tokenizer_config.json>
+//
+// The hosted page is the desktop app's own page, src/pii_pseudonymizer/web/, copied as it is
+// to /static/. index.html gets one more script before app.js: web/live/browser-api.js, which
+// answers app.js's /api/ calls in the browser. The worker, the JavaScript engine and the
+// model files come from web/browser/ and the PASS archive.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,16 +34,17 @@ const staged = await mkdtemp(join(web, '.hosting-'));
 const { files } = MODELS.approved;
 const modelDir = join(staged, dirname(files.model.path));
 const assets = [
-  'index.html', 'app.js', 'style.css', 'sw.js', 'worker.js',
+  'worker.js',
   'src/engine.js', 'src/model.js', 'src/pyre.js', 'src/rules.js', 'src/shell.js', 'src/unicode.js',
-  'fonts/instrument-sans-latin-wdth-wght-normal.woff2',
-  'fonts/fragment-mono-latin-400-normal.woff2',
-  'fonts/OFL-Fragment-Mono.txt', 'fonts/OFL-Instrument-Sans.txt',
   'node_modules/@huggingface/tokenizers/dist/tokenizers.min.mjs',
   'node_modules/onnxruntime-web/dist/ort.wasm.min.mjs',
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
 ];
+const appWeb = join(web, '..', 'src', 'pii_pseudonymizer', 'web');
+const APP_SCRIPT = '<script src="/static/app.js" defer></script>';
+// A module script runs before a later deferred script: the shim is in place before app.js.
+const SHIM = '<script type="module" src="/live/browser-api.js"></script>';
 
 try {
   await mkdir(modelDir, { recursive: true });
@@ -57,6 +63,17 @@ try {
     await mkdir(dirname(join(staged, asset)), { recursive: true });
     await copyFile(join(browser, asset), join(staged, asset));
   }
+  await cp(appWeb, join(staged, 'static'), { recursive: true });
+  const page = await readFile(join(appWeb, 'index.html'), 'utf8');
+  if (page.split(APP_SCRIPT).length !== 2) throw new Error('index.html no longer loads /static/app.js once.');
+  await writeFile(
+    join(staged, 'index.html'),
+    page.replace(APP_SCRIPT, `${SHIM}\n${APP_SCRIPT}`).replace('__SESSION_TOKEN__', 'browser'),
+  );
+  await mkdir(join(staged, 'live'));
+  await copyFile(join(web, 'live', 'browser-api.js'), join(staged, 'live', 'browser-api.js'));
+  // Removes the service worker of the earlier prototype page from the browsers that have it.
+  await copyFile(join(web, 'live', 'sw.js'), join(staged, 'sw.js'));
   const output = join(web, '.hosting');
   await rm(output, { recursive: true, force: true });
   await rename(staged, output);

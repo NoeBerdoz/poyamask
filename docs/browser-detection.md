@@ -333,10 +333,22 @@ The release job of `training.yml` would get a third dispatch choice, `evaluate: 
 
 ## The live demonstration
 
-The [Poyamask demo](https://poyamask.web.app) uses Firebase Hosting for the page,
-runtime and model files. Hosting forwards `POST /api/answer` to the public
-Cloud Run service on the same origin. The service calls Gemini 3.5 Flash-Lite
-with the Gemini key held on the server.
+The [Poyamask demo](https://poyamask.web.app) is the desktop app's own page
+(`src/pii_pseudonymizer/web/`), served by Firebase Hosting with the runtime and
+model files. One extra script, `web/live/browser-api.js`, loads before the page's
+`app.js` and answers its local `/api/` calls in the browser, with the JSON and the
+NDJSON events of `app.py` and `chat.py`: model status and installation, messages,
+conversations (kept in the tab), metrics and the feedback preview. Only
+`POST /api/answer` leaves the page: Hosting forwards it to the public Cloud Run
+service on the same origin, which calls Gemini 3.5 Flash-Lite with the Gemini key
+held on the server.
+
+The browser version differs from the desktop app in four places. It reads TXT and
+CSV attachments only and refuses PDF and DOCX files with a message. It saves no
+feedback: the thumbs answer that nothing is saved, and the comment preview still
+masks the comment in the page. The CPU figure is not available, and the memory
+figure is Chrome's estimate for the page and its worker. Conversations are gone
+when the tab is reloaded.
 
 - Anyone can open the demo without an access code. There is no per-IP limit.
   The endpoint accepts up to 14,000 characters and does not log prompts or answers.
@@ -347,8 +359,7 @@ with the Gemini key held on the server.
   “Busy, please retry in a few seconds”.
 - The model URL includes the [PASS archive's SHA-256](../results/browser/onnx-gate-t2dev-2-browser.json).
   The worker checks the SHA-256 of every file before loading it, including files
-  from its offline cache. **Preview masked text** works offline after the download.
-  **Mask and send** needs a connection.
+  from the browser's cache, and refuses a file that differs by one byte.
 
 To stage the site, install the pinned browser dependencies from
 `web/browser/package-lock.json` and run this command from the repository root:
@@ -357,8 +368,9 @@ To stage the site, install the pinned browser dependencies from
 node web/stage-hosting.mjs <PASS archive.tar.gz> <exported tokenizer_config.json>
 ```
 
-The staging command verifies both inputs and copies only the public assets to
-`web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
+The staging command verifies both inputs, copies the desktop app's page to
+`/static/`, adds the browser API script to its `index.html` and copies the worker,
+the JavaScript engine and the model files to `web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
 container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
 must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
 configured on Cloud Run.
