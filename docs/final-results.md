@@ -27,7 +27,40 @@ Official O3 timing uses the reference laptop. [App release amendments](distillat
 
 ## O3 compression curve
 
-Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73). Only GLiNER2-PII as published (`1cb4166`) is measured so far. The fine-tuned teacher (NoeBerdoz/tsm-machledata-anonymizer#46) and the student (NoeBerdoz/tsm-machledata-anonymizer#70) go through the same two commands.
+Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73).
+
+### Delivered curve
+
+The four delivered points are the fp32 teacher (teacher v2 run 2, cutoff 0.40), the same teacher with the pruned vocabulary, the pruned teacher in int8, and the delivered distilled student in int8 with the pruned vocabulary (cutoff 0.40). All four use ordered `POLICY31`. The ratio divides the frozen O3 reference of 1,244,444,426 bytes (`params.yaml`) by the size of each point. Our own fp32 teacher is 720 bytes larger than that reference. Recall is strict recall, model alone, protected / entities. T1 is OpenPII-1M. Sizes and recall come from the [O3 development timings](distillation.md#o3-development-timings). The student's size and digest are in [student-distilled-int8.json](../models/student/student-distilled-int8.json).
+
+| Point | Size (bytes) | Smaller than 1,244,444,426 bytes | T1 recall | T2-dev recall |
+|---|---:|---:|---:|---:|
+| Teacher v2 fp32 | 1,244,445,146 | 1.00 times | 98.58 % (7,172 / 7,275) | 91.76 % (991 / 1,080) |
+| Teacher v2 pruned | 719,813,224 | 1.73 times | 98.50 % (7,166 / 7,275) | 91.67 % (990 / 1,080) |
+| Teacher v2 pruned int8 | 196,946,892 | 6.32 times | 98.34 % (7,154 / 7,275) | 89.26 % (964 / 1,080) |
+| Distilled student, pruned int8 | 154,172,538 | 8.07 times | 98.39 % (7,158 / 7,275) | 88.33 % (954 / 1,080) |
+| O3 limit | 155,555,553 | 8 times | | |
+
+The reference laptop timed the same four models on 7 December 2026. It is Michael's Intel Core i5-1130G7, with Arch Linux, Python 3.13.13, torch 2.15.0+cpu, 4 intra-op threads and 1 inter-op thread. The two int8 points used oneDNN. Each model got 5 warm-up calls and 10 timed calls on each of the 30 frozen T2-dev texts, so 300 timed calls. The numbers come from [o3-reference-timing.json](../results/o3/o3-reference-timing.json), rounded here to two decimals.
+
+| Point | p50 (ms) | p95 (ms) | p50 per 100 words (ms) | p95 per 100 words (ms) |
+|---|---:|---:|---:|---:|
+| Teacher v2 fp32 | 387.88 | 518.62 | 656.18 | 5,320.20 |
+| Teacher v2 pruned | 525.08 | 779.42 | 845.79 | 8,076.10 |
+| Teacher v2 pruned int8 | 380.82 | 760.51 | 683.06 | 4,887.05 |
+| Distilled student, pruned int8 | 209.94 | 303.84 | 354.97 | 2,926.20 |
+
+**O3 verdict.** Size passes. The student is 154,172,538 bytes, 1,383,015 bytes under the limit, so 8.07 times smaller than 1,244,444,426 bytes. Speed passes on the reference laptop. The student's p95 is 303.84 ms, and the limit is two thirds of the teacher's 518.62 ms, so 345.75 ms. The student is 1.71 times faster than the teacher at p95 and 1.85 times faster at p50. The JSON's verdict line reads PASS.
+
+**Limitation.** The laptop timed the fp32 teacher, the pruned teacher, the pruned int8 teacher and the student in that order, each once. The pruned teacher was slower than the fp32 teacher, although it does the same compute with a smaller vocabulary. The effect of run order on the student-to-teacher comparison is unknown.
+
+Recall on T2-dev is the O1 question. The student protects 954 / 1,080, five entities below the published floor of 959 / 1,080 ([Delivered artifact](#delivered-artifact)).
+
+The figure below still shows only the earlier GLiNER2-PII points. The `plot` command reads `results/results.csv`, which has no rows for the delivered points yet.
+
+### Earlier measurement: GLiNER2-PII as published
+
+This first curve used GLiNER2-PII as published (`1cb4166`), before the teacher and the student existed. We keep it as the earlier measurement.
 
 The size counts every file in the point's folder, in exact bytes: weights, configs, tokenizer and, for int8, its manifest. The digest is the SHA-256 over each file's SHA-256 and relative name, as in the int8 manifest of NoeBerdoz/tsm-machledata-anonymizer#72 (the manifest itself left out). The int8 point is converted on the machine that scores it, so its digest can differ by CPU ([baselines.md](baselines.md#gliner2-int8)). The `runtime` column of `results/results.csv` records each point's digest.
 
@@ -36,8 +69,6 @@ The size counts every file in the point's folder, in exact bytes: weights, confi
 | `gliner2-pii-fp32` | GLiNER2-PII `1cb4166` | 1,244,444,426 | 1.00 times | `8ba9ef935b7656def6f25512d23cb9f4b5948cb3db28085f0c24ce453499b991` |
 | `gliner2-pii-pruned` | GLiNER2-PII `1cb4166` | 719,812,707 | 1.73 times | `b106ff985396d678e29d318d936659497110f01287438817ecfb6f9a5d33c0f6` |
 | `gliner2-pii-pruned-int8` | GLiNER2-PII `1cb4166`, converted on the Apple M5 Max | 196,946,356 | 6.32 times | `98e2529c163a1cef8b29dbb395742b6f0c3bb5b88a13532d15fc566d940b9700` |
-| `teacher-v1-fp32`, `-pruned`, `-pruned-int8` | Teacher v1 (NoeBerdoz/tsm-machledata-anonymizer#46) | to come | to come | to come |
-| Student, pruned and int8 | Student (NoeBerdoz/tsm-machledata-anonymizer#70) | to come | to come | to come |
 | O3 limit | | 155,555,553 | 8 times | |
 
 The O3 limit is one eighth of 1,244,444,426 bytes (`params.yaml`). GLiNER2-PII with 12 layers, pruned and in int8, is 6.32 times smaller, so the 8 times rest on the student's fewer layers, as [smart-goals.md](smart-goals.md#o3-compression) planned.
@@ -51,8 +82,6 @@ Strict recall with protected / entities, and character precision with correct / 
 | `gliner2-pii-fp32` | 80.65 % (5,867 / 7,275) | 81.80 % (1,901 / 2,324) | 88.80 % (959 / 1,080) | 92.29 % (12,064 / 13,072) |
 | `gliner2-pii-pruned` | 80.65 % (5,867 / 7,275) | 81.84 % (1,902 / 2,324) | 88.70 % (958 / 1,080) | 92.41 % (12,048 / 13,038) |
 | `gliner2-pii-pruned-int8` | 79.75 % (5,802 / 7,275) | 80.72 % (1,876 / 2,324) | 87.59 % (946 / 1,080) | 92.61 % (11,920 / 12,871) |
-| Teacher v1, three points | to come | to come | to come | to come |
-| Student, pruned and int8 | to come | to come | to come | to come |
 
 Pruning the vocabulary costs 1 entity on T2-dev and none on OpenPII-1M. The int8 step costs 12 more entities on T2-dev and 65 on OpenPII-1M. The int8 recall can change slightly with the CPU's quantization engine.
 
@@ -64,7 +93,7 @@ Pruning the vocabulary costs 1 entity on T2-dev and none on OpenPII-1M. The int8
 
 The frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): the 30 T2-dev texts of `src/pii_anonymizer/latency_ids.txt`, 4 threads, batch 1, 5 warm-up calls, 10 runs per text, so 300 calls per point.
 
-**Reference laptop (Intel Core i5-1130G7).** The official O3 numbers will use the same non-factorized span scorer for all three points.
+**Reference laptop (Intel Core i5-1130G7).** The official O3 timing of the four delivered points is in [Delivered curve](#delivered-curve). It was measured with `pii_anonymizer.o3_reference time`, following the [reference-laptop O3 protocol](distillation.md#reference-laptop-o3-protocol). The GLiNER2-PII rows below come from other CPUs.
 
 **Apple M5 Max.** Measured on 2026-11-29 with macOS 27.2.1, Python 3.13.14 and torch 2.15.0. The original rows measure the deployed paths, with the factorized scorer for fp32 and pruned and the non-factorized scorer for pruned-int8. That run had a load average of about 1.3 before it started. The int8 point uses QNNPACK on this CPU.
 

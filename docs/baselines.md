@@ -312,4 +312,4 @@ At about 154 MB, the six-layer int8 student has roughly 1–2 MB of estimated ma
 
 ## Next steps
 
-- Measure the latency on the reference laptop on T2-dev, with `latency_ids.txt`, `engine` included (O3).
+- The reference laptop timed the four delivered O3 points, model alone, on the 30 texts of `latency_ids.txt` on 7 December 2026 ([final-results.md](final-results.md#delivered-curve)). The `engine` path is not timed on that laptop.
