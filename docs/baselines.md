@@ -2,7 +2,7 @@
 
 What off-the-shelf detectors already reach, before we train anything (issue #6). We ran four detectors through the evaluation script of [evaluation.md](evaluation.md) on samples of the two candidate T1 validation splits named in [datasets.md](datasets.md).
 
-These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/poyamask#5), so the T2-dev rows, the latency, the 30-text latency sample and the one threshold that a rule still sets on T2-dev (the character precision of O2, see [smart-goals.md](smart-goals.md)) come later. Most rows come from the Apple M5 Max (ARM). The int8 section also gives results from an Intel Core i7-1355U. Each wall time applies to its own CPU. The reference laptop measurements come later.
+These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/poyamask#5), so the T2-dev rows, the latency, the 30-text latency sample and the one threshold that a rule still sets on T2-dev (the character precision of O2, see [smart-goals.md](smart-goals.md)) come later. Most rows come from an Apple silicon laptop (ARM). The int8 section also gives results from an Intel Core i7-1355U. Each wall time applies to its own CPU. The reference laptop measurements come later.
 
 ## The detectors
 
@@ -168,7 +168,7 @@ Of these options, we chose the mixed policy for recall close to fp32 at a lower 
 
 The p95 values use the fixed OpenPII-1M subset.
 
-**Apple M5 Max, ARM.** The mixed policy uses QNNPACK. The int8 p95 is indicative only. It was measured on a different day from the fp32 value in the table, with other work running on the Mac. An fp32 rerun that evening gave 201.41 ms, compared with the earlier 138.29 ms.
+**Apple silicon laptop, ARM.** The mixed policy uses QNNPACK. The int8 p95 is indicative only. It was measured on a different day from the fp32 value in the table, with other work running on the Mac. An fp32 rerun that evening gave 201.41 ms, compared with the earlier 138.29 ms.
 
 | T1 sample | Detector | Protected | Strict recall | Char. precision | p95 (ms) |
 |---|---|---:|---:|---:|---:|
@@ -227,7 +227,7 @@ These samples cannot measure the Swiss part of O1: they have no Swiss IBAN and a
 
 ## The app's engine, on 200 texts per set
 
-`engine-qwen3` is the engine before issue #66, with qwen3:4b, and the text below describes it. `engine` is the engine since issue #66, with GLiNER2-PII as published. We scored it on OpenPII-1M only, on 2026-11-25 on an Intel i5-10300H (Windows), without the latency. The other rows come from an Apple M5 Max.
+`engine-qwen3` is the engine before issue #66, with qwen3:4b, and the text below describes it. `engine` is the engine since issue #66, with GLiNER2-PII as published. We scored it on OpenPII-1M only, on 2026-11-25 on an Intel i5-10300H (Windows), without the latency. The other rows come from an Apple silicon laptop.
 
 A 4B model is slow, so we scored the engine on 200 texts per test set, 50 per language, drawn with a fixed seed by `uv run python -m pii_pseudonymizer.subset` (for example `data/test/t1-openpii-1m.jsonl data/test/t1-openpii-1m-200.jsonl`). Every other detector ran on the same 200 texts, so the table compares like with like. The engine ran on this Mac's GPU, as the app runs it, and no call failed. Forced on the CPU (`engine-qwen3-cpu`, see the latency below), a few of its answers differ, and it scores 63.3 % / 86.6 % on OpenPII-1M.
 
@@ -253,11 +253,11 @@ What the engine shows:
 
 200 texts is a small sample: one entity is 0.07 points on OpenPII-1M and 0.4 points of the Swiss column. The 1,000-text numbers above stay the reference for the other detectors.
 
-## Latency on an Apple M5 Max
+## Latency on an Apple silicon laptop
 
 The protocol times 30 T2-dev snippets. Before T2-dev existed, `src/pii_anonymizer/latency_ids_t1.txt` held a temporary sample of 30 texts of `t1-openpii-1m-200.jsonl` (seed 0, written by the `subset` command of the time; the file was removed in #56 and stays in the git history). They have 12 to 177 words, 34 in the median. Each detector made 5 warm-up calls and then 10 runs per text, so 300 timed calls, on 4 CPU threads.
 
-We measured on 2026-11-10 on an Apple M5 Max, a high-end laptop. A browser stayed open, and the load average stayed between 2 and 5, the run's own 4 threads included. GLiNER2, run twice, gave a p95 of 137.5 ms and then 138.3 ms. These numbers compare only with rows from the same machine. The official numbers for O3 will come from the reference laptop.
+We measured on 2026-11-10 on an Apple silicon laptop, a high-end machine. A browser stayed open, and the load average stayed between 2 and 5, the run's own 4 threads included. GLiNER2, run twice, gave a p95 of 137.5 ms and then 138.3 ms. These numbers compare only with rows from the same machine. The official numbers for O3 will come from the reference laptop.
 
 | Detector | p50 | p95 | p95 per 100 words |
 |---|---|---|---|

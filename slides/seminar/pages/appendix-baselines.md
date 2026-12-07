@@ -29,7 +29,7 @@ The Swiss set has 634 public rows from the OpenPII-1M sample and the Gretel test
 </style>
 
 <!--
-Appendix for readers, not presented. Sources: docs/baselines.md, docs/swiss-identifiers.md and results/summary.md on main. Measured on a development machine (Apple M5 Max).
+Appendix for readers, not presented. Sources: docs/baselines.md, docs/swiss-identifiers.md and results/summary.md on main. Measured on a development machine (an Apple silicon laptop).
 -->
 
 ---
@@ -63,7 +63,7 @@ The engine finds about 63 % of the entities, about 20 points below GLiNER2-PII, 
 </style>
 
 <!--
-Appendix for readers, not presented. Sources: docs/baselines.md and results/summary.md on main. Measured on a development machine (Apple M5 Max).
+Appendix for readers, not presented. Sources: docs/baselines.md and results/summary.md on main. Measured on a development machine (an Apple silicon laptop).
 -->
 
 ---
@@ -97,5 +97,5 @@ On the CPU, the engine's p95 is 48 times GLiNER2-PII's. On the GPU, as the app r
 </style>
 
 <!--
-Appendix for readers, not presented. Sources: docs/baselines.md and results/summary.md on main. Measured on 2026-11-10 on an Apple M5 Max.
+Appendix for readers, not presented. Sources: docs/baselines.md and results/summary.md on main. Measured on 2026-11-10 on an Apple silicon laptop.
 -->

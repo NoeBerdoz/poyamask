@@ -6,7 +6,7 @@
 
 On T2-dev, the same distilled student protected 954/1,080 entities and GLiNER2-PII as published protected 959/1,080. The labels-only control student protected 844/1,121 entities on T2-final, and the distilled student protected 905/1,121. [Development recall and precision](distillation.md#development-recall-and-precision)
 
-The run used an Apple silicon laptop with an Apple M5 Max (`arm64`) and PyTorch 2.15.0. Both int8 students used QNNPACK with full activation range.
+The run used an Apple silicon laptop (`arm64`) and PyTorch 2.15.0. Both int8 students used QNNPACK with full activation range.
 
 ### T1 (OpenPII-1M)
 
@@ -127,7 +127,7 @@ The reference laptop timed the same four models on 7 December 2026. It is Michae
 
 Recall on T2-dev is the O1 question. The student protects 954 / 1,080, five entities below the published floor of 959 / 1,080 ([Delivered artifact](#delivered-artifact)).
 
-The figure below still shows only the earlier GLiNER2-PII points. The `plot` command reads `results/results.csv`, which has no rows for the delivered points yet.
+The figure below still shows only the earlier GLiNER2-PII points. The `plot` command reads `results/results.csv`, which has no rows for the delivered points yet. Of the recall counts in the table above, a result file keeps the fp32 teacher's T1 and T2-dev counts ([v2-promotion.json](../results/teacher-v2/stage2-v2-run2/v2-promotion.json)) and the student's T1 count ([final-evaluation.json](../results/t2-final/final-evaluation.json)). The other counts come from development runs whose rows were not kept. The pruned teacher, the pruned int8 teacher and the student need a new `o3_curve score` run on T1 and T2-dev before the figure can show them.
 
 ### Earlier measurement: GLiNER2-PII as published
 
@@ -139,14 +139,14 @@ The size counts every file in the point's folder, in exact bytes: weights, confi
 |---|---|---:|---:|---|
 | `gliner2-pii-fp32` | GLiNER2-PII `1cb4166` | 1,244,444,426 | 1.00 times | `8ba9ef935b7656def6f25512d23cb9f4b5948cb3db28085f0c24ce453499b991` |
 | `gliner2-pii-pruned` | GLiNER2-PII `1cb4166` | 719,812,707 | 1.73 times | `b106ff985396d678e29d318d936659497110f01287438817ecfb6f9a5d33c0f6` |
-| `gliner2-pii-pruned-int8` | GLiNER2-PII `1cb4166`, converted on the Apple M5 Max | 196,946,356 | 6.32 times | `98e2529c163a1cef8b29dbb395742b6f0c3bb5b88a13532d15fc566d940b9700` |
+| `gliner2-pii-pruned-int8` | GLiNER2-PII `1cb4166`, converted on an Apple silicon laptop | 196,946,356 | 6.32 times | `98e2529c163a1cef8b29dbb395742b6f0c3bb5b88a13532d15fc566d940b9700` |
 | O3 limit | | 155,555,553 | 8 times | |
 
 The O3 limit is one eighth of 1,244,444,426 bytes (`params.yaml`). GLiNER2-PII with 12 layers, pruned and in int8, is 6.32 times smaller, so the 8 times rest on the student's fewer layers, as [smart-goals.md](smart-goals.md#o3-compression) planned.
 
 ### Recall and precision of each point alone
 
-Strict recall with protected / entities, and character precision with correct / masked characters. These rows come from the Apple M5 Max. The fp32 point gives exactly the counts of the `gliner2` baseline, so the local checkpoint path changes nothing.
+Strict recall with protected / entities, and character precision with correct / masked characters. These rows come from an Apple silicon laptop. The fp32 point gives exactly the counts of the `gliner2` baseline, so the local checkpoint path changes nothing.
 
 | Point | T1 OpenPII-1M | T1 500k | T2-dev recall | T2-dev char. precision |
 |---|---:|---:|---:|---:|
@@ -158,7 +158,7 @@ Pruning the vocabulary costs 1 entity on T2-dev and none on OpenPII-1M. The int8
 
 ![O3 curve](../report/figures/o3-curve.svg)
 
-`report/figures/o3-curve.svg`: size against strict recall on T2-dev, with the O3 size limit. It uses the Apple M5 Max rows. Note the y axis: the three points are within 1.3 recall points.
+`report/figures/o3-curve.svg`: size against strict recall on T2-dev, with the O3 size limit. It uses the rows measured on an Apple silicon laptop. Note the y axis: the three points are within 1.3 recall points.
 
 ### Latency
 
@@ -166,7 +166,7 @@ The frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): the 30 T2
 
 **Reference laptop (Intel Core i5-1130G7).** The official O3 timing of the four delivered points is in [Delivered curve](#delivered-curve). It was measured with `pii_pseudonymizer.o3_reference time`, following the [reference-laptop O3 protocol](distillation.md#reference-laptop-o3-protocol). The GLiNER2-PII rows below come from other CPUs.
 
-**Apple M5 Max.** Measured on 2026-11-29 with macOS 27.2.1, Python 3.13.14 and torch 2.15.0. The original rows measure the deployed paths, with the factorized scorer for fp32 and pruned and the non-factorized scorer for pruned-int8. That run had a load average of about 1.3 before it started. The int8 point uses QNNPACK on this CPU.
+**Apple silicon laptop.** Measured on 2026-11-29 with macOS 27.2.1, Python 3.13.14 and torch 2.15.0. The original rows measure the deployed paths, with the factorized scorer for fp32 and pruned and the non-factorized scorer for pruned-int8. That run had a load average of about 1.3 before it started. The int8 point uses QNNPACK on this CPU.
 
 | Point | Timing mode | Span scorer | p50 (ms) | p95 (ms) | p50 per 100 words (ms) | p95 per 100 words (ms) |
 |---|---|---|---:|---:|---:|---:|
