@@ -1,7 +1,7 @@
 name: Slides
 
-# Builds the seminar deck and publishes it on GitHub Pages.
-# Address: https://<owner>.github.io/<repository>/seminar/
+# Builds the seminar and final decks and publishes them on GitHub Pages.
+# Addresses: https://<owner>.github.io/<repository>/seminar/ and .../final/
 
 on:
   push:
@@ -44,11 +44,14 @@ jobs:
       - name: Build the seminar deck
         run: npx slidev build seminar/slides.md --base "/${{ github.event.repository.name }}/seminar/" --out "$GITHUB_WORKSPACE/site/seminar"
 
+      - name: Build the final deck
+        run: npx slidev build final/slides.md --base "/${{ github.event.repository.name }}/final/" --out "$GITHUB_WORKSPACE/site/final"
+
       - name: Add the site root
         run: |
           # The root 404 page lets links to a single slide, such as /seminar/5, open the deck.
           cp "$GITHUB_WORKSPACE/site/seminar/404.html" "$GITHUB_WORKSPACE/site/404.html"
-          printf '%s\n' '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=seminar/"><title>Slides</title><a href="seminar/">Seminar talk</a>' > "$GITHUB_WORKSPACE/site/index.html"
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Slides</title><p><a href="seminar/">Seminar talk</a></p><p><a href="final/">Final talk</a></p>' > "$GITHUB_WORKSPACE/site/index.html"
 
       - uses: actions/configure-pages@v6
 
@@ -61,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}seminar/
+      url: ${{ steps.deployment.outputs.page_url }}final/
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
