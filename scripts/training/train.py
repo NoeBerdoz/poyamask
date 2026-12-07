@@ -27,9 +27,9 @@ import mlflow
 import torch
 import yaml
 from gliner2 import AutoExtractor, InputExample
-from gliner2.training import data as gliner2_data
+from gliner2.training.data import DataLoader_Factory
 from gliner2.training.lora_targets import _resolve_targets
-from gliner2.training.trainer import ExtractorTrainer, TrainingConfig
+from gliner2.training.trainer import ExtractorDataset, ExtractorTrainer, TrainingConfig
 from huggingface_hub import snapshot_download
 from torch.optim import AdamW
 from torch.utils.data import RandomSampler
@@ -210,17 +210,24 @@ class Trainer(ExtractorTrainer):
         )
 
     def _prepare_data(self, data, is_train=True):
+        if not is_train or data is None or isinstance(data, ExtractorDataset):
+            return super()._prepare_data(data, is_train)
         # GLiNER2 seeds the global random module and then shuffles the rows with it.
         # A draw from another thread in between (Sentry metric flushers, MLflow
-        # telemetry) changes the row order. Shuffle with a private generator, then
-        # leave the global state where the undisturbed shuffle leaves it.
-        private = random.Random()
-        before = private.getstate()
-        with patch.object(gliner2_data, "random", private):
-            dataset = super()._prepare_data(data, is_train)
-        if private.getstate() != before:
-            random.setstate(private.getstate())
-        return dataset
+        # telemetry) changes the row order. Load and validate without shuffling,
+        # shuffle with a local generator, then apply the sample limit as GLiNER2 does.
+        records = DataLoader_Factory.load(
+            data, max_samples=-1, shuffle=False, validate=self.config.validate_data
+        )
+        if records:
+            generator = random.Random(self.config.seed)
+            generator.shuffle(records)
+            # The collator's sampling starts from the state the plain shuffle leaves.
+            random.setstate(generator.getstate())
+        limit = self.config.max_train_samples
+        if limit > 0 and len(records) > limit:
+            records = records[:limit]
+        return ExtractorDataset(records, shuffle=False, validate=False)
 
     def _create_dataloader(self, dataset, batch_size, shuffle=True, is_training=True):
         loader = super()._create_dataloader(dataset, batch_size, shuffle, is_training)
