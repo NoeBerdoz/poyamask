@@ -123,7 +123,7 @@ The ONNX int8 file is not faster than fp32 on this ARM CPU. In the browser, WebA
 
 Until step 2 passes, the page is a prototype and is never used on real data.
 
-## The VPS demonstration
+## The live demonstration
 
 The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
 
