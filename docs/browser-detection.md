@@ -4,7 +4,7 @@ Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the
 
 **The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page and our backend, hosted on a server of the project owner, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
-**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Nothing runs in a browser yet.
+**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen (below). Nothing runs in a browser yet.
 
 ## The decision: ONNX Runtime Web
 
@@ -122,6 +122,43 @@ The ONNX int8 file is not faster than fp32 on this ARM CPU. In the browser, WebA
 3. **Prove that the browser runs the scored path.** The page must give the same spans as the Python ONNX detector on the 100 T2-dev texts, or list each difference with its probabilities.
 
 Until step 2 passes, the page is a prototype and is never used on real data.
+
+## Results of phase 3
+
+### Step 6: the ONNX detector
+
+`pii_anonymizer.onnx_student` holds the shell (moved from `scripts/onnx/onnx_shell.py`, which now only imports it) and `OnnxDetector`. The detector scores a whole text like `Gliner2Detector.detect`, the path the gate scores for the PyTorch student: GLiNER2's long-text windows of 384 words with 64 shared, one graph call per window, and for a text of several windows GLiNER2's own merge function. The browser cuts texts into the engine's chunks first, and each chunk is one window.
+
+The model ships as one archive: `model.onnx`, `tokenizer.json`, `labels.json` and a manifest `onnx-student.json` (variant, threshold, ordered `POLICY31`, source checkpoint, fp32 graph and the SHA-256 of each file). `python -m pii_anonymizer.onnx_gate package` writes it reproducibly: two builds give the same SHA-256. The loader checks the archive's SHA-256, then every file against the manifest. `python -m pii_anonymizer.evaluate onnx-student <set> <out> --model-file <archive>` writes the counts, the runtime (`onnxruntime 1.32.0 …`) and the archive's SHA-256.
+
+Check before any score: on 61 public validation texts, including all 21 texts longer than one window, the fp32 ONNX detector gives exactly the spans of the PyTorch fp32 detector.
+
+### Step 7: the variant, chosen on validation and frozen
+
+The two variants differ only in the 55 dynamic int8 linear layers: one scale per weight tensor (`per-tensor`, the file of phase 1), or one scale per output channel (`per-channel`). In both, the six `output.dense` projections keep float activations with per-tensor int8 weights, and the stacked `[12, 64, 512]` attention weights stay per tensor, because ONNX Runtime's `MatMulInteger` refuses per-channel zero points on them. A first per-channel file did not have this exception and stopped on its first validation text, before any count was written. We fixed the quantizer (commit `5f5aa08`) and ran the choice once more.
+
+The rule was committed with the code (commit `64d0f2f`) before any variant was scored. It pools T2-val and the public validation set. A variant meets the champion when its pooled model-only strict recall and, separately, its pooled character precision are each at least the champion's in the same run. Per-tensor wins if it meets the champion, then per-channel; otherwise the higher recall, then the higher precision, then per-tensor.
+
+One run on an Apple silicon laptop, the champion with PyTorch 2.15.0 and QNNPACK, the ONNX files with ONNX Runtime 1.32.0 on the CPU, 4 threads. Full record: [onnx-variant-choice.json](../results/browser/onnx-variant-choice.json).
+
+| Model | T2-val recall | Public val recall | Pooled recall | Pooled character precision |
+|---|---:|---:|---:|---:|
+| Champion (PyTorch int8) | 1,299/1,433 | 6,175/6,870 | 7,474/8,303 | 86,445/91,471 (94.51 %) |
+| ONNX per-tensor | 1,305/1,433 | 6,163/6,870 | 7,468/8,303 | 86,365/91,355 (94.54 %) |
+| ONNX per-channel | 1,305/1,433 | 6,175/6,870 | 7,480/8,303 | 86,398/91,476 (94.45 %) |
+
+Neither variant meets the champion on both fractions. Per-tensor protects 6 entities fewer; per-channel protects 6 more but its character precision is 0.06 points lower. The rule's last step chooses the higher recall: **per-channel**.
+
+| Frozen archive | Value |
+|---|---|
+| Variant | `per-channel` |
+| Archive SHA-256 | `0eeb13e472b37c3a2f84802a27322132171fddda9b835d6b469edf2e133ba997` |
+| Archive (tar.gz) | 124,013,312 bytes |
+| Files after unpacking (graph, tokenizer, labels, manifest) | 145,783,501 bytes |
+| O3 limit | 155,555,553 bytes |
+| `model.onnx` SHA-256 | `c838fb3b39c84df9df9012f4b0a17e2649680aec619eb18f5a6ad62c162fc7e9` (140,585,586 bytes) |
+
+Validation already says that the precision check is at risk on T2-dev. We score it anyway, once, because the rule chose before T2-dev was read.
 
 ## The VPS demonstration
 
