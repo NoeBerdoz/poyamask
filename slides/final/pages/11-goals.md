@@ -44,10 +44,10 @@ Target time 0:40. [speaker] Block 4 continues.
 
 Our five goals. One cow per goal.
 [click] Protection: missed. On T2-final, our student hid 80.7 percent, the public model 84.8.
-[click] Utility: missed. 17 of 20 answers stayed right, below our 90 percent. And our precision was below the public model's.
-[click] Compression: met. 8 times smaller and 1.7 times faster than the teacher.
-[click] No app leak: met. Our app leaked nothing, and it put every value back.
-[click] MLOps: met. All five demo scenarios passed, and the slowdown alert fired in Sentry. So three goals met, two missed.
+[click] Utility: missed. 17 of 20 answers stayed right, below 90 percent, and our precision was below the public model's.
+[click] Compression: met. 8 times smaller, 1.7 times faster at p95 on our reference laptop.
+[click] No app leak: met. In four test requests, zero leaks added and all 111 placeholders put back.
+[click] MLOps: met. All five demo scenarios passed, and the Sentry slowdown alert fired. So three met, two missed.
 
 Counts, T2-final, 1,121 values: our student hid 905, the public model 951. Character precision: our student 11,723 of 12,898 (90.9 percent), the public model 12,051 of 13,120 (91.9 percent). Paired utility: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T1: our student 7,158 of 7,275, teacher v1 7,211, the public model 5,867. Swiss IDs with the regex: 266 of 266.
 If asked, O1: T1 passed, the teacher ratio passed on both test sets, and so did the Swiss check. Only the public-model floor on T2-final failed.

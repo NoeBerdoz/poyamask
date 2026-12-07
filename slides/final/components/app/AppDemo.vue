@@ -5,7 +5,7 @@
 //      file against the approved model, unpacks it and loads it; CPU and memory move
 //   2  the user types a prompt with a made-up name and AVS number and sends it: the app finds
 //      both on the laptop (the name by our student, the number by a rule)
-//   3  the app replaces them with placeholders; only this text goes to the cloud model
+//   3  the app replaces the values it detects with placeholders; this request goes to the cloud model
 //   4  the answer comes back with placeholders; the app puts the real values back
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show click 4.
@@ -160,7 +160,7 @@ const chat = computed(() => {
     asSent: ch.asSent,
     trail: steps.map((text, i) => ({ text, on: i < trail - 1 || trail >= 4, cur: trail < 4 && i === trail - 1 })),
     bot: ch.bot,
-    via: 'The cloud AI writes the answer. It sees only placeholders.',
+    via: 'The cloud AI writes the answer from this request.',
     waiting: 1 - clamp01(ch.answer / 0.4),
     answer: clamp01((ch.answer - 0.3) / 0.7),
     answerParts: ANSWER,

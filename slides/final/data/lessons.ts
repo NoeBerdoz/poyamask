@@ -42,7 +42,7 @@ export const MODEL_LESSONS: Lesson[] = [
     main: pct(T2F.student.hidden), // 905/1,121 = 80.7 %
     versus: pct(T2F.control.hidden), // 844/1,121 = 75.3 %
     ref: 'values hidden on T2-final, student vs control',
-    text: 'On texts never used before, our int8 student hid more than the control trained without the teacher.',
+    text: 'On T2-final, texts never used before, our int8 student hid more than the control trained on gold labels only.',
     pic: 'pair',
     source: 'results/t2-final/final-evaluation.json',
   },
@@ -82,18 +82,20 @@ export const MLOPS_LESSONS: Lesson[] = [
     main: pct(T2F.student.hidden), // 905/1,121 = 80.7 %
     versus: pct(T2F.published.hidden), // 951/1,121 = 84.8 %, the frozen O1 floor on T2-final
     ref: 'on T2-final, student vs public model',
-    text: 'We froze our goals before T2-final and changed nothing after. The miss stays in our report.',
+    text: 'We froze our goals before T2-final and kept the frozen scoring rules. The miss stays in our report.',
     pic: 'gate',
     source: 'docs/smart-goals.md',
     alert: true,
   },
   {
     // NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December: installed versions without a
-    // passing gate 0 of 2; every gate run and approval is a public GitHub Actions run.
+    // passing gate 0 of 2; every gate run and approval is a public GitHub Actions run. The install
+    // history itself is local (SQLite), linked to the public run by its gate run ID and archive
+    // hash (docs/model-registry.md:144-148, 161-164; docs/demonstration.md:181).
     lead: 'Automation leaves a record',
     main: '0 of 2',
     ref: 'installs without a passing gate',
-    text: 'Gate and approval run in GitHub Actions, so every install leaves a public record.',
+    text: 'The gate and approval have public Actions records. Both observed installs matched a passing gate.',
     pic: 'two',
     source: 'NoeBerdoz/tsm-machledata-anonymizer#67',
   },

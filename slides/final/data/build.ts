@@ -119,17 +119,23 @@ export const DISTILL_RECIPE = {
 // (quantize_dynamic with default_dynamic_qconfig for nn.Linear and
 // float_qparams_weight_only_qconfig for the word embedding), the same scheme as the QAT run
 // simulated (docs/distillation.md:889-895):
-//   - linear weights: signed int8, symmetric, one scale per matrix (per tensor), zero point 0,
-//     so weight = scale x integer, the integer from -128 to 127;
+//   - linear weights: signed int8, symmetric, one scale per matrix (per tensor), zero point 0.
+//     PyTorch's observer, which src/pii_anonymizer/student_qat.py:22-28 reproduces (and
+//     tests/test_student_qat.py:22-30 checks against PTQ): scale = max(max|w| / 127.5, float32
+//     epsilon), integer = clamp(round(w / scale), -128, 127), weight ~ scale x integer;
 //   - the inputs of those layers: unsigned int8, scaled on the fly for each input while the
-//     model runs (dynamic), so no calibration set;
-//   - the word table: unsigned int8 with a scale and a zero point for each row;
+//     model runs (dynamic), so no calibration set for them; the detection cutoff of each PTQ
+//     export was calibrated separately on validation data (docs/distillation.md:411-417);
+//   - the word table: unsigned int8 with its own scale and zero point for each row (affine, not
+//     the symmetric rule above);
 //   - the six feed-forward output projections keep float activations (their weights stay int8):
 //     one outlier would set the scale of the whole input (docs/baselines.md:151,
 //     src/pii_anonymizer/quantize_gliner2.py:30, docs/distillation.md:891-892);
 //   - biases, norms and relative-position weights stay in floating point (docs/distillation.md:894).
-// The illustration on the quantization slide: four made-up weights of one matrix, not ours. The
-// largest, 1.27, sets the scale: 1.27 / 127 = 0.01. Each weight becomes round(weight / scale).
+// The illustration on the quantization slide: four made-up weights of one matrix, not ours, and
+// a chosen round scale of 0.01 (PyTorch's rule would give 1.27 / 127.5 = 0.00996; the slide keeps
+// 0.01 to stay readable, and the notes and the theory appendix say so). Each weight becomes
+// round(weight / scale): 82, -31, 5, -127, all inside -128 to 127.
 export const INT8_EXAMPLE = {
   weights: [0.823, -0.314, 0.052, -1.27],
   scale: 0.01,

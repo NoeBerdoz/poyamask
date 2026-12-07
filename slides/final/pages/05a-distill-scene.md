@@ -35,12 +35,12 @@ const captions = [
 ]
 const training = { rows: Number(DISTILL.rows.replace(/,/g, '')), passes: DISTILL.epochs }
 const result = {
-  title: `Test values hidden after int8, of ${T2_DEV.values.toLocaleString('en-US')}`,
+  title: `T2-dev values hidden after int8, of ${T2_DEV.values.toLocaleString('en-US')}`,
   rows: [
     { label: 'Our student', value: share(DISTILLED.int8.recall), display: pct(DISTILLED.int8.recall) },
-    { label: 'Without the teacher', value: share(CONTROL.int8.recall), display: pct(CONTROL.int8.recall), soft: true },
+    { label: 'Gold labels only', value: share(CONTROL.int8.recall), display: pct(CONTROL.int8.recall), soft: true },
   ],
-  more: `Texts never used before: ${pct(T2F.student.hidden)} against ${pct(T2F.control.hidden)}.`,
+  more: `T2-final, new texts: ${pct(T2F.student.hidden)} against ${pct(T2F.control.hidden)}.`,
 }
 // The theory of clicks 4 and 5: the loss we trained with (docs/distillation.md:84-88), with the
 // card's own keys, and why it helps. The weight is alpha = 0.5 for both terms.
@@ -70,13 +70,13 @@ Step 2. A calf learns from its mother: our 6-layer student learns from the 12-la
 [click] The student tries. At first, it is often wrong.
 [click] Its loss has two halves: the gap to the teacher's scores, and the gap to the right answers, only 0 or 1.
 [click] Soft scores teach more: they show near misses. The student adjusts and gets close.
-[click] After int8, our student hides 88.3 percent, without the teacher 82.9. On new texts: 80.7 against 75.3.
+[click] After int8, on T2-dev, our student hides 88.3 percent, the control 82.9. On T2-final: 80.7 against 75.3.
 
 The recipe, if asked (appendix "Distillation and quantization, the theory we used"):
 - Soft targets: for every character and every label, the teacher's probability (the highest sigmoid score of its spans of that label over the character). The bars on the slide are per word and illustrative.
 - Loss = 0.5 x BCE(student, teacher's character probabilities) + 0.5 x BCE(student's span scores, right answers 0 or 1). BCE is binary cross-entropy: each label is its own yes-or-no score, so no softmax, no KL divergence and no temperature. The teacher's scores are already probabilities.
 - Teacher v2 is the teacher. The student starts from the teacher's layers 0 to 5, with 82,857 of the 250,112 tokens.
-- The control: the same start, data and steps, with weight 0 on the teacher (right answers only).
+- The control: gold labels only (weight 0 on the teacher), same architecture, start, data and training budget.
 How it ran (MLOps): the same 50,000 examples for both students, including tables and document extracts, over two epochs, with the teacher's scores cached and versioned in DVC. Each run was a Vertex AI job on one Spot L4 GPU: 61.6 minutes of training for our student, 59.0 for the control. Updates used batches of 4 examples, 2 batches accumulated. MLflow tracked both runs, and both were checked on the same 1,080 test values.
 If asked: before int8, the control found more values, 992 of 1,080 (91.9 percent), but it masked too much. Its precision, 91.9 percent, is under our floor of 92.3 percent, the published model's. Our student keeps 94.7 percent.
 If asked: on T2-final, 1,121 values, our student hid 905 and the control 844, both int8, in the same run.

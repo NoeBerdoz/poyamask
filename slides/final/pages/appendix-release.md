@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'NoeBerdoz/tsm-machledata-anonymizer#67 (6 December) and NoeBerdoz/tsm-machledata-anonymizer#154. docs/distillation.md, params.yaml.'
+source: 'NoeBerdoz/tsm-machledata-anonymizer#67 (comments of 6 and 7 December), NoeBerdoz/tsm-machledata-anonymizer#154, results/o5/README.md, docs/distillation.md, params.yaml.'
 ---
 
 # The gate and the champion rule, every number
@@ -30,15 +30,15 @@ import { fmtCount, pct } from '../data/util'
 <div class="cols notes">
 <div>
 
-- The demonstration floor is {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The alert scenario waits for the Sentry alert.
-- Int8 counts move with the CPU: the control gave 895 on our Mac and 889 and 890 on two cloud runners. So the demo checks a pass at or above the floor for the exact file.
+- The demonstration floor is {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on 7 December: p95 12,201 ms, over the 10,000 ms limit.
+- Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checks a pass at or above the floor for the exact file.
 
 </div>
 <div>
 
 - Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's, {{ PAIRED_SCORING_MERGED ? 'scored in the same job on the same machine' : 'against fixed floors' }}. Equality passes. The size, speed, Swiss and teacher checks still apply.
 - First paired release run: {{ PAIRED_PASS_CONFIRMED ? 'passed (run ' + PAIRED_PASS_RUN + '). The champion tied itself at ' + fmtCount(PAIRED_PASS.recall) + '. No new model tested yet.' : 'to confirm.' }}
-- Founding CI floors, now history: {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}). The old fixed floor of {{ OLD_FLOOR.n }} refused our student, {{ OLD_FLOOR_SHORT_MAC }} short on the Mac and {{ OLD_FLOOR_SHORT_CI }} in CI.
+- Founding CI floors, now history: {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}). The old fixed floor of {{ OLD_FLOOR.n }} refused our student, {{ OLD_FLOOR_SHORT_MAC }} short on an Apple silicon laptop and {{ OLD_FLOOR_SHORT_CI }} in CI.
 
 </div>
 </div>

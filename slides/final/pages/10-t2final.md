@@ -12,9 +12,9 @@ import { T2_FINAL, T2F } from '../data/t2final'
 import { pct } from '../data/util'
 
 const rows = [
-  { label: 'Our student', sub: 'distilled, int8, in our app', value: T2F.student.hidden.n, display: pct(T2F.student.hidden), status: { text: 'below the public model', kind: 'fail' as const }, at: 0 },
+  { label: 'Our student', sub: 'delivered, int8, model alone', value: T2F.student.hidden.n, display: pct(T2F.student.hidden), status: { text: 'below the public model', kind: 'fail' as const }, at: 0 },
   { label: 'Public model', sub: 'GLiNER2-PII as published', value: T2F.published.hidden.n, display: pct(T2F.published.hidden), at: 0 },
-  { label: 'Control student', sub: 'same size, labels only', value: T2F.control.hidden.n, display: pct(T2F.control.hidden), tone: 'soft' as const, at: 1 },
+  { label: 'Control student', sub: 'gold labels only, same budget', value: T2F.control.hidden.n, display: pct(T2F.control.hidden), tone: 'soft' as const, at: 1 },
 ]
 </script>
 
@@ -116,8 +116,8 @@ const rows = [
 Target time 0:30. [speaker] Block 4 starts here: a new speaker.
 
 T2-final is 100 new texts, never used for training or for our choices. We ran it once, on 7 December.
-Our student hid 80.7 percent, the public model 84.8. On new texts, we are below.
-[click] The control, without the teacher, hid 75.3.
+Our student hid 80.7 percent, the public model 84.8: we are below.
+[click] The control, on gold labels only, hid 75.3.
 [click] With our regex, every Swiss AVS, IBAN and phone number was hidden. The final verdict is FAIL, and we report it.
 
 If asked why: we do not know yet. On T2-dev, our development texts, the gap was 0.5 points. Here it is 4.1. We changed no rule after we saw the result.

@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/smart-goals.md (frozen at the seminar talk, 16 November 2026). docs/final-results.md. T2-final, 7 December: results/t2-final/final-evaluation.json. results/o4.md. NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December 2026. O3 speed, 7 December: results/o3/o3-reference-timing.json.'
+source: 'docs/smart-goals.md (frozen 16 November 2026), docs/final-results.md, results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md (NoeBerdoz/tsm-machledata-anonymizer#163), NoeBerdoz/tsm-machledata-anonymizer#67, comment of 7 December 2026.'
 ---
 
 # Our five goals on 7 December
@@ -17,11 +17,11 @@ import { GOALS } from '../data/goals'
     <div>{{ g.id }} {{ g.name }}</div>
     <div>{{ g.rule }}</div>
     <div :class="{ fail: g.status === 'missed' }">{{ g.status }}</div>
-    <div>{{ g.done ? g.note + ' ' + [g.done].flat().join('. ') + '.' : g.note }}</div>
+    <div>{{ g.note }}</div>
   </template>
 </div>
 
-<p class="notes">Every pass or fail uses the exact counts, never rounded percentages. T2-final, the test set we read once at the end, ran on 7 December: its rules and verdicts are on the T2-final page.</p>
+<p class="notes">Count-based checks use exact counts, never rounded percentages. The T2-final rules and verdicts are on the T2-final page.</p>
 
 </div>
 

@@ -4,17 +4,17 @@ eyebrow: Live demo
 clicks: 4
 ---
 
-# Our app replaces personal data *before* it leaves the laptop
+# Our app replaces detected personal data *on the laptop*
 
 <AppDemo />
 
 <!--
 Target time 0:30. [speaker] Block 3 continues. This simulation is the demo inside the 8 minutes. The real app on the laptop is shown only in the questions, if someone asks.
 
-Here is a replay of our app. Speed, CPU and memory are an illustration.
+Here is a replay of our app. Download speed, CPU and memory are an illustration.
 [click] We install the approved student. The app checks the file and loads it.
 [click] We type a made-up name and AVS number. The student finds the name, a rule the number.
-[click] Only this text, with placeholders, goes to the cloud AI.
+[click] Here the cloud AI receives the request with placeholders.
 [click] The answer comes back, with the real values put back.
 
 If asked: the model alone hides 954 of 1,080 test values (88.3 percent). Rules add AVS numbers and IBANs, checked by checksum, and phones and e-mails, found by pattern. A missed value is a leak, and we count it.

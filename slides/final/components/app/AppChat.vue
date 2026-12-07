@@ -49,8 +49,8 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
     <div class="ad-scroll">
       <div class="ad-hero" :style="vis(v.hero)">
         <div class="ad-poya" role="img" aria-label="Paper-cut poya: the herd climbs to the alp" v-html="hero" />
-        <h2>Ask the LLM anything. Your personal data stays on this laptop.</h2>
-        <p>The LLM is the AI model that writes the answer. It only sees placeholders.</p>
+        <h2>Ask the LLM anything. The personal data we detect is replaced on this laptop.</h2>
+        <p>The LLM is the AI model that writes the answer. It receives your request with placeholders for what we detect.</p>
       </div>
 
       <article class="ad-turn" :style="rise(v.turn, 12)">

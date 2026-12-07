@@ -28,11 +28,12 @@ Total 7:15, the demo slide included. The simulation on the demo slide is the dem
 talk. The real app is shown only in the questions.
 Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran", "The
 recipe", "The theory" and "Facts" lines, the lines that start with a dash, and the demo's stage
-direction): 21, 46, 84 / 69, 96, 73 / 126, 64 / 63, 88, 47, 51, 13, so 841 words (866 before the
-theory was added). At 120 to 130 words a minute that is 6:28 to 7:00, which leaves about 15 to
-47 seconds for the animations within 7:15, and 30 seconds more before the 7:30 limit. The theory on the distillation and quantization slides (December 7 revision) was
-paid for with shorter notes on the recap, the big picture, fine-tuning, the workflow and
-T2-final, not with faster speech. Time one real read-through aloud, with the clicks, and write
+direction; whitespace-separated words, click markers excluded): 21, 46, 85 / 70, 96, 74 /
+120, 64 / 61, 88, 48, 55, 13, so 841 words (839 before the December 7 fix round; its
+qualifiers, such as "on T2-dev", "it detects" and "at p95 on our reference laptop", were paid
+for with shorter sentences on the same slides, not with faster speech). At 120 to 130 words a
+minute that is 6:28 to 7:01, which leaves about 14 to 47 seconds for the animations within
+7:15. The targets sum to 7:15, so the buffer before the 7:30 limit is 15 seconds. Time one real read-through aloud, with the clicks, and write
 it here:
 measured read-through: [to measure].
 The order tells one story: what we built, the big picture, how we built the model step by step

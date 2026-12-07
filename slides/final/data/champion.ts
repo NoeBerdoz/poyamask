@@ -34,7 +34,7 @@ export const FOUNDING_CI = {
   run: '47450043902',
 }
 
-// The same locked file on the Mac (QNNPACK; docs/distillation.md names its processor) in W5: 954/1,080 and 12,052/12,724.
+// The same locked file on an Apple silicon laptop (QNNPACK; docs/distillation.md names its processor) in W5: 954/1,080 and 12,052/12,724.
 // docs/distillation.md:173-176, docs/final-results.md:7-9.
 export const CHAMPION_ON_MAC = { recall: { n: 954, of: 1080 } as Count, charPrecision: { n: 12052, of: 12724 } as Count }
 
@@ -48,9 +48,9 @@ export const CHAMPION_ON_MAC = { recall: { n: 954, of: 1080 } as Count, charPrec
 export const CLOUD_RANGE = { low: 951, high: 958, of: 1080 }
 
 // The old fixed floor: GLiNER2-PII as published on T2-dev, 959/1,080 (docs/distillation.md:427).
-// It refused our student: 954 on the Mac, five short (docs/distillation.md:149-151), and 951 in
+// It refused our student: 954 on an Apple silicon laptop, five short (docs/distillation.md:149-151), and 951 in
 // CI, eight short (docs/final-results.md:14-20, docs/distillation.md:175-178). Both
-// measurements and the FAIL verdict stand. The slides quote the Mac count (954 of 959), as
+// measurements and the FAIL verdict stand. The slides quote the Apple silicon count (954 of 959), as
 // O1 does.
 export const OLD_FLOOR: Count = { n: 959, of: 1080 }
 export const OLD_FLOOR_SHORT_CI = 8

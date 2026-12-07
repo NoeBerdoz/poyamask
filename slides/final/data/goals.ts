@@ -12,7 +12,8 @@
 // (issuecomment-7461271732, scenarios 1 to 4, and issuecomment-7479503077, all five).
 //
 // On the slide, `done` lines get a tick, `missed` lines a red cross and `todo` lines an empty
-// box: keep each one short and give its number. The reader appendix prints `note` and `done`.
+// box: keep each one short and give its number. The reader appendix prints `note` only, so
+// each note stands on its own.
 import { pct, type Count } from './util'
 // T2-final counts, models alone, same run, each with its line in the report:
 // student 905/1,121 hidden and 11,723/12,898 precision, published 951/1,121 and 12,051/13,120
@@ -75,8 +76,8 @@ export const GOALS: Goal[] = [
     name: 'Compression',
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'met',
-    note: 'Both parts passed on the reference laptop.',
-    done: ['8.07 times smaller', '1.7 times faster'],
+    note: '8.07 times smaller than the teacher. On our reference laptop, 1.7 times faster at p95.',
+    done: ['8.07 times smaller', '1.7 times faster at p95'],
   },
   {
     // docs/smart-goals.md, O4: the app adds 0 leaks and restores 100 % of the intact placeholders.
@@ -88,8 +89,8 @@ export const GOALS: Goal[] = [
     name: 'No app leak',
     rule: '0 leaks added by the app, exact restoration, no silent failure',
     status: 'met',
-    note: 'Four generated requests with 100 planted values, our student in the app: 111 of 111 values restored.',
-    done: ['0 leaks by the app', 'Every value put back'],
+    note: 'Across four test requests with our student, the app added zero leaks and put back all 111 placeholders.',
+    done: ['0 leaks in 4 requests', '111 of 111 put back'],
   },
   {
     // docs/smart-goals.md, O5: 0 installs without a passing gate, five scenarios by 7 December.
@@ -101,7 +102,7 @@ export const GOALS: Goal[] = [
     name: 'MLOps pipeline',
     rule: 'Only gated models installed, five demo scenarios',
     status: 'met',
-    note: 'All five demonstration scenarios passed. The slowdown alert fired at 11:27 with a p95 of 12,201 ms, over the 10,000 ms limit.',
+    note: 'All five demonstration scenarios passed, 0 of 2 installs without a passing gate. On 7 December the slowdown alert fired, p95 12,201 ms over 10,000 ms.',
     done: ['5 of 5 scenarios passed', 'Each installed model passed the gate', 'Slowdown alert fired'],
   },
 ]

@@ -7,11 +7,12 @@ clicks: 8
 <script setup lang="ts">
 // Every number of this slide comes from the data files (and their sources):
 // data/testset.ts (T2-dev), data/gate.ts (the demo runs), data/champion.ts (the champion
-// rule), data/build.ts (GPUs, the MLflow run) and data/cloud.ts (the DVC example).
+// rule), data/build.ts (teacher v1's training time, the MLflow run) and data/cloud.ts (the DVC
+// example). No GPU names: the owner decided they are not pertinent on the slides.
 import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL } from '../data/gate'
 import { NEXT_MODEL } from '../data/champion'
 import { T2_DEV } from '../data/testset'
-import { TEACHER_V1, DISTILL } from '../data/build'
+import { TEACHER_V1 } from '../data/build'
 import { DVC_EXAMPLE } from '../data/cloud'
 import { fmtCount } from '../data/util'
 import { SCENE_TEXT } from '../data/scenes'
@@ -27,8 +28,8 @@ const steps = [
 ]
 const intro = [
   { line: 'One exact version of each data set and model', chip: `T2-dev ${DVC_EXAMPLE.sha256Short}` },
-  { line: 'Each training run is a job on one cloud GPU', chip: `${TEACHER_V1.gpu}, ${DISTILL.gpu}` },
-  { line: 'Every run with its settings, scores and model file', chip: `run ${TEACHER_V1.mlflowRun}` },
+  { line: 'Each training run is a job on one cloud GPU', chip: `v1 took ${TEACHER_V1.time}` },
+  { line: 'Training runs: settings, scores, model files', chip: `run ${TEACHER_V1.mlflowRun}` },
 ]
 const testset = { count: T2_DEV.values.toLocaleString('en-US'), unit: 'test values', line: `in ${T2_DEV.texts} texts we wrote, frozen before tuning` }
 // A made-up person and address, as on the recap slide. Nothing here is real data. In this
@@ -56,10 +57,10 @@ const bar = { title: 'Pass mark', floor: fmtCount(DEMO_FLOOR), floorLabel: 'demo
 const rule = { title: 'The bar rises', text: 'For a release, the next model must score at least as well as the champion, in the same run.' }
 const approval = { title: 'GitHub / Review deployments', env: 'demo-publish', button: 'Approve and deploy', why: 'Why a person?', whyText: 'A test cannot see everything. Someone checks the result and the file. GitHub logs who approved.' }
 const [model, version] = DOWNLOAD_FAIL.kept.split(' ') // pii-student-demo v1
-const ship = { registry: 'MLflow registry', model, version, laptop: 'Our app', check: 'SHA-256 checked', line: 'The app installs only the exact file that passed. Sentry is set to record its speed, never the text.' }
+const ship = { registry: 'MLflow registry', model, version, laptop: 'Our app', check: 'SHA-256 checked', line: 'The app installs only the exact file that passed. Sentry is set to exclude prompt and answer text.' }
 </script>
 
-# A model reaches the laptop only through the gate
+# A model enters the registry only through the gate
 
 Each step leaves a record, from the data to the app.
 
@@ -70,8 +71,8 @@ Target time 1:10. [speaker] Block 3 starts here: a new speaker.
 
 Our MLOps workflow. First the data: DVC keeps one exact version of each data set and model.
 [click] Training runs as a Vertex AI job on one cloud GPU.
-[click] MLflow records every run: its settings, its scores and its model file.
-[click] Then the gate. A GitHub Actions job tests each model on our 1,080 test values. This weaker model hides 806. The demo pass mark is 837, so the gate refuses it.
+[click] MLflow records the training runs: their settings, scores and model files.
+[click] Then the gate. GitHub Actions tests each model on our 1,080 test values. This weaker model hides 806, under the demo pass mark of 837: refused.
 [click] Our student hides 954. It passes.
 [click] Someone checks the result and the file, and GitHub logs who approved.
 [click] The registry gives the model a version.
@@ -80,8 +81,8 @@ Our MLOps workflow. First the data: DVC keeps one exact version of each data set
 
 Counts as shares of the 1,080 test values: weaker model 74.6 percent, demo pass mark 77.5, our student 88.3.
 If asked: the example text and its predictions are made up, an illustration. The counts are real gate totals.
-If asked: Sentry is set to record the speed, never the text. The champion is scored in the same run, on one machine, because int8 counts move with the CPU.
-If asked: the weaker model is our teacher after one epoch. Each run is a public GitHub Actions run, linked from issue 67. The refused model was never published.
+If asked: Sentry is configured to exclude prompt and answer content. It records the speed. The champion is scored in the same run, on one machine, because int8 counts move with the CPU.
+If asked: the weaker model is our teacher after one epoch. Each run is a public GitHub Actions run, linked from issue 67. That demo run skipped publication.
 If asked: the 837 floor is for the demo channel only. That is how the control, with 890, could pass as version 2 in the demo.
 If asked: across cloud runs, the champion found 951 to 958 values. That is why both models are scored in one run, on one machine.
 

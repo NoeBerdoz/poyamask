@@ -9,10 +9,10 @@ source: 'results/t2-final/final-evaluation.json (evaluator at commit ebe1d47, ru
 import { T2_FINAL, T2F, T1_FINAL } from '../data/t2final'
 import { fmtCount, pct } from '../data/util'
 const ROWS = [
-  { name: 'Our student, distilled, int8 (delivered)', s: T2F.student },
+  { name: 'Delivered student, int8, model alone', s: T2F.student },
   { name: 'GLiNER2-PII as published', s: T2F.published },
   { name: 'Teacher v1', s: T2F.teacherV1 },
-  { name: 'Control student, labels only, int8', s: T2F.control },
+  { name: 'Control student, gold labels only, int8', s: T2F.control },
   { name: 'Regex + our student', s: T2F.regexStudent },
 ]
 </script>

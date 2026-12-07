@@ -29,7 +29,7 @@ const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, 
 <div class="cols notes">
 <div>
 
-- Most weights use 1 byte in int8. Norms, relative-position weights and a few other parts stay in floating point.
+- Most weights use 1 byte in int8. Biases, norms and relative-position weights stay in floating point.
 - Size counts every file of the model folder, in exact bytes: weights, configs and tokenizer.
 - The O3 limit is one eighth of the published teacher, {{ O3_TEACHER_BYTES.toLocaleString('en-US') }} bytes, so {{ O3_LIMIT_BYTES.toLocaleString('en-US') }} bytes. The student is {{ (O3_LIMIT_BYTES - SIZE_PATH[3].bytes).toLocaleString('en-US') }} bytes under it.
 - Recall counts a value as hidden only if every character except spaces is masked. T2-dev has 1,080 values. The model runs alone, without the regex rules.
@@ -38,7 +38,7 @@ const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, 
 <div>
 
 - Latency (p50 and p95 in the table) on an {{ INTEL_CPU }}, int8 through oneDNN: 30 texts from T2-dev, 5 warm-up calls, then 10 timed calls each, batch 1, 4 threads. The student's p95 is {{ INTEL_P95_RATIO }} of the teacher's. O3 asks for at most two thirds.
-- On a Mac, int8 runs through QNNPACK and the student was slower than the 32-bit teacher.
+- On an Apple silicon laptop, int8 runs through QNNPACK and the student was slower than the 32-bit teacher.
 - The official O3 timing, on the reference laptop, an {{ REFERENCE_CPU }}, same protocol (results/o3/o3-reference-timing.json): teacher p50 {{ fmt(REFERENCE[0].p50) }} ms, p95 {{ fmt(REFERENCE[0].p95) }} ms. Student p50 {{ fmt(REFERENCE[1].p50) }} ms, p95 {{ fmt(REFERENCE[1].p95) }} ms, under the limit of {{ fmt(REFERENCE_P95_LIMIT) }} ms: passed, {{ REFERENCE_SPEEDUP }} times faster at p95.
 
 </div>

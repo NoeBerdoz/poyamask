@@ -130,7 +130,7 @@ const card = (i: number) => {
       <div class="tagrow"><span class="eyebrow">As published</span></div>
       <div class="mname">{{ PUBLISHED.name }}</div>
       <div class="spec"><span>{{ PUBLISHED.layers }} layers</span><span class="figure-num">{{ MB(O3_TEACHER_BYTES) }} MB</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(PUBLISHED.t2dev.n) }}</span><span class="of">values hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(PUBLISHED.t2dev.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
     </div>
     <div class="model" :style="card(1)">
       <div class="tagrow"><span class="ver">v1</span><span class="to">then</span><span class="ver">v2</span></div>
@@ -140,24 +140,24 @@ const card = (i: number) => {
         <span class="was">no tables in training</span>
         <span>v2 added tables</span>
       </div>
-      <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">values hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
     </div>
     <div class="model" :style="card(2)">
       <div class="tagrow"><span class="eyebrow">32-bit</span></div>
       <div class="mname">The student</div>
       <div class="spec"><span>{{ DISTILL.layers }} layers</span><span>smaller dictionary</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">values hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
     </div>
     <div class="model ship" :style="card(3)">
       <div class="tagrow"><span class="eyebrow ink">int8, in our app</span></div>
       <div class="mname">The student we ship</div>
       <div class="spec"><span>{{ student.layers }} layers, <span class="figure-num">{{ MB(student.bytes) }} MB</span></span><span><span class="figure-num">{{ STUDENT_TIMES_SMALLER }}</span> times smaller</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">values hidden</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
     </div>
 
     <!-- what the whole project cost -->
     <div class="foot" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
-      <p>The whole project cost <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> on Google Cloud, all paid by {{ PROJECT_COST.coveredBy }}.</p>
+      <p>Through {{ PROJECT_COST.to.replace(' 2026', '') }}, Google Cloud reported <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> gross, covered by {{ PROJECT_COST.coveredBy }}.</p>
     </div>
   </div>
 </template>
@@ -300,6 +300,9 @@ const card = (i: number) => {
 }
 .spec .was {
   color: var(--muted-2);
+}
+.nw {
+  white-space: nowrap;
 }
 .hid .of {
   font-size: 18px;

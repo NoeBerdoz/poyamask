@@ -50,7 +50,7 @@ const FIRS = [
 ]
 
 // ---------- states ----------
-const TRIM_MS = 1900 // the slivers' clock on click 1 (the shrink runs from 120 to 1820 ms)
+const TRIM_MS = 1900 // the slivers' clock on click 1 (the shrink runs from 0 to 1700 ms)
 function target(n: number): Channels {
   const c: Channels = { drop: 0, s: 0, fat: 1, ghost: 0, run: 0, tag: 0, swapL: 0, trim: 0, ok: 0, res: 0, hop: 0, ring: 0 }
   if (n >= 1) Object.assign(c, { drop: 1, s: 1, fat: 0, ghost: 1, run: 1, tag: 1, swapL: 1, trim: 1 })
@@ -60,8 +60,9 @@ function target(n: number): Channels {
 const beats: Record<number, Seg[]> = {
   1: [
     { k: 'drop', to: 1, at: 0, dur: 1500, ease: linear },
-    { k: 's', to: 1, at: 120, dur: 1700, ease: inOutCubic },
-    { k: 'run', to: 1, at: 120, dur: 1700, ease: inOutCubic },
+    // the shrink and the size start on the key press, so the first change shows within 100 ms
+    { k: 's', to: 1, at: 0, dur: 1700, ease: inOutCubic },
+    { k: 'run', to: 1, at: 0, dur: 1700, ease: inOutCubic },
     { k: 'fat', to: 0, at: 380, dur: 1500, ease: inOutCubic },
     { k: 'ghost', to: 1, at: 500, dur: 900, ease: outCubic },
     { k: 'swapL', to: 1, at: 700, dur: 600, ease: linear },
@@ -107,7 +108,7 @@ const okAt = computed(() => ({ x: COW.x, y: top.value - 26 }))
 // Each starts on the outline (points of the band's cow, in its units) at the size the cow has
 // when it peels off, then falls, turns and fades
 const EDGE: [number, number][] = [[14, -61], [30, -60.5], [47, -58.6], [62, -60.6], [84, -44], [74, -28], [58, -21.8], [41, -20.6], [23, -25.4], [6, -44], [96, -54]]
-const sAt = (t: number) => inOutCubic(clamp01((t * TRIM_MS - 120) / 1700)) // the shrink, at a time of the slivers' clock
+const sAt = (t: number) => inOutCubic(clamp01((t * TRIM_MS) / 1700)) // the shrink, at a time of the slivers' clock
 const SLIVERS = EDGE.map(([ux, uy], i) => {
   const td = 0.08 + ((i * 7) % 11) * 0.05
   const kk = COW.k * (1 - (1 - SHRINK) * sAt(td))
@@ -131,7 +132,7 @@ const mbNow = computed(() => Math.round(props.from.mb + (props.to.mb - props.fro
 const minus = (v: number, digits: number) => (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits)
 const cells = computed(() =>
   props.int8.weights.map((w, i) => {
-    const v = outCubic(part(ch.drop, 0.08 + i * 0.12, 0.08 + i * 0.12 + 0.4))
+    const v = outCubic(part(ch.drop, i * 0.12, i * 0.12 + 0.4))
     return {
       f: minus(w, 3),
       q: minus(Math.round(w / props.int8.scale), 0),

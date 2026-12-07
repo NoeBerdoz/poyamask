@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/distillation.md (lines 18, 46-48, 84-98, 394, 889-895), params.yaml (lines 142-149), src/pii_anonymizer/quantization.py (lines 182-185), docs/baselines.md (line 151).'
+source: 'docs/distillation.md (18, 46-48, 84-98, 394, 411-417, 889-895, 963-970), params.yaml (142-149), src/pii_anonymizer/quantization.py (182-185) and student_qat.py (22-28), docs/baselines.md (151).'
 ---
 
 <script setup>
@@ -30,25 +30,22 @@ Teacher v2 has 12 layers. The student keeps {{ DISTILL.layers }}, starting from 
 
 p: character probabilities. s: span scores. y: the right answers. BCE is binary cross-entropy: each label is its own yes-or-no score, so there is no softmax, no KL divergence and no temperature.
 
-**Why it helps.** A soft score also says how close a near miss was. After int8, our student hid {{ pct(DISTILLED.int8.recall) }} of T2-dev against {{ pct(CONTROL.int8.recall) }} for the control, and {{ pct(T2F.student.hidden) }} against {{ pct(T2F.control.hidden) }} on T2-final, same size, data and budget.
+**Why it helps.** A soft score also says how close a near miss was. After int8, our student hid {{ pct(DISTILLED.int8.recall) }} of T2-dev against {{ pct(CONTROL.int8.recall) }} for the control, and {{ pct(T2F.student.hidden) }} against {{ pct(T2F.control.hidden) }} on T2-final. The control: gold labels only, same architecture and training budget.
 
 </div>
 <div>
 
 ### int8 after training, PTQ (Jacob et al., 2018)
-**Linear layers.** Signed int8, symmetric, one scale per matrix, zero point 0:
+**Linear layers.** Signed int8, symmetric, one scale per weight matrix, zero point 0. PyTorch's rule (ε: float32 epsilon; the slide's 0.01 is a chosen round scale):
 
-<div class="formula mono">w ≈ s · q, with s = max|w| / 127<br>q = round(w / s), from −128 to 127</div>
+<div class="formula mono">s = max(max|w| / 127.5, ε)<br>q = clamp(round(w / s), −128, 127), w ≈ s · q</div>
 
-**Their inputs** are rounded to 8 bits on the fly (dynamic), so there is no calibration set. The six feed-forward output projections keep float inputs: one outlier would set the scale of the whole input.
+**Their inputs** are rounded on the fly (dynamic PTQ): no calibration set. The cutoff was calibrated apart, on validation data. Six feed-forward output projections keep float inputs, so one outlier cannot set a whole input's scale.
 
-**Word table.** 8 bits with a scale and a zero point for each row. Biases, norms and relative-position weights stay 32-bit.
+**Word table.** Unsigned 8 bits, its own scale and zero point per row. Biases, norms and relative-position weights stay 32-bit.
 
-### PTQ against QAT
-PTQ converts the trained model once, on CPU. QAT trained one more epoch with this rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }} for PTQ. We kept PTQ.
-
-### Why one machine
-int8 results depend on the CPU's int8 kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('en-US') }} on cloud CPUs. The gate scores the new model and the champion in one run.
+### PTQ against QAT, and the CPU
+PTQ converts the trained model once, on CPU. QAT trained one more epoch with the rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }}. It also missed the frozen floor of 959, so our rule kept PTQ. int8 counts also depend on the CPU's kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('en-US') }} on cloud CPUs, so the gate scores both models in one run.
 
 </div>
 </div>
@@ -56,8 +53,8 @@ int8 results depend on the CPU's int8 kernels (QNNPACK on ARM, oneDNN on x86): t
 <style>
 .theory {
   margin-top: 18px;
-  font-size: 16px;
-  line-height: 1.38;
+  font-size: 15px;
+  line-height: 1.36;
 }
 .theory p + p {
   margin-top: 7px;
