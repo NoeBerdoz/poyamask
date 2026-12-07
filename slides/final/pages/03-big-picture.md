@@ -19,9 +19,9 @@ Here is the whole path. We started from GLiNER2-PII, a public model. On our test
 
 Counts behind the percentages, of 1,080 test values: published model 959, teacher v2 991, student 954 before and after int8.
 If asked which test texts: our 100 development texts (T2-dev), 1,080 personal values, written by us and frozen before tuning. The final test texts, never used before, come later in the talk.
-If asked: the cost is gross, from 2 November to 6 December. Vertex AI 28.43 dollars, Compute Engine 8.05, the rest under 1 dollar. The billing export is not in the repository.
+If asked: the cost is gross, from November 2nd to December 6th. Vertex AI 28.43 dollars, Compute Engine 8.05, the rest under 1 dollar. The billing export is not in the repository.
 If asked about step 3: int8 stores most weights in 1 byte instead of 4. Norms and a few other parts stay in floating point. With half the layers and a smaller dictionary, 1,244 megabytes become 154.
 If asked: the model must run on a normal laptop CPU. Our reference laptop has an Intel Core i5-1130G7, 4 cores and 16 GB of memory.
 
-Sources: docs/teacher.md (v2 run 2, line 52 "T2-dev strict recall | 991/1,080"; results table line 241 for GLiNER2-PII 959), docs/distillation.md lines 498 to 501. Hidden: personal values fully masked in T2-dev, our 100 development texts (docs/test-set-decision.md lines 228 to 233), model alone. Cost: Google Cloud billing export, queried 6 December 2026.
+Sources: docs/teacher.md (v2 run 2, line 52 "T2-dev strict recall | 991/1,080"; results table line 241 for GLiNER2-PII 959), docs/distillation.md lines 498 to 501. Hidden: personal values fully masked in T2-dev, our 100 development texts (docs/test-set-decision.md lines 228 to 233), model alone. Cost: Google Cloud billing export, queried December 6th, 2026.
 -->

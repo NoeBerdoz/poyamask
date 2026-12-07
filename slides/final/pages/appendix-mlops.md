@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/baselines.md, docs/cloud-training.md, docs/teacher.md, docs/distillation.md, docs/architecture.md. Cost: Google Cloud billing export, queried 6 December 2026.'
+source: 'docs/baselines.md, docs/cloud-training.md, docs/teacher.md, docs/distillation.md, docs/architecture.md. Cost: Google Cloud billing export, queried December 6th, 2026.'
 ---
 
 # Training, tracking and cost, every number
@@ -33,8 +33,8 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 
 ### Tracking and cost
 - MLflow runs on a free-tier e2-micro machine. {{ MLFLOW_TEXT }}
-- Student phase, 2 to 3 December: {{ STUDENT_PHASE_BILL.gross }} gross, {{ STUDENT_PHASE_BILL.net }} after education credits ({{ CREDITS }} in total).
-- The project, {{ PROJECT_COST.from }} to {{ PROJECT_COST.to }}: USD {{ PROJECT_COST.grossUsd }} gross on Google Cloud (Vertex AI {{ PROJECT_COST.vertexUsd }}, Compute Engine {{ PROJECT_COST.computeUsd }}, the rest under 1), fully covered by {{ PROJECT_COST.coveredBy }}.
+- Student phase, December 2nd to 3rd: {{ STUDENT_PHASE_BILL.gross }} gross, {{ STUDENT_PHASE_BILL.net }} after education credits ({{ CREDITS }} in total).
+- The project, {{ PROJECT_COST.from }} to {{ PROJECT_COST.to }}: {{ '$' + PROJECT_COST.grossUsd }} gross on Google Cloud (Vertex AI {{ PROJECT_COST.vertexUsd }}, Compute Engine {{ PROJECT_COST.computeUsd }}, the rest under 1), fully covered by {{ PROJECT_COST.coveredBy }}.
 
 </div>
 </div>

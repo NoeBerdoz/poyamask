@@ -62,7 +62,7 @@ Each run is a Vertex AI job on versioned data, tracked in MLflow.
     </div>
     <p class="ft-note" :class="{ on: $clicks >= 2 }">We changed several things at once, so we claim no single cause.</p>
   </div>
-  <CountRows title="Same test texts for all three, share hidden" :rows="rows" :max="T2_DEV.values" :marker="{ value: PUBLISHED.t2dev.n, label: `public model ${P(PUBLISHED.t2dev.n)}` }" :track="150" :label-width="240" />
+  <CountRows title="Same test texts for all three, share hidden" :rows="rows" :max="T2_DEV.values" :marker="{ value: PUBLISHED.t2dev.n, label: `public model ${P(PUBLISHED.t2dev.n)}`, at: 1 }" :track="150" :label-width="240" />
 </div>
 
 <style>

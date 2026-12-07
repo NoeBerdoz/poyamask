@@ -29,7 +29,7 @@ const c = computed(() => Number(unref($clicks) ?? 0))
 
     <div class="col beat" :class="{ on: c >= 1 }">
       <div class="gh eyebrow">Our development set, T2-dev</div>
-      <div class="big"><span class="figure-num n">{{ T2_DEV.values.toLocaleString('en-US') }}</span><span class="u">values in {{ T2_DEV.texts }} texts</span></div>
+      <div class="big"><span class="figure-num n">{{ T2_DEV.values.toLocaleString('de-CH') }}</span><span class="u">values in {{ T2_DEV.texts }} texts</span></div>
       <p class="label"><b>Why our own set:</b> public data does not look like what users send, and has almost no Swiss numbers. Frozen {{ T2_DEV.frozen }}.</p>
       <p class="label">A GitHub Actions job counts them on a CPU. The bar is in our settings file before the run.</p>
     </div>

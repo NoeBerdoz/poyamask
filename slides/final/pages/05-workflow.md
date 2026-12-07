@@ -31,8 +31,8 @@ const intro = [
   { line: 'Each training run is a job on one cloud GPU', chip: `v1 took ${TEACHER_V1.time}` },
   { line: 'Training runs: settings, scores, model files', chip: `run ${TEACHER_V1.mlflowRun}` },
 ]
-const testset = { count: T2_DEV.values.toLocaleString('en-US'), unit: 'test values', line: `in ${T2_DEV.texts} texts we wrote, frozen before tuning` }
-// A made-up person and address, as on the recap slide. Nothing here is real data. In this
+const testset = { count: T2_DEV.values.toLocaleString('de-CH'), unit: 'test values', line: `in ${T2_DEV.texts} texts we wrote, frozen before tuning` }
+// A made-up person and address, as on the demo slide. Nothing here is real data. In this
 // example the weaker model misses the address (only the model finds addresses, rules find AVS
 // numbers): an illustration, not a logged result.
 const example = [

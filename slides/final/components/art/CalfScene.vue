@@ -26,7 +26,7 @@
 //      scores, the bracket for the right answers, each with its weight
 //   5  why it helps, in one line
 // Words and numbers come in as props from the page; the slide's one red idea is the personal
-// values of the example, red from the moment the right answers show them, as on the recap slide.
+// values of the example, red from the moment the right answers show them, as on the demo slide.
 import { computed } from 'vue'
 import PaperCow from './PaperCow.vue'
 import { meadow, pickSymbols } from './scene-bits'
@@ -190,7 +190,7 @@ const counter = computed(() => {
   const done = Math.round(total * Math.min(1, v * 1.04))
   const pass = Math.min(props.training.passes, Math.floor(done / props.training.rows - 1e-9) + 1)
   const inPass = done - (pass - 1) * props.training.rows
-  return { pass, seen: Math.max(0, Math.min(props.training.rows, inPass)).toLocaleString('en-US') }
+  return { pass, seen: Math.max(0, Math.min(props.training.rows, inPass)).toLocaleString('de-CH') }
 })
 
 // ---------- the figures ----------

@@ -3,8 +3,8 @@
 
 export type Count = { n: number; of: number }
 
-/** 954 of 1,080 as "954/1,080" */
-export const fmtCount = (c: Count) => `${c.n.toLocaleString('en-US')}/${c.of.toLocaleString('en-US')}`
+/** 954 of 1,080 as "954/1’080" */
+export const fmtCount = (c: Count) => `${c.n.toLocaleString('de-CH')}/${c.of.toLocaleString('de-CH')}`
 
 /** an exact share as a percentage with one decimal, for display only (decisions use counts) */
 export const pct = (c: Count, digits = 1) => `${((100 * c.n) / c.of).toFixed(digits)} %`

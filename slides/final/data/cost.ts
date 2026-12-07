@@ -6,11 +6,11 @@
 // the net cost was USD 0.
 export const PROJECT_COST = {
   grossUsd: '37.45',
-  from: '2 November',
-  to: '6 December 2026',
+  from: 'November 2nd',
+  to: 'December 6th, 2026',
   vertexUsd: '28.43',
   computeUsd: '8.05',
   coveredBy: 'education credits',
   netUsd: '0',
-  source: 'Google Cloud billing export, queried 6 December 2026',
+  source: 'Google Cloud billing export, queried December 6th, 2026',
 }

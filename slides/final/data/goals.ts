@@ -49,7 +49,7 @@ export const GOALS: Goal[] = [
     name: 'Protection',
     rule: 'Student keeps 95 % of the teacher, never below the published model',
     status: 'missed',
-    note: 'T2-final: 905 of 1,121 values hidden, the published model 951 in the same run. T1, the teacher ratio and the Swiss check passed.',
+    note: 'T2-final: 905 of 1’121 values hidden, the published model 951 in the same run. T1, the teacher ratio and the Swiss check passed.',
     missed: `${pct(T2F.student.hidden)} hidden, below the public model's ${pct(T2F.published.hidden)}`,
   },
   {
@@ -60,7 +60,7 @@ export const GOALS: Goal[] = [
     name: 'Utility',
     rule: "At least 90 % of answers still right, precision at least the published model's",
     status: 'missed',
-    note: 'Paired run: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T2-final character precision: 11,723 of 12,898, below the published model (12,051 of 13,120).',
+    note: 'Paired run: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T2-final character precision: 11’723 of 12’898, below the published model (12’051 of 13’120).',
     missed: [`${pct(O2_UTILITY, 0)} of answers still right, below ${pct(O2_FLOOR, 0)}`, `Precision ${pct(T2F.student.precision)}, below the public model's ${pct(T2F.published.precision)}`],
   },
   {
@@ -102,7 +102,7 @@ export const GOALS: Goal[] = [
     name: 'MLOps pipeline',
     rule: 'Only gated models installed, five demo scenarios',
     status: 'met',
-    note: 'All five demonstration scenarios passed, 0 of 2 installs without a passing gate. On 7 December the slowdown alert fired, p95 12,201 ms over 10,000 ms.',
+    note: 'All five demonstration scenarios passed, 0 of 2 installs without a passing gate. On December 7th the slowdown alert fired, p95 12’201 ms over 10’000 ms.',
     done: ['5 of 5 scenarios passed', 'Each installed model passed the gate', 'Slowdown alert fired'],
   },
 ]

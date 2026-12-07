@@ -3,7 +3,7 @@
 // each of the five SMART goals is one cow of the herd. As in a real désalpe, a cow is crowned
 // only after a good summer: the five cows walk in plain, and each one receives on her click
 // what her goal's result earns. A goal met brings the feast (crown, gold bell, rockets), a
-// goal missed the storm (rain, a red bolt under the cloud, she hangs her head), a goal pending a
+// goal missed the storm (rain, a yellow bolt under the cloud, she hangs her head), a goal pending a
 // thought bubble with three dots: she waits. goals-plan.ts tells the whole beat.
 //
 //   on entry  the five plain cows walk into the village (1.5 s), each goal's name in grey
@@ -100,6 +100,7 @@ const colours = {
   '--pg-leaf': PALETTE.leaf,
   '--pg-red': 'var(--red)',
   '--pg-rain': PALETTE.rain,
+  '--pg-bolt': PALETTE.bolt,
   '--pg-storm': '#2b2b2a',
   '--pg-cloud': '#ffffff',
   '--pg-mtn': '#dcdad3',

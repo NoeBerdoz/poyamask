@@ -7,8 +7,8 @@
 //   met      the feast: her embroidered collar and a gold bell that rings; the désalpe crown
 //            grows over her head, two flowers open on it, the queen's bouquet rises on top and
 //            two ribbons fall down her neck; two rockets burst over her summit, the bunting
-//            drops, confetti flies and she hops for joy
-//   missed   the storm: a black cloud rolls over her summit, it flashes white, a short red
+//            drops, confetti flies and she hops for joy, her eye closed in a smile and her mouth smiling
+//   missed   the storm: a black cloud rolls over her summit, it flashes white, a short yellow
 //            bolt hangs under it as in a weather sign and the rain falls; she hangs her head
 //            in the rain (sad, never hurt: the bolt stays far above her, nothing red is on
 //            her, nothing dims her, she stays on her feet)
@@ -52,7 +52,7 @@ export const LOOKS = [
 ]
 // the head at the end of a beat: up with pride (met), up to her thought (pending); a missed
 // cow hangs it (DROOP.head degrees) and her back sags a little (DROOP.dy, body units)
-export const LIFT = { met: -8, pending: -9 }
+export const LIFT = { met: -12, pending: -9 }
 export const DROOP = { head: 24, dy: 1.4 }
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x))

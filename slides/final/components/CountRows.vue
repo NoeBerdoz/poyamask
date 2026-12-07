@@ -5,17 +5,17 @@
 //           at      the click from which the row shows (0: when the slide opens)
 //           status  { text, kind: 'pass' | 'fail' }, a short verdict under the number
 //   max     the value of a full bar
-//   marker  { value, label }, a dashed reference line across the rows
+//   marker  { value, label, at? }, a dashed reference line across the rows, shown from click at
 // The bar grows from zero when its row appears (a CSS transition, so it starts at once).
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
 
 type Row = { label: string; sub?: string; value: number; display: string; tone?: 'ink' | 'soft' | 'red'; at?: number; status?: { text: string; kind: 'pass' | 'fail' } }
-const props = withDefaults(defineProps<{ title?: string; rows: Row[]; max: number; marker?: { value: number; label: string }; track?: number; labelWidth?: number }>(), { track: 300, labelWidth: 220 })
+const props = withDefaults(defineProps<{ title?: string; rows: Row[]; max: number; marker?: { value: number; label: string; at?: number }; track?: number; labelWidth?: number }>(), { track: 300, labelWidth: 220 })
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
-const on = (r: Row) => c.value >= (r.at ?? 0)
+const on = (r: { at?: number }) => c.value >= (r.at ?? 0)
 const w = (v: number) => (props.track * v) / props.max
 const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.marker.value) : 0))
 </script>
@@ -39,7 +39,7 @@ const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.m
           </span>
         </div>
       </div>
-      <div v-if="marker" class="marker" :style="{ left: markerX + 'px' }">
+      <div v-if="marker" class="marker" :class="{ on: on(marker) }" :style="{ left: markerX + 'px' }">
         <span class="ml">{{ marker.label }}</span>
       </div>
     </div>
@@ -141,6 +141,11 @@ const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.m
   top: 0;
   bottom: 0;
   border-left: 1.5px dashed rgba(22, 22, 22, 0.55);
+  opacity: 0;
+  transition: opacity var(--t-mid) var(--ease);
+}
+.marker.on {
+  opacity: 1;
 }
 .ml {
   position: absolute;
