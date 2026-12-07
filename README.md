@@ -72,7 +72,7 @@ flowchart TB
 
 ## Results
 
-We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/smart-goals.md)). This is where they stand on 7 December 2026.
+We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/smart-goals.md)). This is where they stand on 7 December 2026. SMART obj. 3, 4 and 5 are met, and SMART obj. 1 and 2 are missed.
 
 | SMART objective | What we promised | Status |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/sm
 | SMART obj. 2, utility | Answers stay useful with placeholders (90 %), and the student masks no more text by mistake than the published model | Missed, 85 % utility and a lower precision than the published model |
 | SMART obj. 3, compression | At least 8 times smaller and 1.5 times faster than the teacher | Met, 8.07 times smaller and 1.71 times faster at p95 on the reference laptop |
 | SMART obj. 4, no app leak | The app adds no leak, restores placeholders exactly and never fails silently | Met, 0 app leaks on 100 planted values |
-| SMART obj. 5, MLOps | No installed model without a passing gate, and an alert when masking gets slow | Pending, demonstration on 7 December 2026 |
+| SMART obj. 5, MLOps | No installed model without a passing gate, and an alert when masking gets slow | Met, all five demonstration scenarios passed, 0 installed versions without a passing gate, and the slowdown alert fired in Sentry on 7 December ([evidence](results/o5/README.md)) |
 
 Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/tsm-machledata-anonymizer#159 and the utility run in NoeBerdoz/tsm-machledata-anonymizer#162.
 
