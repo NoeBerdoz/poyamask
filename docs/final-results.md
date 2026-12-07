@@ -102,7 +102,7 @@ Each checkpoint gets three points: the checkpoint as is (fp32), the same with th
 
 ### Delivered curve
 
-The four delivered points are the fp32 teacher (teacher v2 run 2, cutoff 0.40), the same teacher with the pruned vocabulary, the pruned teacher in int8, and the delivered distilled student in int8 with the pruned vocabulary (cutoff 0.40). All four use ordered `POLICY31`. The ratio divides the frozen O3 reference of 1,244,444,426 bytes (`params.yaml`) by the size of each point. Our own fp32 teacher is 720 bytes larger than that reference. Recall is strict recall, model alone, protected / entities. T1 is OpenPII-1M. Sizes and recall come from the [O3 development timings](distillation.md#o3-development-timings). The student's size and digest are in [student-distilled-int8.json](../models/student/student-distilled-int8.json).
+The four delivered points are the fp32 teacher (teacher v2 run 2, cutoff 0.40), the same teacher with the pruned vocabulary, the pruned teacher in int8, and the delivered distilled student in int8 with the pruned vocabulary (cutoff 0.40). All four use ordered `POLICY31`. The ratio divides the frozen O3 reference of 1,244,444,426 bytes (`params.yaml`) by the size of each point. Our own fp32 teacher is 720 bytes larger than that reference. Recall is strict recall, model alone, protected / entities. T1 is OpenPII-1M. Sizes and recall come from the `o3_curve score` rows of `results/results.csv`, scored on an Apple silicon laptop on 8 December 2026, and match the [O3 development timings](distillation.md#o3-development-timings) exactly. The student's size and digest are in [student-distilled-int8.json](../models/student/student-distilled-int8.json).
 
 | Point | Size (bytes) | Smaller than 1,244,444,426 bytes | T1 recall | T2-dev recall |
 |---|---:|---:|---:|---:|
@@ -127,7 +127,11 @@ The reference laptop timed the same four models on 7 December 2026. It is Michae
 
 Recall on T2-dev is the O1 question. The student protects 954 / 1,080, five entities below the published floor of 959 / 1,080 ([Delivered artifact](#delivered-artifact)).
 
-The figure below still shows only the earlier GLiNER2-PII points. The `plot` command reads `results/results.csv`, which has no rows for the delivered points yet. Of the recall counts in the table above, a result file keeps the fp32 teacher's T1 and T2-dev counts ([v2-promotion.json](../results/teacher-v2/stage2-v2-run2/v2-promotion.json)) and the student's T1 count ([final-evaluation.json](../results/t2-final/final-evaluation.json)). The other counts come from development runs whose rows were not kept. The pruned teacher, the pruned int8 teacher and the student need a new `o3_curve score` run on T1 and T2-dev before the figure can show them.
+Each point was scored alone with `o3_curve score` on T1 and T2-dev, at cutoff 0.40 from the operating-point mapping. The pruned and pruned int8 teacher points were built from teacher v2 run 2 with `o3_curve build`, and their DVC pointers are under `models/o3/teacher-v2/`. The student was recorded with `o3_curve build --quantized`, which takes its delivered int8 folder as it is. The fp32 teacher's counts equal those of [v2-promotion.json](../results/teacher-v2/stage2-v2-run2/v2-promotion.json), and the student's T1 count equals that of [final-evaluation.json](../results/t2-final/final-evaluation.json). The latency columns of these rows come from the same laptop and do not replace the reference timing above.
+
+![O3 curve](../report/figures/o3-curve.svg)
+
+`report/figures/o3-curve.svg`: size against strict recall on T2-dev for the four delivered points, with the O3 size limit. The teacher's three points form one line and the student is the single point under the limit. It uses the rows measured on an Apple silicon laptop.
 
 ### Earlier measurement: GLiNER2-PII as published
 
@@ -155,10 +159,6 @@ Strict recall with protected / entities, and character precision with correct / 
 | `gliner2-pii-pruned-int8` | 79.75 % (5,802 / 7,275) | 80.72 % (1,876 / 2,324) | 87.59 % (946 / 1,080) | 92.61 % (11,920 / 12,871) |
 
 Pruning the vocabulary costs 1 entity on T2-dev and none on OpenPII-1M. The int8 step costs 12 more entities on T2-dev and 65 on OpenPII-1M. The int8 recall can change slightly with the CPU's quantization engine.
-
-![O3 curve](../report/figures/o3-curve.svg)
-
-`report/figures/o3-curve.svg`: size against strict recall on T2-dev, with the O3 size limit. It uses the rows measured on an Apple silicon laptop. Note the y axis: the three points are within 1.3 recall points.
 
 ### Latency
 
@@ -188,6 +188,22 @@ uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o
   data/test/t1-openpii-1m.jsonl data/test/t1-open-pii-500k.jsonl data/test/t2-dev.jsonl
 uv run python -m pii_pseudonymizer.o3_curve table gliner2-pii --cpu "Apple M5 Max"
 uv run --group figures python -m pii_pseudonymizer.o3_curve plot gliner2-pii --cpu "Apple M5 Max"
+```
+
+The delivered curve uses the same commands on teacher v2 run 2 and on the delivered student. The teacher archive is extracted to a folder first, and the student's int8 folder is recorded as it is.
+
+```sh
+uv run dvc pull models/teacher-v2/model.tar.gz.dvc models/student/student-distilled-int8.dvc \
+  data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build <teacher-v2 folder> models/o3/teacher-v2 \
+  --archive-sha256 425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build --quantized \
+  models/student/student-distilled-int8 models/o3/student-distilled
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/teacher-v2 \
+  data/test/t1-openpii-1m.jsonl data/test/t2-dev.jsonl
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/student-distilled \
+  data/test/t1-openpii-1m.jsonl data/test/t2-dev.jsonl
+uv run --group figures python -m pii_pseudonymizer.o3_curve plot teacher-v2 student-distilled --cpu "Apple M5 Max"
 ```
 
 The T1 files are rebuilt with `uv run --group baselines python -m pii_pseudonymizer.public_data data/test/`. The `score` command refuses T2-final.

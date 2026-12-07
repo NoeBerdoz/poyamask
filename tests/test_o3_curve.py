@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import shutil
 
 import pytest
 
@@ -219,6 +220,52 @@ def test_each_point_is_scored_alone_with_exact_sizes(points, tmp_path, monkeypat
     shared_table = o3_curve.table(shared, ["tiny"])
     assert "| `tiny-pruned-int8-shared-scorer` |" in shared_table
     assert shared_table.count("| non-factorized |") == len(o3_curve.POINTS)
+
+
+def test_an_already_quantized_checkpoint_is_scored_as_its_only_point(
+    points, tmp_path, monkeypatch, map_model_folder
+):
+    # The delivered student exists only as a pruned int8 folder, like a built pruned-int8 point.
+    student = tmp_path / "student-int8"
+    shutil.copytree(points / "pruned-int8", student)
+    map_model_folder(student, "3" * 64, name="fixture-student")
+    folder = tmp_path / "points" / "student"
+    o3_curve.main(["build", "--quantized", str(student), str(folder)])
+
+    manifest = o3_curve.read_manifest(folder)
+    assert list(manifest["points"]) == ["pruned-int8"]
+    assert manifest["archive_sha256"] == "3" * 64
+    assert manifest["labels"] == POLICY31
+    assert manifest["points"]["pruned-int8"]["size_bytes"] == _bytes_on_disk(student)
+    assert sorted(path.name for path in folder.iterdir()) == [o3_curve.MANIFEST]
+    with pytest.raises(o3_curve.O3Error, match="no fp32 point"):
+        o3_curve.load_point(manifest, "fp32")
+
+    dataset = tmp_path / "t2-dev.jsonl"
+    dataset.write_text(
+        json.dumps(
+            {"id": "a", "text": TEXT, "entities": [{"start": 0, "end": 5, "label": "PERSON"}]}
+        )
+        + "\n"
+    )
+    latency_ids = tmp_path / "latency_ids.txt"
+    latency_ids.write_text("a\n")
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.cpu_name", lambda: "Test CPU")
+    out = tmp_path / "results"
+    rows = o3_curve.score(folder, [dataset], out, latency_ids=latency_ids)
+
+    assert [row["model"] for row in rows] == ["student-pruned-int8"]
+    assert int(rows[0]["size_bytes"]) == _bytes_on_disk(student)
+    assert "int8" in rows[0]["runtime"]
+    detector = o3_curve.load_point(manifest, "pruned-int8")
+    assert detector.operating_point.name == "fixture-student"
+    assert detector.operating_point.threshold == 0.40
+    assert o3_curve.read_rows(out / "results.csv", ["student"], "Test CPU").keys() == {
+        ("student-pruned-int8", "t2-dev")
+    }
+    (student / "labels.json").write_text(json.dumps(["changed"]))
+    with pytest.raises(o3_curve.O3Error, match="changed since build"):
+        o3_curve.load_point(manifest, "pruned-int8")
 
 
 def test_a_changed_point_is_refused(points, tmp_path):

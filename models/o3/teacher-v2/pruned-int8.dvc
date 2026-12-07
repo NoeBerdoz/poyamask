@@ -1,0 +1,6 @@
+outs:
+- md5: fde1f62211c7165adad7828f4230aec4.dir
+  size: 196946892
+  nfiles: 7
+  hash: md5
+  path: pruned-int8
