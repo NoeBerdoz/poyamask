@@ -136,7 +136,7 @@ DNS=${IP:+${IP//./-}.$DOMAIN} URI=${IP:+https://$DNS}
 
 ### 2. Enable APIs and create the VM and bucket
 
-Before provisioning, check Billing for another `e2-micro` using this account’s shared Free Tier. Outside the allowance, the Iowa VM is about $6.11 for 730 hours, plus any paid disk usage. [Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features#compute), [Iowa VM pricing](https://cloud.google.com/products/compute/pricing/general-purpose).
+The VM is an `e2-medium`, about $24 for 730 hours in Iowa, plus any paid disk usage. It started as a free-tier `e2-micro` (about $6.11 for 730 hours outside the allowance), which was too slow under gate runs, see [Resize the VM](#resize-the-vm). [Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features#compute), [Iowa VM pricing](https://cloud.google.com/products/compute/pricing/general-purpose).
 
 ```bash
 test "$(gc config get-value core/account)" = "$A" &&
@@ -157,7 +157,7 @@ test -n "$IP" &&
   (gc compute instances describe "$V" --zone="$Z" >/dev/null 2>&1 ||
     gc compute instances create "$V" --zone="$Z" --network=mlflow-net --tags=mlflow \
       --metadata=block-project-ssh-keys=TRUE \
-      --machine-type=e2-micro --image-family=debian-12 --image-project=debian-cloud \
+      --machine-type=e2-medium --image-family=debian-12 --image-project=debian-cloud \
       --boot-disk-type=pd-standard --boot-disk-size=30GB --no-boot-disk-auto-delete \
       --address="$IP" --no-service-account --no-scopes) &&
   (gc storage buckets describe "$B" >/dev/null 2>&1 ||
@@ -331,7 +331,7 @@ After boot, check that `remote 'sudo swapon --show'` lists about 2 GiB at `/swap
 
 | Resource | Estimated USD for 30 days |
 |---|---|
-| Iowa VM and disk | $0 within the shared Free Tier for the VM and 30 GB-month standard disk. [Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features#compute) |
+| Iowa VM and disk | About $24 per 730 hours for the `e2-medium`. The 30 GB-month standard disk stays within the shared Free Tier. [Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features#compute) |
 | Static IPv4 | About $3.60 for 720 hours, including time attached to a stopped VM. [Network pricing](https://cloud.google.com/vpc/network-pricing#ipaddress) |
 | European Cloud Storage | About $0.10 for 5 GiB-month of Standard storage, plus operations and downloads. [Storage pricing](https://cloud.google.com/storage/pricing) |
 | Secret Manager and TLS | $0 within six secret versions and 10,000 accesses per month. Let’s Encrypt certificates are free. [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing), [Let’s Encrypt](https://letsencrypt.org/) |
@@ -350,7 +350,21 @@ remote 'sudo -n bash -s' < ops/mlflow/ensure-swap.sh &&
   remote 'sudo swapon --show && free -m && systemctl show mlflow -p NRestarts -p ActiveState'
 ```
 
-Reopen the MLflow pages that triggered the outage and check that the proof gate can still write a run while someone browses the UI. Check the kernel log and the service's restart count for new failures. If MLflow still runs out of memory or sustained swapping slows the demo, price an `e2-small`. [Iowa VM pricing](https://cloud.google.com/products/compute/pricing/general-purpose).
+Reopen the MLflow pages that triggered the outage and check that the proof gate can still write a run while someone browses the UI. Check the kernel log and the service's restart count for new failures. If MLflow still runs out of memory or sustained swapping slows the demo, resize the VM. [Iowa VM pricing](https://cloud.google.com/products/compute/pricing/general-purpose).
+
+### Resize the VM
+
+The static address `mlflow-ip` keeps the HTTPS name across a restart, and `mlflow.service` and Caddy start at boot. Check that no gate run is in progress, then stop, resize and start. MLflow is down for about a minute.
+
+```bash
+gc compute instances stop mlflow --zone=us-central1-a &&
+  gc compute instances set-machine-type mlflow --zone=us-central1-a --machine-type=e2-medium &&
+  gc compute instances start mlflow --zone=us-central1-a
+```
+
+`stop` shuts the VM down, `set-machine-type` changes its CPU and memory (only allowed while it is stopped), and `start` boots it again with the same disk and address. Then check that `/health` answers 200 on the HTTPS name.
+
+On 8 December 2026 the `e2-micro` (1 GB of memory, swapping) took about 9 s per version search while gate runs used it, so the demo backend timed out. We resized it to `e2-medium`.
 
 ### Optional daily backups
 
