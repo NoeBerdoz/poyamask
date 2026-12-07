@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'results/t2-final/final-evaluation.json (evaluator at commit ebe1d47, run once on 7 December 2026). docs/smart-goals.md (the frozen rules).'
+source: 'results/t2-final/final-evaluation.json (evaluator at commit ebe1d47, run once on December 7th, 2026). docs/smart-goals.md (the frozen rules).'
 ---
 
 # T2-final, every number
@@ -20,7 +20,7 @@ const ROWS = [
 <div class="appx">
 
 <div class="atable tf-table">
-  <div class="caption">Model, {{ T2_FINAL.values.toLocaleString('en-US') }} values in {{ T2_FINAL.texts }} texts</div><div class="caption num">Hidden (strict recall)</div><div class="caption num">Character precision</div>
+  <div class="caption">Model, {{ T2_FINAL.values.toLocaleString('de-CH') }} values in {{ T2_FINAL.texts }} texts</div><div class="caption num">Hidden (strict recall)</div><div class="caption num">Character precision</div>
   <template v-for="r in ROWS" :key="r.name">
     <div>{{ r.name }}</div>
     <div class="num">{{ fmtCount(r.s.hidden) }} ({{ pct(r.s.hidden) }})</div>
@@ -38,7 +38,7 @@ const ROWS = [
 <div>
 
 - Our student against the published model: {{ fmtCount(T2F_FRAME.studentOfPublished) }} = {{ pct(T2F_FRAME.studentOfPublished) }} of its result. Against the control (the same small student trained without the teacher, only on the gold labels): {{ (100 * T2F_FRAME.gainOverControl.n / T2F_FRAME.gainOverControl.of).toFixed(1) }} points more.
-- T1, {{ T1_FINAL.student.of.toLocaleString('en-US') }} public values, same run: our student {{ fmtCount(T1_FINAL.student) }} ({{ pct(T1_FINAL.student) }}), teacher v1 {{ fmtCount(T1_FINAL.teacherV1) }} ({{ pct(T1_FINAL.teacherV1) }}), published {{ fmtCount(T1_FINAL.published) }} ({{ pct(T1_FINAL.published) }}).
+- T1, {{ T1_FINAL.student.of.toLocaleString('de-CH') }} public values, same run: our student {{ fmtCount(T1_FINAL.student) }} ({{ pct(T1_FINAL.student) }}), teacher v1 {{ fmtCount(T1_FINAL.teacherV1) }} ({{ pct(T1_FINAL.teacherV1) }}), published {{ fmtCount(T1_FINAL.published) }} ({{ pct(T1_FINAL.published) }}).
 
 </div>
 </div>

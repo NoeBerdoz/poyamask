@@ -24,7 +24,8 @@ export const PALETTE = {
   choc: '#5E3B24',
   leaf: '#58704C',
   red: '#DA291C',
-  rain: '#8A8983',
+  rain: '#3F7CC4', // blue rain
+  bolt: '#F2C12E', // yellow lightning
   paper: '#F6F5F1',
 }
 

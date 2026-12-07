@@ -33,9 +33,9 @@ const captions = [
   'It adjusts after small groups of examples.',
   'Close to the teacher, with half the layers.',
 ]
-const training = { rows: Number(DISTILL.rows.replace(/,/g, '')), passes: DISTILL.epochs }
+const training = { rows: Number(DISTILL.rows.replace(/[,’]/g, '')), passes: DISTILL.epochs }
 const result = {
-  title: `T2-dev values hidden after int8, of ${T2_DEV.values.toLocaleString('en-US')}`,
+  title: `T2-dev values hidden after int8, of ${T2_DEV.values.toLocaleString('de-CH')}`,
   rows: [
     { label: 'Our student', value: share(DISTILLED.int8.recall), display: pct(DISTILLED.int8.recall) },
     { label: 'Gold labels only', value: share(CONTROL.int8.recall), display: pct(CONTROL.int8.recall), soft: true },

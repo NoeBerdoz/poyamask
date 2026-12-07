@@ -39,7 +39,7 @@ const left = computed(() => {
 })
 const right = computed(() => {
   if (fm.value.right) return String(fm.value.right)
-  if (layout.value === 'cover') return 'Final talk / December 2026'
+  if (layout.value === 'cover') return 'Final Talk / December 12th 2026'
   return 'On-device PII pseudonymizer'
 })
 const source = computed(() => (fm.value.source && !part.value ? String(fm.value.source) : ''))

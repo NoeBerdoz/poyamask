@@ -29,7 +29,7 @@ import { T2F_VERDICTS } from '../data/t2final'
 </div>
 <div>
 
-- Context, no causal claim: on T2-dev the same student hid 954/1,080 (88.3 %) and the published model 959/1,080 (88.8 %), a gap of 0.5 points. On T2-final the gap is 4.1 points.
+- Context, no causal claim: on T2-dev the same student hid 954/1’080 (88.3 %) and the published model 959/1’080 (88.8 %), a gap of 0.5 points. On T2-final the gap is 4.1 points.
 - The rules were frozen before the run. No rule changed after it.
 
 </div>

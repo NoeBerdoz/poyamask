@@ -1,19 +1,18 @@
 <script setup lang="ts">
 // The live demo slide: our client app, simulated, as a preview and a backup of the live demo.
-//   0  the app runs on the laptop and has no model yet
-//   1  Install: the approved student downloads (its size), the app checks the file against the
-//      approved model, unpacks it and loads it; CPU and memory move
-//   2  the user types a prompt with a made-up name and AVS number and sends it: the app finds
+//   0  the app runs on the laptop with the approved student already installed (the talk opens
+//      here, before the gate is explained); the install animation is no longer played
+//   1  the user types a prompt with a made-up name and AVS number and sends it: the app finds
 //      both on the laptop (the name by our student, the number by a rule)
-//   3  the app replaces the values it detects with placeholders; this request goes to the cloud model
-//   4  the answer comes back with placeholders; the app puts the real values back
+//   2  the app replaces the values it detects with placeholders; this request goes to the cloud model
+//   3  the answer comes back with placeholders; the app puts the real values back
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
-// state of the click; print and the PDF show click 4.
+// state of the click; print and the PDF show click 3.
 // The window sits in a laptop with a 16:10 screen (./AppLaptop.vue): it is laid out at 800 x 500
 // and scaled to 0.88, and the prompt and the answer are set at 18.5 px so they stay above 16 px
 // on the slide. The app is an illustration: the prompt, its red values, the placeholders, the
 // answer and a few figures are text; the rest of the interface is drawn as lines and curves.
-// Use: <AppDemo /> in a page with clicks: 4. Texts and curves: ./sim.ts. Numbers: data/app.ts.
+// Use: <AppDemo /> in a page with clicks: 3. Texts and curves: ./sim.ts. Numbers: data/app.ts.
 import { computed } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
 import Window from '../Window.vue'
@@ -34,30 +33,17 @@ const REST: Channels = {
   mask: 0, bot: 0, answer: 0, restore: 0, asSent: 0,
 }
 function target(n: number): Channels {
-  const c = { ...REST }
-  if (n >= 1) Object.assign(c, { go: 1, clock: T.installed })
-  if (n >= 2) Object.assign(c, { clock: T.detected, typed: 1, sent: 1, stage: 1, scan: 1, found: 1, ms: 1 })
-  if (n >= 3) Object.assign(c, { clock: T.waiting, stage: 3, mask: 1, bot: 1, asSent: 1 })
-  if (n >= 4) Object.assign(c, { clock: T.done, stage: 0, answer: 1, restore: 1, asSent: 0 })
+  // the talk opens on this slide, so the student is already installed at click 0
+  const c = { ...REST, go: 1, clock: T.installed }
+  if (n >= 1) Object.assign(c, { clock: T.detected, typed: 1, sent: 1, stage: 1, scan: 1, found: 1, ms: 1 })
+  if (n >= 2) Object.assign(c, { clock: T.waiting, stage: 3, mask: 1, bot: 1, asSent: 1 })
+  if (n >= 3) Object.assign(c, { clock: T.done, stage: 0, answer: 1, restore: 1, asSent: 0 })
   return c
 }
 const at = (k: string, to: number, start: number, dur = 0, ease = linear): Seg => ({ k, to, at: start, dur, ease })
 const beats: Record<number, Seg[]> = {
-  // Install: the button goes down at once and the card turns into the install panel 40 ms
-  // later. The download runs in real time (T.dlEnd app seconds over as many seconds), so its
-  // size on screen grows at a real pace; verify, extract and load are shortened.
-  1: [
-    at('press', 1, 0, 60),
-    at('press', 0, 90, 220),
-    at('go', 1, 40),
-    at('clock', T.dlEnd, 40, T.dlEnd * 1000),
-    at('clock', T.verifyEnd, 1540, 240),
-    at('clock', T.extractEnd, 1780, 180),
-    at('clock', T.ready, 1960, 360),
-    at('clock', T.installed, 2320, 160),
-  ],
   // Type, Send, find: the first letter appears at once
-  2: [
+  1: [
     at('typed', 1, 0, 1150),
     at('clock', T.typed, 0, 1150),
     at('spress', 1, 1150, 80),
@@ -70,7 +56,7 @@ const beats: Record<number, Seg[]> = {
     at('ms', 1, 1800, 600, outCubic),
   ],
   // Replace and send: the values fold into their placeholders, the answer is awaited
-  3: [
+  2: [
     at('stage', 2, 0),
     at('mask', 1, 0, 760),
     at('asSent', 1, 420, 380, inOutCubic),
@@ -79,7 +65,7 @@ const beats: Record<number, Seg[]> = {
     at('bot', 1, 820, 420, inOutCubic),
   ],
   // The answer: placeholders first, then the real values come back on the laptop
-  4: [
+  3: [
     at('answer', 1, 0, 420, linear),
     at('asSent', 0, 0, 340, inOutCubic),
     at('stage', 4, 0),

@@ -11,10 +11,10 @@ export const DVC_EXAMPLE = {
 export const GPU_RUNS = [
   // docs/teacher.md:213 "50,000 rows, 2 epochs, 12,359 updates in 2 h 39";
   // docs/cloud-training.md:207 "the teacher v1 | 2026-11-28 | 165.4 min | ... | USD 1.85" (before credits).
-  { gpu: 'T4', what: 'Teacher v1, 50,000 rows', time: '2 h 39', cost: 'USD 1.85' },
+  { gpu: 'T4', what: 'Teacher v1, 50’000 rows', time: '2 h 39', cost: '$1.85' },
   // docs/distillation.md:399-408: the distilled run and the control each completed on their first
   // placement, an L4 Spot worker in us-central1; distilled training 3,694.1 s (61.6 min).
-  { gpu: 'L4, Spot', what: 'Student, 50,000 rows', time: '61.6 min', cost: null as string | null },
+  { gpu: 'L4, Spot', what: 'Student, 50’000 rows', time: '61.6 min', cost: null as string | null },
 ]
 
 // docs/distillation.md:538-541: from 23 November to 3 December (13:30 UTC), the Vertex GPU wait
@@ -23,7 +23,7 @@ export const GPU_TIME = { computeH: 22.2, waitH: 35.9, idleWaitH: 27.6, from: '2
 
 // docs/distillation.md:543-546: billing export for 2 December 20:00 to 3 December 17:00 UTC:
 // USD 7.36 gross, USD 0 net after education credits.
-export const STUDENT_PHASE_BILL = { gross: 'USD 7.36', net: 'USD 0' }
+export const STUDENT_PHASE_BILL = { gross: '$7.36', net: '$0' }
 
 // docs/distillation.md:507-516: a placement failure (no GPU before the worker starts) uses one
 // submission; 12 submissions at most per run, of which 3 may start a worker. One screen needed
@@ -31,4 +31,4 @@ export const STUDENT_PHASE_BILL = { gross: 'USD 7.36', net: 'USD 0' }
 export const PLACEMENT = { maxSubmissions: 12, maxWorkerStarts: 3, worstCase: 6 }
 
 // The education credits: USD 50 (docs/smart-goals.md:23, docs/cloud-training.md:192).
-export const CREDITS = 'USD 50'
+export const CREDITS = '$50'

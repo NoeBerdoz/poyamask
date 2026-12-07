@@ -47,4 +47,4 @@ export const MASKING_CPU = 'Intel Core i5-1130G7'
 export const RSS_EMPTY_BYTES = 113_016_832
 export const RSS_LOADED_BYTES = 1_226_016 * 1024
 export const RSS_AFTER_PROMPT_BYTES = 1_407_074_304
-export const RSS_SOURCE = 'measured on an Apple silicon laptop, 7 December 2026'
+export const RSS_SOURCE = 'measured on an Apple silicon laptop, December 7th, 2026'

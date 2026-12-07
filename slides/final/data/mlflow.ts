@@ -16,7 +16,7 @@ export const MLFLOW_PARTS = [
     tool: 'experiment tsm-gates',
     what: 'Each PASS or FAIL, with the SHA-256 of the file it tested.',
     // Issue #67 comment of 6 December, scenario 3: PASS 954/1080, gate run 568776b2
-    example: 'student: PASS, 954/1,080',
+    example: 'student: PASS, 954/1’080',
   },
   {
     id: 'registry',
