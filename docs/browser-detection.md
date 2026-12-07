@@ -4,7 +4,7 @@ Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the
 
 **The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page and our backend, hosted on a server of the project owner, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
-**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen (below). Nothing runs in a browser yet.
+**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). The page stays a prototype. Nothing runs in a browser yet.
 
 ## The decision: ONNX Runtime Web
 
@@ -160,6 +160,30 @@ Neither variant meets the champion on both fractions. Per-tensor protects 6 enti
 
 Validation already says that the precision check is at risk on T2-dev. We score it anyway, once, because the rule chose before T2-dev was read.
 
+### Step 8: the paired T2-dev score, run once
+
+`python -m pii_anonymizer.onnx_gate score` refuses to run unless the choice file is committed and unchanged, loads the archive only if its SHA-256 equals the frozen one, checks T2-dev against its DVC pointer and `quality_gate.t2_dev_sha256`, verifies the champion like the release job (`verify_champion`, `load_release_int8`), and scores both in one run on the same machine. It compares exact fractions as the release gate does; equality passes. It never overwrites a verdict. Full record: [onnx-gate-t2dev.json](../results/browser/onnx-gate-t2dev.json).
+
+One run on an Apple silicon laptop (Apple M5 Max), choice commit `199111d`, benchmark job `onnx-release-…` in the record:
+
+| Check | ONNX per-channel int8 | Champion (PyTorch int8, QNNPACK) | Result |
+|---|---:|---:|---|
+| Model-only strict recall | 952/1,080 | 954/1,080 | **FAIL** (2 entities fewer) |
+| Character precision | 12,042/12,689 (94.90 %) | 12,052/12,724 (94.72 %) | PASS |
+| Size of the unpacked files | 145,783,501 bytes | | PASS (limit 155,555,553) |
+
+**Verdict: FAIL.** The champion's counts in this run equal its W5 counts on the same kind of laptop (954/1,080 and 12,052/12,724), so the champion side reproduces. Teacher recall, Swiss recall and the p95 latency were not scored here. The verdict stands; we do not rerun to pick another result, and per-tensor is not scored on T2-dev. A new candidate (for example a different int8 recipe, or an int8 ONNX file built from the champion's own int8 weights) would need its own choice on validation, frozen before its T2-dev score.
+
+### Step 8 in CI: the design, not built yet
+
+The release job of `training.yml` would get a third dispatch choice, `evaluate: browser-onnx`, with the owner's go:
+
+1. **Dependency.** A dependency group `onnx = ["onnxruntime==1.32.0"]` in `pyproject.toml`, then `uv lock` (network) and `uv sync --locked --group gliner2-tests --group onnx`. Not done here: `uv.lock` has no `onnxruntime` yet, and a `pyproject.toml` change without a new lock would break `uv sync --locked` in CI.
+2. **The archive.** The frozen archive goes to the DVC remote under its own pointer, for example `models/browser/student-int8-onnx.tar.gz.dvc`, and its SHA-256 is pinned in `params.yaml` next to the champion lock. The job pulls T2-dev, the champion and this archive.
+3. **The score.** `python -m pii_anonymizer.onnx_gate score` as here, on the hosted x86_64 runner, where the champion runs with oneDNN reduced range. ONNX Runtime uses other int8 kernels on x86_64, so the CI counts can differ from the laptop's; the CI verdict is a new verdict and the laptop verdict above is kept.
+4. **The rest of the gate.** The job adds the rows the gate already needs: `regex+onnx-int8` for Swiss recall, teacher v1 for the retention ratio and the 30-text p95 of both. `gate.py`'s `runtime_match` compares PyTorch int8 settings, so the browser file needs its own runtime record (`onnxruntime` version, execution provider, threads) beside the champion's; the champion and recall checks themselves are unchanged.
+5. **The record.** A PASS logs the archive's SHA-256, both rows and the runtime to MLflow. A FAIL publishes nothing and the step summary shows the counts.
+
 ## The VPS demonstration
 
 The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
@@ -226,6 +250,30 @@ $P scripts/onnx/latency.py results/browser/onnx-latency.json \
 ```
 
 The fp32 archive is the delivered student's training checkpoint in the MLflow artifacts ([model-registry.md](model-registry.md)).
+
+## Reproduce phase 3
+
+Same environment, from the repository root, with T2-val, the public validation set, T2-dev and the champion archive pulled through their DVC pointers. Each command refuses to overwrite its output.
+
+```sh
+P=.venv-onnx/bin/python O=.pipeline/onnx
+CKPT=a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a
+FP32=faf215a2b5ba92eaf759dc41b78213d9748de705596f6f3b2bdf839dddae74d4
+export HF_HUB_OFFLINE=1
+for V in per-tensor per-channel; do
+  F=$([ $V = per-channel ] && echo --per-channel)
+  $P scripts/onnx/quantize_student.py $O/student-fp32.onnx .pipeline/fp32 $O/$V.onnx $F
+  $P -m pii_anonymizer.onnx_gate package $O/$V.onnx .pipeline/fp32/tokenizer.json \
+    .pipeline/fp32/labels.json $O/student-int8-$V.tar.gz --variant $V \
+    --source-checkpoint-sha256 $CKPT --fp32-onnx-sha256 $FP32
+done
+$P -m pii_anonymizer.onnx_gate choose --variant per-tensor=$O/student-int8-per-tensor.tar.gz \
+  --variant per-channel=$O/student-int8-per-channel.tar.gz --out <new choice file>
+$P -m pii_anonymizer.onnx_gate score $O/student-int8-per-channel.tar.gz \
+  --choice results/browser/onnx-variant-choice.json --out <new verdict file>
+```
+
+The two archives rebuild to the SHA-256 values above. The tests (`tests/test_onnx_student.py`, `tests/test_onnx_gate.py`) use small fixtures; the ones that need `onnx` and `onnxruntime` skip in the project environment.
 
 ## Considered and set aside: Rust with candle
 
