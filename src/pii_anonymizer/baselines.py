@@ -13,6 +13,7 @@ import os
 from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal
 
 from pii_anonymizer import operating_points
 from pii_anonymizer.model_identity import ModelArchiveError, model_files
@@ -207,10 +208,13 @@ class Gliner2Detector:
         labels: list[str] | None = None,
         threshold: float | None = None,
         archive_sha256: str | None = None,
+        activation_range: Literal["reduced"] | None = None,
         _operating_point: operating_points.OperatingPoint | None = None,
     ) -> None:
         if published_snapshot is not None and (checkpoint_dir is not None or int8_dir is not None):
             raise ValueError("Provide only one model directory")
+        if activation_range is not None and int8_dir is None:
+            raise ValueError("An activation range applies only to an int8 folder")
         if _operating_point is not None:
             self.operating_point = _operating_point
         elif (folder := checkpoint_dir or int8_dir) is not None:
@@ -251,7 +255,7 @@ class Gliner2Detector:
             from pii_anonymizer.quantize_gliner2 import load_int8_model, read_int8_artifact
 
             artifact = read_int8_artifact(int8_dir)
-            self.model = load_int8_model(int8_dir)
+            self.model = load_int8_model(int8_dir, activation_range=activation_range)
             policy = self.model.quantization_runtime
             self.runtime = (
                 f"torch {torch.__version__} int8 {policy.engine} "

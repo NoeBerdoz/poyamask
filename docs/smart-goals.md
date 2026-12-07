@@ -64,6 +64,8 @@ The runner reads the LLM settings from `o2` in `params.yaml`. The default is loc
 
 [See the student export sizes and development CPU timings](distillation.md#results-23-december-2026).
 
+**Result (7 December 2026).** Size passed: the delivered student is 154,172,538 bytes, 8.07 times smaller than 1,244,444,426 bytes. Speed passed on the reference laptop, the Intel Core i5-1130G7: the student's p95 is 303.84 ms against 518.62 ms for the fp32 teacher, so 1.71 times faster, under the limit of 345.75 ms. [Reference timing](../results/o3/o3-reference-timing.json) · [Delivered curve](final-results.md#delivered-curve)
+
 The delivered student is at least 8 times smaller and at least 1.5 times faster than the fp32 teacher on a laptop CPU.
 
 - **S.** Size counts all files needed to run the model, weights and tokenizer. We measure the p95 latency of every model on the reference laptop CPU, an Intel Core i5-1130G7, with the frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): 30 texts, 10 runs each, so 300 calls per model. We measure the teacher on the same laptop. The 30 latency texts are drawn from T2-dev with a fixed seed, across its sources, before any timing. We record each model's runtime and its version. When the student's runtime can also run the teacher, we time both in it. Otherwise the ratio is the speedup of the deployed system, and we name both runtimes.
@@ -101,6 +103,17 @@ The kickoff requires three things: model training or fine-tuning, deployment in 
   published-parity development check by five entities in W5. The CI run under
   the old release policy failed it by eight entities. The final O1 result is
   judged on T1 and T2-final under the frozen seminar rules. [Release decision, champion rule and measurement platform](distillation.md#inputs-and-failures)
+
+  **Paired champion scoring, 6 December 2026.** With the reduced range forced,
+  the champion still gave different counts on two CPU models (Actions runs
+  47679087504 and 47682085708 on one model, 47680488755 on the other), so we
+  dropped the planned re-base of the floors. O5 app eligibility now requires
+  model-only strict recall and character precision each to equal or exceed
+  the locked champion's fraction measured in the same release job, on the
+  same runner and runtime. The founding counts of 951/1,080 and 12,032/12,683
+  stay as history. The other four release checks keep their thresholds. Every
+  verdict is kept, and a passing rerun is never selected after a valid
+  failure. SMART O1 stays frozen, with its recorded misses. [Paired champion scoring](distillation.md#inputs-and-failures)
 
 - **M.** The 0 is a count. Every model version the app installs must have a passing gate record in MLflow for the same file hash. We count the installed versions without one, over the whole project: the target is 0. The final student does not exist on 7 December: v2 and v3 come around 10 December. So the demonstration uses demonstration thresholds, written in `params.yaml` before the demonstration. On 7 December, five scenarios must all pass:
   1. A degraded model fails the frozen recall threshold, and its recall on T2-dev is at least 3 points below the good model's (for example an earlier checkpoint).

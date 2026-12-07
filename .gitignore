@@ -36,3 +36,4 @@ feedback.jsonl
 !/models/teacher-v1/
 !/models/teacher-v2/
 !/models/student/
+!/models/champion/
