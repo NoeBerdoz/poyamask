@@ -147,9 +147,9 @@ const markerX = computed(() => (props.marker ? props.labelWidth + 20 + w(props.m
   bottom: 4px;
   right: 6px;
   font-family: var(--mono);
-  font-size: 13px;
-  letter-spacing: 0.06em;
-  color: var(--muted-2);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
   white-space: nowrap;
 }
 </style>

@@ -1,4 +1,4 @@
-// The distillation and quantization slides (pages/04b, 04c) and the appendix: distillation against the gold-label control, at the same size and budget.
+// The distillation and quantization scenes (pages/05a, 05b), the lessons and the appendix: distillation against the gold-label control, at the same size and budget.
 // Both students have 6 layers, the same data, the same steps; the control learns from the
 // gold labels only (alpha = 0, params.yaml:129). T2-dev, model alone.
 // Source: docs/distillation.md, "Development recall and precision", lines 430 to 433.

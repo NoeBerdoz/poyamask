@@ -28,3 +28,12 @@ export const DISTILL_EXAMPLE: SceneWord[] = [
 // weights and the word embedding go to int8, while biases, norms and the relative-position
 // weights stay in floating point (docs/distillation.md:890-895).
 export const WEIGHT_BYTES = { fp32: 4, int8: 1 }
+
+// Labels the pictures must show, so the drawn parts never read as measurements.
+//   scores    next to the distillation bars, visible on every click (the bars are drawn by hand);
+//             scoresShort is what fits today in the bars' top label without touching a bar
+//   unit      the distillation counter counts training examples, not sentences: the 50,000
+//             rows include tables and document extracts (docs/teacher.md:7), over two epochs
+//   example   the workflow's example test text while the weaker model and our student are
+//             tested: the prompt and the two predictions are made up, only the totals are logged
+export const SCENE_TEXT = { scores: 'Illustrative word scores', scoresShort: 'Illustrative', unit: 'examples', example: 'Illustrative example' }

@@ -43,9 +43,9 @@ const STEPS = CARDS.slice(0, 3).map((c, i) => {
   return { x1, x2, mid: (c.x + c.w + end) / 2, room: end - c.x - c.w - 6 }
 })
 const HOW = [
-  ['Vertex AI,', 'T4, then L4'],
+  ['Vertex AI,', 'T4 then L4'],
   ['the teacher', 'teaches'],
-  ['1 byte per', 'weight, not 4'],
+  ['1 byte for most', 'weights, not 4'],
 ]
 const FOOT_Y = CARD_B + 40
 const H = FOOT_Y + 96

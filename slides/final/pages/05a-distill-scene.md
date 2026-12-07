@@ -14,7 +14,7 @@ import { DISTILL } from '../data/build'
 import { SIZE_PATH } from '../data/size'
 import { DISTILLED, CONTROL } from '../data/distillation'
 import { T2_DEV } from '../data/testset'
-import { DISTILL_EXAMPLE } from '../data/scenes'
+import { DISTILL_EXAMPLE, SCENE_TEXT } from '../data/scenes'
 import { pct } from '../data/util'
 import type { Count } from '../data/util'
 
@@ -27,7 +27,7 @@ const captions = [
   'The teacher gives each word a score: how sure it is.',
   'The student tries.',
   'It compares with the teacher and the right answers.',
-  'It adjusts a little after each sentence.',
+  'It adjusts after small groups of examples.',
   'Close to the teacher, with half the layers.',
 ]
 const training = { rows: Number(DISTILL.rows.replace(/,/g, '')), passes: DISTILL.epochs }
@@ -42,22 +42,22 @@ const result = {
 
 # Our student learns how sure the teacher is
 
-<CalfScene :words="DISTILL_EXAMPLE" :teacher="teacher" :student="student" :captions="captions" right-label="right answers" sure="sure" :training="training" :result="result" />
+<CalfScene :words="DISTILL_EXAMPLE" :teacher="teacher" :student="student" :captions="captions" right-label="right answers" :sure="SCENE_TEXT.scoresShort" :training="training" :result="result" />
 
 <!--
 Target time 0:45. [speaker] Block 2 continues.
 
-Step 2, distillation. Our teacher is big: 12 layers. We want a student with only 6 layers, so it runs fast on a laptop. Think of a calf that learns from its mother.
+Step 2. A calf learns from its mother: our 6-layer student learns from the 12-layer teacher.
 [click] Both read the same sentence.
-[click] The teacher gives each word a score: how sure it is that the word is personal.
+[click] The teacher gives each word a score: how sure it is.
 [click] The student tries. At first, it is often wrong.
-[click] It compares its scores with the teacher's scores, and with the right answers.
-[click] Then it adjusts a little after each sentence. We trained it on 50,000 sentences, two times. At the end it is close to the teacher.
-[click] The result. After int8, our student still hides 88.3 percent of the test values. The same student, trained on the right answers only, falls to 82.9 percent. So learning from the teacher pays off.
+[click] It compares with the teacher's scores and with the right answers.
+[click] It adjusts its weights after small groups of examples, and gets close to the teacher.
+[click] After int8, our student hides 88.3 percent. Without the teacher, 82.9. Learning from the teacher pays off.
 
-How it ran (MLOps): the same 50,000 rows for both students, with the teacher's scores cached and versioned in DVC. Each run was a Vertex AI job on one Spot L4 GPU, about 62 minutes per run. The control student learned from the right answers only, with the same data and steps. MLflow tracked both runs, and both were checked on the same 1,080 test values.
-If asked: the bars are an illustration, not real scores. The real teacher scores every character, and the training mixes the teacher's scores and the right answers half and half.
-If asked: before int8, the control found more values, 992 of 1,080 (91.9 percent), but it masked too much. Its precision, 91.9 percent, is under our floor of 92.29 percent, the published model's. Our student keeps 94.7 percent.
+How it ran (MLOps): the same 50,000 examples for both students, including tables and document extracts, over two epochs, with the teacher's scores cached and versioned in DVC. Each run was a Vertex AI job on one Spot L4 GPU: 61.6 minutes of training for our student, 59.0 for the control. Updates used batches of 4 examples, 2 batches accumulated. The control student learned from the right answers only, with the same data and steps. MLflow tracked both runs, and both were checked on the same 1,080 test values.
+If asked: the bars are an illustration, not real scores. The real teacher gives a probability for every character and every label, and the training mixes the teacher's scores and the right answers half and half.
+If asked: before int8, the control found more values, 992 of 1,080 (91.9 percent), but it masked too much. Its precision, 91.9 percent, is under our floor of 92.3 percent, the published model's. Our student keeps 94.7 percent.
 If asked: Spot means a cheaper GPU that Google can take back. Both runs finished on their first Spot worker.
 Sources: docs/distillation.md (the loss, the full runs, development recall and precision), data/build.ts, data/distillation.ts, data/scenes.ts.
 -->

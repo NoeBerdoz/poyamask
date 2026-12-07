@@ -33,12 +33,12 @@ Most weights take 1 byte instead of 4, with half the layers and a smaller dictio
 <!--
 Target time 0:35. [speaker] Block 2 continues.
 
-Step 3, quantization. Here is our teacher: 1,244 megabytes. Each weight is a 32-bit number: 4 bytes.
-[click] After training, we round most weights to int8: 1 byte instead of 4. With half the layers and a smaller dictionary, the model gets small, and a bit thin: 154 megabytes, 8 times smaller than the teacher.
-[click] And it still hides 88.3 percent of the test values. The teacher hides 91.8.
+Step 3, quantization. Our teacher weighs 1,244 megabytes. Each weight takes 4 bytes.
+[click] After training, we round most weights to 1 byte. With half the layers and a smaller dictionary, the model gets small and thin: 154 megabytes, 8 times smaller.
+[click] And it still hides 88.3 percent of the test values.
 
-How it ran (MLOps): we round after training (PTQ), on CPU, with no new training job. We also tried training with the rounding (QAT): it kept 86.7 percent (936 values), so we dropped it.
-One surprise: int8 counts depend on the CPU. The same file found 951 to 958 values on different cloud CPUs. So our gate scores the new model and the champion in the same run, on one machine (pull request 154).
+How it ran (MLOps): we round after training (PTQ), on CPU, with no new training job. Training with the rounding (QAT) kept 86.7 percent (936 values), so we dropped it. The teacher hides 91.8 percent.
+If asked, the CPU surprise: int8 counts depend on the CPU. The same file found 951 to 958 values on different cloud CPUs. So our gate scores the new model and the champion in the same run, on one machine (pull request 154).
 If asked: the size path is 1,244 MB for the teacher, 720 MB with the smaller dictionary, 197 MB in int8, and 154 MB with 6 layers.
 If asked: PTQ means post-training quantization, QAT quantization-aware training. Biases and norms stay 32-bit, so "most weights".
 Sources: docs/distillation.md (sizes in exact bytes, PTQ, QAT, the int8 loader), NoeBerdoz/tsm-machledata-anonymizer#154, data/size.ts, data/distillation.ts, data/champion.ts.

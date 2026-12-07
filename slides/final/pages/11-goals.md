@@ -41,13 +41,15 @@ One cow per goal. Each part that passed earns a flower.
 <!--
 Target time 0:40. [speaker] Block 4 continues.
 
-Our five goals. None is decided yet. Each part that passed puts a flower on the cow. An empty ring is a test still to come.
-[click] Protection. T1 passed. On our development set our student hid 88.3 percent, the target was 88.8: a miss we keep in the report. The final verdict comes with T2-final.
-[click] Utility. Precision passed. The app run is to come.
-[click] Compression. 8.07 times smaller: passed. 2.2 times faster on an Intel Core i7-1355U. The reference laptop is still to measure.
-[click] No app leak. With the public model, nothing leaked. Our student still needs this test.
-[click] MLOps. 0 of 2 installs without a passing gate. The alert is still to do.
+Our five goals. None is decided yet.
+[click] Protection. T1 passed. On our development set we hid 88.3 percent, the target was 88.8: a miss we keep on record.
+[click] Utility. Development precision passed. Final-set precision and the paired app run are pending.
+[click] Compression. 8.07 times smaller: passed. 2.2 times faster at p95 on an i7-1355U. The reference laptop is still to measure.
+[click] No app leak. Four generated requests, public model plus our rules: nothing leaked. Our student is next.
+[click] MLOps. No install without a passing gate. The alert is still to do.
 
 Counts, of 1,080 test values in T2-dev: our student 954, the target 959 (the published GLiNER2-PII).
+If asked, O4 scope: 0 leaks and 112 of 112 values restored, on four generated requests with the published model plus the app rules. The delivered student, the Sentry events and the OpenAI payload still need coverage.
+If asked, O2: development precision 94.7 percent against the 92.3 percent floor. The 20-prompt paired run and the T2-final precision are pending.
 Sources: status on 6 December. docs/smart-goals.md, docs/final-results.md, results/o4.md, the demonstration comment on NoeBerdoz/tsm-machledata-anonymizer#67.
 -->

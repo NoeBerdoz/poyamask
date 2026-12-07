@@ -62,8 +62,10 @@ export const GOALS: Goal[] = [
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'pending',
     note: 'Speed on the reference laptop to measure.',
-    done: 'Size passed: 8.07x',
-    todo: '2.2x faster on an i7-1355U, reference laptop to measure',
+    // The speed is split in two lines: the measured fact on a non-reference CPU, and the test
+    // the goal asks for, still to come.
+    done: ['Size passed: 8.07x', '2.2x faster at p95 on an i7-1355U'],
+    todo: 'Speed on the reference laptop',
   },
   {
     // docs/smart-goals.md:79-82; results/o4.md:7-11: 0 app leaks and 112/112 restored with
@@ -85,5 +87,6 @@ export const GOALS: Goal[] = [
     status: 'pending',
     note: 'Scenarios 1 to 4 passed. The alert scenario is still to do.',
     done: '0 of 2 installs without a passing gate',
+    todo: 'Alert scenario',
   },
 ]

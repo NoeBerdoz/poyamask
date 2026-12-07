@@ -14,17 +14,22 @@ export const PUBLISHED = { name: 'GLiNER2-PII', layers: 12, t2dev: { n: 959, of:
 // Why we fine-tuned (slide "We fine-tuned the teacher"). The published model misses values we
 // must protect, and distillation needs a teacher stronger than the published model.
 export const WHY_FINETUNE = {
-  // docs/baselines.md:69-70 (T1, OpenPII-1M column of gliner2: TITLE 15 %, AGE 5 %) and :126
-  // "titles (15 %...), ages (5 %...) ... The model card has no label for them, so the model does
-  // not look for them". Restated in docs/smart-goals.md:19 (ages 5 %, titles 15 %).
-  titlesPct: 15,
-  agesPct: 5,
+  // Published model alone on the T1 OpenPII-1M sample: results/recall_per_type.csv:198
+  // "gliner2,t1-openpii-1m,TITLE,461,67" (14.5 %) and :181 "gliner2,t1-openpii-1m,AGE,379,19"
+  // (5.0 %); docs/baselines.md:69-70 rounds them to 15 % and 5 %, and :126 says why: "The model
+  // card has no label for them, so the model does not look for them".
+  titles: { n: 67, of: 461 } as Count,
+  ages: { n: 19, of: 379 } as Count,
+  sample: 'T1 OpenPII-1M',
+  // T1-Swiss, all entity types, published model alone:
   // docs/baselines.md:179 "Swiss, all gold types | gliner2 | 4,393 / 5,614 | 78.25 %";
   // teacher v2: docs/teacher.md:55 "Swiss-set strict recall | 5,122/5,614".
   swissPublished: { n: 4393, of: 5614 } as Count,
   swissTeacherV2: { n: 5122, of: 5614 } as Count,
   // docs/smart-goals.md:13 "We fine-tune a teacher, distill it into a small student, quantize the
-  // student"; :47 a fine-tuned teacher above the published model makes the student's floor reachable.
+  // student": the fine-tuned teacher gives the student better training targets (its
+  // per-character, per-label probabilities, mixed half and half with the gold labels,
+  // docs/distillation.md "Promoted teacher targets" and "Loss").
 }
 
 // Step 1, fine-tuning the teacher.
@@ -41,6 +46,8 @@ export const TEACHER_V1 = {
   t2dev: { n: 865, of: 1080 } as Count,
 }
 export const TEACHER_V2 = {
+  // models/teacher-v2/training.json:38 "machine": "l4" (one NVIDIA L4, Vertex AI custom job)
+  gpu: 'L4',
   // docs/teacher.md:7: the 50,000-row subset kept 45,000 rows and replaced 5,000 with 3,000
   // tables, 1,500 extracts and 500 short prose examples; tracked by
   // data/train/teacher-v2-aug.jsonl.dvc. docs/teacher.md:9: one epoch.
@@ -70,9 +77,10 @@ export const DISTILL = {
   // docs/distillation.md:96-97: alpha 0 for the gold-only control, same start, data and steps.
   alpha: 0.5,
   // docs/distillation.md:399-408: both full runs completed on their first placement, an L4 Spot
-  // worker in us-central1; 2 epochs; distilled 3,694.1 s, control 3,540.9 s (about 62 and 59 min).
+  // worker in us-central1; 2 epochs; distilled 3,694.1 s (61.6 min), control 3,540.9 s (59.0 min).
   gpu: 'Spot L4',
-  minutes: '62',
+  minutes: '61.6',
+  controlMinutes: '59.0',
   epochs: 2,
   // docs/distillation.md:301 and 355: eight screens first, 1 epoch each on a T4, 48 to 52 min.
   screens: 8,

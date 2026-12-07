@@ -3,7 +3,7 @@
 // where the prompt goes to the cloud unprotected): the trip of one prompt, in three states.
 //   0  someone types a prompt in an AI chat on the laptop; the personal values are red; our
 //      model waits between the chat and the cloud
-//   1  Send: our model finds each value, our app keeps the value on the laptop and sends a
+//   1  Send: our app (the model and the rules) finds each value, keeps the value on the laptop and sends a
 //      placeholder in its place; the cloud AI receives placeholders only
 //   2  the answer comes back with placeholders and is restored on the laptop side
 import { computed } from 'vue'
@@ -141,9 +141,9 @@ const chip = (v: number, x0: number, x1: number, y: number) => ({
       </Window>
       <p class="gloss"><span class="mono">AVS</span>: Swiss social security number</p>
 
-      <!-- our model, on the laptop, between the chat and the cloud -->
+      <!-- our app (model and rules), on the laptop, between the chat and the cloud -->
       <div class="model" :style="rise(ch.model, 16)">
-        <div class="model-head eyebrow">Our model</div>
+        <div class="model-head eyebrow">Our app, model and rules</div>
         <div class="cols"><span>Kept here</span><span>Sent</span></div>
         <div v-for="(p, i) in KEPT" :key="p.ph" class="row" :style="{ '--lit': i === 0 ? ch.restore : 0 }">
           <span class="row-v val" :style="{ opacity: rowOn(i), transform: `translateX(${(1 - rowOn(i)) * -10}px)` }">{{ p.t }}</span>
