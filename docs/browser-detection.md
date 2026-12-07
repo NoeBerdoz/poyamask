@@ -182,7 +182,7 @@ Memory is `performance.measureUserAgentSpecificMemory()`. The browser is 6 to 7 
 
 Until step 2 passes, the page is a prototype and is never used on real data.
 
-## The VPS demonstration
+## The live demonstration
 
 The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
 
