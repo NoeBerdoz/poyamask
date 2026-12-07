@@ -340,8 +340,8 @@ model files. One extra script, `web/live/browser-api.js`, loads before the page'
 NDJSON events of `app.py` and `chat.py`: model status and installation, messages,
 conversations (kept in the tab), metrics and the feedback preview. Only
 `POST /api/answer` leaves the page: Hosting forwards it to the public Cloud Run
-service on the same origin, which calls Gemini 3.5 Flash-Lite with the Gemini key
-held on the server.
+service on the same origin. The service calls Gemini 3.5 Flash-Lite first and
+Gemini 3.1 Flash-Lite as its free-tier fallback. The Gemini key stays on the server.
 
 The browser version differs from the desktop app in four places. It reads TXT and
 CSV attachments only and refuses PDF and DOCX files with a message. It saves no
@@ -354,9 +354,11 @@ when the tab is reloaded.
   The endpoint accepts up to 14,000 characters and does not log prompts or answers.
 - The browser sends only the masked text. The original prompt and placeholder
   mapping stay in the browser, which restores the values in Gemini's answer.
-- If Gemini returns 429 or 503, the service retries twice with short backoff.
-  If Gemini remains busy, the service returns 429 and the page shows
-  “Busy, please retry in a few seconds”.
+- On 429 or 503, the service retries twice with short backoff, then moves to the
+  next model if the current one is still busy. If all configured models remain
+  busy, the service returns 429 and the page shows “Busy, please retry in a few
+  seconds”. A temporary upstream timeout can also be retried within the same
+  request budget.
 - The model URL includes the [PASS archive's SHA-256](../results/browser/onnx-gate-t2dev-2-browser.json).
   The worker checks the SHA-256 of every file before loading it, including files
   from the browser's cache, and refuses a file that differs by one byte.
@@ -373,7 +375,9 @@ The staging command verifies both inputs, copies the desktop app's page to
 the JavaScript engine and the model files to `web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
 container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
 must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
-configured on Cloud Run.
+configured on Cloud Run. Set `LLM_MODELS` to the comma-separated public
+model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
+`LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.
 
 ## Implementation plan
 
