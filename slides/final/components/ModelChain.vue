@@ -3,7 +3,8 @@
 // really happened). Four models in a chain, read left to right, one step per click, then what
 // the whole thing cost and where the last model runs.
 //   0  GLiNER2-PII as published, in the zone where we train (Google Cloud); the laptop waits
-//   1  step 1, fine-tune: the teacher, v1 then v2, the same size
+//   1  step 1, fine-tune GLiNER2-PII on our data to find what it missed: the teacher. v1 had
+//      no tables in its training and hid less than the public model, so v2 added them
 //   2  step 2, distill: the student, 6 layers, learns from the teacher's scores
 //   3  step 3, quantize: the int8 student crosses to the laptop, 8.07 times smaller
 //   4  the cost of the whole project on Google Cloud, in one line
@@ -26,14 +27,14 @@ const student = SIZE_PATH[SIZE_PATH.length - 1]
 
 // ---------- geometry, in figure coordinates ----------
 const CARDS = [
-  { x: 0, w: 168 },
-  { x: 276, w: 212 },
+  { x: 0, w: 156 },
+  { x: 274, w: 204 },
   { x: 584, w: 188 },
   { x: 904, w: 232 },
 ]
 const LINE_X = 888
 const CARD_Y = 40
-const CARD_H = 236
+const CARD_H = 252
 const CARD_B = CARD_Y + CARD_H
 const ARROW_Y = CARD_Y + 62
 const STEPS = CARDS.slice(0, 3).map((c, i) => {
@@ -42,10 +43,12 @@ const STEPS = CARDS.slice(0, 3).map((c, i) => {
   const end = i === 2 ? LINE_X - 4 : CARDS[i + 1].x
   return { x1, x2, mid: (c.x + c.w + end) / 2, room: end - c.x - c.w - 6 }
 })
+// Under each arrow, what the step does in plain words. Step 1 says what we fine-tuned and why;
+// step 3 avoids bytes (they stay in the notes and the appendix).
 const HOW = [
-  ['Vertex AI,', 'T4 then L4'],
+  ['on our data,', 'to find what', 'it missed'],
   ['the teacher', 'teaches'],
-  ['1 byte for most', 'weights, not 4'],
+  ['smaller', 'numbers for', 'the weights'],
 ]
 const FOOT_Y = CARD_B + 40
 const H = FOOT_Y + 96
@@ -132,7 +135,11 @@ const card = (i: number) => {
     <div class="model" :style="card(1)">
       <div class="tagrow"><span class="ver">v1</span><span class="to">then</span><span class="ver">v2</span></div>
       <div class="mname">The teacher</div>
-      <div class="spec"><span>{{ SIZE_PATH[0].layers }} layers, same size</span><span class="was">v1 hid {{ P(TEACHER_V1.t2dev.n) }}</span></div>
+      <div class="spec why">
+        <span class="was">v1 hid {{ P(TEACHER_V1.t2dev.n) }}:</span>
+        <span class="was">no tables in training</span>
+        <span>v2 added tables</span>
+      </div>
       <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">values hidden</span></div>
     </div>
     <div class="model" :style="card(2)">

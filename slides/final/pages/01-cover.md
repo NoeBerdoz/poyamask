@@ -8,7 +8,7 @@ art: true
 
 <h1>Keeping personal data <em>on the laptop</em></h1>
 
-<p>How we train, check and ship a small PII model</p>
+<p>How we train, check and ship a small PII anonymizer model</p>
 
 <p class="eyebrow cover-team">Raul Santos Barreira / Michael Strefeler / Noé Berdoz / Nicolas Hertling</p>
 
