@@ -56,7 +56,7 @@ The JSON report traces occurrences and mask spans by source and offset. A plante
 
 Add `--monitoring` to run the app with Sentry as with `SENTRY_DSN` set: a test transport keeps every envelope, and the harness decodes them into the `sentry` capture before it scans the captures. Without the flag, the `sentry` capture stays empty.
 
-With `--monitoring`, published GLiNER2-PII and the delivered student, each with the app rules, detected 100 of 100 planted IDs, with zero app leaks and detector misses in the backend, LLM and Sentry captures (6 decoded Sentry items per request). They restored all 112 and all 111 intact placeholders. See the [O4 results](../results/o4.md).
+With `--monitoring`, published GLiNER2-PII and the delivered student, each with the app rules, detected 100 of 100 planted IDs, with zero app leaks and detector misses in the backend, LLM and Sentry captures (6 decoded Sentry envelope lines per request on the Windows run, headers included). They restored all 112 and all 111 intact placeholders. See the [O4 results](../results/o4.md).
 
 ## O2 test prompts
 
