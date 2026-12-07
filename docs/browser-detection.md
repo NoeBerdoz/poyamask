@@ -4,7 +4,7 @@ Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the
 
 **The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page, hosted on our Google Cloud project, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
-**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). The page stays a prototype. Nothing runs in a browser yet.
+**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). A second candidate with int8 weights and float compute, chosen and frozen the same way, **fails** too: 952/1,080 recall and lower character precision. The page stays a prototype. Nothing runs in a browser yet.
 
 ## The decision: ONNX Runtime Web
 
@@ -174,6 +174,61 @@ One run on an Apple silicon laptop (Apple M5 Max), choice commit `199111d`, benc
 
 **Verdict: FAIL.** The champion's counts in this run equal its W5 counts on the same kind of laptop (954/1,080 and 12,052/12,724), so the champion side reproduces. Teacher recall, Swiss recall and the p95 latency were not scored here. The verdict stands; we do not rerun to pick another result, and per-tensor is not scored on T2-dev. A new candidate (for example a different int8 recipe, or an int8 ONNX file built from the champion's own int8 weights) would need its own choice on validation, frozen before its T2-dev score.
 
+### Second candidate: int8 weights, float compute
+
+**Why a second candidate.** The phase 2 parity check in Node showed that dynamic int8 kernels give other spans in native ONNX Runtime and in ONNX Runtime Web (72/105 texts equal), while fp32 matches to about 4e-6. The owner approved one new candidate whose purpose is behaviour that does not depend on the runtime. It is not a second try at the same file: the first verdict above stays as it is.
+
+**The file.** `scripts/onnx/quantize_student.py --weight-only` stores each of the 58 constant MatMul weights in int8, symmetric as in PyTorch (scale = max|w| / 127.5), and expands it to float with `DequantizeLinear`. The word table is the same uint8 table with one scale and zero point per row. The graph has no `DynamicQuantizeLinear` and no `MatMulInteger`. The two Gemm weights of the count head and the GRU step stay in float, as in the first candidate's design. Two variants: one scale per weight tensor (`weight-only-per-tensor`), or one per output column (`weight-only-per-channel`).
+
+**The rule, committed before any run** (commit `cae26f1`, `WEIGHT_ONLY_RULE` in `onnx_gate.py`). Pool T2-val and the public validation set. A variant meets the champion when its pooled recall and, separately, its pooled character precision are each at least the champion's in the same run. A variant over 155,555,553 bytes is set aside first. If exactly one variant meets the champion, it wins. If both or neither do, the higher pooled recall wins, then the smaller unpacked size, then per-tensor.
+
+**Validation, one run** (commit `cae26f1` checked out, record [onnx-variant-choice-2.json](../results/browser/onnx-variant-choice-2.json)):
+
+| Model | T2-val recall | Public val recall | Pooled recall | Pooled character precision | Unpacked files |
+|---|---:|---:|---:|---:|---:|
+| Champion (PyTorch int8) | 1,299/1,433 | 6,175/6,870 | 7,474/8,303 | 86,445/91,471 (94.51 %) | |
+| Weight-only per-tensor | 1,305/1,433 | 6,165/6,870 | 7,470/8,303 | 86,418/91,510 (94.43 %) | 154,374,967 bytes |
+| Weight-only per-channel | 1,306/1,433 | 6,176/6,870 | 7,482/8,303 | 86,475/91,575 (94.43 %) | 154,729,299 bytes |
+
+Neither variant meets the champion on both fractions: both lose about 0.08 points of character precision. The rule's next step takes the higher recall: **weight-only-per-channel**, archive SHA-256 `154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9` (135,583,266 bytes as tar.gz, `model.onnx` 149,531,372 bytes). The choice was committed as `928a27c` before T2-dev was read with this file.
+
+**T2-dev, one run**, paired with the locked champion on the same Apple silicon laptop (record [onnx-gate-t2dev-2.json](../results/browser/onnx-gate-t2dev-2.json)):
+
+| Check | ONNX weight-only per-channel | Champion (PyTorch int8, QNNPACK) | Result |
+|---|---:|---:|---|
+| Model-only strict recall | 952/1,080 | 954/1,080 | **FAIL** (2 entities fewer) |
+| Character precision | 12,019/12,705 (94.60 %) | 12,052/12,724 (94.72 %) | **FAIL** |
+| Size of the unpacked files | 154,729,299 bytes | | PASS (limit 155,555,553, 826,254 bytes to spare) |
+
+**Verdict: FAIL.** The champion reproduces its counts of the first run. Both verdicts side by side:
+
+| Candidate | Recall | Character precision | Size | Verdict |
+|---|---:|---:|---:|---|
+| 1. Dynamic int8, per-channel ([record](../results/browser/onnx-gate-t2dev.json)) | 952/1,080 | 12,042/12,689 (PASS) | 145,783,501 | FAIL |
+| 2. Int8 weights, float compute, per-channel ([record](../results/browser/onnx-gate-t2dev-2.json)) | 952/1,080 | 12,019/12,705 (FAIL) | 154,729,299 | FAIL |
+
+**Runtime agreement, with the frozen file.** The 105 texts of phase 2 (5 invented, 100 T2-dev; no score), spans compared exactly:
+
+| Comparison | Texts with equal spans | Largest score difference |
+|---|---:|---:|
+| Native ORT, no optimization vs `basic` | 105/105 | 0 |
+| Native ORT, `basic` vs `all` (the default) | 98/105 | 0.042 |
+| ORT Web 1.31.1 (WebAssembly, `all`) vs native `basic` | **105/105** | 3.3e-6 |
+| ORT Web vs native `all` | 98/105 | 0.042 |
+
+The file does behave the same in the browser and in Python, but only against Python's unfused graph. At its `extended` and `all` levels, native ONNX Runtime 1.32.0 fuses 46 of the `DequantizeLinear` + `MatMul` pairs into `MatMulNBits`, an 8-bit kernel that does not compute in plain float. ORT Web's results equal the unfused graph's to 3.3e-6, so it computes in float. The T2-dev score above used the native default, `all`, so it scored the fused path, not the browser's. Of the span differences between ORT Web and native `all`, all 5 on T2-dev and 1 of 5 on the invented texts have a probability within 0.05 of the threshold. A score of the path the browser runs would need the native session at `basic` (or a graph the fusion does not match); that is a change of the scored path and would be a new, separately frozen run, not done here.
+
+**Speed and memory on this laptop** (native ORT, 4 threads, the 30 latency texts, 10 calls each; not the reference laptop):
+
+| File | p50 | p95 | Resident memory after load and one text |
+|---|---:|---:|---:|
+| Weight-only per-channel, `all` (fused) | 46.9 ms | 70.1 ms | +351 MB |
+| Weight-only per-channel, `basic` (float, as the browser) | 64.1 ms | 74.7 ms | +339 MB |
+| Dynamic per-channel (candidate 1) | 34.4 ms | 49.4 ms | +303 MB |
+| fp32 | 27.1 ms (phase 1) | 40.1 ms (phase 1) | +828 MB |
+
+The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so the float weights exist only while each product runs.
+
 ### Step 8 in CI: the design, not built yet
 
 The release job of `training.yml` would get a third dispatch choice, `evaluate: browser-onnx`, with the owner's go:
@@ -272,6 +327,8 @@ $P -m pii_anonymizer.onnx_gate choose --variant per-tensor=$O/student-int8-per-t
 $P -m pii_anonymizer.onnx_gate score $O/student-int8-per-channel.tar.gz \
   --choice results/browser/onnx-variant-choice.json --out <new verdict file>
 ```
+
+The second candidate uses the same commands with `--weight-only` on `quantize_student.py`, the variants `weight-only-per-tensor` and `weight-only-per-channel`, and `choose --candidate weight-only`; its choice file is `results/browser/onnx-variant-choice-2.json`.
 
 The two archives rebuild to the SHA-256 values above. The tests (`tests/test_onnx_student.py`, `tests/test_onnx_gate.py`) use small fixtures; the ones that need `onnx` and `onnxruntime` skip in the project environment.
 
