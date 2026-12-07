@@ -62,8 +62,8 @@ class Scenario:
     """One demo case.
 
     `protected` is the exact count a refusal must record. For an int8 student it is the count
-    measured on an Apple M5 Max, shown for reference only: the int8 output depends on the CPU's
-    quantized engine, so a student must record PASS at or above the floor instead.
+    measured on an Apple silicon laptop, shown for reference only: the int8 output depends on the
+    CPU's quantized engine, so a student must record PASS at or above the floor instead.
     """
 
     archive: Path
@@ -389,7 +389,7 @@ def record(scenario: Scenario) -> None:
     if scenario.student:
         lines += [
             f"- Measured recall on this runner: `{metrics['n_protected']}/{metrics['n_entities']}`"
-            f" (floor `{T2_DEV_ENTITIES * FLOOR}/{T2_DEV_ENTITIES}`, Apple M5 Max reference"
+            f" (floor `{T2_DEV_ENTITIES * FLOOR}/{T2_DEV_ENTITIES}`, Apple silicon reference"
             f" `{scenario.protected}/{T2_DEV_ENTITIES}`)",
             f"- int8 quantized engine: `{engine}`",
         ]
