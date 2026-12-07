@@ -123,73 +123,91 @@ def _sign(publication: Publication, blob, credentials) -> ApprovedModel:
     )
 
 
-def _lookup(channel: Channel) -> tuple[Publication, object, object]:
-    """Ask MLflow for the newest deliverable version. Return it with its archive and signer."""
-    client = registry._client()
-    policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
+def _examine(channel: Channel, client, policy, version, opened: dict):
+    """Return (publication, blob, credentials) for a deliverable version, "unreadable" when
+    MLflow approves it but its archive cannot be read, or None."""
     name = CHANNEL_MODELS[channel]
-    bucket_name = os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)
-    bucket = None
-    token = None
-    archive_unavailable = False
-    while True:
-        versions = client.search_model_versions(
-            f"name = '{name}'", order_by=["version_number DESC"], page_token=token
+    if version.status != "READY" or version.current_stage == "Archived":
+        return None
+    try:
+        artifact_bucket, object_name, generation = registry._verify_published_version(
+            client, version, policy
         )
-        for version in versions:
-            if (
-                version.name != name
-                or version.status != "READY"
-                or version.current_stage == "Archived"
-            ):
-                continue
-            try:
-                artifact_bucket, object_name, generation = registry._verify_published_version(
-                    client, version, policy
-                )
-            except registry.PublicationError:
-                continue
-            if artifact_bucket != bucket_name:
-                continue
-
-            if bucket is None:
-                credentials, bucket = _open_bucket(bucket_name)
-            blob = _read_blob(bucket, object_name, generation)
-            if blob is None:
-                archive_unavailable = True
-                continue
-            if not _deliverable(blob, generation):
-                continue
-            publication = Publication(
-                channel=channel,
-                model=name,
-                version=int(version.version),
-                sha256=version.tags["model_sha256"],
-                gate_run_id=version.tags["gate_run_id"],
-                bucket=bucket_name,
-                object_name=object_name,
-                generation=generation,
-            )
-            return publication, blob, credentials
-        token = versions.token
-        if not token:
-            if archive_unavailable:
-                raise OSError("No approved model archive is readable")
-            raise NoApprovedModel
+    except registry.PublicationError:
+        return None
+    if artifact_bucket != opened["name"]:
+        return None
+    if "bucket" not in opened:
+        opened["credentials"], opened["bucket"] = _open_bucket(opened["name"])
+    blob = _read_blob(opened["bucket"], object_name, generation)
+    if blob is None:
+        return "unreadable"
+    if not _deliverable(blob, generation):
+        return None
+    publication = Publication(
+        channel=channel,
+        model=name,
+        version=int(version.version),
+        sha256=version.tags["model_sha256"],
+        gate_run_id=version.tags["gate_run_id"],
+        bucket=opened["name"],
+        object_name=object_name,
+        generation=generation,
+    )
+    return publication, blob, opened["credentials"]
 
 
 def _confirm(channel: Channel) -> tuple[Publication, object, object]:
-    """Run one lookup and remember what MLflow answered."""
-    try:
-        found = _lookup(channel)
-    except NoApprovedModel:
-        # MLflow answered: nothing is deliverable now, so memory must not offer anything.
-        with _lock:
-            _confirmed.pop(channel, None)
-        raise
+    """Ask MLflow for the newest deliverable version and remember it.
+
+    Runs on the lookup thread. Versions come newest first, so once the scan has passed the
+    remembered version without offering it, MLflow no longer confirms that version: the memory
+    is dropped at once, even if the lookup then fails for another reason. A remembered version
+    whose archive is unreadable is dropped too: the fallback could not sign it anyway.
+    """
     with _lock:
-        _confirmed[channel] = _Confirmed(found[0], _clock())
-    return found
+        remembered = _confirmed.get(channel)
+
+    def forget() -> None:
+        with _lock:
+            if _confirmed.get(channel) is remembered:
+                _confirmed.pop(channel, None)
+
+    try:
+        client = registry._client()
+        policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
+        name = CHANNEL_MODELS[channel]
+        opened = {"name": os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)}
+        token = None
+        archive_unavailable = False
+        while True:
+            versions = client.search_model_versions(
+                f"name = '{name}'", order_by=["version_number DESC"], page_token=token
+            )
+            for version in versions:
+                if version.name != name:
+                    continue
+                found = _examine(channel, client, policy, version, opened)
+                if isinstance(found, tuple):
+                    with _lock:
+                        _confirmed[channel] = _Confirmed(found[0], _clock())
+                    return found
+                if remembered is not None and (
+                    int(version.version) <= remembered.publication.version
+                ):
+                    forget()
+                archive_unavailable |= found == "unreadable"
+            token = versions.token
+            if not token:
+                # MLflow listed every version and none is deliverable, the remembered one too.
+                forget()
+                if archive_unavailable:
+                    raise OSError("No approved model archive is readable")
+                raise NoApprovedModel
+    finally:
+        # The worker ends its own lookup, so no callback ever runs on a request thread.
+        with _lock:
+            _lookups.pop(channel, None)
 
 
 def _start_lookup(channel: Channel) -> Future:
@@ -197,16 +215,9 @@ def _start_lookup(channel: Channel) -> Future:
     with _lock:
         future = _lookups.get(channel)
         if future is None:
-            future = _executor.submit(_confirm, channel)
-            _lookups[channel] = future
-            future.add_done_callback(lambda done: _forget_lookup(channel, done))
+            # The worker removes this entry under the same lock, so it waits until it is set.
+            future = _lookups[channel] = _executor.submit(_confirm, channel)
         return future
-
-
-def _forget_lookup(channel: Channel, future: Future) -> None:
-    with _lock:
-        if _lookups.get(channel) is future:
-            del _lookups[channel]
 
 
 def _sign_again(publication: Publication) -> ApprovedModel:
@@ -217,18 +228,23 @@ def _sign_again(publication: Publication) -> ApprovedModel:
     return _sign(publication, blob, credentials)
 
 
+def _remembered(channel: Channel) -> tuple[_Confirmed | None, float | None]:
+    with _lock:
+        entry = _confirmed.get(channel)
+    return entry, None if entry is None else _clock() - entry.at
+
+
 def latest_model(channel: Channel) -> ApprovedModel:
     """Offer the newest approved version with a fresh signed URL.
 
     Raises NoApprovedModel when MLflow says no version is deliverable. Any other exception
     means delivery is unavailable.
     """
-    with _lock:
-        remembered = _confirmed.get(channel)
-    age = None if remembered is None else _clock() - remembered.at
+    stale_limit = _seconds("PII_OFFER_STALE_SECONDS", STALE_SECONDS)
+    remembered, age = _remembered(channel)
     if age is not None and age < _seconds("PII_OFFER_FRESH_SECONDS", FRESH_SECONDS):
         return _sign_again(remembered.publication)
-    usable = age is not None and age <= _seconds("PII_OFFER_STALE_SECONDS", STALE_SECONDS)
+    usable = age is not None and age <= stale_limit
     future = _start_lookup(channel)
     try:
         publication, blob, credentials = future.result(
@@ -239,17 +255,26 @@ def latest_model(channel: Channel) -> ApprovedModel:
     except Exception as error:
         if not usable:
             raise
+        # The lookup may have dropped or replaced the memory while this request waited, and
+        # time has passed: only the entry as it is now, and only if it is not too old.
+        current, age = _remembered(channel)
+        if current is not remembered or age > stale_limit:
+            raise error
+        offer = _sign_again(current.publication)
+        with _lock:
+            if _confirmed.get(channel) is not current:
+                raise error
         # Only the version, the age and the kind of error: messages can carry credentials.
         reason = "too slow" if isinstance(error, TimeoutError) else type(error).__name__
         log.warning(
             "MLflow lookup failed (%s), served the remembered offer of %s version %d "
             "confirmed %d s ago",
             reason,
-            remembered.publication.model,
-            remembered.publication.version,
+            current.publication.model,
+            current.publication.version,
             age,
         )
-        return _sign_again(remembered.publication)
+        return offer
     return _sign(publication, blob, credentials)
 
 

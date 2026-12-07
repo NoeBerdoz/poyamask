@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import tarfile
 import threading
+from concurrent.futures import wait
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
@@ -474,6 +475,96 @@ def test_memory_is_dropped_when_mlflow_has_no_approved_version(delivery, clock):
     delivery.mlflow.search_model_versions.side_effect = ConnectionError("down")
     assert offered(delivery) == (503, "Model delivery is unavailable.")
     delivery.mlflow.search_model_versions.side_effect = search
+
+
+def test_a_lookup_that_fails_at_once_does_not_block_delivery(delivery, monkeypatch):
+    # A fresh lock and lookup table, so a deadlock stays inside this test.
+    monkeypatch.setattr(delivery_service, "_lock", threading.Lock())
+    monkeypatch.setattr(delivery_service, "_lookups", {})
+    delivery.mlflow.search_model_versions.side_effect = ConnectionError("down")
+    submit = delivery_service._executor.submit
+
+    def submit_and_let_the_worker_run_first(*args):
+        future = submit(*args)
+        wait([future], timeout=0.5)
+        return future
+
+    monkeypatch.setattr(delivery_service._executor, "submit", submit_and_let_the_worker_run_first)
+    errors = []
+
+    def request():
+        try:
+            delivery_service.latest_model("release")
+        except Exception as error:
+            errors.append(type(error))
+
+    thread = threading.Thread(target=request, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert errors == [ConnectionError]
+    assert delivery_service._lookups == {}
+
+
+def unreadable(delivery, offer):
+    read = delivery.bucket.get_blob.side_effect
+
+    def get_blob(name, *, generation, **kwargs):
+        if generation == offer.blob.generation:
+            return None
+        return read(name, generation=generation, **kwargs)
+
+    delivery.bucket.get_blob.side_effect = get_blob
+
+
+@pytest.mark.parametrize("then", ["new archive unreadable", "mlflow fails"])
+def test_a_lookup_that_rejects_the_remembered_version_never_serves_it(delivery, clock, then):
+    older = delivery.publish("release", 1)
+    remembered = delivery.publish("release", 2)
+    assert offered(delivery) == (200, 2)
+    remembered.gate.data.params["gate_status"] = "FAIL"
+    if then == "new archive unreadable":
+        older.gate.data.params["gate_status"] = "FAIL"
+        unreadable(delivery, delivery.publish("release", 3))
+    else:
+        search = delivery.mlflow.search_model_versions.side_effect
+
+        def fails_on_the_next_page(*args, page_token, **kwargs):
+            if page_token:
+                raise ConnectionError("down")
+            return search(*args, page_token=page_token, **kwargs)
+
+        delivery.mlflow.search_model_versions.side_effect = fails_on_the_next_page
+    clock[0] += 61
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+    assert remembered.blob.generate_signed_url.call_count == 1
+    assert "release" not in delivery_service._confirmed
+
+
+@pytest.mark.parametrize("meanwhile", ["memory cleared", "memory expired"])
+def test_fallback_rereads_the_memory_after_the_wait(delivery, clock, monkeypatch, meanwhile):
+    monkeypatch.setenv("PII_OFFER_BUDGET_SECONDS", "0.05")
+    monkeypatch.setenv("PII_OFFER_STALE_SECONDS", "86400")
+    remembered = delivery.publish("release", 1)
+    assert offered(delivery) == (200, 1)
+    clock[0] += 86399
+    search = delivery.mlflow.search_model_versions.side_effect
+    released = threading.Event()
+
+    def busy(*args, **kwargs):
+        if meanwhile == "memory cleared":
+            delivery_service.forget_offers()
+        else:
+            clock[0] += 2
+        released.wait(10)
+        return search(*args, **kwargs)
+
+    delivery.mlflow.search_model_versions.side_effect = busy
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+    assert remembered.blob.generate_signed_url.call_count == 1
+    running = delivery_service._lookups["release"]
+    released.set()
+    running.result(5)
 
 
 def test_app_rejects_an_unencrypted_remote_backend(delivery, monkeypatch, tmp_path):
