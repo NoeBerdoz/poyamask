@@ -2,7 +2,7 @@
 
 A prompt to a cloud LLM often carries personal data, such as a name, an AVS number (the Swiss social security number) or an IBAN. Our app runs on your laptop and stands between you and the LLM. It finds the personal data in your message and in the files you attach, replaces each value with a placeholder such as `<PERSON_1>`, and sends only that text. When the answer comes back, the app puts the real values back, still on your laptop.
 
-The detector is a small model that we trained ourselves. We fine-tuned a large model, the teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
+The detector is a small model that we trained ourselves. We fine-tuned a large public model, [GLiNER2-PII](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi), into our teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
 
 We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. The repository and the Python package keep their first names, `tsm-machledata-anonymizer` and `pii_anonymizer`.
 
@@ -13,17 +13,13 @@ Here is one message on its way to a cloud LLM and back. The values are fake.
 ```mermaid
 sequenceDiagram
     actor You
-    box Your laptop
-        participant App as Client App
-    end
-    box Cloud
-        participant Server as Backend and LLM
-    end
-    You->>App: Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.
-    Note over App: Finds 2 values and keeps<br/>the mapping table
-    App->>Server: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
-    Note over Server: The LLM sees<br/>placeholders only
-    Server-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
+    participant App as Client App
+    participant Cloud
+    You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
+    Note over App: Finds 2 values to anonymize<br/>with placeholders
+    App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
+    Note over Cloud: The LLM sees<br/>placeholders only
+    Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
     Note over App: Puts the real values back
     App-->>You: Reminder: Marie Dupont,<br/>AVS 756.1234.5678.97,<br/>please sign her contract.
 ```
@@ -215,6 +211,8 @@ Some files are frozen on purpose. Please leave them alone.
 
 The report is in `report/` and builds with `typst compile report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/tsm-machledata-anonymizer/seminar/) is online.
 
-## Team
+## Authors
 
-Raul Santos Barreira, Michael Strefeler, Noé Berdoz and Nicolas Hertling. A student project of the MLOps course TSM_MachLeData at the MSE HES-SO, autumn 2026. Questions are welcome as GitHub issues.
+Raul Santos Barreira, Michael Strefeler, Nicolas Hertling and Noé Berdoz.
+
+Master of Science in Engineering (MSE), Data Science profile, HES-SO. A student project of the MLOps course TSM_MachLeData, autumn 2026.
