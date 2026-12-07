@@ -11,11 +11,15 @@ It never logs a prompt or a response: only uvicorn's access line (method, path, 
 
 import json
 import os
+import random
 import secrets
+import time
+import urllib.error
 import urllib.request
+from typing import Annotated
 
 import sentry_sdk
-from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from pii_pseudonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
@@ -39,8 +43,16 @@ the language of the user."""
 # urllib follows the proxy of the system, and the content must not go through a proxy.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-init_sentry()
+PUBLIC_DEMO = os.environ.get("PII_BACKEND_PUBLIC") == "1"
+if not PUBLIC_DEMO:
+    init_sentry()
 app = FastAPI(title="PII pseudonymizer backend")
+public_app = FastAPI(openapi_url=None)
+
+BUSY_MESSAGE = "Busy, please retry in a few seconds"
+MAX_PUBLIC_BODY_BYTES = 12 * MAX_ANSWER_CHARS + 1024
+PUBLIC_BACKOFF_SECONDS = (0.5, 1.0)
+PUBLIC_LLM_TIMEOUT_SECONDS = 6
 
 
 class ContentTooLong(Exception):
@@ -70,6 +82,7 @@ def ask_llm(
     base_url: str | None = None,
     model: str | None = None,
     settings: dict | None = None,
+    timeout: float = 300,
 ) -> str:
     """Return the LLM's response to pseudonymized content.
 
@@ -94,7 +107,7 @@ def ask_llm(
     request = urllib.request.Request(
         f"{endpoint.rstrip('/')}/chat/completions", json.dumps(body).encode(), headers
     )
-    with _opener.open(request, timeout=300) as response:
+    with _opener.open(request, timeout=timeout) as response:
         data = response.read()
     # A reasoning model such as qwen3 puts its reasoning in a separate field, not in content.
     try:
@@ -104,6 +117,50 @@ def ask_llm(
     if not isinstance(content, str):
         raise OSError("The LLM sent no response text.")
     return content
+
+
+async def _public_text(request: Request) -> str:
+    # Bound even escaped JSON before parsing it. Error responses never echo input.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_PUBLIC_BODY_BYTES:
+            raise HTTPException(413, "The text is too long.")
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "Send a JSON object with a text field.") from None
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(400, "Enter some text to send.")
+    if len(text) > MAX_ANSWER_CHARS:
+        raise HTTPException(413, f"Use at most {MAX_ANSWER_CHARS:,} characters.")
+    return text
+
+
+@public_app.post("/api/answer")
+def public_answer(text: Annotated[str, Depends(_public_text)], response: Response) -> Answer:
+    """Send masked text to the LLM with a short retry budget for 429 and 503."""
+    waits = (*PUBLIC_BACKOFF_SECONDS, None)
+    for wait in waits:
+        try:
+            answer_text = ask_llm(text, timeout=PUBLIC_LLM_TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            if code not in (429, 503):
+                break
+            if wait is None:
+                raise HTTPException(
+                    429, BUSY_MESSAGE, headers={"Cache-Control": "no-store", "Retry-After": "3"}
+                ) from None
+            time.sleep(random.uniform(wait / 2, wait))
+        except Exception:
+            break
+        else:
+            response.headers["Cache-Control"] = "no-store"
+            return Answer(response=answer_text)
+    raise HTTPException(502, "The LLM could not answer.") from None
 
 
 @app.post("/answer")
@@ -149,7 +206,7 @@ if __name__ == "__main__":
     # Cloud Run gives the port in PORT, and the container sets PII_BACKEND_HOST=0.0.0.0.
     # Without them the backend stays reachable from this machine only.
     uvicorn.run(
-        app,
+        public_app if PUBLIC_DEMO else app,
         host=os.environ.get("PII_BACKEND_HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT") or os.environ.get("PII_BACKEND_PORT", "8000")),
     )

@@ -1,26 +1,26 @@
-// The page: it drives the worker and shows the masked text. No text leaves the page.
+// The page sends only the worker’s masked text. It restores the answer locally.
 //
 // Part of NoeBerdoz/poyamask#148.
 
+import { restore } from './src/engine.js';
 import { MODELS } from './src/model.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const MODEL = params.get('bench') || 'int8';
+const benchModel = ['localhost', '127.0.0.1'].includes(location.hostname) ? params.get('bench') : null;
+const MODEL = benchModel || 'approved';
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const pending = new Map();
 let nextId = 0;
 let ready = false;
+let submitting = false;
+const examples = [...document.querySelectorAll('.example')];
 
 const EXAMPLES = {
-  call: "Hi, I'm Daniel Weber, call me on +41 79 555 01 23 or write to daniel.weber@example.ch.",
-  letter:
-    'Madame Hélène Dupraz, Avenue de la Gare 7, 1950 Sion. Votre numéro AVS 756.1234.5678.97 ' +
-    'est enregistré. Le remboursement sera versé sur IBAN CH93 0076 2011 6238 5295 7.',
-  mixed:
-    'Buongiorno, sono Giulia Rossi, abito in Via Nassa 12, 6900 Lugano. Mein Kollege Jürg ' +
-    'Bärtschi wohnt an der Bahnhofstrasse 5 in 8001 Zürich. Écrivez à Mme Hélène Dupraz, ' +
-    'ou au 021 555 66 77.',
+  names: 'Write a sentence introducing my Swiss colleagues Daniel Weber and Hélène Dupraz.',
+  avs: 'Write a short note confirming receipt of my Swiss AVS number 756.1234.5678.97.',
+  iban: 'Write a note confirming that the refund will go to IBAN CH93 0076 2011 6238 5295 7.',
+  email: 'Write a short invitation asking guests to RSVP to helene.dupraz@example.ch.',
 };
 
 function call(type, payload = {}) {
@@ -40,6 +40,11 @@ worker.onmessage = ({ data }) => {
   pending.delete(data.id);
   if (data.type === 'error') waiting.reject(data);
   else waiting.resolve(data.result);
+};
+
+worker.onerror = () => {
+  for (const waiting of pending.values()) waiting.reject(new Error('The detection worker stopped.'));
+  pending.clear();
 };
 
 const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -82,9 +87,8 @@ async function loadModel() {
     $('progress').hidden = true;
     $('load').hidden = true;
     $('forget').hidden = false;
-    $('find').disabled = false;
-    $('find-hint').textContent = 'Pick an example or paste a text, then click Find personal data.';
-    $('text-step').classList.remove('waiting');
+    setSubmitting(false);
+    $('find-hint').textContent = '';
     $('facts').replaceChildren();
     fact('Model', MODELS[MODEL].name);
     fact('Model SHA-256', info.sha256);
@@ -112,8 +116,9 @@ async function loadModel() {
   }
 }
 
-function renderResult(result, text) {
+function renderMasked(result, text, sending) {
   $('result-step').hidden = false;
+  $('result-title').textContent = sending ? 'Masked text for Gemini' : 'Masked preview';
   const masked = $('masked');
   masked.replaceChildren();
   let position = 0;
@@ -125,54 +130,92 @@ function renderResult(result, text) {
     position = span.end;
   }
   masked.append(text.slice(position));
-  const values = Object.entries(result.mapping);
-  $('timing').textContent =
-    `${values.length} value${values.length === 1 ? '' : 's'} hidden in ${result.ms.toFixed(0)} ms, on this computer.`;
-  const by = new Map(result.spans.map((s) => [s.placeholder, s.by]));
-  $('found').replaceChildren(
-    ...values.map(([placeholder, value]) => {
-      const row = document.createElement('tr');
-      for (const cell of [placeholder, value, by.get(placeholder) === 'rule' ? 'Fixed pattern' : 'Detection model']) {
-        const td = document.createElement('td');
-        td.textContent = cell;
-        row.append(td);
-      }
-      return row;
-    }),
-  );
+  const count = Object.keys(result.mapping).length;
+  $('timing').textContent = `${count} value${count === 1 ? '' : 's'} masked in ${result.ms.toFixed(0)} ms on this device.`;
 }
 
-async function find() {
+function setSubmitting(value) {
+  submitting = value;
+  $('send').disabled = $('mask').disabled = !ready || submitting;
+  $('forget').disabled = submitting;
+  $('input').readOnly = submitting;
+  for (const button of examples) button.disabled = submitting;
+}
+
+async function sendMasked(result) {
+  const reply = await fetch('/api/answer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: result.masked }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (reply.status === 429) throw new Error('Busy, please retry in a few seconds');
+  if (reply.status === 413) throw new Error('The masked text is too long. Shorten your prompt and try again.');
+  if (!reply.ok) throw new Error('Gemini could not answer. Please try again.');
+  const { response } = await reply.json();
+  const [restored, unknown] = restore(response, result.mapping, [result.masked]);
+  $('answer').textContent = restored;
+  $('answer-step').hidden = false;
+  $('unrestored').hidden = unknown.length === 0;
+}
+
+async function submit(send) {
+  if (!ready || submitting) return;
   const text = $('input').value;
   if (!text.trim()) {
-    $('find-hint').textContent = 'Paste a text or pick an example first.';
+    $('find-hint').textContent = 'Type a prompt or pick an example first.';
     $('input').focus();
     return;
   }
-  $('find').disabled = true;
-  $('find-hint').textContent = 'Looking for personal data…';
+  setSubmitting(true);
+  $('result-step').hidden = true;
+  $('answer-step').hidden = true;
+  $('answer').textContent = '';
+  $('find-hint').textContent = 'Masking personal data…';
   try {
-    renderResult(await call('detect', { text }), text);
-    $('find-hint').textContent = '';
-    $('result-step').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  } catch (error) {
-    $('find-hint').textContent = `The detection failed: ${error.message}. Try again.`;
+    const result = await call('detect', { text });
+    renderMasked(result, text, send);
+    if (send) {
+      $('find-hint').textContent = 'Waiting for Gemini…';
+      try {
+        await sendMasked(result);
+        $('find-hint').textContent = 'Gemini answered.';
+        $('answer-title').focus();
+        $('result-step').scrollIntoView({ block: 'nearest' });
+      } catch (error) {
+        $('find-hint').textContent = navigator.onLine && !(error instanceof TypeError || error instanceof SyntaxError || error.name === 'TimeoutError')
+          ? error.message
+          : 'Could not reach Gemini. Check your connection and try again.';
+      }
+    } else {
+      $('find-hint').textContent = 'Masked preview ready below.';
+    }
+  } catch {
+    $('find-hint').textContent = 'Could not mask your prompt. Try again.';
   } finally {
-    $('find').disabled = !ready;
+    setSubmitting(false);
   }
 }
 
 async function forget() {
-  await call('forget');
-  ready = false;
-  $('find').disabled = true;
-  $('find-hint').textContent = 'Get the model first (step 1).';
-  $('text-step').classList.add('waiting');
-  $('forget').hidden = true;
-  $('load').hidden = false;
-  $('load').disabled = false;
-  $('load').textContent = 'Download the model (145 MB)';
-  setStatus('The stored model was removed from this browser.');
+  setSubmitting(true);
+  try {
+    await call('forget');
+    ready = false;
+    $('result-step').hidden = true;
+    $('masked').textContent = $('answer').textContent = '';
+    $('forget').hidden = true;
+    $('load').hidden = false;
+    $('load').disabled = false;
+    $('load').textContent = 'Download detector (155 MB)';
+    $('find-hint').textContent = 'Download the model to continue.';
+    setStatus('The stored model was removed from this browser.');
+    $('load').focus();
+  } catch {
+    setStatus('The stored model could not be removed. Try again.');
+  } finally {
+    setSubmitting(false);
+  }
 }
 
 async function bench() {
@@ -208,34 +251,28 @@ async function bench() {
   await fetch('local/bench-result', { method: 'POST', body: JSON.stringify(report) });
 }
 
-for (const button of document.querySelectorAll('.example')) {
+for (const button of examples) {
   button.addEventListener('click', () => {
     $('input').value = EXAMPLES[button.dataset.example];
-    for (const other of document.querySelectorAll('.example')) {
-      other.setAttribute('aria-pressed', String(other === button));
-    }
-    if (ready) $('find-hint').textContent = 'Now click Find personal data.';
+    for (const other of examples) other.setAttribute('aria-pressed', String(other === button));
+    if (ready) $('find-hint').textContent = '';
   });
 }
 $('load').addEventListener('click', () => loadModel().catch(() => {}));
-$('find').addEventListener('click', find);
+$('text-step').addEventListener('submit', (event) => {
+  event.preventDefault();
+  submit(true);
+});
+$('mask').addEventListener('click', () => submit(false));
 $('forget').addEventListener('click', forget);
 $('input').addEventListener('input', () => {
-  for (const button of document.querySelectorAll('.example')) button.setAttribute('aria-pressed', 'false');
-});
-$('copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('masked').textContent);
-    $('copy-status').textContent = 'Copied.';
-    setTimeout(() => ($('copy-status').textContent = ''), 3000);
-  } catch {
-    $('copy-status').textContent = 'Copy failed: select the masked text and copy it by hand.';
-  }
+  for (const button of examples) button.setAttribute('aria-pressed', 'false');
+  if (ready) $('find-hint').textContent = '';
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-if (params.has('bench')) {
+if (benchModel) {
   bench().catch((error) => {
     $('bench-status').textContent = `Failed: ${error.message ?? JSON.stringify(error)}`;
     fetch('local/bench-result', { method: 'POST', body: JSON.stringify({ error: String(error.message ?? JSON.stringify(error)) }) });
@@ -246,9 +283,9 @@ if (params.has('bench')) {
     .open('pii-model-files-v1')
     .then((cache) => cache.match(new URL(MODELS[MODEL].files.model.path, location.href).href))
     .then((stored) => {
-      if (stored) {
+      if (stored && !$('load').disabled) {
         setStatus('Checking the model stored in this browser…');
         loadModel().catch(() => {});
       }
-    });
+    }).catch(() => {});
 }

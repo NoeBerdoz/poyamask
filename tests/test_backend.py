@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -83,6 +84,54 @@ def test_logs_hold_no_content(api, monkeypatch, caplog):
         reply = api.post("/answer", json={"text": secret}, headers=AUTH)
     assert "Secrète" not in caplog.text
     assert "Secrète" not in reply.text
+
+
+@pytest.mark.parametrize(
+    ("upstream", "status", "attempts"),
+    [([503, 429, 200], 200, 3), ([429, 503, 429], 429, 3), ([403], 502, 1)],
+)
+def test_public_answer_retries_only_busy_upstream_responses(
+    monkeypatch, caplog, upstream, status, attempts
+):
+    calls = []
+
+    def llm(text, *, timeout):
+        calls.append((text, timeout))
+        code = upstream[len(calls) - 1]
+        if code != 200:
+            raise HTTPError("https://llm.example", code, "private upstream detail", None, None)
+        return "<PERSON_1> replied."
+
+    monkeypatch.setattr(backend, "ask_llm", llm)
+    monkeypatch.setattr(backend.time, "sleep", lambda _: None)
+    with TestClient(backend.public_app) as api, caplog.at_level(logging.DEBUG):
+        reply = api.post("/api/answer", json={"text": "Private marker <PERSON_1>"})
+    assert reply.status_code == status
+    assert calls == [("Private marker <PERSON_1>", 6)] * attempts
+    assert "private upstream detail" not in reply.text + caplog.text
+    assert "Private marker" not in reply.text + caplog.text
+    if status == 429:
+        assert reply.json() == {"detail": backend.BUSY_MESSAGE}
+    elif status == 200:
+        assert reply.json() == {"response": "<PERSON_1> replied."}
+
+
+def test_public_answer_rejects_invalid_input_and_has_no_private_routes(fake_llm):
+    with TestClient(backend.public_app) as api:
+        assert api.post("/answer", json={"text": "x"}).status_code == 404
+        assert api.get("/models/demo/latest").status_code == 404
+        invalid = api.post("/api/answer", json={"text": {"private marker": 1}})
+        assert invalid.status_code == 400
+        assert "private marker" not in invalid.text
+        assert (
+            api.post("/api/answer", json={"text": "x" * (backend.MAX_ANSWER_CHARS + 1)}).status_code
+            == 413
+        )
+        assert (
+            api.post("/api/answer", content=b"x" * (backend.MAX_PUBLIC_BODY_BYTES + 1)).status_code
+            == 413
+        )
+    assert fake_llm == []
 
 
 def test_client_sends_the_text_with_the_token(monkeypatch):

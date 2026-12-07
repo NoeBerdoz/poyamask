@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hide personal data in your browser</title>
+  <title>Poyamask · Browser demo</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
 <main class="page">
   <header class="intro">
-    <p class="eyebrow"><span class="tag">Prototype</span> Use invented examples only</p>
-    <h1>Hide personal data before your text leaves this computer</h1>
-    <p class="lede">This page finds names, addresses, phone numbers and other personal data in a text and replaces them with placeholders such as <span class="chip">&lt;PERSON_1&gt;</span>. The detection model runs in your browser. Your text is not sent anywhere.</p>
-    <p class="note small">This is a student prototype. It can miss some personal data, so do not use it on real documents yet.</p>
+    <div class="brand"><p class="eyebrow">Poyamask</p>
+      <svg class="poya" viewBox="0 -75 112 81" aria-hidden="true" focusable="false"><defs><symbol id="pa-cL0" overflow="visible"><path fill="var(--pa-ink,#161616)" d="m24.3-31.2-.6 5.9-3 4.3-4.6 3.5-2 3.2-1.3 4.7-.8 5.2 .5 1.7 1.6 2.7-2.1-.5-.3-1.1-.7.9-2.7-.5 .2-2.8 1-5.3 .2-3.6-3.2-2.9-.2-2.8-.1-7.4-1.9-9.3zm45.5-.3 .8 7.3 .3 6 1.4 3.3-2.2 4-2 4.4-.7 2.9 1.4 3.5-2.1-.8-.1-1-.8.7-2.3-.8 .7-3 2-5 1.1-3.8-1.1-1-2.5-5.9-4.5-5.3-2-2.3zm-42.1-4.1 2.2 5.8-.6 5.5-2.5 5.4-.1 3.9 1 5 1.8 5.2 1.2 1.4 2.8 1.7-2.1.6-.8-.9-.2 1.2-2.6.8-1.1-2.6-1.8-5.5-1.4-3.4-4.3-1.1-1.5-2.5-3.6-6.9-6.1-7.7zm47 7.4-3.2 6.5-2.9 5.3-.6 3.5-2.2 2.1-1.9 4.5-.5 2.8 1.5 3.5-2.2-.7-.1-1.1-.8.8-2.4-.7 .7-3 1.8-5.1 1-3.8 0-2.4 .9-6.3-1-6.9-.5-2.9z"/></symbol><symbol id="pa-cB" overflow="visible"><path fill="var(--pa-ink,#161616)" d="m5.4-54c1-2.2 1.8-4.1 3.6-5.4 1.8-1.3 3.8-1 6-1.6 2.2-.5 4.2-1.1 6-1.4 1.8-.3 2.5-.8 4-.5 1.5.3 1.6 1.5 4 2.3 2.4.8 5.5 1.6 9 2 3.5.4 6.7.2 10 .2 3.3 0 5.4.4 8 0 2.6-.4 4-1.5 6-2.2 2-.7 2.8-1.8 5-1.6 2.2.2 4.6 1.5 7 2.6 2.4 1.1 3.8 1.5 6 3.6 2.2 2.1 5.3 5.1 6 8 .7 2.9-.7 5.4-2 8-1.3 2.6-3 4.1-5 6.4-2 2.3-3.8 4.2-6 6-2.2 1.8-3.1 2.9-6 4-2.9 1.1-6 1.4-10 2-4 .6-8 1.4-12 1.4-4 0-6.3-.5-10-1.2-3.7-.7-6.7-1.5-10-2.6-3.3-1.1-5.2-2-8-3.4-2.7-1.4-4.9-2.1-7-4.2-2.1-2.1-3.2-4.5-4.4-7.4-1.2-2.9-2-5.8-2-8.6 0-2.7.8-4.2 1.8-6.4zm68.6-6.6c2.2-2 5.2.5 8 2.6 2.8 2.1 5 4.4 6 8 1 3.6.4 6.8-1 10-1.4 3.2-3.4 5.2-6 6-2.6.8-5 .8-7-2-2-2.8-3-7.1-3-12 0-4.9.8-10.6 3-12.6zm12.6 19c.5 1.7-1.4 4.6-3 7.2-1.6 2.6-2.8 3.8-5 5.8-2.2 2-4.3 4.1-6 4.4-1.7.3-3.1-.6-2.6-2.8 .5-2.2 2.8-4.8 5-8 2.2-3.2 3.7-6.7 6-8 2.3-1.3 5.1-.3 5.6 1.4zm-78-13.8c-.1.8-2.5 4.1-3.1 5.8-.6 1.7-1.5 6.6-1.9 8.7-.3 2.2-.7 7.6-.9 9.9-.1 2.4-.1 8.9-.3 10-.2 1.2-1.4 1.2-1.6 0-.2-1.2 0-7.7.1-10 .1-2.4.4-7.9.7-10.1 .2-2.3 1.1-7.5 1.7-9.3 .5-1.8 2.3-5.6 2.9-6.2 .7-.6 2.4.4 2.4 1.2zm-4.6 36c.4 2.2.3 4-.2 5.8-.5 1.8-1.3 3-2.2 3-.9 0-1.7-1.2-2.2-3-.5-1.8-.6-3.6-.2-5.8 .4-2.2 1.4-5.2 2.4-5.2 1 0 2 3 2.4 5.2zm33-5c2.7 1.5-.4 4.2-1.6 5.8-1.2 1.6-2.4 1.8-4.4 2.2-2 .4-3.7.3-5.4-.4-1.7-.7-2.3-1.2-3-3-.7-1.8-3.5-5.3-.6-6.2 2.9-.9 12.3.1 15 1.6zm-12 6.4c.2-.5 1.8-.5 2 0 .2.5-.1 3.3-.3 3.8-.2.5-1.2.5-1.4 0-.2-.5-.5-3.3-.3-3.8zm3.6 0c.2-.5 1.8-.5 2 0 .2.5-.1 3.3-.3 3.8-.2.5-1.2.5-1.4 0-.2-.5-.5-3.3-.3-3.8zm3.4 0c.2-.5 1.8-.5 2 0 .2.5-.1 3.3-.3 3.8-.2.5-1.2.5-1.4 0-.2-.5-.5-3.3-.3-3.8z"/></symbol></defs><use href="#pa-cL0"/><use href="#pa-cB"/></svg>
+    </div>
+    <h1>Try a masked prompt with Gemini</h1>
+    <p class="lede">Your browser replaces details it finds with placeholders such as <span class="chip">&lt;PERSON_1&gt;</span>. Gemini receives the masked text. Your browser puts the details back into the answer.</p>
+    <p class="note small">Use invented text for this demo. The detector can miss details.</p>
   </header>
 
   <section class="step" id="model-step" aria-labelledby="model-title">
-    <p class="eyebrow">Step 1</p>
-    <h2 id="model-title">Get the model</h2>
-    <p id="model-status" class="status" role="status" aria-live="polite">The model is not on this computer yet. It is a one-time download of 145 MB. After that, the page works offline.</p>
+    <h2 id="model-title">Set up detection</h2>
+    <p id="model-status" class="status" role="status" aria-live="polite">Download the detector once to let this browser find personal data.</p>
     <div id="progress" class="progress" hidden>
       <div class="bar"><span id="progress-fill"></span></div>
       <p id="progress-text" class="mono small"></p>
@@ -37,42 +38,39 @@
       </details>
     </div>
     <div class="actions">
-      <button id="load" class="primary" type="button">Download the model (145 MB)</button>
+      <button id="load" class="primary" type="button">Download detector (155 MB)</button>
       <button id="forget" class="quiet" type="button" hidden>Remove the stored model</button>
     </div>
   </section>
 
-  <section class="step waiting" id="text-step" aria-labelledby="text-title">
-    <p class="eyebrow">Step 2</p>
-    <h2 id="text-title">Paste or pick a text</h2>
-    <div class="examples" role="group" aria-label="Invented examples">
-      <span class="small muted">Invented examples:</span>
-      <button type="button" class="example" aria-pressed="false" data-example="call">A phone call</button>
-      <button type="button" class="example" aria-pressed="false" data-example="letter">A letter in French</button>
-      <button type="button" class="example" aria-pressed="false" data-example="mixed">Three languages</button>
+  <form class="step" id="text-step" aria-labelledby="text-title">
+    <h2 id="text-title">Ask a question</h2>
+    <p class="small muted example-label" id="example-label">Invented examples</p>
+    <div class="examples" role="group" aria-labelledby="example-label">
+      <button type="button" class="example" aria-pressed="false" data-example="names">Swiss names</button>
+      <button type="button" class="example" aria-pressed="false" data-example="avs">Swiss social insurance (AVS)</button>
+      <button type="button" class="example" aria-pressed="false" data-example="iban">IBAN</button>
+      <button type="button" class="example" aria-pressed="false" data-example="email">Email address</button>
     </div>
-    <label for="input" class="label">Text</label>
-    <textarea id="input" rows="7" spellcheck="false" placeholder="Paste your own invented text here, or pick an example above."></textarea>
+    <label for="input" class="label">Your prompt</label>
+    <textarea id="input" rows="4" maxlength="14000" spellcheck="false" autocomplete="off"
+      aria-describedby="find-hint" placeholder="Pick an example or type an invented prompt."></textarea>
     <div class="actions">
-      <button id="find" class="primary" type="button" disabled>Find personal data</button>
-      <span id="find-hint" class="small muted">Get the model first (step 1).</span>
+      <button id="send" class="primary" type="submit" disabled>Mask and send</button>
+      <button id="mask" class="quiet" type="button" disabled>Preview masked text</button>
     </div>
-  </section>
+    <p id="find-hint" class="small muted feedback" role="status">Download the model to continue.</p>
+  </form>
 
-  <section class="step" id="result-step" aria-labelledby="result-title" hidden>
-    <p class="eyebrow">Step 3</p>
-    <h2 id="result-title">The masked text</h2>
-    <p class="small muted">Each value found is replaced by a placeholder. In our app, only this masked text goes to the chatbot, and the real values are put back in its answer. This page sends nothing.</p>
+  <section class="step exchange" id="result-step" aria-labelledby="result-title" hidden>
+    <h2 id="result-title">Masked preview</h2>
     <pre id="masked" class="masked" tabindex="0"></pre>
-    <p class="check"><strong>Read the masked text yourself.</strong> Anything still readable was not found. If you see a name or a number that is not hidden, edit it by hand before you send the text anywhere.</p>
-    <div class="actions"><button id="copy" class="quiet" type="button">Copy the masked text</button><span id="copy-status" class="small muted" role="status" aria-live="polite"></span></div>
     <p id="timing" class="mono small"></p>
-    <table class="found">
-      <caption class="sr">Values found and their placeholders</caption>
-      <thead><tr><th scope="col">Placeholder</th><th scope="col">Value in your text</th><th scope="col">How it was found</th></tr></thead>
-      <tbody id="found"></tbody>
-    </table>
-    <p class="small muted">Fixed pattern: AVS numbers, IBANs, Swiss phone numbers and e-mail addresses, checked with their check digits. Detection model: everything else. This table shows the real values: it stays on this computer.</p>
+    <div id="answer-step" aria-labelledby="answer-title" hidden>
+      <h2 id="answer-title" tabindex="-1">Gemini answer with values restored</h2>
+      <pre id="answer" class="masked answer" tabindex="0"></pre>
+      <p id="unrestored" class="small muted" hidden>Gemini returned placeholders this browser could not restore.</p>
+    </div>
   </section>
 
   <section class="step" id="bench-step" hidden aria-labelledby="bench-title">

@@ -4,7 +4,7 @@
 // worker stores them itself, only after their SHA-256 check (worker.js). The responses keep
 // the server's COOP and COEP headers, so the page stays cross-origin isolated offline.
 
-const SHELL = 'pii-page-v1';
+const SHELL = 'pii-page-v2';
 const FILES = [
   './',
   'index.html',
@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.includes('/models/') || url.pathname.includes('/local/')) return;
+  if (url.pathname.includes('/models/') || url.pathname.includes('/local/') || url.pathname.startsWith('/api/')) return;
   // The network first, so a new version of the page arrives; the stored copy when offline.
   event.respondWith(
     fetch(event.request)

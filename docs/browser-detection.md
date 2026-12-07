@@ -2,9 +2,9 @@
 
 Issue NoeBerdoz/poyamask#148 asks for a web page that finds the personal data in the visitor's browser. The page downloads the approved model, checks it, and runs it on the visitor's machine. Only the masked text goes to our backend, as in the app today.
 
-**The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page, hosted on our Google Cloud project, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
+**The goal for the final talk.** The class and the teacher can try the browser demo with invented examples. The browser detects and masks personal data, sends only the masked prompt to Gemini through the backend, and restores values in the answer locally.
 
-**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). A second candidate with int8 weights and float compute, chosen and frozen the same way, **fails** too: 952/1,080 recall and lower character precision. The page stays a prototype. Nothing runs in a browser yet. On 7 December the owner amended the gate for browser ports: a port is now scored at the browser's graph optimization level and must be equivalent to the champion within the champion's own spread across CPUs ([the amendment](#the-browser-port-amendment-7-december-2026)). The amendment is written and committed before any score under it.
+**Status, 7 December 2026.** The browser uses the weight-only int8 per-channel student that passed the [browser-port equivalence check](#the-browser-port-amendment-7-december-2026). The earlier ONNX candidates and the phase 2 prototype remain documented below.
 
 ## The decision: ONNX Runtime Web
 
@@ -180,7 +180,7 @@ Memory is `performance.measureUserAgentSpecificMemory()`. The browser is 6 to 7 
 2. **Score it in the gate.** The browser file is a new artifact. It gets one SHA-256 over the `.onnx` file, `tokenizer.json` and `labels.json`. It is scored on T2-dev and paired against the champion in the same release job, on the same runner, with the same five checks as the app. It gets an MLflow record only if it passes.
 3. **Prove that the browser runs the scored path.** The page must give the same spans as the Python ONNX detector on the 100 T2-dev texts, or list each difference with its probabilities.
 
-Until step 2 passes, the page is a prototype and is never used on real data.
+Phase 2 used invented text. The live demo also asks visitors to use invented examples because detection can miss personal data.
 
 ## Results of phase 3
 
@@ -333,12 +333,35 @@ The release job of `training.yml` would get a third dispatch choice, `evaluate: 
 
 ## The live demonstration
 
-For the final talk the page and the model files are served by Firebase Hosting on our Google Cloud project, and the backend keeps running on Cloud Run behind the same address. Any static host that sets the headers below, plus the backend container, can serve it later. Nothing is deployed before the owner says so.
+The [Poyamask demo](https://poyamask.web.app) uses Firebase Hosting for the page,
+runtime and model files. Hosting forwards `POST /api/answer` to the public
+Cloud Run service on the same origin. The service calls Gemini 3.5 Flash-Lite
+with the Gemini key held on the server.
 
-- **What leaves the browser.** Only the masked text goes to the backend, as in the app. The page never holds the Gemini key.
-- **Access.** One access code for the talk, shown on the last slide and stored as a hash on the server. The code expires after the talk.
-- **Limits.** A limit per IP address and a global limit below the free Gemini quota. A maximum text length. A switch that turns the LLM call off. No prompt or answer in the logs.
-- **Data.** Only invented examples, which the page offers as buttons.
+- Anyone can open the demo without an access code. There is no per-IP limit.
+  The endpoint accepts up to 14,000 characters and does not log prompts or answers.
+- The browser sends only the masked text. The original prompt and placeholder
+  mapping stay in the browser, which restores the values in Gemini's answer.
+- If Gemini returns 429 or 503, the service retries twice with short backoff.
+  If Gemini remains busy, the service returns 429 and the page shows
+  “Busy, please retry in a few seconds”.
+- The model URL includes the [PASS archive's SHA-256](../results/browser/onnx-gate-t2dev-2-browser.json).
+  The worker checks the SHA-256 of every file before loading it, including files
+  from its offline cache. **Preview masked text** works offline after the download.
+  **Mask and send** needs a connection.
+
+To stage the site, install the pinned browser dependencies from
+`web/browser/package-lock.json` and run this command from the repository root:
+
+```sh
+node web/stage-hosting.mjs <PASS archive.tar.gz> <exported tokenizer_config.json>
+```
+
+The staging command verifies both inputs and copies only the public assets to
+`web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
+container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
+must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
+configured on Cloud Run.
 
 ## Implementation plan
 
@@ -372,10 +395,10 @@ One pull request per step, each about half a day of work. Each step ends with a 
 
 10. **Hosting.** HTTPS, the COOP and COEP headers, `application/wasm`, long cache for the model files.
     *Done when:* the page loads from a phone and a laptop on another network and runs with threads.
-11. **Backend.** The existing backend container, the Gemini key on the server only, CORS for the page's origin.
+11. **Backend.** A public Cloud Run service with the Gemini key on the server, reached through a same-origin Hosting rewrite.
     *Done when:* a masked prompt gets an answer and the page restores it.
-12. **Access and limits.** The access code, the limits, the switch and the logs without content.
-    *Done when:* a script shows a refusal without the code and beyond each limit, and the logs contain no prompt.
+12. **Access and limits.** Public access, a maximum prompt length, and short retries on Gemini 429 or 503.
+    *Done when:* an oversized prompt is refused, exhausted retries show the busy message, and the logs contain no prompt.
 13. **Rehearsal.** A dry run with three devices, and a fallback (a local copy and a recording).
     *Done when:* the dry run passes and the link and QR code are on the last slide.
 
@@ -416,7 +439,7 @@ node test/parity.mjs --models ../../$O --t2-dev ../../data/test/t2-dev.jsonl \
 node serve.mjs --models ../../$O --latency-texts <JSON list of the 30 latency texts>
 ```
 
-`npm ci` installs the exact versions of `package-lock.json`. Open `http://localhost:8731/` for the page, and `http://localhost:8731/?bench=int8` (or `fp32`) to time the 30 texts: the page posts its timings, never a text, to `serve.mjs --bench-out <file>`. For Firefox, open the same address with a fresh profile.
+`npm ci` installs the exact versions of `package-lock.json`. Open `http://localhost:8731/?bench=int8` (or `fp32`) to time the 30 texts: the page posts its timings, never a text, to `serve.mjs --bench-out <file>`. For Firefox, open the same address with a fresh profile.
 
 ## Reproduce phase 3
 

@@ -74,7 +74,10 @@ async function checkedFile(cache, key, file, progress) {
   return { buffer, source };
 }
 
-async function load({ model = 'int8', threads }) {
+async function load({ model = 'approved', threads }) {
+  if (model !== 'approved' && !['localhost', '127.0.0.1'].includes(self.location.hostname)) {
+    throw new Error('Only the approved model is available on this site');
+  }
   const config = MODELS[model];
   const cache = await caches.open(CACHE);
   const totals = Object.fromEntries(Object.entries(config.files).map(([k, f]) => [k, f.bytes]));
@@ -161,6 +164,7 @@ async function bench({ texts, warmup = 5, runs = 10 }) {
 
 async function forget() {
   await caches.delete(CACHE);
+  await student?.session.release();
   student = null;
   return { forgotten: true };
 }
