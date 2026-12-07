@@ -1,5 +1,46 @@
 # Final results
 
+## T2-final (7 December 2026)
+
+**Overall SMART verdict: FAIL.** O1 missed the T2-final published recall floor. The distilled student protected 905/1,121 entities, and GLiNER2-PII as published protected 951/1,121 in the same run. Teacher v1 retention passed on T2-final (905/820), and both T1 recall checks passed (7,158/7,211 teacher retention and 7,158/7,275 recall against the 5,867/7,275 published floor). The student with regex protected all 266 pooled AVS, IBAN and phone entities. O2 character precision missed the published floor, with 11,723/12,898 against 12,051/13,120. [Aggregate evaluator report](../results/t2-final/final-evaluation.json)
+
+On T2-dev, the same distilled student protected 954/1,080 entities and GLiNER2-PII as published protected 959/1,080. The labels-only control student protected 844/1,121 entities on T2-final, and the distilled student protected 905/1,121. [Development recall and precision](distillation.md#development-recall-and-precision)
+
+The run used an Apple silicon laptop with an Apple M5 Max (`arm64`) and PyTorch 2.15.0. Both int8 students used QNNPACK with full activation range.
+
+### T1 (OpenPII-1M)
+
+| Model | Strict recall | Character precision |
+|---|---:|---:|
+| Delivered distilled student int8 | 7,158/7,275 (98.4%) | 71,382/71,872 (99.3%) |
+| Teacher v1 | 7,211/7,275 (99.1%) | 71,673/71,954 (99.6%) |
+| GLiNER2-PII as published | 5,867/7,275 (80.6%) | 62,990/64,128 (98.2%) |
+
+### T2-final
+
+| Model or mode | Strict recall | Character precision | Pooled Swiss recall |
+|---|---:|---:|---:|
+| Delivered distilled student int8 | 905/1,121 (80.7%) | 11,723/12,898 (90.9%) | 245/266 (92.1%) |
+| Teacher v1 | 820/1,121 (73.1%) | 11,062/11,952 (92.6%) | — |
+| GLiNER2-PII as published | 951/1,121 (84.8%) | 12,051/13,120 (91.9%) | — |
+| Labels-only control student int8 | 844/1,121 (75.3%) | 10,953/11,937 (91.8%) | — |
+| Regex and delivered distilled student int8 | 926/1,121 (82.6%) | 12,032/13,207 (91.1%) | 266/266 (100.0%) |
+
+The control and regex comparison were scored on T2-final only. The combined detector protected 85/85 AVS, 74/74 IBAN and 107/107 phone entities.
+
+### SMART verdicts
+
+| Dataset | Rule | Measured fraction | Floor | Verdict |
+|---|---|---:|---:|---|
+| T1 | O1 teacher v1 retention | 7,158/7,211 | 95/100 | PASS |
+| T1 | O1 published recall | 7,158/7,275 | 5,867/7,275 | PASS |
+| T2-final | O1 teacher v1 retention | 905/820 | 95/100 | PASS |
+| T2-final | O1 published recall | 905/1,121 | 951/1,121 | FAIL |
+| T2-final | O1 pooled Swiss recall with regex | 266/266 | 99/100 | PASS |
+| T2-final | O2 character precision | 11,723/12,898 | 12,051/13,120 | FAIL |
+
+The comparisons use exact counts. The T2-final published floors come from the published model in the same run. The teacher retention, published recall and character precision comparisons use the models alone.
+
 ## Delivered artifact
 
 The `delivery` section of [params.yaml](../params.yaml) locks the distilled PTQ int8
@@ -24,6 +65,36 @@ to pass.
 Only a fresh passing run under the amended policy confirms it.
 The pipeline reports its paired timing as CI p95 on the hosted runner.
 Official O3 timing uses the reference laptop. [App release amendments](distillation.md#inputs-and-failures)
+
+## O2 utility
+
+**FAIL.** On 4 December 2026, the delivered student with pseudonymization
+solved 17 of 20 frozen test prompts. The baseline without pseudonymization
+solved 20 of 20. The 17 prompts solved in both conditions give 85 % paired
+utility, below the [frozen 90 % threshold](smart-goals.md#o2-utility). Each
+prompt had three attempts per condition and counted as solved with at least
+two passes. The run used local Ollama with the pinned `qwen3:4b` model and
+settings. [Frozen baseline](../results/o2/baseline-5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2.json) · [Pseudonymized run](../results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json)
+
+Three test prompts that were solved in the baseline became unsolved. All
+three attempts on each prompt missed its check. The French summary returned
+the source date in words instead of the required numeric format
+(`o2-fr-03`). The German expense answer matched the sum of the employee’s
+October and November expenses (`o2-de-01`). The English invoice lookup
+selected an unpaid invoice whose due date was still ahead (`o2-en-05`).
+
+The stress prompts had 5 of 5 solved without pseudonymization and 3 of 5
+solved with it, with 3 solved in both conditions (60 %). These prompts are
+outside the 90 % threshold. The two unsolved prompts looked up a salary
+and a department in tables with first and last names in separate columns
+(`o2-stress-fr-01` and `o2-stress-en-01`).
+
+The format-3 JSON records `model_mode: delivered-student`. It does not store
+the detector pins. The run was written from `c554078`, whose runner sets
+that mode only after the loader verifies the export and selection report
+against the delivery lock. The `delivery` block at that revision is
+identical to the one on main, including the export digest, selection report
+path and digest, ordered `POLICY31`, and cutoff of 0.40.
 
 ## O3 compression curve
 
@@ -128,6 +199,13 @@ uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.json
 ```
 
 The rows go to `results/results.csv`, `results/recall_per_type.csv` and `results/summary.md`. The CSVs record the CPU and `span_scorer` in the `cpu` and `runtime` columns. The shared-scorer model names end in `-shared-scorer`, so both modes can be saved for the same CPU. Pass `--shared-scorer` to `table` or `plot` to select those rows.
+
+## O4 leaks and restoration
+
+On 7 December 2026, GLiNER2-PII and the delivered student, each with the app
+rules, detected 100/100 planted IDs and had zero app leaks across the backend,
+LLM and Sentry captures. GLiNER2-PII restored 112/112 intact placeholders, and
+the delivered student restored 111/111. [O4 run results](../results/o4.md)
 
 ## O4 response corruptions and failures
 

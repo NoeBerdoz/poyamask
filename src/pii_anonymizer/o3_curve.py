@@ -83,13 +83,9 @@ def resolve_source(source: str) -> Path:
     """A local checkpoint folder, or the published GLiNER2-PII snapshot at its pinned commit."""
     if source != "published":
         return Path(source)
-    from huggingface_hub import snapshot_download
+    from pii_anonymizer.baselines import published_gliner2_snapshot
 
-    from pii_anonymizer.baselines import GLINER2_FILES, GLINER2_MODEL, GLINER2_REVISION
-
-    return Path(
-        snapshot_download(GLINER2_MODEL, revision=GLINER2_REVISION, allow_patterns=GLINER2_FILES)
-    )
+    return published_gliner2_snapshot()
 
 
 def source_labels(source: Path) -> list[str]:

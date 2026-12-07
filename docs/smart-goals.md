@@ -38,6 +38,8 @@ Both sets carry gold character offsets (the exact position of each true entity).
 
 ### O1 Protection
 
+**Final result (7 December 2026).** FAIL. The delivered student protected 905/1,121 entities on T2-final against the published model's 951/1,121. Teacher v1 retention passed on both datasets, T1 met the published floor, and the student with regex protected 266/266 pooled Swiss identifiers. [Final results](final-results.md#t2-final-7-december-2026)
+
 [See the student development recall and delivery decision](distillation.md#results-23-december-2026).
 
 The quantized student keeps at least 95 % of the fine-tuned teacher's recall on T1 and on T2-final, and never falls below GLiNER2-PII as published. With the regex, the app's detector reaches at least 99 % recall on Swiss structured identifiers.
@@ -50,6 +52,8 @@ The quantized student keeps at least 95 % of the fine-tuned teacher's recall on 
 
 ### O2 Utility
 
+**Final result (7 December 2026).** The character precision check failed on T2-final. The delivered student measured 11,723/12,898 against the published model's 12,051/13,120. [Final results](final-results.md#t2-final-7-december-2026)
+
 The pseudonymization does not mask so much that the answers get worse.
 
 The runner reads the LLM settings from `o2` in `params.yaml`. The default is local Ollama at `http://127.0.0.1:11434/v1` with `qwen3:4b`, Q4_K_M, model digest `sha256:359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7` as reported by Ollama. Start the server with `OLLAMA_CONTEXT_LENGTH=16384`. The runner uses temperature 0.6, top-p 0.95, a maximum of 8,192 generated tokens, and streaming disabled in both conditions. The model's other generation defaults apply, and both conditions use the app's system prompt. Frozen with the O2 baseline (#61).
@@ -59,6 +63,8 @@ The runner reads the LLM settings from `o2` in `params.yaml`. The default is loc
 - **A.** The 20 test prompts are small enough to run on every model version. The prompts in scope need no linking of names, and a repeated value always gets the same placeholder, so 90 % is plausible, but it stays unverified until the first paired run. 90 % means: with 20 solved prompts, at most 2 may break. With 18 or 19, at most 1 may break (17 of 18, 18 of 19, 18 of 20). That is 120 calls per model version, 150 with the 5 stress prompts.
 - **R.** O1 alone can be met by masking everything, so O2 checks that the answers stay useful. The precision floor limits how much is masked by mistake. O1 and O2 pull in opposite directions, and the central result of the talk is where each compressed model sits between them.
 - **T.** The prompts are frozen with T2, by v1 (30 November). We evaluate it at the final talk, in week 14 of the course plan (mid-December 2026).
+
+**Final result (7 December 2026).** FAIL. The delivered student solved 17/20 test prompts with pseudonymization and the baseline solved 20/20 without it. Paired utility was 17/20 (85 %), below 90 %. The stress prompts had 3/5 solved with pseudonymization and 5/5 without it. [Final results](final-results.md#o2-utility)
 
 ### O3 Compression
 

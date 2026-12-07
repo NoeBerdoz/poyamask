@@ -111,6 +111,15 @@ def disable_hf_telemetry() -> None:
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 
+def published_gliner2_snapshot() -> Path:
+    disable_hf_telemetry()
+    from huggingface_hub import snapshot_download
+
+    return Path(
+        snapshot_download(GLINER2_MODEL, revision=GLINER2_REVISION, allow_patterns=GLINER2_FILES)
+    )
+
+
 def set_torch_threads(torch) -> None:
     """Apply the protocol's thread counts (docs/benchmark-protocol.md).
 
@@ -195,12 +204,15 @@ class Gliner2Detector:
         int8_dir: Path | None = None,
         *,
         checkpoint_dir: Path | None = None,
+        published_snapshot: Path | None = None,
         labels: list[str] | None = None,
         threshold: float | None = None,
         archive_sha256: str | None = None,
         activation_range: Literal["reduced"] | None = None,
         _operating_point: operating_points.OperatingPoint | None = None,
     ) -> None:
+        if published_snapshot is not None and (checkpoint_dir is not None or int8_dir is not None):
+            raise ValueError("Provide only one model directory")
         if activation_range is not None and int8_dir is None:
             raise ValueError("An activation range applies only to an int8 folder")
         if _operating_point is not None:
@@ -229,13 +241,8 @@ class Gliner2Detector:
 
         if int8_dir is None:
             from gliner2 import AutoExtractor, GLiNER2
-            from huggingface_hub import snapshot_download
 
-            local_dir = checkpoint_dir or Path(
-                snapshot_download(
-                    GLINER2_MODEL, revision=GLINER2_REVISION, allow_patterns=GLINER2_FILES
-                )
-            )
+            local_dir = checkpoint_dir or published_snapshot or published_gliner2_snapshot()
             loader = AutoExtractor if checkpoint_dir else GLiNER2
             self.model = loader.from_pretrained(str(local_dir))
             self.model.to("cpu")

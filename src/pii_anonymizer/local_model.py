@@ -39,6 +39,22 @@ def local_install_time(installed_at: str) -> str:
     return datetime.fromisoformat(installed_at).astimezone().strftime("%d %b %Y at %H:%M %Z")
 
 
+# How the card names the models that operating_points recognises from their files.
+MODEL_NAMES = {
+    "student-distilled-int8": "student (distilled, int8)",
+    "student-control-int8": "student (control, int8)",
+    "v2-aug-run2-e1": "teacher v2",
+    "teacher-v1": "teacher v1",
+    "teacher-v1-epoch-1": "teacher v1, epoch 1",
+}
+
+
+def model_name(detector) -> str:
+    """The card's name for a loaded manual model: ours by name, any other by its folder."""
+    name = getattr(getattr(detector, "operating_point", None), "name", None)
+    return MODEL_NAMES.get(name, name) or f"{engine.MODEL} (unrecognized)"
+
+
 class LocalModel:
     def __init__(self, channel: str | None = None):
         self.channel = channel
@@ -48,6 +64,7 @@ class LocalModel:
         self._install: InstallTracker | None = None
         self.load_seconds: float | None = None
         self.load_error: str | None = None
+        self.model_name: str | None = None  # manual mode, once the model has loaded
         # The result of the last install: (changed, failure), as the old page kept it.
         self.last_install: tuple[bool | None, str | None] = (None, None)
 
@@ -75,7 +92,7 @@ class LocalModel:
             started = self._loading_since or perf_counter()
             try:
                 if self.mode == "manual":
-                    engine._model()
+                    self.model_name = model_name(engine._model())
                 elif self.store is not None:
                     self._active()
             except Exception as error:  # The model's libraries raise their own errors.
@@ -187,15 +204,16 @@ class LocalModel:
         return self._channel_status(base)
 
     def _manual_status(self, base: dict) -> dict:
+        name = self.model_name or engine.MODEL
         caption = (
-            f"Personal data is found on this device, with the model {engine.MODEL}. "
+            f"Personal data is found on this device, with the model {name}. "
             f"Only the pseudonymized content goes to the backend ({client.BACKEND_URL})."
         )
         if self.load_error:
             return {
                 **base,
                 "state": "failed",
-                "version": engine.MODEL,
+                "version": name,
                 "caption": caption,
                 "message": f"The local model could not load: {self.load_error}. Check that "
                 "PII_MODEL_DIR is the folder of the detection model (README), then restart.",
@@ -205,7 +223,7 @@ class LocalModel:
         return {
             **base,
             "state": "ready",
-            "version": engine.MODEL,
+            "version": name,
             "caption": caption,
             "message": "Model ready.",
             "tone": "info",
