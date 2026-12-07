@@ -46,7 +46,7 @@ const rows = [
     </div>
     <div class="verdict" :class="{ on: $clicks >= 2 }">
       <span class="eyebrow red">Goal 1 missed</span>
-      <p>Our rule asked for at least {{ pct(T2F.published.hidden) }}. The price of running on a laptop.</p>
+      <p>Our rule asked for at least {{ pct(T2F.published.hidden) }}, the public model's score.</p>
     </div>
   </div>
 </div>
