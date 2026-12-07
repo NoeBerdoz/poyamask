@@ -311,9 +311,7 @@
     $('#modelBar').hidden = s.state !== 'loading'
     renderInstallProgress(s.install_progress)
     const quiet = s.installing || (s.tone === 'info' && (s.state === 'ready' || s.state === 'loading'))
-    $('#modelMsg').textContent = s.installing && !s.can_send
-      ? 'You can start typing now. Send unlocks when the model is installed.'
-      : quiet ? '' : s.message
+    $('#modelMsg').textContent = quiet ? '' : s.message
     $('#modelCap').textContent = s.caption || ''
     const install = $('#install')
     install.hidden = !s.action
