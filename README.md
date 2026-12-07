@@ -1,179 +1,240 @@
-# On-device PII pseudonymizer for cloud LLMs
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/header-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/header-light.svg">
+  <img alt="On-device PII pseudonymizer. Keeping personal data on the laptop. A Swiss paper cut of a herd of cows with bells walking down from the alp." src="docs/assets/readme/header-light.svg">
+</picture>
 
-Group project for the course TSM_MachLeData (MLOps), MSE HES-SO, autumn 2026.
+A prompt to a cloud LLM often carries personal data, such as a name, an AVS number (the Swiss social security number) or an IBAN. Our app runs on your laptop and stands between you and the LLM. It finds the personal data in your message and in the files you attach, replaces each value with a placeholder such as `<PERSON_1>`, and sends only that text. When the answer comes back, the app puts the real values back, still on your laptop.
 
-## What is PII?
+The detector is a small model that we trained ourselves. We fine-tuned a large model, the teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
 
-PII means *Personally Identifiable Information*: any data that can tell who a person is. For example a name, an AVS number, an IBAN, an e-mail address or a phone number.
+We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. The repository and the Python package keep their first names, `tsm-machledata-anonymizer` and `pii_anonymizer`.
 
-## Project idea
+## How it works
 
-People send more and more prompts and documents to LLMs in the cloud. The app masks identifiers such as names, AVS numbers, IBANs and phone numbers, while leaving health facts such as “takes insulin for diabetes” in clear text so the LLM can use them in its answer.
+This is a real run of the app with our delivered model. The LLM was `qwen3:4b` in [Ollama](https://ollama.com), and everything ran on one laptop. The values are fake.
 
-We are building our own application. The user writes a prompt in our interface and can attach files (PDF, TXT, DOCX, CSV). A local engine finds the personal data in the prompt and in the files. It uses regex rules for structured identifiers and our own small ML model for the rest. It replaces each value with a placeholder such as `<PERSON_1>` (decided in issue #17), and it keeps the mapping table on the device only. Only the pseudonymized text goes to our backend (FastAPI), which sends it to an LLM through the OpenAI-compatible Chat Completions API: the local Ollama by default, or a hosted model such as OpenAI or Claude. When the response comes back, the application puts the real values back on the device. Neither the LLM nor our backend sees the real values that the engine detects. See [docs/architecture.md](docs/architecture.md).
-
-The mapping table lets us put the real values back. So we call it pseudonymization, not anonymization: the data can still be linked to a person with extra information, here the mapping table kept on the device. The GDPR draws the same line between the two (Art. 4(5) and Recital 26).
-
-The repository and the Python package keep their names (`tsm-machledata-anonymizer`, `pii_anonymizer`), while the method is pseudonymization. Renaming the package now would conflict with the open branches that add code to it, and the DVC bucket `tsm-machledata-anonymizer-dvc` cannot be renamed.
-
-To make the model small and fast, we will use two techniques:
-
-- **Distillation** uses teacher v2 run 2 to train a smaller student. [Distillation design](docs/distillation.md)
-- **Quantization**: we store the numbers inside the model with fewer bits, so the model takes less space and can run faster.
-
-## Repository structure
-
-```
-.
-├── README.md                    this page
-├── .gitignore                   files that git does not track (PDFs, node_modules, ...)
-├── pyproject.toml               the Python project and its dependencies
-├── uv.lock                      the exact version of every dependency
-├── src/pii_anonymizer/          our code as a Python package: the app, the pseudonymization engine and the pipeline
-├── tests/                       the tests
-├── notebooks/                   explorations
-├── data/                        the data, versioned with DVC
-├── results/                     evaluation results, one row per model, test set and machine
-├── .github/workflows/ci.yml     lint and tests on every pull request
-├── docs/
-│   ├── architecture.md          the app, the backend and the MLOps pipeline
-│   ├── ui.md                    the chat interface: the design chosen, what it shows, how it is checked
-│   ├── smart-goals.md           our goals, thresholds and test sets
-│   ├── datasets.md              the datasets we plan to use, with their licences
-│   ├── test-set-decision.md     why we build our own test set T2, and its format
-│   ├── benchmark-protocol.md    how we will measure model size and speed
-│   ├── evaluation.md            the test set format, the metrics and the results files
-│   ├── baselines.md             what off-the-shelf detectors reach on the T1 candidates
-│   ├── teacher-search.md        teacher experiments, selection rules and archived results
-│   ├── swiss-identifiers.md     the Swiss test set: valid fake AVS, IBAN and phone values
-│   ├── development.md           how the code is organised, and why
-│   └── project-management.md    how we plan and share the work
-├── report/
-│   ├── README.md                how to build the report
-│   ├── main.typ                 the report, written in Typst
-│   └── refs.bib                 the references of the report
-└── slides/
-    ├── README.md                how to run and export the slides
-    ├── package.json             the Slidev tools that the slides need
-    ├── seminar/slides.md        the seminar talk
-    └── final/slides.md          the final talk
+```mermaid
+sequenceDiagram
+    actor You
+    box Your laptop
+        participant App as App<br/>rules and small model
+    end
+    box Server or your machine
+        participant Server as Backend and LLM
+    end
+    You->>App: Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.
+    Note over App: Finds 2 values and keeps<br/>the mapping table
+    App->>Server: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
+    Note over Server: The LLM sees<br/>placeholders only
+    Server-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
+    Note over App: Puts the real values back
+    App-->>You: Reminder: Marie Dupont,<br/>AVS 756.1234.5678.97,<br/>please sign her contract.
 ```
 
-[Teacher search and result archive](docs/teacher-search.md)
+- **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`).
+- **The same text always gets the same placeholder.** The mapping table stays in the app's memory and never leaves the laptop.
+- **The backend** forwards the text to any OpenAI-compatible Chat Completions endpoint (`backend.py`). For development you run it yourself, with Ollama on your own machine, as in the quick start. Our deployed backend runs on Cloud Run and uses Gemini. The app and the backend share a token, `PII_BACKEND_TOKEN`, and the backend refuses any request without it.
+- **Nothing is sent when something fails**, for example when the model is missing or a file cannot be read. The app tells you instead.
 
-## Set up the project and run the tests
+## The MLOps pipeline
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs Python 3.13 and every dependency for you. From the repository root:
+This part is the team's work in the cloud. You need it only to train, check or release a model.
+
+```mermaid
+flowchart TB
+    subgraph build ["Train and check, in the cloud"]
+        direction LR
+        data[("Data and model files<br/>DVC on Cloud Storage")] --> train["Train<br/>Vertex AI GPU job,<br/>tracked in MLflow"]
+        train --> eval["Evaluate<br/>on the frozen<br/>dev set T2-dev"] --> gate{"Quality gate<br/>GitHub Actions"}
+        gate -- FAIL --> stop(["Stopped"])
+    end
+    subgraph ship ["Release, only after a PASS"]
+        direction LR
+        approve["A person<br/>approves"] --> registry[("MLflow<br/>model registry")] --> backend["Backend on Cloud Run<br/>offers only versions<br/>with a PASS"]
+        backend --> app["App on the laptop<br/>checks the SHA-256,<br/>then installs"] --> sentry["Sentry<br/>times and errors,<br/>never content"]
+    end
+    build -- PASS --> ship
+```
+
+1. **Version.** Datasets, test sets and model archives live in a Cloud Storage bucket. Git keeps only small DVC pointer files (`*.dvc`) that name each file by its hash, and `dvc.yaml` chains the stages train, evaluate and gate.
+2. **Train.** `dvc repro` starts a GPU job on Vertex AI with a time cap (`cloud_training.py`, `scripts/training/`). The full teacher and student runs use the same module with other settings.
+3. **Track.** Every training and gate run logs its parameters, metrics and the SHA-256 of its model archive to our MLflow server (`tracking.py`, `ops/mlflow/`).
+4. **Evaluate.** The candidate model is scored on T2-dev for recall, character precision, size and p95 latency, the time that 95 of 100 requests stay under (`training_pipeline.py`, `evaluate.py`). T2 is our own test set, split before any tuning. T2-dev is frozen for development and the gate, and T2-final served only for the final evaluation.
+5. **Gate.** GitHub Actions checks the scores against the thresholds in `params.yaml`. For a release, the candidate must also do at least as well as the champion, the model in use today, which the same job scores on the same machine (`gate.py`).
+6. **Approve.** A person reads the gate summary and approves the publication. In the demonstration workflow this is a GitHub environment review. For a real release, the person runs the publication command of `registry.py` by hand ([model-registry.md](docs/model-registry.md)).
+7. **Register.** `registry.py` publishes the exact archive to the MLflow model registry, but only after it finds a PASS for the same SHA-256.
+8. **Deliver.** The backend offers the newest version with such a PASS, through a download link that is valid for 15 minutes. The app checks the size and the SHA-256 and test-loads the model before it uses it. If anything fails, it keeps the previous version (`delivery_service.py`, `model_delivery.py`).
+9. **Monitor.** Sentry receives response times and errors from the app and the backend, never a prompt or a value. It sends an alert when masking gets slow, which means that in a 10-minute window more than 5 % of the messages took over 10 seconds to mask (`monitoring.py`, `monitoring` in `params.yaml`).
+
+| Workflow | Runs | Does |
+| --- | --- | --- |
+| `ci.yml` | every pull request and push to `main` | `ruff check`, `ruff format --check`, `pytest` |
+| `quantization.yml` | changes to the compression or evaluation code | the int8 and pruning tests |
+| `training.yml` | by hand, and on pipeline changes to `main` when the repository variable `TRAINING_ON_PUSH` is `true` | By hand you choose `train` or `delivered-student`. `train` runs `dvc repro`, which trains on Vertex AI and gates the result. `delivered-student` runs the release gate on the delivered model |
+| `demo-publish.yml` | by hand | the gate scenarios of the demonstration, then approval and publication |
+| `mlflow-proof.yml` | pull requests that change `ops/mlflow/` | a login proof against the MLflow server |
+| `slides.yml` | changes to `slides/` on `main` | publishes the seminar talk on GitHub Pages |
+
+## Results
+
+We fixed five goals before the seminar talk ([smart-goals.md](docs/smart-goals.md)). This is where they stand on 7 December 2026.
+
+| Goal | What we promised | Status |
+| --- | --- | --- |
+| O1 Protection | The student keeps 95 % of the teacher's recall and never falls below GLiNER2-PII as published | Missed, on T2-final the student protects 905 of 1,121 values and the published model 951 |
+| O2 Utility | Answers stay useful with placeholders (90 %), and the student masks no more text by mistake than the published model | Missed, 85 % utility and a lower precision than the published model |
+| O3 Compression | At least 8 times smaller and 1.5 times faster than the teacher | Met, 8.07 times smaller and 1.71 times faster at p95 on the reference laptop |
+| O4 No app leak | The app adds no leak, restores placeholders exactly and never fails silently | Met, 0 app leaks on 100 planted values |
+| O5 MLOps | No installed model without a passing gate, and an alert when masking gets slow | Pending, demonstration on 7 December 2026 |
+
+Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/tsm-machledata-anonymizer#159 and the utility run in NoeBerdoz/tsm-machledata-anonymizer#162.
+
+## Quick start
+
+You need git and [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com) to run the app. uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
 
 ```sh
-uv sync                  # creates .venv with the right Python and dependencies
-uv run pytest            # runs the tests
-uv run ruff check        # checks the code style
+git clone https://github.com/NoeBerdoz/tsm-machledata-anonymizer.git
+cd tsm-machledata-anonymizer
+uv sync                     # dev, tracking and engine groups, with PyTorch and GLiNER2
+uv run pytest               # the tests, none should fail
+uv run ruff check           # lint, as in CI
+uv run ruff format --check  # formatting, as in CI
 ```
 
-DVC comes with `uv sync`. To get the data, log in once per machine with the group's dedicated Google account (`gcloud auth application-default login`) and run `uv run dvc pull`. See [docs/development.md](docs/development.md) for the details, the project layout, the parameters and the daily commands.
+GLiNER2 is the model family of our detector. The commands are for macOS and Linux. In Windows PowerShell, replace each `export NAME=value` with `$env:NAME = "value"`, and the `\` at the end of a line with a backtick.
 
-## Run the local interface
+### Run the app with a local model
 
-The app is a chat with an LLM. Before a message leaves your laptop, it finds the personal data in it and in the attached files (regex rules and a local detection model) and replaces each value with a placeholder such as `<PERSON_1>`. The answer comes back with the placeholders, and the app puts your values back on the laptop.
+The app needs a detection model in a folder. The setting `PII_MODEL_DIR` tells the app where it is. Choose one of these two models.
 
-`uv run python -m pii_anonymizer` starts it on `http://127.0.0.1:8501` and opens that page in your browser. Set `PII_APP_PORT` to use another port. The page has three columns:
+**Anyone, no account needed.** The public GLiNER2-PII model, a 1.2 GB download from Hugging Face. The `hf` command comes with `uv sync`.
 
-- **Conversations** of this run of the app, and the card of the detection model: loading, ready, or what to do, with the install button in managed mode. The conversations live in the app's memory only and are gone when it stops.
-- **The chat.** Write a message, attach PDF, TXT, DOCX or CSV files, or both. While it is sent, the values found turn red, flip into their placeholders, and flip back in the answer. Under each answer: copy, thumbs up, thumbs down. A thumbs down asks what went wrong (five reasons) and an optional comment, which is pseudonymized on the laptop before it is saved. Each choice goes to `feedback.jsonl` in the current folder with the model version and the times, never with the prompt or the answer.
-- **Masking and Pilot.** The values of the last message by type, whether a rule or the model found them, and the button **Text sent to the LLM**, which shows the exact text that left. Under it: the model version, the masking time of each message with the session median and p95, the values per type, the CPU and memory of the app, and the LLM round trip. These numbers stay in memory and hold no prompt content.
+```sh
+uv run hf download fastino/gliner2-privacy-filter-PII-multi \
+  --revision 1cb4166094dc58fa8d836429f060d6c95f62b495 \
+  --include "*.json" --include "*.safetensors" --local-dir models/gliner2-pii
+```
 
-A follow-up message sends the earlier messages of the conversation along, as the LLM needs them: the text of each earlier message as it was masked, and the LLM's earlier answers as it wrote them, with any new value in them masked on the laptop. The oldest messages are left out first when the whole would pass 14,000 characters.
+**Team members only.** Our delivered model, 154 MB, with the Google Cloud CLI and the group's Google account. If you are not on the team, use the public model above. Always pull one pointer like this, because a plain `dvc pull` would fetch every file, the final test set included.
 
-The app is for one person on their own laptop. It listens on `127.0.0.1` only, refuses requests sent under another host name, and its page carries a token made at each start that every request must send back, so another website open in the same browser cannot use it. Another account on the same laptop could open the page, so use it on a laptop that only you use. The page, its fonts and its scripts are part of the repository: nothing is loaded from elsewhere, and only the pseudonymized text leaves the laptop.
+```sh
+gcloud auth application-default login                      # once per machine
+uv run dvc pull models/student/student-distilled-int8.dvc
+```
+
+The backend answers through Ollama with `qwen3:4b`. Ollama must run with a context of 16,384 tokens, or it cuts long messages without any error. Quit the Ollama desktop app, or stop the Ollama service, so that its port 11434 is free. Then start the server yourself in a first terminal.
+
+```sh
+export OLLAMA_CONTEXT_LENGTH=16384
+ollama serve
+```
+
+In a second terminal, get the LLM once (2.5 GB) and start the backend. The token is any string you choose. The app must send the same one.
+
+```sh
+ollama pull qwen3:4b                                       # once
+export PII_BACKEND_TOKEN=local-dev-token
+uv run python -m pii_anonymizer.backend                    # http://127.0.0.1:8000
+```
+
+In a third terminal, start the app with the same token and the model folder of your choice.
+
+```sh
+export PII_BACKEND_TOKEN=local-dev-token
+export PII_MODEL_DIR=models/gliner2-pii                    # or models/student/student-distilled-int8
+uv run python -m pii_anonymizer                            # opens the app in your browser
+```
+
+The app runs on http://127.0.0.1:8501, which only your laptop can open, and loads the model in the background. It works when the model card at the bottom left says **Model ready** and your message comes back with your own values, as below. Without a model, the app starts but sends nothing, and the model card says what to set.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ui/restored-dark.png">
+  <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
+</picture>
+
+This screenshot comes from an earlier run with the public model and a backend on port 8077. With the commands above, the page shows port 8000.
 
 ### Install an approved model
 
-Ask the backend operator for the service URL and access token for your channel. Set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` to those values, set `PII_MODEL_CHANNEL=release`, and start `uv run python -m pii_anonymizer`. For the rehearsal, set `PII_MODEL_CHANNEL=demo` and use the demo service URL and token. The laptop uses the backend token and needs no Google account.
+You need this only to test model delivery. The local model above is enough to use the app. Ask the team for the URL and the token of a channel. The `release` channel serves the models that passed the release gate, and `demo` the models of the O5 demonstration.
 
-Click **Install latest approved detection model** on the model card at the bottom left. The app shows the active version in the Pilot header; click it to see each installation under **Installed models**. Use **Install any available model update** to update it. If an update fails, you can keep using the previous version.
+```sh
+export PII_MODEL_CHANNEL=release
+export PII_BACKEND_URL=https://...                         # the backend of that channel
+export PII_BACKEND_TOKEN=...                               # its token
+uv run python -m pii_anonymizer
+```
 
-| App setting | Purpose |
+Click **Install latest approved detection model** on the model card at the bottom left. The Pilot panel on the right shows the active version. A failed update keeps the previous one. See [model delivery](docs/model-registry.md#delivery).
+
+### Settings
+
+The app and the backend read these environment variables.
+
+| Setting | Read by | Default | What it does |
+| --- | --- | --- | --- |
+| `PII_MODEL_DIR` | app | none | Model folder, when `PII_MODEL_CHANNEL` is not set |
+| `PII_MODEL_CHANNEL` | app, backend | not set in the app, `release` in the backend | `release` or `demo`. The app installs the approved models of this channel, and the backend offers them |
+| `PII_MODEL_STORE` | app | `~/.pii-anonymizer/models` | Where installed models and their history live |
+| `PII_BACKEND_URL` | app | `http://127.0.0.1:8000` | The backend the app calls |
+| `PII_BACKEND_TOKEN` | app, backend | none | Shared token, the same on both sides |
+| `PII_APP_PORT` | app | `8501` | Port of the app |
+| `SENTRY_DSN` | app, backend | not set | Sends times and errors to Sentry |
+| `LLM_BASE_URL` | backend | `http://127.0.0.1:11434/v1` | The LLM endpoint, local Ollama by default |
+| `LLM_MODEL`, `LLM_API_KEY` | backend | `qwen3:4b`, empty | The model name and the key of that endpoint |
+
+With the local Ollama, the text never leaves your machine. The deployed backend uses the free tier of Gemini, and Google may use what it receives to improve its products. The detector can miss a value, so do not send real personal data through the deployed backend ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
+
+## Repository map
+
+```text
+src/pii_anonymizer/        the Python package
+  __main__.py, app.py, chat.py, web/       the local app and its page
+  engine.py, rules.py, spans.py            detection, placeholders, restoration
+  backend.py, delivery_service.py          the FastAPI backend and its model offers
+  local_model.py, model_delivery.py        the model on the laptop, download and install
+  cloud_training.py, training_pipeline.py  training jobs and the DVC stages
+  gate.py, registry.py, demo_publish.py    quality gate and publication
+  evaluate.py, metrics.py, baselines.py    evaluation
+  student*.py, quantiz*.py, vocab.py       distillation and int8
+  monitoring.py, tracking.py               Sentry and MLflow
+tests/                     the pytest suite
+dvc.yaml, params.yaml      pipeline stages, thresholds, pins and settings
+data/, models/             DVC pointers and small JSON records, the files are in the bucket
+scripts/training/          the job that runs on Vertex AI
+ops/mlflow/                the MLflow server on a small Compute Engine VM
+results/                   recorded results
+docs/                      design notes, setup guides, results
+report/, slides/           the report (Typst) and the talks (Slidev)
+Dockerfile                 the backend image for Cloud Run
+```
+
+Some files are frozen on purpose. Please leave them alone.
+
+- `data/test/t2-dev.jsonl` is the frozen dev set. Its SHA-256 is pinned in `params.yaml`, and the gate refuses any other file.
+- `data/test/t2-final*` is the final test set. It served once, for the final evaluation. Never pull it, read it or train on it. Several commands refuse it on purpose.
+- Any change to `params.yaml` needs a new gate run before the backend offers a model again, because gate records include its SHA-256. Its `delivery` and `quality_gate` sections also pin the delivered model and the champion by hash.
+- `uv.lock` changes only through `uv add`, `uv remove` or `uv lock`.
+
+## Documentation
+
+| Read | For |
 | --- | --- |
-| `PII_MODEL_CHANNEL` | `release` for the student or `demo` for the rehearsal teacher. Leave unset to use a manually configured folder. |
-| `PII_MODEL_STORE` | Directory for the app-managed models and install history. Defaults to `~/.pii-anonymizer/models`. |
-| `PII_BACKEND_URL` | HTTPS URL for a hosted backend in the chosen channel. The local default is `http://127.0.0.1:8000`. |
-| `PII_BACKEND_TOKEN` | Access token provided by the backend operator. |
-| `PII_MODEL_DIR` | Folder for a manually configured model when `PII_MODEL_CHANNEL` is unset. |
+| [architecture.md](docs/architecture.md) | The app, the backend and the pipeline in more detail |
+| [smart-goals.md](docs/smart-goals.md) and [final-results.md](docs/final-results.md) | The five goals, their thresholds and the results |
+| [evaluation.md](docs/evaluation.md) | Test set formats, metrics, and how to run O2 and O4 |
+| [teacher.md](docs/teacher.md) and [distillation.md](docs/distillation.md) | How we trained the teacher and the student |
+| [cloud-training.md](docs/cloud-training.md) and [gcp-setup.md](docs/gcp-setup.md) | Team setup on Google Cloud, with the training jobs, the MLflow server and the Cloud Run backend |
+| [model-registry.md](docs/model-registry.md) and [demonstration.md](docs/demonstration.md) | Publishing a gated model, delivery, the O5 demonstration |
+| [ui.md](docs/ui.md) | The chat interface, with screenshots |
+| [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
-See [model delivery](docs/model-registry.md#delivery) for the version checks and the history format.
+The report is in `report/` and builds with `typst compile report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/tsm-machledata-anonymizer/seminar/) is online.
 
-### Use a local model and backend
+## Team
 
-For local development, use the published GLiNER2-PII model (1.2 GB) or one of our checkpoints with its `labels.json`. Leave `PII_MODEL_CHANNEL` unset and set `PII_MODEL_DIR` to its folder. Inference runs offline.
+Raul Santos Barreira, Michael Strefeler, Noé Berdoz and Nicolas Hertling. A student project of the MLOps course TSM_MachLeData at the MSE HES-SO, autumn 2026. Questions are welcome as GitHub issues.
 
-The backend needs [Ollama](https://ollama.com) with the model `qwen3:4b` to answer. Ollama must run with a context of 16384 tokens: set `OLLAMA_CONTEXT_LENGTH=16384` in the environment of the Ollama server, then restart it. Without it, Ollama cuts long content from the backend without any error. The app only sends pseudonymized content to our backend (FastAPI), which returns the response. Both read the same shared token from `PII_BACKEND_TOKEN`; choose any long random string. From the repository root, in two terminals:
-
-```sh
-# first time only
-uv run hf download fastino/gliner2-privacy-filter-PII-multi --revision 1cb4166094dc58fa8d836429f060d6c95f62b495 --include "*.json" --include "*.safetensors" --local-dir models/gliner2-pii
-ollama pull qwen3:4b
-
-export PII_BACKEND_TOKEN=change-me            # PowerShell: $env:PII_BACKEND_TOKEN = "change-me"
-export PII_MODEL_DIR=models/gliner2-pii       # PowerShell: $env:PII_MODEL_DIR = "models/gliner2-pii"
-uv run python -m pii_anonymizer.backend       # terminal 1: the backend on http://127.0.0.1:8000
-uv run python -m pii_anonymizer               # terminal 2: opens the interface in your browser
-```
-
-The model loads when the app starts, which takes about 20 seconds, and longer the very first time. You can write meanwhile; **Send** waits for the model.
-
-The app finds the backend at `PII_BACKEND_URL` (default `http://127.0.0.1:8000`). The backend refuses every request without the token, and it never logs a prompt or a response.
-
-The same backend also runs on Cloud Run. To use it instead of the local one, skip terminal 1 and set `PII_BACKEND_URL` and `PII_BACKEND_TOKEN` as described in [docs/gcp-setup.md](docs/gcp-setup.md#use-it-from-the-app). It cannot reach your local Ollama, so it answers through the free tier of the Gemini API instead. Only pseudonymized content goes there.
-
-To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
-
-To send errors and times to Sentry, set `SENTRY_DSN` before you start the app or the backend. Sentry never receives a prompt, a file text, a response or a mapping value. See [docs/architecture.md](docs/architecture.md#monitoring), which also explains the alert.
-
-The app sends nothing when the local model fails, or when a file cannot be read or holds no text. It tells the user instead.
-
-By default the backend asks `qwen3:4b` through the local Ollama, so nothing leaves your machine, and the response keeps its placeholders.
-
-`uv run python scripts/check_ui.py check` checks the page in a real browser, with a fake model and a fake backend. It needs Chrome and the [agent-browser](https://agent-browser.dev) command, which are not project dependencies.
-
-### Use a hosted LLM
-
-The backend talks to any endpoint of the OpenAI-compatible Chat Completions API. Three variables in the backend's environment choose it, and the code does not change:
-
-| Variable | Default | Gemini (the cloud backend) | Example for OpenAI | Example for Claude |
-|---|---|---|---|---|
-| `LLM_BASE_URL` | `http://127.0.0.1:11434/v1` (local Ollama) | `https://generativelanguage.googleapis.com/v1beta/openai` | `https://api.openai.com/v1` | `https://api.anthropic.com/v1/` |
-| `LLM_MODEL` | `qwen3:4b` | `gemini-3.5-flash-lite` | the chosen model | the chosen model |
-| `LLM_API_KEY` | empty, Ollama needs none | a key from AI Studio | the API key | the API key |
-
-The key stays on the backend side: it is never in the app, and it is sent only when it is set. A hosted model costs money for each request, so set a spending limit with the provider. Gemini's free tier costs nothing but limits the requests per minute and per day: see [docs/gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite). The backend still refuses content longer than 14,000 characters, the limit measured for the local model.
-
-## Build the report
-
-You need [Typst](https://typst.app). From the repository root:
-
-```sh
-typst compile report/main.typ
-```
-
-This writes `report/main.pdf`.
-
-## Run the slides
-
-You need [Node.js](https://nodejs.org). The slides use [Slidev](https://sli.dev).
-
-```sh
-cd slides
-npm install            # first time only
-npm run dev:seminar    # opens the seminar talk in your browser
-```
-
-Use `npm run dev:final` for the final talk.
-
-## Deliverables
-
-| What | When |
-|---|---|
-| Seminar talk (8 min + 3 min questions) | 2026-11-16 |
-| Final talk (8 min + 3 min questions) | About mid-December 2026, date to confirm |
-| Report (8 pages at most) | About mid-December 2026, date to confirm |
+We work in issues and pull requests. Team members push branches to this repository, and anyone else can work from a fork. A branch is named after its issue, such as `4-public-datasets`, commits follow Conventional Commits, and the pull request says `Closes #4` before a squash merge. CI runs the lint and the tests on every pull request. The details are in [project-management.md](docs/project-management.md).
