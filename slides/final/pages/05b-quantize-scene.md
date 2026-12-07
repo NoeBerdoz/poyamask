@@ -31,10 +31,10 @@ const int8 = {
   weights: INT8_EXAMPLE.weights,
   scale: INT8_EXAMPLE.scale,
   back: 'weight ≈ scale × whole number (−128 to 127)',
-  scope: 'Linear layers. The word table has a scale for each row.',
+  scope: 'Linear layers. The word table has a scale and zero point per row.',
 }
 const result = {
-  title: 'Hidden on T2-dev, dynamic PTQ (no calibration)',
+  title: 'Hidden on T2-dev, dynamic PTQ (no activation calibration)',
   value: pct(DISTILLED.int8.recall),
   note: `the teacher: ${pct(teacher.t2dev)}`,
   more: `Rounding while training (QAT): ${pct(QAT_INT8.recall)}. We kept PTQ.`,

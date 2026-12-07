@@ -31,7 +31,7 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 ### Tracking and cost
 - MLflow runs on a free-tier e2-micro machine. {{ MLFLOW_TEXT }}
 - Student phase, 2 to 3 December: {{ STUDENT_PHASE_BILL.gross }} gross, {{ STUDENT_PHASE_BILL.net }} after education credits ({{ CREDITS }} in total).
-- The whole project, {{ PROJECT_COST.from }} to {{ PROJECT_COST.to }}: USD {{ PROJECT_COST.grossUsd }} gross on Google Cloud (Vertex AI {{ PROJECT_COST.vertexUsd }}, Compute Engine {{ PROJECT_COST.computeUsd }}, the rest under 1), fully covered by {{ PROJECT_COST.coveredBy }}.
+- Through {{ PROJECT_COST.to }}, from {{ PROJECT_COST.from }}: USD {{ PROJECT_COST.grossUsd }} gross on Google Cloud (Vertex AI {{ PROJECT_COST.vertexUsd }}, Compute Engine {{ PROJECT_COST.computeUsd }}, the rest under 1), fully covered by {{ PROJECT_COST.coveredBy }}.
 
 </div>
 </div>
