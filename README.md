@@ -1,8 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/header-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/header-light.svg">
-  <img alt="On-device PII pseudonymizer. Keeping personal data on the laptop. A Swiss paper cut of a herd of cows with bells walking down from the alp." src="docs/assets/readme/header-light.svg">
-</picture>
+<img alt="On-device PII pseudonymizer. Keeping Swiss personal data on the laptop. A Swiss paper cut of a herd of cows with bells walking down from the alp." src="docs/assets/readme/header-light.svg">
 
 A prompt to a cloud LLM often carries personal data, such as a name, an AVS number (the Swiss social security number) or an IBAN. Our app runs on your laptop and stands between you and the LLM. It finds the personal data in your message and in the files you attach, replaces each value with a placeholder such as `<PERSON_1>`, and sends only that text. When the answer comes back, the app puts the real values back, still on your laptop.
 
@@ -12,15 +8,15 @@ We call it pseudonymization, not anonymization, because the mapping table on the
 
 ## How it works
 
-This is a real run of the app with our delivered model. The LLM was `qwen3:4b` in [Ollama](https://ollama.com), and everything ran on one laptop. The values are fake.
+Here is one message on its way to a cloud LLM and back. The values are fake.
 
 ```mermaid
 sequenceDiagram
     actor You
     box Your laptop
-        participant App as App<br/>rules and small model
+        participant App as Client App
     end
-    box Server or your machine
+    box Cloud
         participant Server as Backend and LLM
     end
     You->>App: Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.
@@ -34,7 +30,7 @@ sequenceDiagram
 
 - **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`).
 - **The same text always gets the same placeholder.** The mapping table stays in the app's memory and never leaves the laptop.
-- **The backend** forwards the text to any OpenAI-compatible Chat Completions endpoint (`backend.py`). For development you run it yourself, with Ollama on your own machine, as in the quick start. Our deployed backend runs on Cloud Run and uses Gemini. The app and the backend share a token, `PII_BACKEND_TOKEN`, and the backend refuses any request without it.
+- **The backend** runs on Cloud Run. It refuses any request without the shared token `PII_BACKEND_TOKEN`, and it sends the text to the cloud LLM, Gemini in our deployment, through the OpenAI-compatible Chat Completions API (`backend.py`).
 - **Nothing is sent when something fails**, for example when the model is missing or a file cannot be read. The app tells you instead.
 
 ## The MLOps pipeline
@@ -43,16 +39,14 @@ This part is the team's work in the cloud. You need it only to train, check or r
 
 ```mermaid
 flowchart TB
-    subgraph build ["Train and check, in the cloud"]
+    subgraph build ["Train and check"]
         direction LR
-        data[("Data and model files<br/>DVC on Cloud Storage")] --> train["Train<br/>Vertex AI GPU job,<br/>tracked in MLflow"]
-        train --> eval["Evaluate<br/>on the frozen<br/>dev set T2-dev"] --> gate{"Quality gate<br/>GitHub Actions"}
+        data[("Data<br/>DVC")] --> train["Train<br/>Vertex AI"] --> eval["Evaluate<br/>T2-dev"] --> gate{"Quality<br/>gate"}
         gate -- FAIL --> stop(["Stopped"])
     end
-    subgraph ship ["Release, only after a PASS"]
+    subgraph ship ["Release"]
         direction LR
-        approve["A person<br/>approves"] --> registry[("MLflow<br/>model registry")] --> backend["Backend on Cloud Run<br/>offers only versions<br/>with a PASS"]
-        backend --> app["App on the laptop<br/>checks the SHA-256,<br/>then installs"] --> sentry["Sentry<br/>times and errors,<br/>never content"]
+        approve["Approval"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
     end
     build -- PASS --> ship
 ```
@@ -78,21 +72,21 @@ flowchart TB
 
 ## Results
 
-We fixed five goals before the seminar talk ([smart-goals.md](docs/smart-goals.md)). This is where they stand on 7 December 2026.
+We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/smart-goals.md)). This is where they stand on 7 December 2026.
 
-| Goal | What we promised | Status |
+| SMART objective | What we promised | Status |
 | --- | --- | --- |
-| O1 Protection | The student keeps 95 % of the teacher's recall and never falls below GLiNER2-PII as published | Missed, on T2-final the student protects 905 of 1,121 values and the published model 951 |
-| O2 Utility | Answers stay useful with placeholders (90 %), and the student masks no more text by mistake than the published model | Missed, 85 % utility and a lower precision than the published model |
-| O3 Compression | At least 8 times smaller and 1.5 times faster than the teacher | Met, 8.07 times smaller and 1.71 times faster at p95 on the reference laptop |
-| O4 No app leak | The app adds no leak, restores placeholders exactly and never fails silently | Met, 0 app leaks on 100 planted values |
-| O5 MLOps | No installed model without a passing gate, and an alert when masking gets slow | Pending, demonstration on 7 December 2026 |
+| SMART obj. 1, protection | The student keeps 95 % of the teacher's recall and never falls below GLiNER2-PII as published | Missed, on T2-final the student protects 905 of 1,121 values and the published model 951 |
+| SMART obj. 2, utility | Answers stay useful with placeholders (90 %), and the student masks no more text by mistake than the published model | Missed, 85 % utility and a lower precision than the published model |
+| SMART obj. 3, compression | At least 8 times smaller and 1.5 times faster than the teacher | Met, 8.07 times smaller and 1.71 times faster at p95 on the reference laptop |
+| SMART obj. 4, no app leak | The app adds no leak, restores placeholders exactly and never fails silently | Met, 0 app leaks on 100 planted values |
+| SMART obj. 5, MLOps | No installed model without a passing gate, and an alert when masking gets slow | Pending, demonstration on 7 December 2026 |
 
 Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/tsm-machledata-anonymizer#159 and the utility run in NoeBerdoz/tsm-machledata-anonymizer#162.
 
 ## Quick start
 
-You need git and [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com) to run the app. uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
+You need git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
 
 ```sh
 git clone https://github.com/NoeBerdoz/tsm-machledata-anonymizer.git
@@ -105,7 +99,7 @@ uv run ruff format --check  # formatting, as in CI
 
 GLiNER2 is the model family of our detector. The commands are for macOS and Linux. In Windows PowerShell, replace each `export NAME=value` with `$env:NAME = "value"`, and the `\` at the end of a line with a backtick.
 
-### Run the app with a local model
+### Run the app
 
 The app needs a detection model in a folder. The setting `PII_MODEL_DIR` tells the app where it is. Choose one of these two models.
 
@@ -124,28 +118,18 @@ gcloud auth application-default login                      # once per machine
 uv run dvc pull models/student/student-distilled-int8.dvc
 ```
 
-The backend answers through Ollama with `qwen3:4b`. Ollama must run with a context of 16,384 tokens, or it cuts long messages without any error. Quit the Ollama desktop app, or stop the Ollama service, so that its port 11434 is free. Then start the server yourself in a first terminal.
+The app sends the masked text to our backend on Cloud Run, which asks Gemini. Ask the team for the URL and the token of the backend.
 
 ```sh
-export OLLAMA_CONTEXT_LENGTH=16384
-ollama serve
-```
-
-In a second terminal, get the LLM once (2.5 GB) and start the backend. The token is any string you choose. The app must send the same one.
-
-```sh
-ollama pull qwen3:4b                                       # once
-export PII_BACKEND_TOKEN=local-dev-token
-uv run python -m pii_anonymizer.backend                    # http://127.0.0.1:8000
-```
-
-In a third terminal, start the app with the same token and the model folder of your choice.
-
-```sh
-export PII_BACKEND_TOKEN=local-dev-token
+export PII_BACKEND_URL=https://...                         # our backend on Cloud Run
+export PII_BACKEND_TOKEN=...                               # its token
 export PII_MODEL_DIR=models/gliner2-pii                    # or models/student/student-distilled-int8
 uv run python -m pii_anonymizer                            # opens the app in your browser
 ```
+
+The backend uses the free tier of Gemini, and Google may use what it receives to improve its products. The detector can miss a value, so use fake data only ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
+
+A local [Ollama](https://ollama.com) works for testing. Run it with `OLLAMA_CONTEXT_LENGTH=16384` and the model `qwen3:4b`, start `uv run python -m pii_anonymizer.backend` with the same `PII_BACKEND_TOKEN`, and leave `PII_BACKEND_URL` unset.
 
 The app runs on http://127.0.0.1:8501, which only your laptop can open, and loads the model in the background. It works when the model card at the bottom left says **Model ready** and your message comes back with your own values, as below. Without a model, the app starts but sends nothing, and the model card says what to set.
 
@@ -154,11 +138,11 @@ The app runs on http://127.0.0.1:8501, which only your laptop can open, and load
   <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 </picture>
 
-This screenshot comes from an earlier run with the public model and a backend on port 8077. With the commands above, the page shows port 8000.
+The screenshot comes from a test run with the public model and a local backend.
 
 ### Install an approved model
 
-You need this only to test model delivery. The local model above is enough to use the app. Ask the team for the URL and the token of a channel. The `release` channel serves the models that passed the release gate, and `demo` the models of the O5 demonstration.
+You need this only to test model delivery. A model folder is enough to use the app. Ask the team for the URL and the token of a channel. The `release` channel serves the models that passed the release gate, and `demo` the models of the demonstration of SMART obj. 5.
 
 ```sh
 export PII_MODEL_CHANNEL=release
@@ -182,10 +166,8 @@ The app and the backend read these environment variables.
 | `PII_BACKEND_TOKEN` | app, backend | none | Shared token, the same on both sides |
 | `PII_APP_PORT` | app | `8501` | Port of the app |
 | `SENTRY_DSN` | app, backend | not set | Sends times and errors to Sentry |
-| `LLM_BASE_URL` | backend | `http://127.0.0.1:11434/v1` | The LLM endpoint, local Ollama by default |
+| `LLM_BASE_URL` | backend | `http://127.0.0.1:11434/v1` | The OpenAI-compatible LLM endpoint |
 | `LLM_MODEL`, `LLM_API_KEY` | backend | `qwen3:4b`, empty | The model name and the key of that endpoint |
-
-With the local Ollama, the text never leaves your machine. The deployed backend uses the free tier of Gemini, and Google may use what it receives to improve its products. The detector can miss a value, so do not send real personal data through the deployed backend ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
 
 ## Repository map
 
@@ -223,11 +205,11 @@ Some files are frozen on purpose. Please leave them alone.
 | Read | For |
 | --- | --- |
 | [architecture.md](docs/architecture.md) | The app, the backend and the pipeline in more detail |
-| [smart-goals.md](docs/smart-goals.md) and [final-results.md](docs/final-results.md) | The five goals, their thresholds and the results |
-| [evaluation.md](docs/evaluation.md) | Test set formats, metrics, and how to run O2 and O4 |
+| [smart-goals.md](docs/smart-goals.md) and [final-results.md](docs/final-results.md) | The five SMART objectives, their thresholds and the results |
+| [evaluation.md](docs/evaluation.md) | Test set formats, metrics, and how to run the checks of SMART obj. 2 and 4 |
 | [teacher.md](docs/teacher.md) and [distillation.md](docs/distillation.md) | How we trained the teacher and the student |
 | [cloud-training.md](docs/cloud-training.md) and [gcp-setup.md](docs/gcp-setup.md) | Team setup on Google Cloud, with the training jobs, the MLflow server and the Cloud Run backend |
-| [model-registry.md](docs/model-registry.md) and [demonstration.md](docs/demonstration.md) | Publishing a gated model, delivery, the O5 demonstration |
+| [model-registry.md](docs/model-registry.md) and [demonstration.md](docs/demonstration.md) | Publishing a gated model, delivery, the demonstration of SMART obj. 5 |
 | [ui.md](docs/ui.md) | The chat interface, with screenshots |
 | [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
@@ -236,5 +218,3 @@ The report is in `report/` and builds with `typst compile report/main.typ report
 ## Team
 
 Raul Santos Barreira, Michael Strefeler, Noé Berdoz and Nicolas Hertling. A student project of the MLOps course TSM_MachLeData at the MSE HES-SO, autumn 2026. Questions are welcome as GitHub issues.
-
-We work in issues and pull requests. Team members push branches to this repository, and anyone else can work from a fork. A branch is named after its issue, such as `4-public-datasets`, commits follow Conventional Commits, and the pull request says `Closes #4` before a squash merge. CI runs the lint and the tests on every pull request. The details are in [project-management.md](docs/project-management.md).
