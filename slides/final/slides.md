@@ -28,7 +28,7 @@ Total 7:15, the demo slide included. The simulation on the demo slide is the dem
 talk. The real app is shown only in the questions.
 Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran", "The
 recipe", "The theory" and "Facts" lines, the lines that start with a dash, and the demo's stage
-direction): 21, 46, 84 / 69, 96, 72 / 126, 64 / 63, 88, 47, 51, 13, so 840 words (866 before the
+direction): 21, 46, 84 / 69, 96, 73 / 126, 64 / 63, 88, 47, 51, 13, so 841 words (866 before the
 theory was added). At 120 to 130 words a minute that is 6:28 to 7:00, which leaves about 15 to
 47 seconds for the animations within 7:15, and 30 seconds more before the 7:30 limit. The theory on the distillation and quantization slides (December 7 revision) was
 paid for with shorter notes on the recap, the big picture, fine-tuning, the workflow and
