@@ -1,0 +1,81 @@
+{
+  "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
+  "step": "8: paired T2-dev score of the frozen ONNX archive against the champion",
+  "verdict": "FAIL",
+  "checks": {
+    "champion recall": {
+      "passed": false,
+      "detail": "candidate 952/1080 vs champion 954/1080"
+    },
+    "champion character precision": {
+      "passed": false,
+      "detail": "candidate 12019/12705 vs champion 12052/12724"
+    },
+    "model size": {
+      "passed": true,
+      "detail": "154729299 bytes <= 155555553 bytes"
+    }
+  },
+  "not_checked_here": [
+    "teacher recall",
+    "Swiss recall",
+    "p95 latency"
+  ],
+  "candidate": {
+    "archive": "student-int8-weight-only-per-channel.tar.gz",
+    "archive_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "archive_bytes": 135583266,
+    "variant": "weight-only-per-channel",
+    "counts": {
+      "n_protected": 952,
+      "n_entities": 1080,
+      "correct_chars": 12019,
+      "predicted_chars": 12705
+    },
+    "recall": "952/1080",
+    "char_precision": "12019/12705",
+    "model_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "dataset_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+    "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 onnx@154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "cpu": "Apple M5 Max",
+    "size_bytes": 154729299
+  },
+  "champion": {
+    "archive_sha256": "a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11",
+    "artifact_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "runtime_settings": {
+      "quantized_engine": "qnnpack",
+      "activation_range": "full",
+      "float_activation_layers": "6",
+      "torch_version": "2.15.0",
+      "machine": "arm64",
+      "cpu_model": "arm",
+      "cpu_vnni": "none",
+      "runner_os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+      "runner_image_version": "unknown"
+    },
+    "counts": {
+      "n_protected": 954,
+      "n_entities": 1080,
+      "correct_chars": 12052,
+      "predicted_chars": 12724
+    },
+    "recall": "954/1080",
+    "char_precision": "12052/12724",
+    "model_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "dataset_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+    "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "cpu": "Apple M5 Max",
+    "size_bytes": 154172538
+  },
+  "dataset": {
+    "name": "t2-dev.jsonl",
+    "sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a"
+  },
+  "choice_file": "results/browser/onnx-variant-choice-2.json",
+  "choice_commit": "928a27c55f0c3a442bdd9d9f75feda01fae50d4a",
+  "benchmark_job": "onnx-release-f395ad10-f9ec-4120-970a-14fed285057d",
+  "git_sha": "928a27c55f0c3a442bdd9d9f75feda01fae50d4a",
+  "machine": "arm64",
+  "python": "3.13.14"
+}

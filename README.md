@@ -144,7 +144,7 @@ The app runs on http://127.0.0.1:8501, which only your laptop can open, and load
 
 <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 
-The screenshot comes from a test run with the public model and a local backend. It was taken before the rename on 7 December 2026, so the app's title still reads "PII anonymizer".
+The screenshot comes from a run on 7 December 2026 with the delivered student model (`student-distilled-int8`) and the public demo backend, which answered with Gemini. The person and the values are invented.
 
 ### Install an approved model
 

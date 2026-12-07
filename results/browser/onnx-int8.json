@@ -1,0 +1,13 @@
+{
+  "source": "student-fp32.onnx",
+  "source_sha256": "faf215a2b5ba92eaf759dc41b78213d9748de705596f6f3b2bdf839dddae74d4",
+  "model_file": "student-int8.onnx",
+  "model_bytes": 140263386,
+  "model_sha256": "cf2c7bcb03e154d1ec9214359f0bee2f29e2174770bd96da691ac5add4c8c152",
+  "o3_limit_bytes": 155555553,
+  "under_o3_limit": true,
+  "dynamic_int8_matmuls": 55,
+  "float_activation_layers": 6,
+  "float_matmuls": 20,
+  "float_gemms": 0
+}
