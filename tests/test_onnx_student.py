@@ -275,6 +275,13 @@ def test_detector_runs_the_archive_and_the_evaluation_records_its_hash(tmp_path,
     detector = onnx_student.load_onnx_detector(archive, tmp_path / "out", digest, threads=1)
     assert detector.detect("Anna lives in Sion") == [Span(0, 4, "first_name")]
     assert detector.runtime.startswith("onnxruntime ") and digest in detector.runtime
+    assert "graph_optimization=all" in detector.runtime
+    basic = onnx_student.load_onnx_detector(
+        archive, tmp_path / "basic", digest, threads=1, graph_optimization="basic"
+    )
+    assert "graph_optimization=basic" in basic.runtime
+    assert basic.student.graph_optimization == "basic"
+    assert basic.detect("Anna lives in Sion") == [Span(0, 4, "first_name")]
 
     dataset = tmp_path / "set.jsonl"
     record = {
@@ -307,3 +314,8 @@ def test_evaluate_needs_the_onnx_archive(capsys):
     with pytest.raises(SystemExit):
         evaluate.main(["onnx-student", "set.jsonl", "out"])
     assert "--model-file" in capsys.readouterr().err
+
+
+def test_an_unknown_graph_optimization_level_is_refused():
+    with pytest.raises(ValueError, match="graph optimization"):
+        onnx_student.optimization_level("fast")

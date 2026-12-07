@@ -279,6 +279,26 @@ def merge_windows(text: str, windows: list[Window], found: list[list[FoundSpan]]
     ]
 
 
+# ONNX Runtime's graph optimization levels. `all` is its default. ORT Web 1.31.1 gives the
+# spans of native `basic` (docs/browser-detection.md, runtime agreement).
+GRAPH_OPTIMIZATION_LEVELS = ("disabled", "basic", "extended", "all")
+
+
+def optimization_level(name: str):
+    """The onnxruntime enum for one of GRAPH_OPTIMIZATION_LEVELS."""
+    if name not in GRAPH_OPTIMIZATION_LEVELS:
+        raise ValueError(f"graph optimization must be one of {GRAPH_OPTIMIZATION_LEVELS}")
+    import onnxruntime as ort
+
+    levels = {
+        "disabled": ort.GraphOptimizationLevel.ORT_DISABLE_ALL,
+        "basic": ort.GraphOptimizationLevel.ORT_ENABLE_BASIC,
+        "extended": ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+        "all": ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+    }
+    return levels[name]
+
+
 class OnnxStudent:
     """The student's ONNX graph with the shell around it."""
 
@@ -290,10 +310,12 @@ class OnnxStudent:
         threshold: float,
         *,
         threads: int = 4,
+        graph_optimization: str = "all",
     ):
         import onnxruntime as ort
 
         options = ort.SessionOptions()
+        options.graph_optimization_level = optimization_level(graph_optimization)
         options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -302,6 +324,7 @@ class OnnxStudent:
         )
         self.runtime_version = ort.__version__
         self.threads = threads
+        self.graph_optimization = graph_optimization
         self.prompt = Prompt(tokenizer_file, labels)
         self.labels = list(labels)
         self.threshold = threshold
@@ -333,18 +356,28 @@ class OnnxStudent:
 class OnnxDetector:
     """The ONNX student from a verified archive, scored like `Gliner2Detector.detect`."""
 
-    def __init__(self, folder: Path, manifest: dict, identity: ModelIdentity, *, threads: int = 4):
+    def __init__(
+        self,
+        folder: Path,
+        manifest: dict,
+        identity: ModelIdentity,
+        *,
+        threads: int = 4,
+        graph_optimization: str = "all",
+    ):
         self.student = OnnxStudent(
             folder / MODEL_FILE,
             folder / TOKENIZER_FILE,
             list(manifest["prompts"]),
             float(manifest["threshold"]),
             threads=threads,
+            graph_optimization=graph_optimization,
         )
         self.files = [folder / name for name in ARCHIVE_FILES]
         self.runtime = (
             f"onnxruntime {self.student.runtime_version} CPUExecutionProvider "
-            f"intra_op_threads={threads} onnx@{identity.archive_sha256}"
+            f"intra_op_threads={threads} graph_optimization={graph_optimization} "
+            f"onnx@{identity.archive_sha256}"
         )
         self.operating_point = operating_points.OperatingPoint(
             identity.archive_sha256,
@@ -450,7 +483,14 @@ def open_archive(
 
 
 def load_onnx_detector(
-    archive: Path, destination: Path, expected_sha256: str, *, threads: int = 4
+    archive: Path,
+    destination: Path,
+    expected_sha256: str,
+    *,
+    threads: int = 4,
+    graph_optimization: str = "all",
 ) -> OnnxDetector:
     manifest, identity = open_archive(archive, destination, expected_sha256)
-    return OnnxDetector(destination, manifest, identity, threads=threads)
+    return OnnxDetector(
+        destination, manifest, identity, threads=threads, graph_optimization=graph_optimization
+    )

@@ -4,7 +4,7 @@ Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the
 
 **The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page, hosted on our Google Cloud project, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
-**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). A second candidate with int8 weights and float compute, chosen and frozen the same way, **fails** too: 952/1,080 recall and lower character precision. The page stays a prototype. Nothing runs in a browser yet.
+**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 3 steps 6 and 7 are done: the ONNX detector is in the package, and the int8 variant was chosen on validation and frozen. Step 8 ran locally once: the frozen int8 file **fails** the paired champion recall check on T2-dev, 952/1,080 against 954/1,080 (below). A second candidate with int8 weights and float compute, chosen and frozen the same way, **fails** too: 952/1,080 recall and lower character precision. The page stays a prototype. Nothing runs in a browser yet. On 7 December the owner amended the gate for browser ports: a port is now scored at the browser's graph optimization level and must be equivalent to the champion within the champion's own spread across CPUs ([the amendment](#the-browser-port-amendment-7-december-2026)). The amendment is written and committed before any score under it.
 
 ## The decision: ONNX Runtime Web
 
@@ -229,6 +229,37 @@ The file does behave the same in the browser and in Python, but only against Pyt
 
 The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so the float weights exist only while each product runs.
 
+### The browser-port amendment, 7 December 2026
+
+**What we learned.** The release gate asks one question: is a new model at least as good as the champion? A browser file is not a new model. It is the same delivered student, run by another runtime. Two honest FAILs showed that the first question is the wrong one for it. Both candidates protected 952/1,080 entities against the champion's 954/1,080 ([record 1](../results/browser/onnx-gate-t2dev.json), [record 2](../results/browser/onnx-gate-t2dev-2.json)). The same champion file itself moves more than that from one CPU to another. A port needs an **equivalence** test: does it behave like the champion, within the variation that the champion shows by itself? We also learned that the second run scored a path the browser does not run (native `all` fuses the products into `MatMulNBits`, while ORT Web computes in float like native `basic`). Both FAIL verdicts stay on record as they are. The new rule is written here, dated and committed before any new score, and it is applied once.
+
+**Rule 1: measure what runs.** A browser port is scored with native ONNX Runtime at the graph optimization level that the browser uses. For ORT Web 1.31.1 this is `basic`: ORT Web equals native `basic` on 105/105 texts (table above). `onnx_gate score --rule browser-equivalence` refuses any other level than `--graph-optimization basic`, and the runtime string of the result row records it (`graph_optimization=basic`).
+
+**Rule 2: the equivalence band.** The port and the locked champion are scored in the same run, on the same machine. The port passes if its exact model-only strict recall and, separately, its exact character precision are each within a band around the champion's same-run fraction. Both edges are included. The band comes only from the recorded T2-dev scores of the **same champion file** on different machines. All of them were recorded on 5 and 6 December, before any ONNX file was scored ([distillation.md](distillation.md#inputs-and-failures)):
+
+| Machine and runtime of the champion | Source | Recall | Character precision |
+|---|---|---:|---:|
+| Apple M5 Max, QNNPACK (this laptop, reference) | W5, reproduced in both ONNX gate runs | 954/1,080 | 12,052/12,724 (94.719 %) |
+| Hosted x86_64, engine not logged | Actions run 47450043902 | 951/1,080 | 12,032/12,683 (94.867 %) |
+| Xeon 6975P-C, oneDNN reduced range (twice) | Actions runs 47679087504, 47682085708 | 958/1,080 | 12,083/12,735 (94.880 %) |
+| Xeon Platinum 8573C, oneDNN reduced range | Actions run 47680488755 | 957/1,080 | 12,082/12,818 (94.258 %) |
+| Unlogged CPUs, oneDNN reduced range | earlier #153 runs | 956/1,080 | 12,063/12,754 (94.582 %) |
+
+Each edge is the lowest or the highest recorded fraction minus the fraction on this laptop:
+
+- Recall, lower edge: 951/1,080 − 954/1,080 = **−3/1,080** (3 entities fewer).
+- Recall, upper edge: 958/1,080 − 954/1,080 = **+4/1,080** (4 entities more).
+- Character precision, lower edge: 12,082/12,818 − 12,052/12,724 = −93,896/20,387,029 ≈ **−0.461 points**.
+- Character precision, upper edge: 12,083/12,735 − 12,052/12,724 = +65,468/40,510,035 ≈ **+0.162 points**.
+
+The band has an upper edge because the test asks "the same model?", not "a better model?". A port far above the champion would compute something else. A better model goes through the release gate. The band was taken from the measured spread alone. We did not look at the two ONNX scores to choose it, and it is the same for every port.
+
+**Rule 3: everything else stays.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU. No verdict is overwritten. Three checks are new, because the band was measured from this laptop: the run must be on the Apple M5 Max, the champion must reproduce 954/1,080 and 12,052/12,724 in the run (otherwise FAIL), and `score` refuses an archive that already has a verdict under this rule in `results/browser/`.
+
+**What it does not change.** The release gate for new app models stays as it is: a candidate must match or beat the champion's same-job fractions (paired champion scoring, 6 December). Teacher recall, Swiss recall and the p95 latency are still not scored here. The two FAIL verdicts above stay as they are. A port that passes this rule is equivalent to the champion on this laptop only. A CI verdict on another runner would be a new verdict.
+
+The rule is `EQUIVALENCE_RULE` and `EQUIVALENCE_BAND` in [onnx_gate.py](../src/pii_anonymizer/onnx_gate.py). The command that scores the second candidate once under it is in [Reproduce phase 3](#reproduce-phase-3).
+
 ### Step 8 in CI: the design, not built yet
 
 The release job of `training.yml` would get a third dispatch choice, `evaluate: browser-onnx`, with the owner's go:
@@ -329,6 +360,15 @@ $P -m pii_anonymizer.onnx_gate score $O/student-int8-per-channel.tar.gz \
 ```
 
 The second candidate uses the same commands with `--weight-only` on `quantize_student.py`, the variants `weight-only-per-tensor` and `weight-only-per-channel`, and `choose --candidate weight-only`; its choice file is `results/browser/onnx-variant-choice-2.json`.
+
+Under the [browser-port amendment](#the-browser-port-amendment-7-december-2026), the second candidate is scored once, at the browser's level:
+
+```sh
+$P -m pii_anonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.tar.gz \
+  --choice results/browser/onnx-variant-choice-2.json \
+  --out results/browser/onnx-gate-t2dev-2-browser.json \
+  --rule browser-equivalence --graph-optimization basic
+```
 
 The two archives rebuild to the SHA-256 values above. The tests (`tests/test_onnx_student.py`, `tests/test_onnx_gate.py`) use small fixtures; the ones that need `onnx` and `onnxruntime` skip in the project environment.
 

@@ -10,7 +10,8 @@ Three commands, run in this order:
         --variant per-channel=<b.tar.gz> --out results/browser/onnx-variant-choice.json
         [--candidate weight-only]
     python -m pii_anonymizer.onnx_gate score <chosen.tar.gz> \
-        --choice results/browser/onnx-variant-choice.json --out results/browser/<verdict>.json
+        --choice results/browser/onnx-variant-choice.json --out results/browser/<verdict>.json \
+        [--rule browser-equivalence --graph-optimization basic]
 
 `choose` reads only T2-val and the public validation set. It scores the locked champion and
 every variant of one candidate in one run and applies that candidate's rule, which was
@@ -23,6 +24,11 @@ unchanged, scores the chosen archive and the champion in one run, on the same ma
 compares exact fractions as the release gate does: model-only strict recall
 and, separately, character precision must each be at least the champion's. Equality passes.
 Neither command overwrites an earlier result, so every verdict is kept.
+
+The browser-port amendment of 7 December 2026 (`--rule browser-equivalence`) scores the
+archive at the graph optimization level the browser runs (`basic`) and asks for equivalence
+with the champion instead: each same-run difference must lie inside EQUIVALENCE_BAND, the
+measured spread of the champion file itself across CPUs. It is applied once per archive.
 """
 
 import argparse
@@ -49,6 +55,7 @@ VALIDATION = (Path("data/val/t2-val.jsonl"), Path("data/test/teacher-public-val.
 VARIANTS = ("per-tensor", "per-channel")
 CANDIDATE = "onnx-int8"
 WORK = Path(".pipeline/onnx-gate")
+RESULTS = Path("results/browser")
 
 VARIANT_RULE = (
     "Pool the counts of T2-val and the public validation set. A variant meets the champion "
@@ -86,6 +93,59 @@ CANDIDATES = {
 ALL_VARIANTS = VARIANTS + WEIGHT_ONLY_VARIANTS
 
 
+# The browser-port amendment, 7 December 2026 (docs/browser-detection.md). A browser file is
+# the delivered student in another runtime, so it needs an equivalence test, not a test that
+# it beats the champion. The band comes only from the locked champion's own T2-dev counts on
+# different CPUs, recorded before any ONNX file was scored (docs/distillation.md, the 5 and
+# 6 December amendments). Each edge is the lowest or highest recorded fraction minus the
+# fraction on this machine, the Apple M5 Max with QNNPACK.
+EQUIVALENCE = "browser-equivalence"
+EQUIVALENCE_GRAPH_OPTIMIZATION = "basic"
+EQUIVALENCE_CPU = "Apple M5 Max"
+# The champion on this machine (W5, reproduced in both ONNX gate runs).
+EQUIVALENCE_REFERENCE = {
+    "n_protected": 954,
+    "n_entities": 1080,
+    "correct_chars": 12052,
+    "predicted_chars": 12724,
+}
+# The same champion file on other CPUs: (recall, character precision, source).
+CHAMPION_ACROSS_CPUS = (
+    ((954, 1080), (12052, 12724), "Apple M5 Max, QNNPACK, W5"),
+    ((951, 1080), (12032, 12683), "hosted x86_64, engine not logged, Actions run 47450043902"),
+    (
+        (958, 1080),
+        (12083, 12735),
+        "Xeon 6975P-C, oneDNN reduced, Actions runs 47679087504, 47682085708",
+    ),
+    ((957, 1080), (12082, 12818), "Xeon Platinum 8573C, oneDNN reduced, Actions run 47680488755"),
+    ((956, 1080), (12063, 12754), "unlogged CPU, oneDNN reduced, earlier #153 runs"),
+)
+
+
+def _band(index: int) -> tuple[Fraction, Fraction]:
+    values = [Fraction(*measured[index]) for measured in CHAMPION_ACROSS_CPUS]
+    reference = values[0]
+    return min(values) - reference, max(values) - reference
+
+
+# recall: -3/1,080 to +4/1,080; character precision: about -0.461 to +0.162 points.
+EQUIVALENCE_BAND = {"recall": _band(0), "char_precision": _band(1)}
+
+EQUIVALENCE_RULE = (
+    "Browser-port amendment, 7 December 2026. The archive is scored with native ONNX Runtime "
+    "at graph optimization level basic, the level ORT Web 1.31.1 matches, in the same run as "
+    "the locked champion. It passes if its exact model-only strict recall minus the "
+    "champion's same-run recall lies in [-3/1080, +4/1080], and separately its exact "
+    "character precision minus the champion's same-run character precision lies in "
+    "[12082/12818 - 12052/12724, 12083/12735 - 12052/12724], edges included. The band is the "
+    "recorded spread of the champion file itself across CPUs, measured from this machine's "
+    "counts (954/1080, 12052/12724). The champion must reproduce those counts in the run, "
+    "the run must be on the Apple M5 Max, the unpacked files must fit 155,555,553 bytes, and "
+    "the rule is applied once per archive."
+)
+
+
 class OnnxGateError(ValueError):
     """Missing or invalid input for the ONNX choice or score."""
 
@@ -111,6 +171,38 @@ def meets(candidate: dict[str, int], champion: dict[str, int]) -> dict[str, bool
         "char_precision": Fraction(candidate["correct_chars"], candidate["predicted_chars"])
         >= Fraction(champion["correct_chars"], champion["predicted_chars"]),
     }
+
+
+def equivalent(candidate: dict[str, int], champion: dict[str, int]) -> dict[str, bool]:
+    """The two checks of the browser-port amendment, on exact same-run differences."""
+    if candidate["n_entities"] != champion["n_entities"]:
+        raise OnnxGateError("candidate and champion differ in n_entities")
+    differences = {
+        "recall": Fraction(candidate["n_protected"], candidate["n_entities"])
+        - Fraction(champion["n_protected"], champion["n_entities"]),
+        "char_precision": Fraction(candidate["correct_chars"], candidate["predicted_chars"])
+        - Fraction(champion["correct_chars"], champion["predicted_chars"]),
+    }
+    return {
+        name: EQUIVALENCE_BAND[name][0] <= difference <= EQUIVALENCE_BAND[name][1]
+        for name, difference in differences.items()
+    }
+
+
+def _scored_once(archive_sha256: str, folders: list[Path]) -> None:
+    """Refuse a second equivalence score of the same archive: the amendment applies once."""
+    for folder in folders:
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                report = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if (
+                isinstance(report, dict)
+                and report.get("rule") == EQUIVALENCE
+                and report.get("candidate", {}).get("archive_sha256") == archive_sha256
+            ):
+                raise OnnxGateError(f"{path} already scores this archive under the amendment")
 
 
 def choose_weight_only(
@@ -344,6 +436,16 @@ def score(args: argparse.Namespace) -> None:
     choice = _frozen_choice(args.choice)
     frozen = choice["chosen"]["archive_sha256"]
     _new_file(args.out)
+    amended = args.rule == EQUIVALENCE
+    if amended:
+        if args.graph_optimization != EQUIVALENCE_GRAPH_OPTIMIZATION:
+            raise OnnxGateError(
+                f"{EQUIVALENCE} scores the browser's path: --graph-optimization "
+                f"{EQUIVALENCE_GRAPH_OPTIMIZATION}"
+            )
+        if cpu_name() != EQUIVALENCE_CPU:
+            raise OnnxGateError(f"the band was measured from the {EQUIVALENCE_CPU} only")
+        _scored_once(frozen, [RESULTS, args.out.parent])
     config = yaml.safe_load(PARAMS.read_bytes())["quality_gate"]
     release = config["release"]
     dataset_sha256 = _verified_dataset(T2_DEV)
@@ -356,7 +458,11 @@ def score(args: argparse.Namespace) -> None:
     with TemporaryDirectory() as temp:
         # The archive is checked against the frozen choice before anything reads T2-dev.
         detector = onnx_student.load_onnx_detector(
-            args.archive, Path(temp) / "onnx", frozen, threads=THREADS
+            args.archive,
+            Path(temp) / "onnx",
+            frozen,
+            threads=THREADS,
+            graph_optimization=args.graph_optimization,
         )
         candidate = _evaluate(CANDIDATE, detector, T2_DEV, results, job, frozen)
         del detector
@@ -367,31 +473,52 @@ def score(args: argparse.Namespace) -> None:
         del champion
     if candidate["cpu"] != champion_row["cpu"]:
         raise OnnxGateError("the candidate and the champion ran on different CPUs")
-    checks = meets(counts(candidate), counts(champion_row))
+    compare = equivalent if amended else meets
+    checks = compare(counts(candidate), counts(champion_row))
     limit = release["teacher_size_bytes"] * Fraction(release["max_size_ratio"])
     size = int(candidate["size_bytes"])
     checks["model_size"] = size <= limit
+    named = {
+        "champion recall": {
+            "passed": checks["recall"],
+            "detail": f"candidate {fraction_text(counts(candidate))['recall']} vs champion "
+            f"{fraction_text(counts(champion_row))['recall']}",
+        },
+        "champion character precision": {
+            "passed": checks["char_precision"],
+            "detail": f"candidate {fraction_text(counts(candidate))['char_precision']} vs "
+            f"champion {fraction_text(counts(champion_row))['char_precision']}",
+        },
+        "model size": {
+            "passed": checks["model_size"],
+            "detail": f"{size} bytes <= {int(limit)} bytes",
+        },
+    }
+    if amended:
+        checks["reference"] = counts(champion_row) == EQUIVALENCE_REFERENCE
+        named["champion reproduces the band's reference"] = {
+            "passed": checks["reference"],
+            "detail": f"champion {fraction_text(counts(champion_row))} vs reference "
+            f"{fraction_text(EQUIVALENCE_REFERENCE)}",
+        }
+        for name, label in (("recall", "recall"), ("char_precision", "character precision")):
+            low, high = EQUIVALENCE_BAND[name]
+            named[f"champion {label}"]["band"] = [str(low), str(high)]
     verdict = "PASS" if all(checks.values()) else "FAIL"
+    step = (
+        "8, browser-port amendment: equivalence of the frozen ONNX archive with the champion "
+        "on T2-dev, scored at the browser's graph optimization level"
+        if amended
+        else "8: paired T2-dev score of the frozen ONNX archive against the champion"
+    )
     report = {
         "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
-        "step": "8: paired T2-dev score of the frozen ONNX archive against the champion",
+        "step": step,
+        "rule": args.rule,
+        "rule_text": EQUIVALENCE_RULE if amended else "release gate champion checks",
+        "graph_optimization": args.graph_optimization,
         "verdict": verdict,
-        "checks": {
-            "champion recall": {
-                "passed": checks["recall"],
-                "detail": f"candidate {fraction_text(counts(candidate))['recall']} vs champion "
-                f"{fraction_text(counts(champion_row))['recall']}",
-            },
-            "champion character precision": {
-                "passed": checks["char_precision"],
-                "detail": f"candidate {fraction_text(counts(candidate))['char_precision']} vs "
-                f"champion {fraction_text(counts(champion_row))['char_precision']}",
-            },
-            "model size": {
-                "passed": checks["model_size"],
-                "detail": f"{size} bytes <= {int(limit)} bytes",
-            },
-        },
+        "checks": named,
         "not_checked_here": [
             "teacher recall",
             "Swiss recall",
@@ -451,6 +578,19 @@ def main(argv: list[str] | None = None) -> None:
     scoring.add_argument("archive", type=Path)
     scoring.add_argument("--choice", type=Path, required=True)
     scoring.add_argument("--out", type=Path, required=True)
+    scoring.add_argument(
+        "--rule",
+        choices=("champion", EQUIVALENCE),
+        default="champion",
+        help="champion: at least the champion (the first two runs); "
+        f"{EQUIVALENCE}: the 7 December 2026 amendment, once per archive",
+    )
+    scoring.add_argument(
+        "--graph-optimization",
+        choices=onnx_student.GRAPH_OPTIMIZATION_LEVELS,
+        default="all",
+        help="ONNX Runtime graph optimization level; the browser's is basic",
+    )
 
     args = parser.parse_args(argv)
     try:

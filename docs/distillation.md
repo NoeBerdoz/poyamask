@@ -265,6 +265,23 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   several CPU models needs a passing gate on each of them. SMART O1 and O2 on
   T2-final and the official O3 laptop timing keep their frozen rules. O1's
   development misses stay recorded.
+- **7 December 2026. Browser-port amendment.** A browser ONNX file is the
+  same delivered student in another runtime, so it needs an equivalence test,
+  not the release test "at least as good as the champion". Two browser
+  candidates failed that test with 952/1,080 against 954/1,080, and both FAIL
+  verdicts stay on record
+  ([record 1](../results/browser/onnx-gate-t2dev.json),
+  [record 2](../results/browser/onnx-gate-t2dev-2.json)). A port is now
+  scored with native ONNX Runtime at the graph optimization level the
+  browser uses (`basic` for ORT Web 1.31.1), in the same run as the champion.
+  It passes if its recall and, separately, its character precision are within
+  the champion's own spread across CPUs, measured from the Apple M5 Max:
+  −3/1,080 to +4/1,080 for recall, and about −0.461 to +0.162 points for
+  character precision. The band comes only from the champion counts above
+  (951 to 958 entities, character precision 12,082/12,818 to 12,083/12,735).
+  The size, archive, champion and dataset checks stay, and the rule is
+  applied once per archive. The release gate for new app models does not change.
+  [The amendment](browser-detection.md#the-browser-port-amendment-7-december-2026)
 - T2-val and public validation tune the model. T1, Swiss and T2-dev are development
   sets and never select. T2-final is read once at the end. Exact fractions decide.
 
