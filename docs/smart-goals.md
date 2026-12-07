@@ -38,6 +38,8 @@ Both sets carry gold character offsets (the exact position of each true entity).
 
 ### O1 Protection
 
+**Final result (7 December 2026).** FAIL. The delivered student protected 905/1,121 entities on T2-final against the published model's 951/1,121. Teacher v1 retention passed on both datasets, T1 met the published floor, and the student with regex protected 266/266 pooled Swiss identifiers. [Final results](final-results.md#t2-final-7-december-2026)
+
 [See the student development recall and delivery decision](distillation.md#results-23-december-2026).
 
 The quantized student keeps at least 95 % of the fine-tuned teacher's recall on T1 and on T2-final, and never falls below GLiNER2-PII as published. With the regex, the app's detector reaches at least 99 % recall on Swiss structured identifiers.
@@ -49,6 +51,8 @@ The quantized student keeps at least 95 % of the fine-tuned teacher's recall on 
 - **T.** We evaluate it at the final talk, in week 14 of the course plan (mid-December 2026).
 
 ### O2 Utility
+
+**Final result (7 December 2026).** The character precision check failed on T2-final. The delivered student measured 11,723/12,898 against the published model's 12,051/13,120. [Final results](final-results.md#t2-final-7-december-2026)
 
 The pseudonymization does not mask so much that the answers get worse.
 

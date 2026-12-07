@@ -91,7 +91,11 @@ class Holdout:
 
     @classmethod
     def read(cls, path: Path) -> "Holdout":
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        return cls.from_json(path.read_text(encoding="utf-8"), path)
+
+    @classmethod
+    def from_json(cls, raw: str | bytes, path: Path) -> "Holdout":
+        manifest = json.loads(raw)
         if not isinstance(manifest, dict) or manifest.keys() != {"source_ids", "text_sha256"}:
             raise ValueError(f"{path}: expected source_ids and text_sha256 in the manifest")
         ids, hashes = manifest["source_ids"], manifest["text_sha256"]

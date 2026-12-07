@@ -228,6 +228,46 @@ Official O3 timing requires the reference laptop. See the
 [distillation results](distillation.md#development-recall-and-precision) for the
 development measurement of 954/1,080.
 
+## Final evaluation
+
+The single attempt ran on 7 December 2026 at commit `ebe1d47`. The attempt record's SHA-256 is `f8c9943c7168cb87a1ee581a4c0382a6d7a9f913880519f088bac241c7b46eb3`. [Aggregate evaluator report](../results/t2-final/final-evaluation.json) · [Final results](final-results.md#t2-final-7-december-2026)
+
+The commands below record the procedure used from the final evaluation worktree after both independent reviewers said READY. The procedure uses the sibling W5 environment and inputs, the locked delivery worktree, and the cached published GLiNER2 snapshot.
+
+```sh
+set -eu
+w5=../tsm-machledata-anonymizer-w5dev
+delivery_tree=../tsm-machledata-anonymizer-lock
+export UV_PROJECT_ENVIRONMENT="$PWD/$w5/.venv" PYTHONPATH=src HF_HUB_OFFLINE=1
+t1="$w5/data/test/t1-openpii-1m.jsonl"
+printf '%s  %s\n' 435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca "$t1" | shasum -a 256 -c -
+student=models/student/student-distilled-int8
+test -d "$student" || cp -R "$delivery_tree/$student" "$student"
+test -z "$(git status --porcelain=v1 --untracked-files=all)"
+uv run --no-sync --offline dvc pull data/test/t2-final.jsonl.dvc data/test/t2-final-holdout.json.dvc
+uv run --no-sync --offline python -m pii_anonymizer.final_evaluation \
+  --t1 "$t1" \
+  --teacher-v1 "$w5/models/teacher-v1/model.tar.gz" \
+  --full-selection "$w5/.pipeline/student-full.json" \
+  --control-int8 "$w5/.pipeline/student-control-int8" \
+  --control-int8-selection "$w5/.pipeline/student-control-int8.json"
+```
+
+The evaluator checks the clean Git commit, the paired release settings and T1, and verifies and loads every model before opening the final inputs. The `quality_gate.release` block in `params.yaml` must equal the paired release gate pinned in the evaluator, value for value, or the run stops before any final text is read. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
+
+On Apple silicon, the final evaluator uses automatic int8 engine and activation range selection. The report records the CPU and architecture under `runtime`, and the PyTorch version and selected int8 engine and range in each int8 model's runtime string.
+
+T2-final is judged on the frozen SMART rules only. The evaluator pins them as constants and never reads them from `quality_gate.release`:
+
+| Rule | Floor on T2-final | Floor on T1 |
+|---|---|---|
+| O1 teacher v1 retention, model only | 95/100 of teacher v1's recall | 95/100 of teacher v1's recall |
+| O1 published floor, model only | the published GLiNER2-PII recall measured in the same run | 5,867/7,275 |
+| O1 Swiss recall, regex and model, pooled AVS, IBAN and phone | 99/100 | not measured |
+| O2 character precision, model only | the published GLiNER2-PII character precision measured in the same run | not measured |
+
+Every comparison uses exact counts, so equality passes and one count below fails. The report lists these rules under `smart_rules` next to the verdicts. It also stores the release block under `release_settings_provenance`, as provenance only. The release gate's same-job champion comparison applies to T2-dev.
+
 ## O4 response corruptions
 
 Inject each example into a mocked backend response. The response on screen must keep the corrupt text as sent, and the app must show a warning identifying it. A warning counts as a flagged corruption only.
