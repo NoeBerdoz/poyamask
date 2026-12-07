@@ -73,7 +73,7 @@ Two tools support every step:
 - **DVC** versions the data, the models and the pipeline stages. Its remote storage is a Cloud Storage bucket.
 - **MLflow** tracks each run: parameters, metrics and artifacts, so that runs can be compared.
 
-MLflow runs on a Debian VM in Iowa. The `e2-micro` and its 30 GB standard disk fit the shared Google Cloud Free Tier. Tracking and the model registry share a SQLite database on the retained disk. Authentication has its own SQLite database, and Caddy serves HTTPS.
+MLflow runs on a Debian VM in Iowa. It is an `e2-medium` (2 shared vCPUs, 4 GB of memory) with a 30 GB standard disk. It started as a free-tier `e2-micro` and was resized on 8 December 2026, because version searches took about 9 s while gate runs used it. Tracking and the model registry share a SQLite database on the retained disk. Authentication has its own SQLite database, and Caddy serves HTTPS.
 
 Training jobs upload model files directly to a private Standard Cloud Storage bucket in `europe-west4`, where training runs. This keeps the roughly 1.2 GB teacher and 140 MB student transfers off the small Iowa VM. A run reserves `<run.artifact_uri>/models/<sha256>/model.tar.gz` for each model. The release step will record the Cloud Storage object generation and sign delivery after a PASS for the same hash. See [the MLflow setup](gcp-setup.md#mlflow-tracking-and-model-registry).
 
