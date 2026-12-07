@@ -282,7 +282,6 @@ def amended_score(tmp_path, monkeypatch):
         git(tmp_path, "add", *map(str, paths))
         git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "c")
 
-    commit(parity, "choice.json")
     # A plain fixture file stands in for the dataset, plus fixture detector and evaluation.
     dataset = Path("fixture.jsonl")
     dataset.touch()
@@ -293,6 +292,7 @@ def amended_score(tmp_path, monkeypatch):
         "    teacher_size_bytes: 155555553\n    max_size_ratio: 1\n",
         encoding="utf-8",
     )
+    commit(parity, "choice.json", dataset, "params.yaml")
     archive = tmp_path / "a.tar.gz"
     archive.touch()
     runtime_version = record["native_ort"]["version"]
@@ -316,12 +316,20 @@ def amended_score(tmp_path, monkeypatch):
     calls = []
 
     def evaluate(name, *args):
-        assert (canonical / "reservation.json").is_file()
+        assert reservation.is_file()
         calls.append(name)
         return rows[name]
 
     monkeypatch.setattr(onnx_gate, "_evaluate", evaluate)
     canonical = onnx_gate.RESULTS / onnx_gate.SCORE_ATTEMPTS / onnx_gate.EQUIVALENCE / digest
+    reservation = (
+        tmp_path
+        / ".git"
+        / "onnx-gate-reservations"
+        / onnx_gate.EQUIVALENCE
+        / digest
+        / "reservation.json"
+    )
 
     def run(out=tmp_path / "verdict.json"):
         onnx_gate.main(
@@ -341,6 +349,7 @@ def amended_score(tmp_path, monkeypatch):
         rows=rows,
         calls=calls,
         canonical=canonical,
+        reservation=reservation,
         commit=commit,
         parity=parity,
         record=record,
@@ -366,11 +375,30 @@ def test_interrupted_score_stays_reserved(amended_score, monkeypatch, tmp_path, 
     monkeypatch.setattr(onnx_gate, "_evaluate", interrupted)
     with pytest.raises(KeyboardInterrupt):
         amended_score.run()
-    assert (amended_score.canonical / "reservation.json").is_file()
+    assert amended_score.reservation.is_file()
     assert not (amended_score.canonical / "verdict.json").exists()
     with pytest.raises(SystemExit):
         amended_score.run(tmp_path / "retry.txt")
     assert "already reserves" in capsys.readouterr().err
+
+
+def test_linked_worktrees_share_one_score_attempt(amended_score, monkeypatch, tmp_path, capsys):
+    first, second = tmp_path / "first", tmp_path / "second"
+    for worktree in (first, second):
+        git(tmp_path, "worktree", "add", "--quiet", "--detach", str(worktree), "HEAD")
+
+    monkeypatch.chdir(first)
+    amended_score.run(first / "verdict.json")
+    assert (first / amended_score.canonical / "verdict.json").is_file()
+    assert amended_score.reservation.is_file()
+
+    monkeypatch.chdir(second)
+    with pytest.raises(SystemExit):
+        amended_score.run(second / "verdict.json")
+    assert "already reserves" in capsys.readouterr().err
+    assert amended_score.calls == [onnx_gate.CANDIDATE, onnx_gate.gate.CHAMPION]
+    assert not (second / amended_score.canonical / "verdict.json").exists()
+    assert not (second / "verdict.json").exists()
 
 
 def test_concurrent_scores_only_evaluate_once(amended_score, monkeypatch, tmp_path):
@@ -433,6 +461,7 @@ def test_score_requires_committed_matching_parity(amended_score, problem, capsys
         amended_score.run()
     assert "committed 105/105 browser parity" in capsys.readouterr().err
     assert not amended_score.calls
+    assert not amended_score.reservation.exists()
     assert not (onnx_gate.RESULTS / onnx_gate.SCORE_ATTEMPTS).exists()
 
 

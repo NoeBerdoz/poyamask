@@ -271,9 +271,11 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   candidates failed that test with 952/1,080 against 954/1,080, and both FAIL
   verdicts stay on record
   ([record 1](../results/browser/onnx-gate-t2dev.json),
-  [record 2](../results/browser/onnx-gate-t2dev-2.json)). A port is now
-  scored with native ONNX Runtime at the graph optimization level the
-  browser uses (`basic` for ORT Web 1.31.1), in the same run as the champion.
+  [record 2](../results/browser/onnx-gate-t2dev-2.json)). The browser worker
+  runs ORT Web 1.31.1 with WASM at `all` and does not fuse the graph into
+  `MatMulNBits`. Native ONNX Runtime 1.32.0 at `basic` is the verified
+  proxy for this archive and scores it in the same run as the champion.
+  [Runtime parity record](../results/browser/onnx-runtime-parity-2.json)
   It passes if its recall and, separately, its character precision are within
   the champion's own spread across CPUs, measured from the Apple M5 Max:
   −3/1,080 to +4/1,080 for recall, and about −0.461 to +0.162 points for

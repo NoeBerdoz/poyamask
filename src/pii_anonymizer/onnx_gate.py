@@ -522,7 +522,10 @@ def score(args: argparse.Namespace) -> None:
         if dataset_sha256 != config["t2_dev_sha256"]:
             raise OnnxGateError("T2-dev differs from quality_gate.t2_dev_sha256")
         if amended:
-            reservation = canonical.with_name("reservation.json")
+            common_git_dir = Path(_git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+            reservation = (
+                common_git_dir / "onnx-gate-reservations" / args.rule / frozen / "reservation.json"
+            )
             _publish_json(
                 reservation,
                 {"rule": args.rule, "archive_sha256": frozen, "benchmark_job": job},
