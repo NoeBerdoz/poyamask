@@ -23,10 +23,10 @@ Facts behind the slide, not to read aloud:
 - Marie Dupont and the AVS number are made up, the same as on the recap slide.
 - 126 MB is the compressed archive the app downloads (models/student/student-distilled-int8.tar.gz.dvc, 126,190,785 bytes). Unpacked, the student is 154 MB, the size on the other slides.
 - pii-student-demo v1 and a450a8c are the published version and its archive hash (data/app.ts).
-- 332 ms is our student's median on an Intel Core i7-1355U (docs/distillation.md, line 501). The real app measures its own time on the laptop it runs on.
+- 210 ms is our student's median on our reference laptop, an Intel Core i5-1130G7 (results/o3/o3-reference-timing.json, line 255). The real app measures its own time on the laptop it runs on.
 - The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_anonymizer/rules.py, find_avs, find_iban, find_phone, find_email). Our student finds names, addresses and the rest. The app marks each value with what found it.
 - Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. The real app, shown in the questions, measures its own values.
 - If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 14 today). In the presenter view, press G, type its number, press Enter.
 
-Sources: A simulation of our app. Real: archive size (DVC pointer), version, masking time (docs/distillation.md). Illustration: speed, CPU, memory.
+Sources: A simulation of our app. Real: archive size (DVC pointer), version, masking time (results/o3/o3-reference-timing.json). Illustration: speed, CPU, memory.
 -->

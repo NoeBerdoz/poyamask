@@ -1,4 +1,5 @@
-// The goals slide (pages/11-goals.md): the five SMART goals, met or not, on 6 December 2026.
+// The goals slide (pages/11-goals.md): the five SMART goals, met or not, on 6 December 2026,
+// with O3 updated on 7 December from the reference-laptop timing.
 //   'met'      ink check
 //   'missed'   red
 //   'pending'  grey: the verdict needs a measurement we do not have yet
@@ -53,19 +54,19 @@ export const GOALS: Goal[] = [
   },
   {
     // docs/smart-goals.md:67-70: at least 8 times smaller AND 1.5 times faster on the reference
-    // laptop. Size: 8.07 times (data/size.ts). Speed: reference laptop not measured
-    // (data/latency.ts); 2.2 times faster at p95 on an Intel Core i7-1355U, a non-reference CPU
-    // (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP). The latency slide is gone:
-    // the goals slide says the speed result in one line.
+    // laptop. Size: 8.07 times (data/size.ts). Speed: on the reference laptop, an Intel Core
+    // i5-1130G7, the int8 student's p95 is 303.84 ms against 518.62 ms for the 32-bit teacher
+    // (results/o3/o3-reference-timing.json:100 and 256, o3_speed "pass": true at line 262;
+    // data/latency.ts REFERENCE). Limit 2/3 x 518.62 = 345.75 ms. 518.62 / 303.84 = 1.71, printed
+    // 1.7x. Both parts passed, so O3 is met.
+    // Earlier, non-reference CPU, kept off the slide: 2.2 times faster at p95 on an Intel Core
+    // i7-1355U (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP).
     id: 'O3',
     name: 'Compression',
     rule: '8 times smaller and 1.5 times faster than the teacher',
-    status: 'pending',
-    note: 'Speed on the reference laptop to measure.',
-    // The speed is split in two lines: the measured fact on a non-reference CPU, and the test
-    // the goal asks for, still to come.
-    done: ['Size passed: 8.07x', '2.2x faster at p95 on an i7-1355U'],
-    todo: 'Speed on the reference laptop',
+    status: 'met',
+    note: 'Both parts passed on the reference laptop.',
+    done: ['Size passed: 8.07x', 'Speed passed: 1.7x at p95'],
   },
   {
     // docs/smart-goals.md:79-82; results/o4.md:7-11: 0 app leaks and 112/112 restored with

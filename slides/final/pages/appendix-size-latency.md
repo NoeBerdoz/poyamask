@@ -1,13 +1,13 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/distillation.md, O3 development timings. docs/benchmark-protocol.md. params.yaml, quality_gate.release.'
+source: 'docs/distillation.md, O3 development timings. results/o3/o3-reference-timing.json. docs/benchmark-protocol.md. params.yaml, quality_gate.release.'
 ---
 
 # Size, recall and latency of each step
 
 <script setup>
 import { SIZE_PATH, O3_LIMIT_BYTES, O3_TEACHER_BYTES } from '../data/size'
-import { INTEL, INTEL_CPU, INTEL_P95_RATIO, REFERENCE_CPU } from '../data/latency'
+import { INTEL, INTEL_CPU, INTEL_P95_RATIO, REFERENCE, REFERENCE_CPU, REFERENCE_P95_LIMIT, REFERENCE_SPEEDUP } from '../data/latency'
 import { fmtCount, pct, times } from '../data/util'
 const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
 </script>
@@ -39,7 +39,7 @@ const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, 
 
 - Latency (p50 and p95 in the table) on an {{ INTEL_CPU }}, int8 through oneDNN: 30 texts from T2-dev, 5 warm-up calls, then 10 timed calls each, batch 1, 4 threads. The student's p95 is {{ INTEL_P95_RATIO }} of the teacher's. O3 asks for at most two thirds.
 - On a Mac, int8 runs through QNNPACK and the student was slower than the 32-bit teacher.
-- The official O3 timing runs on the reference laptop, an {{ REFERENCE_CPU }}. It is not measured yet.
+- The official O3 timing, on the reference laptop, an {{ REFERENCE_CPU }}, same protocol (results/o3/o3-reference-timing.json): teacher p50 {{ fmt(REFERENCE[0].p50) }} ms, p95 {{ fmt(REFERENCE[0].p95) }} ms. Student p50 {{ fmt(REFERENCE[1].p50) }} ms, p95 {{ fmt(REFERENCE[1].p95) }} ms, under the limit of {{ fmt(REFERENCE_P95_LIMIT) }} ms: passed, {{ REFERENCE_SPEEDUP }} times faster at p95.
 
 </div>
 </div>
@@ -53,5 +53,5 @@ const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, 
 </style>
 
 <!--
-Appendix for readers, not presented. Every number comes from data/size.ts and data/latency.ts.
+Appendix for readers, not presented. Every number comes from data/size.ts and data/latency.ts. The table's latency columns are the i7-1355U development timings. The reference-laptop timing is the last note.
 -->

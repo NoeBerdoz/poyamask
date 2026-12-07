@@ -23,9 +23,9 @@ export const MODEL_NAME = 'pii-student-demo'
 export const MODEL_VERSION = 1
 export const ARCHIVE_SHA256 = 'a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11'
 
-// The masking time in the Pilot panel: our student's median on an Intel Core i7-1355U, model
-// alone, 4 threads. docs/distillation.md:501 "Distilled PTQ int8 | 154,172,538 | ... | 331.76 |
-// 483.97" (column Intel p50). The same value as INTEL[3].p50 in data/latency.ts. The real app
-// measures its own time on the laptop it runs on.
-export const MASKING_MS = 331.76
-export const MASKING_CPU = 'Intel Core i7-1355U'
+// The masking time in the Pilot panel: our student's median on the reference laptop, an Intel
+// Core i5-1130G7, model alone, 4 threads. results/o3/o3-reference-timing.json:255
+// points.student-int8 "p50_ms": 209.94291 (also data/latency.ts REFERENCE). The app prints it
+// rounded, 210 ms. The real app measures its own time on the laptop it runs on.
+export const MASKING_MS = 209.94
+export const MASKING_CPU = 'Intel Core i5-1130G7'

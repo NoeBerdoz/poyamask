@@ -3,8 +3,8 @@
 // 4 threads (docs/benchmark-protocol.md; docs/final-results.md:65).
 //
 // The official O3 verdict uses the reference laptop, an Intel Core i5-1130G7
-// (docs/benchmark-protocol.md:9, docs/smart-goals.md:69). No reference-laptop timing of the
-// student is in the repository yet, so REFERENCE_P95 stays null and the slide shows a chip.
+// (docs/benchmark-protocol.md:9, docs/smart-goals.md:69). Its timing is in
+// results/o3/o3-reference-timing.json (merged in PR #156), see REFERENCE at the end of this file.
 
 export type LatencyRow = { id: string; label: string; p50: number; p95: number }
 
@@ -34,6 +34,20 @@ export const MAC = {
 export const O3_MAX_P95_RATIO = 2 / 3
 export const O3_SPEEDUP_GOAL = '1.5'
 
-// The reference laptop: to measure (docs/final-results.md:67, docs/distillation.md:798-859).
+// The reference laptop, the official O3 timing. results/o3/o3-reference-timing.json:
+//   line 3 "cpu": "11th Gen Intel(R) Core(TM) i5-1130G7 @ 1.10GHz", same protocol (30 T2-dev
+//   texts, 5 warm-up and 10 timed calls each, 4 threads), oneDNN ("x86") for int8;
+//   points.fp32 lines 99-100 p50_ms 387.8797, p95_ms 518.6228;
+//   points.student-int8 lines 255-256 p50_ms 209.9429, p95_ms 303.8422;
+//   o3_speed lines 261-264 "pass": true, "reference_laptop": true.
+// Limit: 2/3 x 518.62 = 345.75 ms, the student's 303.84 is under it. Speed-up at p95:
+// 518.62 / 303.84 = 1.707, printed 1.7. At p50: 387.88 / 209.94 = 1.848, printed 1.85.
 export const REFERENCE_CPU = 'Intel Core i5-1130G7'
-export const REFERENCE_P95: { teacher: number; student: number } | null = null
+export const REFERENCE: LatencyRow[] = [
+  { id: 'teacher', label: 'Teacher, 32-bit', p50: 387.88, p95: 518.62 }, // o3-reference-timing.json:99-100
+  { id: 'student', label: 'Student, int8', p50: 209.94, p95: 303.84 }, // o3-reference-timing.json:255-256
+]
+export const REFERENCE_P95_LIMIT = 345.75 // 2/3 of the teacher's p95
+export const REFERENCE_SPEEDUP = '1.7' // at p95
+export const REFERENCE_SPEEDUP_P50 = '1.85'
+export const REFERENCE_O3_SPEED_PASS = true // o3-reference-timing.json:262
