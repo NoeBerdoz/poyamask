@@ -230,7 +230,9 @@ development measurement of 954/1,080.
 
 ## Final evaluation
 
-Run this from the final evaluation worktree after both independent reviewers say READY. The commands use the sibling W5 environment and inputs, the locked delivery worktree, and the cached published GLiNER2 snapshot.
+The single attempt ran on 7 December 2026 at commit `ebe1d47`. The attempt record's SHA-256 is `f8c9943c7168cb87a1ee581a4c0382a6d7a9f913880519f088bac241c7b46eb3`. [Aggregate evaluator report](../results/t2-final/final-evaluation.json) · [Final results](final-results.md#t2-final-7-december-2026)
+
+The commands below record the procedure used from the final evaluation worktree after both independent reviewers said READY. The procedure uses the sibling W5 environment and inputs, the locked delivery worktree, and the cached published GLiNER2 snapshot.
 
 ```sh
 set -eu
