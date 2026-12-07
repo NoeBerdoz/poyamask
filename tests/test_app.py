@@ -10,7 +10,7 @@ from google.protobuf.empty_pb2 import Empty
 from pii_anonymizer import client, engine
 from pii_anonymizer.app import WEB, create_app
 from pii_anonymizer.feedback import FEEDBACK_FILE
-from pii_anonymizer.local_model import LocalModel
+from pii_anonymizer.local_model import LocalModel, model_name
 from pii_anonymizer.monitoring import injected_slowdown
 from pii_anonymizer.spans import Span
 
@@ -315,3 +315,19 @@ def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch, api)
     post_message(api, "Marie Dupont")
     assert times["pseudonymization_time"] >= 300
     assert times["full_response_time"] >= times["pseudonymization_time"]
+
+
+def test_the_manual_model_card_names_our_models_and_flags_others(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(engine, "MODEL", "gliner2-pii")
+    loaded = lambda name: SimpleNamespace(operating_point=SimpleNamespace(name=name))  # noqa: E731
+    assert model_name(loaded("student-distilled-int8")) == "student (distilled, int8)"
+    assert model_name(loaded("v2-aug-run2-e1")) == "teacher v2"
+    assert model_name(loaded(None)) == "gliner2-pii (unrecognized)"
+
+    model = LocalModel(None)
+    model.model_name = "student (distilled, int8)"
+    status = model.status()
+    assert status["version"] == "student (distilled, int8)"
+    assert "with the model student (distilled, int8)." in status["caption"]
