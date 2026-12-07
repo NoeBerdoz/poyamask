@@ -226,7 +226,7 @@ def create_app(
     busy = threading.Lock()
     page = (WEB / "index.html").read_text(encoding="utf-8")
 
-    app = FastAPI(title="PII anonymizer", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="PII pseudonymizer", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.token, app.state.model, app.state.chat, app.state.busy = token, model, chat, busy
     app.add_middleware(Guard, port=port, token=token)
     app.mount("/static", StaticFiles(directory=WEB), name="static")

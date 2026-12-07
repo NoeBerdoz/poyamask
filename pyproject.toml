@@ -1,7 +1,7 @@
 [project]
 name = "pii-pseudonymizer"
 version = "0.1.0"
-description = "On-device PII anonymizer for AI agents"
+description = "On-device PII pseudonymizer for AI agents"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

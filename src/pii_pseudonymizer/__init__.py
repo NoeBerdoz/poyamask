@@ -1,1 +1,1 @@
-"""On-device PII anonymizer for AI agents."""
+"""On-device PII pseudonymizer for AI agents."""

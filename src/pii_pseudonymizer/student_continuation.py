@@ -91,6 +91,7 @@ FROZEN_INVENTORIES = {
 }
 FROZEN_SPECS_SHA256 = "70743b551d9223661349f095318b65298ac32ffa7c46120211bd5bceab53adb6"
 # These host-side modules never appear in staged_paths() or stage_student().
+# Paths inside the pinned pre-rename revisions (renamed on 7 December 2026).
 HOST_FILES = {
     "src/pii_anonymizer/cloud_training.py",
     "src/pii_anonymizer/student_attempts.py",

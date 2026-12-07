@@ -409,6 +409,8 @@ gh variable set WIF_PROVIDER --repo "$REPO" \
 gh variable set WIF_SERVICE_ACCOUNT --repo "$REPO" --body "$CI"
 ```
 
+Repository rename (7 December 2026). The repository is now `NoeBerdoz/poyamask`; the condition's `workflow_ref` is `NoeBerdoz/poyamask/.github/workflows/training.yml@refs/heads/main`, set with `gcloud iam workload-identity-pools providers update-oidc github --attribute-condition=…`. The release service `pii-backend` was not redeployed: its image still runs `python -m pii_anonymizer.backend`.
+
 The workflow uses a credential file that can request a fresh OIDC token.
 Test access beyond the first token's lifetime. Verify WIF rejects a fork and a non-main ref.
 For the negative checks, use an auth-only probe with no MLflow secrets or job submission.
@@ -610,6 +612,8 @@ gc iam service-accounts create github-demo-publisher --project="$P"
 bind_demo_wif add-iam-policy-binding "$GATE" training-gate
 bind_demo_wif add-iam-policy-binding "$PUBLISH" demo-publish
 ```
+
+Repository rename (7 December 2026). The repository is now `NoeBerdoz/poyamask`; the condition's `workflow_ref` is `NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main`, set with `gcloud iam workload-identity-pools providers update-oidc github --attribute-condition=…`.
 
 **Grant object access.** Use the following commands even if the WIF setup
 already exists. For a fresh setup, run the one-time role creation command in

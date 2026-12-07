@@ -22,9 +22,9 @@ defineProps<{ v: SideView }>()
 
 <template>
   <aside class="ad-side">
-    <div class="ad-brand" aria-label="PII anonymizer">
+    <div class="ad-brand" aria-label="PII pseudonymizer">
       <span class="ad-cow" aria-hidden="true" v-html="cow" />
-      <span class="ad-line ad-dark" style="width: 54px" />
+      <span>PII pseudonymizer</span>
     </div>
 
     <ul class="ad-nav" aria-hidden="true">
@@ -87,6 +87,7 @@ defineProps<{ v: SideView }>()
   align-items: center;
   gap: 8px;
   padding: 0 3px;
+  font-size: 12px;
 }
 .ad-cow {
   flex: none;

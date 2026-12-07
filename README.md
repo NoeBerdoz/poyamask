@@ -4,7 +4,7 @@ A prompt to a cloud LLM often carries personal data, such as a name, an AVS numb
 
 The detector is a small model that we trained ourselves. We fine-tuned a large public model, [GLiNER2-PII](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi), into our teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
 
-We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. The repository and the Python package keep their first names, `tsm-machledata-anonymizer` and `pii_pseudonymizer`.
+We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. The scripts in `results/` run at the tag `pre-pseudonymizer-rename`.
 
 ## How it works
 
@@ -22,7 +22,7 @@ sequenceDiagram
         participant Cloud
     end
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
-    Note over App: Model finds 2 values to anonymize<br/>with placeholders
+    Note over App: Model finds 2 values to pseudonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
     Note over Cloud: The LLM sees placeholders<br/>for the detected values
     Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
@@ -99,7 +99,7 @@ You need git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 and t
 
 ```sh
 git clone https://github.com/NoeBerdoz/poyamask.git
-cd tsm-machledata-anonymizer
+cd poyamask
 uv sync                     # dev, tracking and engine groups, with PyTorch and GLiNER2
 uv run pytest               # the tests, none should fail
 uv run ruff check           # lint, as in CI
@@ -144,7 +144,7 @@ The app runs on http://127.0.0.1:8501, which only your laptop can open, and load
 
 <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 
-The screenshot comes from a test run with the public model and a local backend.
+The screenshot comes from a test run with the public model and a local backend. It was taken before the rename on 7 December 2026, so the app's title still reads "PII anonymizer".
 
 ### Install an approved model
 
@@ -167,7 +167,7 @@ The app and the backend read these environment variables.
 | --- | --- | --- | --- |
 | `PII_MODEL_DIR` | app | none | Model folder, when `PII_MODEL_CHANNEL` is not set |
 | `PII_MODEL_CHANNEL` | app, backend | not set in the app, `release` in the backend | `release` or `demo`. The app installs the approved models of this channel, and the backend offers them |
-| `PII_MODEL_STORE` | app | `~/.pii-anonymizer/models` | Where installed models and their history live |
+| `PII_MODEL_STORE` | app | `~/.pii-anonymizer/models` (name kept from before the rename, so installed models stay) | Where installed models and their history live |
 | `PII_BACKEND_URL` | app | `http://127.0.0.1:8000` | The backend the app calls |
 | `PII_BACKEND_TOKEN` | app, backend | none | Shared token, the same on both sides |
 | `PII_APP_PORT` | app | `8501` | Port of the app |

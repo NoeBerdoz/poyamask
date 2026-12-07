@@ -40,7 +40,7 @@ the language of the user."""
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 init_sentry()
-app = FastAPI(title="PII anonymizer backend")
+app = FastAPI(title="PII pseudonymizer backend")
 
 
 class ContentTooLong(Exception):

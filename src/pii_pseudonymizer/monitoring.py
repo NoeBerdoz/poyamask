@@ -54,7 +54,7 @@ def init_sentry(transport=None) -> None:
         before_send=_drop_text,
         before_send_metric=_drop_metric_details,
         # A fixed name in place of the host name of the laptop.
-        server_name="pii-anonymizer",
+        server_name="pii-pseudonymizer",
     )
 
 

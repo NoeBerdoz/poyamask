@@ -629,7 +629,7 @@ in the round 3 report with `--carry-attempts`. The driver checks the staged
 training files against the receipt before it carries submission 1 to the new
 revision, with the original submission ID and fingerprint in the history.
 
-To continue the frozen `4d8a525` experiment from a launcher-only revision,
+Since the rename on 7 December 2026, no new continuation can start from a later revision; existing receipts still validate. To continue the frozen `4d8a525` experiment from a pre-rename launcher-only revision, use `pii_anonymizer.cloud_training` and
 pass `--continue-experiment "$EXPERIMENT"` and
 `--continuation-receipt .review/round3-placement-recovery.json` to the grid and
 both full runs. Point to the original experiment directory and run one launcher
@@ -925,7 +925,7 @@ uv run --offline python -m pii_pseudonymizer.cloud_training --full \
 ```
 
 For the approved launch, run the same command without `--plan` from the
-published worker revision. The launcher downloads and verifies the final
+published worker revision, which predates the rename, so the module there is `pii_anonymizer.cloud_training`. The launcher downloads and verifies the final
 archive in the successful attempt directory. Use that directory for
 `QAT_ATTEMPT`.
 
