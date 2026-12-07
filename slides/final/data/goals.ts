@@ -15,7 +15,10 @@
 //
 // Not on the slide: the O2 paired app run with the student (20 prompts) has no committed result
 // yet (results/o2/ holds only the baseline). Add it here once its file is committed.
-import { pct, type Count } from './util'
+import { pct } from './util'
+// T2-final counts, models alone, same run, each with its line in the report:
+// student 905/1,121 hidden and 11,723/12,898 precision, published 951/1,121 and 12,051/13,120
+import { T2F } from './t2final'
 
 export type GoalStatus = 'met' | 'missed' | 'pending'
 
@@ -28,14 +31,6 @@ export type Goal = {
   done?: string | string[] // parts that passed, one line each
   missed?: string | string[] // parts that failed, one line each
   todo?: string | string[] // parts still to measure, one line each
-}
-
-// T2-final, 1,121 values in 100 texts, models alone, same run (results/t2-final/final-evaluation.json)
-const T2F = {
-  // :309-310 "strict_recall": "905/1121", "char_precision": "11723/12898" (the delivered student, int8)
-  student: { hidden: { n: 905, of: 1121 } as Count, precision: { n: 11723, of: 12898 } as Count },
-  // :998-999 "strict_recall": "951/1121", "char_precision": "12051/13120" (GLiNER2-PII as published)
-  published: { hidden: { n: 951, of: 1121 } as Count, precision: { n: 12051, of: 13120 } as Count },
 }
 
 export const GOALS: Goal[] = [
