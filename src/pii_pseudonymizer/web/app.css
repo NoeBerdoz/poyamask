@@ -147,6 +147,17 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .brand strong { font-weight: 500; font-size: 17px; letter-spacing: -.01em; }
 .brand .cow { display: inline-block; width: 30px; margin-left: 8px; vertical-align: -1px; }
 .brand-sub { font-size: 12.5px; color: var(--muted-2); }
+.brand { position: relative; padding-right: 40px; }
+/* The light and dark switch (theme.js). It shows the theme a click turns on: a moon in light, a sun in dark. */
+.theme { position: absolute; top: -3px; right: 0; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--muted-2); transition: color .2s, background-color .2s; }
+.theme:hover { color: var(--ink); background: var(--hair-2); }
+.theme svg { grid-area: 1 / 1; }
+.theme .sun, :root[data-theme="dark"] .theme .moon { display: none; }
+:root[data-theme="dark"] .theme .sun { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme .moon { display: none; }
+  :root:not([data-theme="light"]) .theme .sun { display: block; }
+}
 
 /* Easter egg: the message "cow" starts a poya over the whole page (app.js, cowParade). */
 .cow-parade { position: fixed; inset: 0; z-index: 1000; background: var(--paper); cursor: pointer; animation: cow-fade 5s linear forwards; }
