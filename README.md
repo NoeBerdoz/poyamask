@@ -18,14 +18,14 @@ sequenceDiagram
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
     Note over App: Model finds 2 values to anonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
-    Note over Cloud: The LLM sees<br/>placeholders only
+    Note over Cloud: The LLM sees placeholders<br/>for the detected values
     Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
     Note over App: Puts the real values back
     App-->>You: Reminder: Marie Dupont,<br/>AVS 756.1234.5678.97,<br/>please sign her contract.
 ```
 
 - **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`).
-- **The same text always gets the same placeholder.** The mapping table stays in the app's memory and never leaves the laptop.
+- **Within a conversation, the same detected value always gets the same placeholder.** The mapping table stays in the app's memory and never leaves the laptop.
 - **The backend** runs on Cloud Run. It refuses any request without the shared token `PII_BACKEND_TOKEN`, and it sends the text to the cloud LLM, Gemini in our deployment, through the OpenAI-compatible Chat Completions API (`backend.py`).
 - **Nothing is sent when something fails**, for example when the model is missing or a file cannot be read. The app tells you instead.
 
@@ -63,7 +63,7 @@ flowchart TB
 | `quantization.yml` | changes to the compression or evaluation code | the int8 and pruning tests |
 | `training.yml` | by hand, and on pipeline changes to `main` when the repository variable `TRAINING_ON_PUSH` is `true` | By hand you choose `train` or `delivered-student`. `train` runs `dvc repro`, which trains on Vertex AI and gates the result. `delivered-student` runs the release gate on the delivered model |
 | `demo-publish.yml` | by hand | the gate scenarios of the demonstration, then approval and publication |
-| `mlflow-proof.yml` | pull requests that change `ops/mlflow/` | a login proof against the MLflow server |
+| `mlflow-proof.yml` | pull requests that change `ops/mlflow/` (not drafts or forks), or by hand | a login proof against the MLflow server |
 | `slides.yml` | changes to `slides/` on `main` | publishes the seminar talk on GitHub Pages |
 
 ## Results
