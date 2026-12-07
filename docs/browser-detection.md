@@ -2,122 +2,194 @@
 
 Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the personal data in the visitor's browser. The page downloads the approved model, checks it, and runs it on the visitor's machine. Only the masked text goes to our backend, as in the app today.
 
-This page records the choices and the plan. Nothing here is built yet.
+**The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page and our backend, hosted on a server of the project owner, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
-## The decision
+**Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Nothing runs in a browser yet.
 
-**We use [candle](https://github.com/huggingface/candle), compiled to WebAssembly, for the whole pipeline.** The tokenizer, the label prompts, the encoder, the GLiNER2 heads, the span decoding, the threshold and the app's placeholder rules are all typed Rust in one crate. The page is a thin HTML and JavaScript shell around it.
+## The decision: ONNX Runtime Web
 
-What decided it:
+On 7 December 2026 we chose [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html) (ORT Web) and set aside the Rust plan of the first study. Two independent reviews reached the same conclusion for these reasons:
 
-1. **candle already has our encoder.** `candle-transformers` 0.11 has a DeBERTa-v2 model ([`debertav2.rs`](https://github.com/huggingface/candle/blob/0.11.0/candle-transformers/src/models/debertav2.rs)) with everything our student's config uses: disentangled attention with `c2p` and `p2c`, `share_att_key`, log-bucket relative positions (`position_buckets` 256), and layer norm on the relative embeddings. Its weight names are the Hugging Face names, so our encoder weights load without renaming. The other options would need us to write this attention ourselves, or to export it to ONNX first.
-2. **Int8 runs on the CPU in WebAssembly.** candle's quantized matrix product has WebAssembly SIMD kernels for its 8-bit format `Q8_0` ([`simd128.rs`](https://github.com/huggingface/candle/blob/0.11.0/candle-core/src/quantized/simd128.rs)). The heads are small and also run in candle.
-3. **The tokenizer compiles to WebAssembly.** The [`tokenizers`](https://github.com/huggingface/tokenizers) crate (0.23) reads our `tokenizer.json` as it is. For WebAssembly it is built without default features and with `unstable_wasm`, which replaces the C regex library with `fancy-regex`. candle's own BERT example in the browser does the same ([Cargo.toml](https://github.com/huggingface/candle/blob/0.11.0/candle-wasm-examples/bert/Cargo.toml)).
-4. **One language, one file.** Everything that decides a span is Rust, so the same code runs natively for the gate and in the browser for the visitor.
+1. **One graph holds all the neural network.** A GLiNER2 exporter for the same encoder family (mDeBERTa-v3) already puts the encoder, the span head, the count head and one step of the count GRU into a single ONNX graph ([`onnx-community/gliner2-multi-v1-agent-ONNX`](https://huggingface.co/onnx-community/gliner2-multi-v1-agent-ONNX), `conversion/export_onnx.py`). Entity extraction only reads the first instance of the GRU, so one step is enough. We adapted this idea to our student (below).
+2. **The JavaScript stays thin.** It computes no layer. It splits words, builds the prompt, reads the scores above 0.40 and masks the text, in about 300 lines. JavaScript regular expressions support lookbehind, so the rules of `rules.py` port as they are.
+3. **The gate scores the same file.** Python runs the same `.onnx` file with ONNX Runtime in CI. One file, one SHA-256, one verdict.
+4. **The other options cost more.** candle has no quantized DeBERTa (see the last section). tract cannot run int8 on WebGPU and needs an ONNX export anyway.
 
-What we give up: **candle has no WebGPU backend** (its backends in 0.11 are CPU, CUDA and Metal). The page runs on the CPU, single-threaded at first. If the measured time per text is too slow, the fallback is to run only the encoder with tract and its WebGPU backend, and keep the rest of the crate (see below). The crate keeps the encoder behind one function so that this swap stays small.
+What we accept: dynamic int8 runs on the CPU (WebAssembly with SIMD and threads), not on WebGPU. Threads need the COOP and COEP headers on the page. A WebGPU file (for example `MatMulNBits`) would be another artifact with its own gate.
 
-### The options we compared
+## The single-graph export
 
-| | candle | tract | burn |
-|---|---|---|---|
-| DeBERTa-v2 disentangled attention | Built in (`debertav2.rs`) | Through an ONNX export of the encoder | Not built in: we would write it |
-| How the weights get in | safetensors or GGUF, Hugging Face names | ONNX or NNEF | safetensors or PyTorch import into a model we write, or ONNX converted to Rust code |
-| 8-bit in WebAssembly | `Q8_0` weights with SIMD kernels, activations quantized in blocks of 32 | ONNX `DynamicQuantizeLinear`, `MatMulInteger`, `QLinearMatMul`, with int8 kernels for WebAssembly | Quantization exists, not checked on our model |
-| WebGPU | No | Yes (`tract-wgpu` 0.23) | Yes (CubeCL WebGPU backend) |
-| Tokenizer | `tokenizers` crate, same as the others | same | same |
-| Maturity | Hugging Face, many models, browser examples in the repository | Sonos, in production, browser demos | Active, but no ready DeBERTa |
+`scripts/onnx/export_student.py` exports the delivered fp32 student: checkpoint SHA-256 `a551e7b5…3bfd3a`, training run `68b15592…`, 6 layers, 82,857-token vocabulary, ordered `POLICY31` prompts. The script checks the archive hash before it reads anything.
 
-Sources: candle [0.11.0 source](https://github.com/huggingface/candle/tree/0.11.0) (crates.io has 0.11.1, which has no tag yet), tract [README](https://github.com/sonos/tract) and [ONNX ops at v0.23.11](https://github.com/sonos/tract/tree/v0.23.11/onnx/src/ops), burn [README](https://github.com/tracel-ai/burn). ONNX Runtime Web was left out by the project owner's choice: it would put the GLiNER2 logic in JavaScript.
-
-## The model artifact
-
-**This is a new artifact.** It has new weights on disk, a new 8-bit scheme and new code that runs it. It must be scored on T2-dev and pass the release gate, paired against the champion in the same job, before anyone uses it. Until then the page may only say "prototype".
-
-The export path:
-
-1. Start from the **fp32 checkpoint** of the delivered student, SHA-256 `a551e7b5…3bfd3a`, from its training run ([gcp-setup.md](gcp-setup.md)). We do not start from the int8 state dict: it is PyTorch's own packed format, and quantizing its values again would round twice.
-2. A Python script writes the fp32 weights to one safetensors file, with the Hugging Face names for the encoder and GLiNER2's names for the heads, plus the configs and the reference outputs used for parity.
-3. A native Rust command converts it to one GGUF file: every 2-D weight in `Q8_0`, the biases, layer norms and relative embeddings in f32. The unused classification head is dropped.
-4. The page downloads this GGUF file and `tokenizer.json`.
-
-Sizes, from the parameter count of the student (136,119,573 parameters):
-
-| Form | Bytes |
-|---|---|
-| Delivered int8 folder today | 154,172,538 |
-| fp32 safetensors (export step only) | about 545 MB |
-| `Q8_0` GGUF without the classification head | about 143.6 MB |
-| plus `tokenizer.json` | 5.2 MB |
-| Download, gzip on the wire (estimate) | about 125 MB |
-
-The `Q8_0` file stays under the O3 limit of 155,555,553 bytes. A 4-bit file (about 80 MB) is possible later, as another new artifact with its own gate.
-
-Two numeric choices are fixed before T2-dev is read. The prompts stay `POLICY31` in order, and the threshold stays 0.40. Our int8 student keeps float activations in the six feed-forward output projections because one outlier erased small values ([baselines.md](baselines.md#why-we-changed-the-int8-policy-2026-11-18)). `Q8_0` quantizes activations in blocks of 32, so one outlier only affects its own block. We compare two variants on T2-val and the public validation set: all weights in `Q8_0`, and the same with those six projections kept in f32. We lock one of them before scoring T2-dev, by agreement with the fp32 student.
-
-## Parity with Python
-
-The Rust pipeline must give the same spans as Python on the same texts. We check it stage by stage, on the 100 T2-dev texts, with the fp32 weights first, so that a difference points to code and not to quantization.
-
-| Stage | What we compare | Tolerance |
+| Inputs | Shape | Meaning |
 |---|---|---|
-| Word split | GLiNER2's word regex and the engine's 384-word chunks: words, start and end offsets | Exact. Offsets are counted in Unicode code points, as in Python. JavaScript uses UTF-16, so the shell converts. |
-| Text normalization | The `.` that GLiNER2 adds when a text does not end with `.`, `!` or `?`, and the lowercasing of words | Exact |
-| Token ids | The prompt `( [P] entities ( [E] account_id … ) )`, `[SEP_TEXT]`, then each word's sub-tokens, without `[CLS]` or `[SEP]`, and the position of each word's first sub-token | Exact |
-| Encoder output | Hidden states for every token | Max absolute difference ≤ 1e-3, cosine ≥ 0.9999 |
-| Count head | The predicted count (zero means no entities) | Exact |
-| Span probabilities | Sigmoid of each (label, start, width) score | Max absolute difference ≤ 1e-3 |
-| Decoding | Spans above 0.40 per label, then greedy by confidence, no overlaps within a label | Exact when fed Python's probabilities. With Rust's own probabilities, any difference must come from a Python probability within 0.01 of 0.40, and each one is listed. |
-| Placeholders | Rules (AVS, IBAN, phone, e-mail), the search for repeated values, the merge, and the numbering of `<PERSON_1>` | Exact on the same spans |
+| `input_ids`, `attention_mask` | `[1, tokens]` | the GLiNER2 prompt, then the words of the text |
+| `word_positions` | `[1, words]` | the first token of each word |
+| `schema_positions` | `[1, 32]` | the `[P]` token, then the 31 `[E]` tokens |
 
-Then the int8 artifact. Exact parity with the Python champion is not expected, because the 8-bit scheme differs. That difference is what the gate measures. We also report how many T2-dev spans agree with the champion, for information.
+| Outputs | Shape | Meaning |
+|---|---|---|
+| `count_logits` | `[1, 20]` | if the largest is at index 0, the text has no entity |
+| `span_logits` | `[1, 31, words, 8]` | a score for each (label, first word, width of 1 to 8 words), before the sigmoid; `-inf` past the last word |
 
-Finally, native against WebAssembly: the same artifact must give the same spans in the browser as the native command that the gate scores. Any difference is listed with its probabilities.
+What we changed from the upstream exporter:
 
-## The LLM call from a public page
+- **No classifier.** Entities do not use it.
+- **GLiNER2 2.1.0's own span scorer.** The graph uses the same factorized scorer (`score_queries`) as the Python detector, so both compute the same operations.
+- **One file with the weights inside.** `student-fp32.onnx` is 541,166,056 bytes, opset 18, standard operators only.
+- **A check of the GRU step on our weights.** The first instance is identical after 1, 2, 4 or 20 steps (difference 0.0).
 
-The page cannot carry the backend token, because anyone can read a page's code.
+Two exports from the same checkpoint and the same versions give the same SHA-256: `faf215a2…ddae74d4`. The versions are torch 2.15.0, onnx 1.23.2, onnxscript 0.7.2 and onnxruntime 1.32.0. The upstream exporter is under the Apache License 2.0. The script credits it in its header.
 
-- **Access.** We hand out one invite code per person. The backend keeps only a hash of each code, in Secret Manager. The page sends the code with each request.
-- **Limits.** Each code has a daily number of requests. A global limit stays below the free Gemini quota, for example 10 requests per minute. We set Cloud Run to at most one instance, so a counter in memory is exact. A restart resets it, which is acceptable for a demonstration.
-- **Browser rules.** The backend accepts only the page's origin (CORS). It still receives only masked text, as today.
+## The thin JavaScript shell
 
-### The model download and its check
+`scripts/onnx/onnx_shell.py` is the shell in Python. It does not import GLiNER2, so the parity check below proves that its rules are complete. The browser will do the same steps in JavaScript:
 
-1. The page has the approved model's SHA-256 and gate run ID built in, from the passing gate record. A new model means a new page version.
-2. It downloads the GGUF file and `tokenizer.json` from a public Cloud Storage object (with CORS for the page's origin) and keeps them in the browser's Cache Storage.
-3. Before each load, it computes the SHA-256 with WebCrypto (`crypto.subtle.digest`) and compares it with the built-in value. A mismatch deletes the cached copy and stops: no detection runs on an unchecked file.
+1. Cut the text into the engine's chunks of 384 words with 64 words of overlap (`engine.py`).
+2. In each chunk, keep the text from the first to the last GLiNER2 word. Add a `.` if it does not end with `.`, `!` or `?`.
+3. Split the words with GLiNER2's word pattern (URLs, e-mails, `@names`, words joined by `-` or `_`, any other visible character). Lowercase them and keep the first 384.
+4. Build `( [P] entities ( [E] account_id … [E] username ) ) [SEP_TEXT]` and the words. Tokenize each piece on its own with `tokenizer.json`, without `[CLS]` or `[SEP]`.
+5. Run the graph. If the count's largest logit is at index 0, there is nothing.
+6. For each label, keep the spans with sigmoid ≥ 0.40 that end inside the text. Sort them by score (a stable sort) and keep a span only if it overlaps no span already kept.
+7. Move the offsets back to the whole text, then apply the rules and the masking of `engine.py`.
 
-WebCrypto hashes the whole file in memory, about 150 MB. Expect a peak of roughly 300 to 450 MB of memory while the model loads.
+Points that need care in JavaScript:
 
-## The implementation plan
+- Python's `\w` is not JavaScript's `\w`. The port needs `\p{L}\p{N}_` plus the Unicode marks, with the `u` flag.
+- Python counts offsets in code points, JavaScript in UTF-16 units. Emoji and other characters outside the basic plane shift the offsets.
+- The tokenizer must give the same ids as Python for every word (Unigram, Metaspace, NFC). We test it before anything else.
+- For the threshold, `float32 ≥ 0.4` and the double comparison give the same result, as long as the sigmoid is computed the same way.
 
-One step per pull request. Each step ends with a check that anyone can run.
+## Results of phase 1
 
-1. **Install the toolchain.** Only with the owner's yes: `rustup` with stable Rust, the `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version of the `wasm-bindgen` crate in `Cargo.lock`.
-   *Done when:* `cargo --version`, `rustup target list --installed` and `wasm-bindgen --version` print versions.
-2. **Reference export (Python).** A script writes the fp32 student to safetensors with the configs, and a reference file for the first five T2-dev texts: word offsets, token ids, encoder output, predicted count, span probabilities and final spans.
-   *Done when:* the script reloads the safetensors into GLiNER2 and gets the same spans as the fp32 checkpoint on those five texts.
-3. **Tokenizer and prompts in Rust.** A native crate `browser/detector` with the word split, the label prompt and the token ids.
-   *Done when:* the token ids are exactly the reference ids on all 100 T2-dev texts.
-4. **Encoder in fp32.** Load the safetensors with candle's DeBERTa-v2.
-   *Done when:* the hidden states meet the tolerance on the five reference texts. This step is the feasibility spike: if it fails, stop and reconsider the runtime.
-5. **Heads and decoding.** Count head, count GRU, span scoring, sigmoid, threshold 0.40, the greedy decoding, and the 384-word chunking of the engine.
-   *Done when:* the spans equal Python's fp32 spans on all 100 T2-dev texts, apart from listed near-threshold cases.
-6. **Placeholder rules.** Port `rules.py` and `mask()` from `engine.py`. Rust's `regex` has no lookbehind, so the boundary checks are written as code.
-   *Done when:* the masked texts and mappings equal Python's for the same spans on all 100 texts and on the tests of `tests/test_engine.py`.
-7. **`Q8_0` export.** The native command writes the GGUF file and prints its SHA-256 and size. Choose between the two variants on T2-val and the public validation set, and lock the choice.
-   *Done when:* the file is under 155,555,553 bytes and the choice is written in this page before any T2-dev score.
-8. **Gate scoring.** A detector `rust-q8` in `evaluate.py` runs the native command and reads its spans. The release job scores it paired with the champion.
-   *Done when:* the job writes PASS or FAIL for the artifact's SHA-256, with exact counts.
-9. **WebAssembly build.** Build the crate for `wasm32-unknown-unknown` with SIMD, with `wasm-bindgen` exports `load(model, tokenizer)` and `detect(text)`.
-   *Done when:* a headless browser gives the same spans as the native command on the 100 T2-dev texts, or each difference is listed.
-10. **The page.** Download, cache, SHA-256 check, detection, masking, the call to the backend with an invite code, and restoration.
-    *Done when:* the page works offline after the first load, refuses a modified model file, and shows the time per text.
-11. **Speed.** Measure the time per text on the reference laptop on the 30-text latency sample, in Chrome and Firefox.
-    *Done when:* p50 and p95 are in [final-results.md](final-results.md). If they are too slow, open an issue for tract with WebGPU on the encoder.
+### fp32 parity with Python
 
-## Status
+`scripts/onnx/parity.py` runs each text through the PyTorch student in GLiNER2 2.1.0, as the app and the gate run it, and through the shell with ONNX Runtime on the CPU. Hooks record what Python computes. The 25 texts are 5 invented fixtures and 20 T2-dev texts, the first five of each language. The fixtures are short, multilingual, no entity, unusual characters, and a long text of four engine chunks. T2-dev is used for parity only: no score is computed. Full numbers: [onnx-parity.json](../results/browser/onnx-parity.json).
 
-- Toolchain: not installed. The study found no `rustup`, `cargo`, `rustc`, `wasm-pack` or `wasm-bindgen` on the development laptop, so the Rust spike (step 4) has not run.
-- Python side of the spike: the delivered int8 student, run on the first T2-dev text, builds a 297-token input for 98 words. The input starts with `(` and has no `[CLS]`. It finds 12 spans in 0.10 s, natively on an Apple M5 Max with PyTorch's default threads. These are the reference numbers that the Rust pipeline must reach.
+| Check | Result |
+|---|---|
+| Token ids and gather positions | identical on 25/25 texts (28 chunks) |
+| Count logits | largest difference 2.1e-5; the predicted count is the same everywhere (smallest gap between the top two counts: 0.19) |
+| Span scores after the sigmoid | largest difference 8.2e-6 |
+| Span logits | largest difference 1.15e-3, at logits around -100 (relative difference 3.9e-5); 5.8e-5 where \|logit\| ≤ 10, the range where the threshold can be crossed |
+| Labelled spans at 0.40 with `POLICY31` | **identical on 25/25 texts, 449 spans**, including 14 candidates within 0.01 of the threshold |
+| Masked text of `engine.mask()` | identical on 25/25 texts |
+
+The aim of 1e-5 holds for the scores, not for every raw logit. The rest is float32 rounding from different matrix kernels, not a code difference: ONNX Runtime with all its graph optimizations off still differs from PyTorch by about 2e-4 on the largest logits.
+
+### Int8 first look (no gate, no score)
+
+`scripts/onnx/quantize_student.py` builds the int8 file from the fp32 graph. It follows our Python policy ([baselines.md](baselines.md#why-we-changed-the-int8-policy-2026-11-18)):
+
+- 55 linear layers with a constant weight use ONNX Runtime's dynamic int8: int8 weights per tensor, uint8 activations quantized at run time.
+- The six feed-forward output projections keep float activations. Their weights stay in int8 (per tensor, symmetric, as in PyTorch) and a `DequantizeLinear` node expands them.
+- The word table uses uint8 with one scale and one float zero point per row, as PyTorch's quantized embedding. These weights equal the delivered PyTorch int8 student's weights, apart from about 80 of 63.6 million table values that round one step apart.
+
+| File | Bytes |
+|---|---:|
+| `student-int8.onnx` (SHA-256 `cf2c7bcb…4c8c152`) | 140,263,386 |
+| plus `tokenizer.json` and `labels.json` | 5,196,663 |
+| Total to download | 145,460,049 |
+| O3 limit | 155,555,553 |
+
+Span agreement on the same 25 texts:
+
+| Comparison | Result |
+|---|---|
+| ONNX int8 and the delivered PyTorch int8 student | 427 and 427 spans, 421 in both; identical on 16/25 texts |
+| ONNX int8 and PyTorch fp32 | identical on 16/25 texts |
+| PyTorch int8 and PyTorch fp32 (for scale) | identical on 17/25 texts |
+
+PyTorch int8 ran with QNNPACK on this ARM laptop, not with the oneDNN settings of the x86 gate. The two int8 versions differ about as much from each other as each differs from fp32. Only the gate can say whether the ONNX file protects as much as the champion.
+
+### Speed of native ONNX Runtime on this laptop
+
+An Apple silicon laptop, macOS 27.2.1, 4 intra-op threads, 1 inter-op thread, the 30 latency texts, 5 warm-up calls and 10 timed calls per text, so 300 calls. The load average was about 2.3. These are not reference-laptop numbers. Full numbers: [onnx-latency.json](../results/browser/onnx-latency.json).
+
+| Runtime and file | p50 (ms) | p95 (ms) |
+|---|---:|---:|
+| ONNX Runtime 1.32.0, fp32 | 27.10 | 40.11 |
+| ONNX Runtime 1.32.0, int8 | 30.98 | 45.80 |
+| PyTorch 2.15.0, fp32 student | 44.65 | 59.42 |
+| PyTorch 2.15.0, int8 student (QNNPACK) | 106.37 | 146.48 |
+
+The ONNX int8 file is not faster than fp32 on this ARM CPU. In the browser, WebAssembly is slower than native code: we must measure it, on the reference laptop too.
+
+## The int8 plan
+
+1. **Choose on validation, then freeze.** Before T2-dev is read with an ONNX file, compare at most two int8 variants on T2-val and the public validation set: this one, and the same with per-channel weights if it loses recall. Lock one file and write its SHA-256 here.
+2. **Score it in the gate.** The browser file is a new artifact. It gets one SHA-256 over the `.onnx` file, `tokenizer.json` and `labels.json`. It is scored on T2-dev and paired against the champion in the same release job, on the same runner, with the same five checks as the app. It gets an MLflow record only if it passes.
+3. **Prove that the browser runs the scored path.** The page must give the same spans as the Python ONNX detector on the 100 T2-dev texts, or list each difference with its probabilities.
+
+Until step 2 passes, the page is a prototype and is never used on real data.
+
+## The VPS demonstration
+
+The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
+
+- **What leaves the browser.** Only the masked text goes to the backend, as in the app. The page never holds the Gemini key.
+- **Access.** One access code for the talk, shown on the last slide and stored as a hash on the server. The code expires after the talk.
+- **Limits.** A limit per IP address and a global limit below the free Gemini quota. A maximum text length. A switch that turns the LLM call off. No prompt or answer in the logs.
+- **Data.** Only invented examples, which the page offers as buttons.
+
+## Implementation plan
+
+One pull request per step, each about half a day of work. Each step ends with a check that anyone can run.
+
+**Phase 2: the page on a laptop**
+
+1. **Reference fixtures.** A Python command writes, for the 25 parity texts and the 100 T2-dev texts, the token ids, the positions and the spans of `onnx_shell.py`, for fp32 and int8.
+   *Done when:* the JSON file is in the repository and the command rebuilds it identically.
+2. **JavaScript shell.** Port `onnx_shell.py` to a module, with ORT Web and the tokenizer (`onnxruntime-web` and `@huggingface/transformers` at pinned versions, installed only with the owner's yes).
+   *Done when:* in Node, the token ids, positions and spans equal the fixtures exactly, for fp32 and int8.
+3. **Rules and masking in JavaScript.** Port `rules.py`, `mask()` and `restore()`.
+   *Done when:* the masked texts and mappings equal Python's on the cases of `tests/test_engine.py` and on the 100 T2-dev texts.
+4. **The static page.** Download, cache, SHA-256 check with WebCrypto against the value built into the page, detection in a Web Worker, the masked text and the time per text.
+   *Done when:* it works offline after the first load, it refuses a modified model file, `crossOriginIsolated` is true, and the network panel shows that no text leaves the page.
+5. **Browser speed.** The 30 latency texts in Chrome and Firefox, on the reference laptop and on an Apple silicon laptop.
+   *Done when:* p50 and p95 are in this page.
+
+**Phase 3: the gate**
+
+6. **ONNX detector in Python.** Move the shell to `src/pii_anonymizer/`, add the detector to `evaluate.py`, and add `onnxruntime` to the project's dependencies (owner's yes).
+   *Done when:* the evaluation of the ONNX file writes counts, the runtime and the SHA-256, and the tests pass.
+7. **Variant choice on validation.** Step 1 of the int8 plan.
+   *Done when:* the chosen SHA-256 is written here before any T2-dev score of an ONNX file.
+8. **Paired release job.** The job scores the ONNX archive and the champion together and records the verdict in MLflow.
+   *Done when:* the job writes PASS or FAIL for the archive's SHA-256, with exact counts, and a FAIL publishes nothing.
+9. **Browser against gate.** A headless browser runs the 100 T2-dev texts.
+   *Done when:* the spans equal the Python ONNX detector's, or each difference is listed.
+
+**Phase 4: the server**
+
+10. **Hosting.** HTTPS, the COOP and COEP headers, `application/wasm`, long cache for the model files.
+    *Done when:* the page loads from a phone and a laptop on another network and runs with threads.
+11. **Backend.** The existing backend container, the Gemini key on the server only, CORS for the page's origin.
+    *Done when:* a masked prompt gets an answer and the page restores it.
+12. **Access and limits.** The access code, the limits, the switch and the logs without content.
+    *Done when:* a script shows a refusal without the code and beyond each limit, and the logs contain no prompt.
+13. **Rehearsal.** A dry run with three devices, and a fallback (a local copy and a recording).
+    *Done when:* the dry run passes and the link and QR code are on the last slide.
+
+## Reproduce phase 1
+
+In a separate environment (`.venv-onnx`, not in `uv.lock`) with the locked project versions plus onnx 1.23.2, onnxscript 0.7.2 and onnxruntime 1.32.0. `.pipeline/` is ignored by git.
+
+```sh
+P=.venv-onnx/bin/python A=<delivered fp32 model.tar.gz> O=.pipeline/onnx
+export HF_HUB_OFFLINE=1
+$P scripts/onnx/export_student.py $A $O
+mkdir -p .pipeline/fp32 && tar -xzf $A -C .pipeline/fp32
+$P scripts/onnx/quantize_student.py $O/student-fp32.onnx .pipeline/fp32 $O/student-int8.onnx
+$P scripts/onnx/parity.py .pipeline/fp32 $O/student-fp32.onnx results/browser/onnx-parity.json \
+  --int8 $O/student-int8.onnx --int8-folder models/student/student-distilled-int8
+$P scripts/onnx/latency.py results/browser/onnx-latency.json \
+  --onnx fp32=$O/student-fp32.onnx --onnx int8=$O/student-int8.onnx \
+  --pytorch-fp32 .pipeline/fp32 --pytorch-int8 models/student/student-distilled-int8
+```
+
+The fp32 archive is the delivered student's training checkpoint in the MLflow artifacts ([model-registry.md](model-registry.md)).
+
+## Considered and set aside: Rust with candle
+
+The first study planned the whole pipeline in Rust with candle, compiled to WebAssembly. A check of candle 0.11 found three problems. Its DeBERTa-v2 model ([`debertav2.rs`](https://github.com/huggingface/candle/blob/0.11.0/candle-transformers/src/models/debertav2.rs)) is float only, so the 8-bit encoder would be a port of about 1,200 lines. Its quantized embedding expands the whole table to float when it loads, about 254 MB for our vocabulary. Its 8-bit matrix product is built for one token at a time, for language models, and runs on one thread. We estimated 6 to 12 days and several seconds per text, against 2 to 4 days for ORT Web. We would reconsider it only if candle gains a quantized DeBERTa with fast kernels.
