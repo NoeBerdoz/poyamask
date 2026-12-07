@@ -41,11 +41,11 @@ const example = [
   { t: 'Rue Centrale 4', ph: '<ADDRESS_1>', missedByWeaker: true },
   { t: '.' },
 ]
-// The prompt and the two predictions are made up (SCENE_TEXT.example): each caption says so.
+// The prompt and the two predictions are made up: the card heading (SCENE_TEXT.example) says so.
 const captions: [string, string, string] = [
-  `${SCENE_TEXT.example}. A value counts only when fully hidden.`,
-  `${SCENE_TEXT.example}. A weaker model can miss the address.`,
-  `${SCENE_TEXT.example}. Our student hides both values.`,
+  'A value counts only when fully hidden.',
+  'A weaker model can miss the address.',
+  'Our student hides both values.',
 ]
 const weakerCase = GATE_CASES.find((c) => c.id === 'degraded')!
 const studentCase = GATE_CASES.find((c) => c.id === 'student')!
