@@ -16,7 +16,7 @@ sequenceDiagram
     participant App as Client App
     participant Cloud
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
-    Note over App: Finds 2 values to anonymize<br/>with placeholders
+    Note over App: Model finds 2 values to anonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
     Note over Cloud: The LLM sees<br/>placeholders only
     Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
