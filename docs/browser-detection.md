@@ -223,7 +223,7 @@ Validation already says that the precision check is at risk on T2-dev. We score 
 
 `python -m pii_pseudonymizer.onnx_gate score` refuses to run unless the choice file is committed and unchanged, loads the archive only if its SHA-256 equals the frozen one, checks T2-dev against its DVC pointer and `quality_gate.t2_dev_sha256`, verifies the champion like the release job (`verify_champion`, `load_release_int8`), and scores both in one run on the same machine. It compares exact fractions as the release gate does; equality passes. It never overwrites a verdict. Full record: [onnx-gate-t2dev.json](../results/browser/onnx-gate-t2dev.json).
 
-One run on an Apple silicon laptop (Apple M5 Max), choice commit `199111d`, benchmark job `onnx-release-…` in the record:
+One run on an Apple silicon laptop, choice commit `199111d`, benchmark job `onnx-release-…` in the record:
 
 | Check | ONNX per-channel int8 | Champion (PyTorch int8, QNNPACK) | Result |
 |---|---:|---:|---|
@@ -298,7 +298,7 @@ The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so th
 
 | Machine and runtime of the champion | Source | Recall | Character precision |
 |---|---|---:|---:|
-| Apple M5 Max, QNNPACK (this laptop, reference) | W5, reproduced in both ONNX gate runs | 954/1,080 | 12,052/12,724 (94.719 %) |
+| An Apple silicon laptop, QNNPACK (reference) | W5, reproduced in both ONNX gate runs | 954/1,080 | 12,052/12,724 (94.719 %) |
 | Hosted x86_64, engine not logged | Actions run 47450043902 | 951/1,080 | 12,032/12,683 (94.867 %) |
 | Xeon 6975P-C, oneDNN reduced range (twice) | Actions runs 47679087504, 47682085708 | 958/1,080 | 12,083/12,735 (94.880 %) |
 | Xeon Platinum 8573C, oneDNN reduced range | Actions run 47680488755 | 957/1,080 | 12,082/12,818 (94.258 %) |
@@ -313,7 +313,7 @@ Each edge is the lowest or the highest recorded fraction minus the fraction on t
 
 The band has an upper edge because the test asks "the same model?", not "a better model?". A port far above the champion would compute something else. A better model goes through the release gate. The band was taken from the measured spread alone. We did not look at the two ONNX scores to choose it, and it is the same for every port.
 
-**Rule 3.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU, the run must be on the Apple M5 Max, and the champion must reproduce 954/1,080 and 12,052/12,724 in the run or the verdict is FAIL.
+**Rule 3.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU, the run must be on an Apple silicon laptop, and the champion must reproduce 954/1,080 and 12,052/12,724 in the run or the verdict is FAIL.
 
 Before evaluation, the scorer exclusively creates `onnx-gate-reservations/browser-equivalence/<archive-sha256>/reservation.json` in Git's common directory. All linked worktrees share the reservation, and it remains in place if the process is interrupted. The scoring worktree publishes a write-once verdict at `results/browser/score-attempts/browser-equivalence/<archive-sha256>/verdict.json` and copies it to the requested `--out` path if different. The champion rule requires its default native optimization level, `all`.
 

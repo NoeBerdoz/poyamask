@@ -277,7 +277,7 @@ This rule covers NoeBerdoz/poyamask#70.
   proxy for this archive and scores it in the same run as the champion.
   [Runtime parity record](../results/browser/onnx-runtime-parity-2.json)
   It passes if its recall and, separately, its character precision are within
-  the champion's own spread across CPUs, measured from the Apple M5 Max:
+  the champion's own spread across CPUs, measured from an Apple silicon laptop:
   −3/1,080 to +4/1,080 for recall, and about −0.461 to +0.162 points for
   character precision. The band comes only from the champion counts above
   (951 to 958 entities, character precision 12,082/12,818 to 12,083/12,735).
