@@ -143,7 +143,7 @@ Target time 0:40. [speaker] Block 4 starts here: a new speaker.
 
 T2-final is 100 new texts, read once on 7 December. Our student hid 80.7 percent, the big public model 84.8. That is 95 percent of its result, from a model 8 times smaller and 1.7 times faster.
 [click] The control student learned without the teacher, only from the right answers: 75.3. So the teacher added 5 points. Our first teacher: 73.1.
-[click] Every Swiss AVS, IBAN and phone number was hidden. Our rule asked for the public model's score, so goal 1 is missed: the price of a laptop model.
+[click] Every Swiss AVS, IBAN and phone number was hidden. Our rule asked for the public model's score, so goal 1 is missed.
 
 If asked why the gap: we do not know yet. On T2-dev, our development texts, the gap was 0.5 points. Here it is 4.1. We changed no rule after we saw the result.
 If asked about precision: our student's masks were 90.9 percent right, the public model's 91.9. That fails O2.
