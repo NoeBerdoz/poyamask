@@ -11,10 +11,16 @@ We call it pseudonymization, not anonymization, because the mapping table on the
 Here is one message on its way to a cloud LLM and back. The values are fake.
 
 ```mermaid
+---
+config:
+  theme: default
+---
 sequenceDiagram
-    actor You
-    participant App as Client App
-    participant Cloud
+    box rgb(255, 255, 255)
+        actor You
+        participant App as Client App
+        participant Cloud
+    end
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
     Note over App: Model finds 2 values to anonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
@@ -34,17 +40,24 @@ sequenceDiagram
 This part is the team's work in the cloud. You need it only to train, check or release a model.
 
 ```mermaid
+---
+config:
+  theme: default
+---
 flowchart TB
-    subgraph build ["Train and check"]
-        direction LR
-        data[("Data<br/>DVC")] --> train["Train<br/>Vertex AI"] --> eval["Evaluate<br/>T2-dev"] --> gate{"Quality<br/>gate"}
-        gate -- FAIL --> stop(["Stopped"])
+    subgraph card [" "]
+        subgraph build ["Train and check"]
+            direction LR
+            data[("Data<br/>DVC")] --> train["Train<br/>Vertex AI"] --> eval["Evaluate<br/>T2-dev"] --> gate{"Quality<br/>gate"}
+            gate -- FAIL --> stop(["Stopped"])
+        end
+        subgraph ship ["Release"]
+            direction LR
+            approve["Approval"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
+        end
+        build -- PASS --> ship
     end
-    subgraph ship ["Release"]
-        direction LR
-        approve["Approval"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
-    end
-    build -- PASS --> ship
+    style card fill:#ffffff,stroke:#ffffff
 ```
 
 1. **Version.** Datasets, test sets and model archives live in a Cloud Storage bucket. Git keeps only small DVC pointer files (`*.dvc`) that name each file by its hash, and `dvc.yaml` chains the stages train, evaluate and gate.
@@ -129,10 +142,7 @@ A local [Ollama](https://ollama.com) works for testing. Run it with `OLLAMA_CONT
 
 The app runs on http://127.0.0.1:8501, which only your laptop can open, and loads the model in the background. It works when the model card at the bottom left says **Model ready** and your message comes back with your own values, as below. Without a model, the app starts but sends nothing, and the model card says what to set.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/ui/restored-dark.png">
-  <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
-</picture>
+<img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 
 The screenshot comes from a test run with the public model and a local backend.
 
