@@ -1,16 +1,15 @@
 // The script of the simulated app on the live demo slide (pages/09-demo.md, <AppDemo />).
 //
 // What the user types and what the cloud model answers are made up, with the person and the AVS
-// number of the recap slide. Every interface text is the real app's own wording
-// (src/pii_anonymizer/web/index.html and app.js, src/pii_anonymizer/local_model.py), so the
-// audience sees on this slide what the live demo then shows.
+// number of the recap slide. The app is drawn as an illustration of the real one
+// (src/pii_anonymizer/web/): the prompt, the answer, the values and their placeholders are what
+// the real app shows for this prompt; most other interface text is drawn as lines.
 //
 // One clock drives the run: app time in seconds, tweened by the clicks. The install steps, the
 // download figures and the CPU and memory curves are read from it. The real numbers (archive
-// size, version, masking time) come from data/app.ts. The download speed and the CPU and memory
-// curves below are an illustration, not a measurement: the slide says so in its source line
-// and the notes say it aloud.
-import { ARCHIVE_BYTES, ARCHIVE_SHA256, MODEL_NAME, MODEL_VERSION } from '../../data/app'
+// size, masking time, memory at rest) come from data/app.ts. The CPU curve and the memory curve
+// between its measured points are an illustration, not a measurement: the notes say so.
+import { ARCHIVE_BYTES, RSS_AFTER_PROMPT_BYTES, RSS_EMPTY_BYTES, RSS_LOADED_BYTES } from '../../data/app'
 
 // ---------- the prompt and the answer ----------
 
@@ -27,19 +26,15 @@ export const PROMPT: Part[] = [{ t: 'Write a contract reminder to ' }, { v: PERS
 export const ANSWER: Part[] = [{ t: 'Dear ' }, { v: PERSON }, { t: ', please sign and return your contract (AVS ' }, { v: AVS }, { t: ').' }]
 
 export const PROMPT_TEXT = PROMPT.map((p) => p.t ?? p.v!.text).join('')
-// What leaves the laptop: the prompt with placeholders. The app counts these characters.
-export const SENT_TEXT = PROMPT.map((p) => p.t ?? p.v!.ph).join('')
 
 // ---------- the model ----------
 
-export const VERSION_LABEL = `${MODEL_NAME} v${MODEL_VERSION}`
-export const PILOT_VERSION = `${VERSION_LABEL} / ${ARCHIVE_SHA256.slice(0, 7)}`
 export const ARCHIVE_MB = ARCHIVE_BYTES / 1e6
 
 // ---------- the clock (app seconds) ----------
 
-// The download runs in real time (AppDemo.vue tweens these 1.5 app seconds over 1.5 s), so the
-// speed and the time left it shows match what the room sees. The other steps are shortened.
+// The download runs in real time (AppDemo.vue tweens these 1.5 app seconds over 1.5 s); the
+// other steps are shortened.
 export const T = {
   dlEnd: 1.5, // download done
   verifyEnd: 2.3, // archive checked against the approved SHA-256
@@ -63,9 +58,7 @@ export function stepAt(t: number, started: boolean) {
   return 5
 }
 
-export const STEPS = ['Download model', 'Verify download', 'Extract archive', 'Load model', 'Installed']
-
-// ---------- illustration: download speed, CPU and memory ----------
+// ---------- illustration: CPU and memory ----------
 
 // The app polls every 500 ms, so its figures change in steps of half a second.
 const POLL = 0.5
@@ -74,12 +67,6 @@ const noise = (k: number) => {
   return s - Math.floor(s) - 0.5
 }
 
-// Download speed in MB/s around the pace that ends the download at T.dlEnd (about 84 MB/s)
-const PACE = ARCHIVE_MB / T.dlEnd
-export function speedAt(t: number) {
-  const k = Math.floor(t / POLL)
-  return PACE * (1 + 0.07 * noise(k + 3))
-}
 export function receivedAt(t: number) {
   return Math.min(ARCHIVE_MB, Math.max(0, (t / T.dlEnd) * ARCHIVE_MB))
 }
@@ -93,11 +80,15 @@ const CPU: Key[] = [
   [-60, 1], [0, 1], [0.1, 4], [1.5, 5], [1.6, 12], [2.95, 12], [3.1, 14], [3.4, 31], [5.0, 36], [5.3, 4],
   [6.1, 1], [12.0, 1], [12.05, 44], [12.65, 49], [12.8, 3], [13.3, 1], [15.7, 1], [15.8, 6], [16.2, 1], [40, 1],
 ]
-// Memory of the app's process, in GB: small before a model exists, about 1.2 GB once the
-// student is loaded. For scale only: the running app showed 1.17 GB with v1 loaded.
+// Memory of the app's process, in GB as the app writes it (bytes / 1024 ** 3). The three levels
+// are measured (data/app.ts): no model, the student loaded, after one prompt. Each click ends on
+// one of them, so the figure at rest is always a measured one; only the ramps between them are
+// drawn. The model loads from T.extractEnd to T.ready; the prompt is read from T.typed.
+const GIB = 1024 ** 3
 const RAM: Key[] = [
-  [-60, 0.1], [0, 0.1], [1.5, 0.13], [3.0, 0.16], [3.3, 0.31], [4.4, 0.98], [5.2, 1.15], [6.1, 1.17],
-  [12.05, 1.17], [12.6, 1.19], [40, 1.19],
+  [-60, RSS_EMPTY_BYTES / GIB], [T.extractEnd, RSS_EMPTY_BYTES / GIB], [4.4, (0.85 * RSS_LOADED_BYTES) / GIB],
+  [T.ready, RSS_LOADED_BYTES / GIB], [12.05, RSS_LOADED_BYTES / GIB], [12.4, RSS_AFTER_PROMPT_BYTES / GIB],
+  [40, RSS_AFTER_PROMPT_BYTES / GIB],
 ]
 
 function interp(keys: Key[], t: number) {
@@ -112,13 +103,13 @@ function interp(keys: Key[], t: number) {
   return keys[keys.length - 1][1]
 }
 
-// One poll of each figure. CPU wobbles a little with its level; memory barely moves.
+// One poll of each figure. CPU wobbles a little with its level; memory keeps its measured level.
 export function cpuSample(k: number) {
   const v = interp(CPU, k * POLL)
   return Math.max(0, Math.min(100, v + noise(k) * (0.8 + v * 0.08)))
 }
 export function ramSample(k: number) {
-  return Math.max(0, interp(RAM, k * POLL) + noise(k + 101) * 0.004)
+  return interp(RAM, k * POLL)
 }
 
 // The sparkline of the last 30 s at time t, in the app's own drawing (web/app.js, spark): a
@@ -140,7 +131,6 @@ export function spark(sample: (k: number) => number, t: number, max: number) {
   const line = 'M' + xy.join('L')
   return { line, area: line + 'L100 30L0 30Z' }
 }
-export const cpuNow = (t: number) => cpuSample(Math.floor(t / POLL))
 export const ramNow = (t: number) => ramSample(Math.floor(t / POLL))
 
 // ---------- motion helpers ----------
@@ -172,10 +162,4 @@ export function flip(p: number) {
 export function inkToRed(f: number) {
   const mix = (a: number, b: number) => Math.round(a + (b - a) * f)
   return `rgb(${mix(22, 218)}, ${mix(22, 41)}, ${mix(22, 28)})`
-}
-
-/** m:ss as the app writes the download time left */
-export function minSec(seconds: number) {
-  const total = Math.ceil(seconds)
-  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0')
 }

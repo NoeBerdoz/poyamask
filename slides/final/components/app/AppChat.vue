@@ -1,8 +1,11 @@
 <script setup lang="ts">
-// The middle column of the simulated app: the conversation and the composer, in the real app's
-// wording (web/index.html #tTurn and the composer). Before the first message it shows the app's
-// welcome art and lines; then the user's bubble, the trail of what the app did (found, replaced, sent,
-// restored) and the answer of the cloud model. Pure display: AppDemo.vue passes the state.
+// The middle column of the simulated app, drawn as an illustration of the real one
+// (web/index.html #tTurn and the composer). What the room must read stays as text: the prompt
+// with its red values, the placeholders that replace them, the line that says this is what the
+// cloud AI receives, the cloud AI's answer and the values put back. The rest of the interface is
+// drawn as abstract lines: the header, the welcome under the app's art, the empty composer and
+// the Send button (an arrow).
+// Pure display: AppDemo.vue passes the state.
 import AppVal from './AppVal.vue'
 import hero from './app-hero.svg?raw'
 import type { Part } from './sim'
@@ -14,10 +17,9 @@ export type ChatView = {
   prompt: Part[]
   bubbleCells: CellView[]
   scan: number
+  // the line under the bubble while it shows what the cloud AI receives
   asSent: number
-  trail: { text: string; on: boolean; cur: boolean }[]
   bot: number
-  via: string
   waiting: number
   answer: number
   answerParts: Part[]
@@ -25,8 +27,7 @@ export type ChatView = {
   note: number
   typed: string
   caret: boolean
-  hint: string
-  send: { label: string; busy: boolean; enabled: boolean; press: number }
+  send: { busy: boolean; enabled: boolean; press: number }
 }
 defineProps<{ v: ChatView }>()
 
@@ -34,23 +35,22 @@ defineProps<{ v: ChatView }>()
 function cellIndex(parts: Part[], i: number) {
   return parts.slice(0, i).filter((p) => p.v).length
 }
-// the height of the line under the bubble once the values are replaced (two lines of text)
-const AS_SENT_H = 38
 const vis = (o: number) => ({ opacity: o, visibility: o > 0.001 ? ('visible' as const) : ('hidden' as const) })
 const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - o) * d).toFixed(1)}px)` })
 </script>
 
 <template>
   <section class="ad-chat" aria-label="Conversation">
-    <header class="ad-head">
-      <span class="eyebrow">Personal data is replaced on this laptop</span>
+    <header class="ad-head" aria-hidden="true">
+      <span class="ad-line" style="width: 150px" />
     </header>
 
     <div class="ad-scroll">
-      <div class="ad-hero" :style="vis(v.hero)">
-        <div class="ad-poya" role="img" aria-label="Paper-cut poya: the herd climbs to the alp" v-html="hero" />
-        <h2>Ask the LLM anything. The personal data we detect is replaced on this laptop.</h2>
-        <p>The LLM is the AI model that writes the answer. It receives your request with placeholders for what we detect.</p>
+      <div class="ad-hero" :style="vis(v.hero)" aria-hidden="true">
+        <div class="ad-poya" v-html="hero" />
+        <span class="ad-line ad-dark ad-h" style="width: 64%" />
+        <span class="ad-line ad-dark ad-h" style="width: 46%" />
+        <span class="ad-line" style="width: 54%; margin-top: 6px" />
       </div>
 
       <article class="ad-turn" :style="rise(v.turn, 12)">
@@ -64,23 +64,20 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
               </template>
             </span>
           </div>
-          <div class="ad-as-sent" :style="{ height: `${(AS_SENT_H * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
-            <p>Shown as the LLM will see it. Your values come back with the answer.</p>
-          </div>
-          <div class="ad-trail">
-            <span v-for="s in v.trail" :key="s.text.slice(0, 4)" :class="{ 'ad-on': s.on || s.cur, 'ad-cur': s.cur }">{{ s.text }}</span>
+          <div class="ad-sent" :style="{ height: `${(26 * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
+            <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" /></svg>Sent to the cloud AI</span>
           </div>
         </div>
 
         <div class="ad-bot" :style="rise(v.bot)">
           <div class="ad-avatar" aria-hidden="true">LLM</div>
           <div class="ad-bot-body">
-            <div class="ad-who">{{ v.via }}</div>
+            <div class="ad-who">Cloud AI</div>
             <div class="ad-answer">
-              <div class="ad-wait" :style="vis(v.waiting)">
-                <div class="ad-wait-line"><span class="ad-tick" />Waiting for the LLM</div>
-                <div class="ad-skel" style="width: 92%" />
-                <div class="ad-skel" style="width: 70%" />
+              <div class="ad-wait" :style="vis(v.waiting)" aria-hidden="true">
+                <span class="ad-tick" />
+                <span class="ad-line" style="width: 88%" />
+                <span class="ad-line" style="width: 64%" />
               </div>
               <div class="ad-text" :style="vis(v.answer)">
                 <template v-for="(p, i) in v.answerParts" :key="i">
@@ -91,7 +88,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
             </div>
             <div class="ad-note" :style="vis(v.note)">
               <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.4l3 3 6-6.6" /></svg>
-              Values put back on this laptop
+              Put back on this laptop
             </div>
           </div>
         </div>
@@ -99,20 +96,18 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
     </div>
 
     <div class="ad-composer">
-      <div class="ad-ta" :class="{ 'ad-empty': !v.typed }">
-        <template v-if="v.typed">{{ v.typed }}</template>
-        <template v-else>Write a message</template>
-        <span v-if="v.caret" class="ad-caret" />
+      <div class="ad-ta">
+        <template v-if="v.typed">{{ v.typed }}<span v-if="v.caret" class="ad-caret" /></template>
+        <span v-else class="ad-line" style="width: 38%; margin-top: 10px" aria-hidden="true" />
       </div>
-      <div class="ad-row">
-        <span class="ad-hint">{{ v.hint }}</span>
-        <div
-          class="ad-send"
-          :class="{ 'ad-off': !v.send.enabled }"
-          :style="{ transform: `scale(${(1 - 0.04 * v.send.press).toFixed(3)})` }"
-        >
-          <span v-if="v.send.busy" class="ad-tick" />{{ v.send.label }}
-        </div>
+      <div
+        class="ad-send"
+        :class="{ 'ad-off': !v.send.enabled && !v.send.busy }"
+        :style="{ transform: `scale(${(1 - 0.06 * v.send.press).toFixed(3)})` }"
+        aria-label="Send"
+      >
+        <span v-if="v.send.busy" class="ad-tick ad-on-ink" />
+        <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" /></svg>
       </div>
     </div>
   </section>
@@ -126,16 +121,20 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   min-height: 0;
   background: var(--paper);
 }
+/* an abstract line of interface text */
+.ad-line {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(22, 22, 22, 0.1);
+}
+.ad-line.ad-dark {
+  background: rgba(22, 22, 22, 0.3);
+}
 .ad-head {
   flex: none;
-  padding: 8px 14px 7px;
+  padding: 12px 16px 11px;
   border-bottom: 1px solid rgba(22, 22, 22, 0.08);
-}
-.ad-head .eyebrow {
-  display: block;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  white-space: nowrap;
 }
 .ad-scroll {
   position: relative;
@@ -144,7 +143,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   overflow: hidden;
 }
 
-/* before the first message: the app's welcome */
+/* before the first message: the app's welcome, its words drawn as lines */
 .ad-hero {
   position: absolute;
   inset: 0;
@@ -153,13 +152,12 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   align-items: center;
   justify-content: center;
   gap: 9px;
-  padding: 0 18px;
-  text-align: center;
+  padding: 0 24px 10px;
 }
 .ad-poya {
   width: 300px;
   max-width: 100%;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
   --pa-ink: var(--ink);
   --pa-hole: var(--paper);
   --pa-red: var(--ink);
@@ -171,20 +169,9 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   height: auto;
   overflow: visible;
 }
-.ad-hero h2 {
-  margin: 0;
-  font-size: 23px;
-  line-height: 1.22;
-  font-weight: 500;
-  letter-spacing: -0.012em;
-  text-wrap: balance;
-}
-.ad-hero p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.4;
-  color: var(--muted);
-  text-wrap: balance;
+.ad-hero .ad-h {
+  height: 9px;
+  border-radius: 4.5px;
 }
 
 /* one turn: the user's message on the right, the answer below it */
@@ -193,8 +180,8 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   inset: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 14px 0;
+  gap: 14px;
+  padding: 16px 16px 0;
 }
 .ad-me {
   display: flex;
@@ -209,7 +196,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   border-radius: 14px 14px 4px 14px;
   padding: 7px 12px;
   font-size: 18.5px;
-  line-height: 1.7;
+  line-height: 1.85;
 }
 .ad-tx {
   position: relative;
@@ -224,49 +211,28 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   background: linear-gradient(90deg, transparent, rgba(22, 22, 22, 0.08) 70%, var(--ink) 70%, var(--ink) calc(70% + 1.5px), transparent calc(70% + 1.5px));
   pointer-events: none;
 }
-.ad-as-sent {
+/* under the bubble while it shows the placeholders: this is what leaves the laptop */
+.ad-sent {
   overflow: hidden;
 }
-.ad-as-sent p {
-  margin: 6px 0 0;
-  font-size: 14px;
-  line-height: 16px;
-  color: var(--muted);
-  text-align: right;
-}
-.ad-trail {
+.ad-sent span {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
-  gap: 5px;
-  margin-top: 6px;
-  font-family: var(--mono);
-  font-size: 11.5px; /* the app's own size: at 12 px the four steps no longer fit one line */
-  line-height: 1.3;
-  color: var(--muted-2);
-}
-.ad-trail span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  opacity: 0.35;
-}
-.ad-trail span + span::before {
-  content: '/';
-  color: var(--hair);
-}
-.ad-trail span.ad-on {
-  opacity: 1;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 14.5px;
+  line-height: 18px;
   color: var(--ink);
+  white-space: nowrap;
 }
-/* the step the app is on; ink here, because on this slide red belongs to the personal values */
-.ad-trail span.ad-cur::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ink);
+.ad-sent svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .ad-bot {
@@ -287,11 +253,11 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   font-size: 9.5px;
 }
 .ad-who {
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--muted-2);
-  margin: 1px 0 4px;
+  margin: 3px 0 5px;
+  font-size: 14.5px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--ink);
 }
 .ad-answer {
   position: relative;
@@ -301,21 +267,9 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   left: 0;
   right: 0;
   top: 0;
-}
-.ad-wait-line {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: 9px;
-  font-size: 15px;
-  line-height: 1.4;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.ad-skel {
-  height: 12px;
-  margin: 5px 0;
-  border-radius: 4px;
-  background: rgba(22, 22, 22, 0.07);
+  padding-top: 2px;
 }
 .ad-text {
   font-size: 18.5px;
@@ -324,15 +278,16 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 .ad-note {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 3px;
-  font-family: var(--mono);
-  font-size: 13px;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 14.5px;
+  line-height: 1.3;
   color: var(--ink);
 }
 .ad-note svg {
-  width: 13px;
-  height: 13px;
+  flex: none;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: var(--ink);
   stroke-width: 1.8;
@@ -340,12 +295,13 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   stroke-linejoin: round;
 }
 
-/* the composer */
+/* the composer: the typed prompt is real text, the empty field a line */
 .ad-composer {
   flex: none;
-  margin: 0 12px 10px;
-  display: grid;
-  gap: 6px;
+  margin: 0 14px 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
   padding: 8px 8px 8px 12px;
   border: 1px solid var(--hair);
   border-radius: 14px;
@@ -355,14 +311,13 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
     0 8px 24px -12px rgba(22, 22, 22, 0.18);
 }
 .ad-ta {
-  min-height: 27px;
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
   font-size: 17.5px;
   line-height: 1.55;
   color: var(--ink);
   overflow-wrap: anywhere;
-}
-.ad-ta.ad-empty {
-  color: var(--muted-2);
 }
 .ad-caret {
   display: inline-block;
@@ -378,38 +333,30 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
     opacity: 0;
   }
 }
-.ad-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.ad-hint {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 1.3;
-  color: var(--muted-2);
-}
 .ad-send {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
+  display: grid;
+  place-items: center;
+  width: 34px;
   height: 34px;
-  min-width: 96px;
-  padding: 0 14px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--ink);
-  color: var(--paper);
-  font-size: 15px;
-  font-weight: 500;
-  white-space: nowrap;
   transform-origin: 50% 50%;
+}
+.ad-send svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .ad-send.ad-off {
   background: var(--ui);
-  color: var(--muted);
+}
+.ad-send.ad-off svg {
+  stroke: var(--muted-2);
 }
 
 .ad-tick {
@@ -433,6 +380,12 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   border-radius: 1px;
   transform-origin: 50% 4.5px;
   animation: ad-sweep 1s steps(60) infinite;
+}
+.ad-tick.ad-on-ink {
+  border-color: rgba(246, 245, 241, 0.35);
+}
+.ad-tick.ad-on-ink::after {
+  background: var(--paper);
 }
 @keyframes ad-sweep {
   to {

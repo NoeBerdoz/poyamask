@@ -21,7 +21,7 @@ clicks: 4
 <!--
 Target time 0:30. [speaker] Block 3 continues. This simulation is the demo inside the 8 minutes. The real app on the laptop is shown only in the questions, if someone asks.
 
-Here is a replay of our app. Download speed, CPU and memory are an illustration.
+Here is a replay of our app, drawn simply. The CPU curve is an illustration. The memory figures are measured.
 [click] We install the approved student. The app checks the file and loads it.
 [click] We type a made-up name and AVS number. The student finds the name, a rule the number.
 [click] Here the cloud AI receives the request with placeholders.
@@ -32,11 +32,12 @@ If asked: the model alone hides 954 of 1,080 test values (88.3 percent). Rules a
 Facts behind the slide, not to read aloud:
 - Marie Dupont and the AVS number are made up, the same as on the recap slide.
 - 126 MB is the compressed archive the app downloads (models/student/student-distilled-int8.tar.gz.dvc, 126,190,785 bytes). Unpacked, the student is 154 MB, the size on the other slides.
-- pii-student-demo v1 and a450a8c are the published version and its archive hash (data/app.ts).
+- The model installed is pii-student-demo v1, archive hash a450a8c (data/app.ts). The slide does not print them.
 - 210 ms is our student's median on our reference laptop, an Intel Core i5-1130G7 (results/o3/o3-reference-timing.json, line 255). The real app measures its own time on the laptop it runs on.
 - The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_anonymizer/rules.py, find_avs, find_iban, find_phone, find_email). Our student finds names, addresses and the rest. The app marks each value with what found it.
-- Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. The real app, shown in the questions, measures its own values.
+- Memory of the app: 0.11 GB with no model, 1.17 GB with the student loaded, 1.31 GB after one prompt. Measured with the real app and the delivered int8 student on an Apple silicon laptop, 7 December 2026 (data/app.ts).
+- Illustration, not a measurement: the CPU curve, the shape of the memory curve between its measured points, and the grey lines that stand for the rest of the app's text. The real app, shown in the questions, measures its own values.
 - If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 14 today). In the presenter view, press G, type its number, press Enter.
 
-Sources: A simulation of our app (the window bar says "Simulated replay"; the cloud AI line matches what we say on click 3). Real: archive size (DVC pointer), version, masking time (results/o3/o3-reference-timing.json). Illustration: speed, CPU, memory.
+Sources: A simulation of our app (the window bar says "Simulated replay"). Real: archive size (DVC pointer), masking time (results/o3/o3-reference-timing.json), memory (measured, data/app.ts). Illustration: the CPU curve.
 -->

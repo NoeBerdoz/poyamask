@@ -87,9 +87,9 @@ const tagStyle = computed(() => {
   left: 0;
   bottom: calc(100% - 4px);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.06em;
   color: var(--red);
   white-space: nowrap;
   pointer-events: none;
