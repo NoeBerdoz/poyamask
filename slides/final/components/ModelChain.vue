@@ -3,18 +3,19 @@
 // really happened). Four models in a chain, read left to right, one step per click, then what
 // the whole thing cost and where the last model runs.
 //   0  GLiNER2-PII as published, in the zone where we train (Google Cloud); the laptop waits
-//   1  step 1, fine-tune GLiNER2-PII on our data to find what it missed: the teacher. v1 had
-//      no tables in its training and hid less than the public model, so v2 added them
+//   1  step 1, fine-tune GLiNER2-PII on our data to find what it missed: the teacher (the
+//      delivered teacher v2; the v1 to v2 story is on the fine-tuning slide)
 //   2  step 2, distill: the student, 6 layers, learns from the teacher's scores
 //   3  step 3, quantize: the int8 student crosses to the laptop, 8.07 times smaller
 //   4  the cost of the whole project on Google Cloud, in one line
 // A model is a card, a step is an arrow with a verb. Only the numbers that matter: the share of
 // the 1,080 test values each model hides (a percentage, one decimal; the counts stay in the
-// notes and the appendix) and the size path. Every number: data/build.ts, data/size.ts,
+// notes and the appendix) and the size path. The slide says "our test texts" for T2-dev, our
+// 100 development texts (1,080 values, data/testset.ts): the class does not know the name. Every number: data/build.ts, data/size.ts,
 // data/distillation.ts and data/cost.ts, each with its source.
 // The slide's one red is the headline's emphasis: the figure stays ink.
 import { useBeats, inOutCubic, type Channels, type Seg } from './lib/beats'
-import { PUBLISHED, TEACHER_V1, TEACHER_V2, DISTILL } from '../data/build'
+import { PUBLISHED, TEACHER_V2, DISTILL } from '../data/build'
 import { SIZE_PATH, O3_TEACHER_BYTES, STUDENT_TIMES_SMALLER } from '../data/size'
 import { DISTILLED } from '../data/distillation'
 import { PROJECT_COST } from '../data/cost'
@@ -130,29 +131,25 @@ const card = (i: number) => {
       <div class="tagrow"><span class="eyebrow">As published</span></div>
       <div class="mname">{{ PUBLISHED.name }}</div>
       <div class="spec"><span>{{ PUBLISHED.layers }} layers</span><span class="figure-num">{{ MB(O3_TEACHER_BYTES) }} MB</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(PUBLISHED.t2dev.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
+      <div class="hid"><span class="figure-num big">{{ P(PUBLISHED.t2dev.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
     <div class="model" :style="card(1)">
-      <div class="tagrow"><span class="ver">v1</span><span class="to">then</span><span class="ver">v2</span></div>
+      <div class="tagrow"><span class="eyebrow">Fine-tuned</span></div>
       <div class="mname">The teacher</div>
-      <div class="spec why">
-        <span class="was">v1 hid {{ P(TEACHER_V1.t2dev.n) }}:</span>
-        <span class="was">no tables in training</span>
-        <span>v2 added tables</span>
-      </div>
-      <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
+      <div class="spec"><span>{{ PUBLISHED.layers }} layers</span><span>trained on our data</span></div>
+      <div class="hid"><span class="figure-num big">{{ P(TEACHER_V2.t2dev.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
     <div class="model" :style="card(2)">
       <div class="tagrow"><span class="eyebrow">32-bit</span></div>
       <div class="mname">The student</div>
       <div class="spec"><span>{{ DISTILL.layers }} layers</span><span>smaller dictionary</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
     <div class="model ship" :style="card(3)">
       <div class="tagrow"><span class="eyebrow ink">int8, in our app</span></div>
       <div class="mname">The student we ship</div>
       <div class="spec"><span>{{ student.layers }} layers, <span class="figure-num">{{ MB(student.bytes) }} MB</span></span><span><span class="figure-num">{{ STUDENT_TIMES_SMALLER }}</span> times smaller</span></div>
-      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">hidden on <span class="nw">T2-dev</span></span></div>
+      <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
 
     <!-- what the whole project cost -->
@@ -251,19 +248,6 @@ const card = (i: number) => {
   height: 24px;
   white-space: nowrap;
 }
-.ver {
-  font-family: var(--mono);
-  font-size: 15px;
-  line-height: 1;
-  color: var(--ink);
-  padding: 3px 7px 4px;
-  border: 1px solid rgba(22, 22, 22, 0.4);
-  border-radius: 4px;
-}
-.to {
-  font-size: 15px;
-  color: var(--muted-2);
-}
 .mname {
   margin-top: 6px;
   padding-bottom: 10px;
@@ -296,12 +280,6 @@ const card = (i: number) => {
 .hid .big {
   font-size: 34px;
   line-height: 1.05;
-  white-space: nowrap;
-}
-.spec .was {
-  color: var(--muted-2);
-}
-.nw {
   white-space: nowrap;
 }
 .hid .of {

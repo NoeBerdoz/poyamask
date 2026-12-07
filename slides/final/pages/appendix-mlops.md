@@ -10,7 +10,7 @@ import { GPU_RUNS, GPU_TIME, STUDENT_PHASE_BILL, PLACEMENT, CREDITS, DVC_EXAMPLE
 import { MLFLOW_PARTS } from '../data/mlflow'
 import { T2_DEV } from '../data/testset'
 import { PROJECT_COST } from '../data/cost'
-import { PUBLISHED, TEACHER_V1, TEACHER_V2, WHY_FINETUNE } from '../data/build'
+import { PUBLISHED, TEACHER_V1, TEACHER_V2, V1_WRONG, WHY_FINETUNE } from '../data/build'
 import { fmtCount, pct } from '../data/util'
 const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`).join(' ')
 </script>
@@ -27,6 +27,9 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 
 </div>
 <div>
+
+### Teacher v1 to v2
+- V1: {{ TEACHER_V1.rows }} public rows, {{ TEACHER_V1.epochs }} epochs. It lost {{ V1_WRONG.lost }} T2-dev values the published model found, {{ V1_WRONG.lostInTables }} in CSV tables. V2: {{ TEACHER_V2.replaced }} rows became tables and extracts, each row trains only its source's labels, {{ TEACHER_V2.epochs }} epoch, {{ TEACHER_V2.labels }} labels at {{ TEACHER_V2.cutoff }}. No single cause claimed.
 
 ### Tracking and cost
 - MLflow runs on a free-tier e2-micro machine. {{ MLFLOW_TEXT }}

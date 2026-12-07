@@ -57,7 +57,7 @@ const bar = { title: 'Pass mark', floor: fmtCount(DEMO_FLOOR), floorLabel: 'demo
 const rule = { title: 'The bar rises', text: 'For a release, the next model must score at least as well as the champion, in the same run.' }
 const approval = { title: 'GitHub / Review deployments', env: 'demo-publish', button: 'Approve and deploy', why: 'Why a person?', whyText: 'A test cannot see everything. Someone checks the result and the file. GitHub logs who approved.' }
 const [model, version] = DOWNLOAD_FAIL.kept.split(' ') // pii-student-demo v1
-const ship = { registry: 'MLflow registry', model, version, laptop: 'Our app', check: 'SHA-256 checked', line: 'The app installs only the exact file that passed. Sentry is set to exclude prompt and answer text.' }
+const ship = { registry: 'MLflow registry', model, version, laptop: 'Our app', check: 'SHA-256 checked', line: 'The app installs only the exact file that passed.' }
 </script>
 
 # A model enters the registry only through the gate

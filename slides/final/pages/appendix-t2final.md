@@ -6,7 +6,7 @@ source: 'results/t2-final/final-evaluation.json (evaluator at commit ebe1d47, ru
 # T2-final, every number
 
 <script setup>
-import { T2_FINAL, T2F, T1_FINAL } from '../data/t2final'
+import { T2_FINAL, T2F, T1_FINAL, T2F_FRAME } from '../data/t2final'
 import { fmtCount, pct } from '../data/util'
 const ROWS = [
   { name: 'Delivered student, int8, model alone', s: T2F.student },
@@ -37,6 +37,7 @@ const ROWS = [
 </div>
 <div>
 
+- Our student against the published model: {{ fmtCount(T2F_FRAME.studentOfPublished) }} = {{ pct(T2F_FRAME.studentOfPublished) }} of its result. Against the control (the same small student trained without the teacher, only on the gold labels): {{ (100 * T2F_FRAME.gainOverControl.n / T2F_FRAME.gainOverControl.of).toFixed(1) }} points more.
 - T1, {{ T1_FINAL.student.of.toLocaleString('en-US') }} public values, same run: our student {{ fmtCount(T1_FINAL.student) }} ({{ pct(T1_FINAL.student) }}), teacher v1 {{ fmtCount(T1_FINAL.teacherV1) }} ({{ pct(T1_FINAL.teacherV1) }}), published {{ fmtCount(T1_FINAL.published) }} ({{ pct(T1_FINAL.published) }}).
 
 </div>

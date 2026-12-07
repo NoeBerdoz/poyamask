@@ -44,6 +44,28 @@ export const TEACHER_V1 = {
   mlflowRun: 'dae301b6',
   // docs/teacher.md:241 "80.09 % (865)"
   t2dev: { n: 865, of: 1080 } as Count,
+  // The data: docs/teacher.md:143-144 "OpenPII-1M | train | 40,000" (short sentences) and
+  // "Gretel | train | 10,000" (finance documents); docs/teacher.md:253 "Our rows are sentences
+  // (OpenPII-1M) and financial documents (Gretel)".
+  openPii: '40,000',
+  gretel: '10,000',
+}
+
+// What was wrong with v1, measured on T2-dev (docs/teacher.md "Why the teacher is below
+// GLiNER2-PII on T2-dev", lines 249 to 264). The fine-tuning slide shows the plain version.
+export const V1_WRONG = {
+  // :251 "The teacher misses 165 entities that GLiNER2-PII finds"; :253 "74 of the 165 lost
+  // entities are in the CSV files of T2" ("No tables in training").
+  lost: 165,
+  lostInTables: 74,
+  // :254 "None of the 35,424 OpenPII-1M dates of the subset has the dd.mm.yyyy form" ("No Swiss
+  // dates in training"); :255 121 CH or LI IBANs in 50,000 rows ("Few Swiss IBANs").
+  swissIbans: 121,
+  // :264 "For teacher v1, to_example gave every training row all 35 labels of TARGETS, with an
+  // empty list for each absent type. In GLiNER2 an empty list trains a negative": each row said
+  // "none here" for the types its dataset never marks. v2 keeps only the row's own labels
+  // (docs/teacher.md:9 "source-aware supervision").
+  // :251 "the longer the training, the more the teacher forgets what GLiNER2-PII already did well".
 }
 export const TEACHER_V2 = {
   // models/teacher-v2/training.json:38 "machine": "l4" (one NVIDIA L4, Vertex AI custom job)
@@ -54,7 +76,14 @@ export const TEACHER_V2 = {
   tables: '3,000',
   extracts: '1,500',
   prose: '500',
+  replaced: '5,000',
   epochs: 1,
+  // docs/teacher.md:9: source-aware supervision (each row trains only the labels its source
+  // annotates, :264), one epoch with linear learning-rate decay. docs/teacher.md:3 and :18: the
+  // operating point is POLICY31 (31 of the 35 labels) at a cutoff of 0.40. Several changes at
+  // once, so the slide claims no single cause.
+  labels: 31,
+  cutoff: '0.40',
   // docs/teacher.md:52 "T2-dev strict recall | 991/1,080"
   t2dev: { n: 991, of: 1080 } as Count,
 }

@@ -38,6 +38,21 @@ export const T2F = {
   swissPerType: { avs: { n: 85, of: 85 } as Count, iban: { n: 74, of: 74 } as Count, phone: { n: 107, of: 107 } as Count },
 }
 
+// The slide's frame, computed from the counts above (display only, no verdict uses them):
+//   the student's share of the public model's result: 905 / 951 = 0.9516, printed 95 %;
+//   what learning from the teacher added over the control: (905 - 844) / 1121 = 5.4 points
+//   (80.7 % against 75.3 %).
+// The control student is "the same small student trained without the teacher, only on the right
+// answers": same size, data and steps, distillation weight alpha 0 (data/build.ts DISTILL_RECIPE
+// controlAlpha, docs/distillation.md:96-98), int8.
+// Size and speed on the slide come from data/size.ts (STUDENT_TIMES_SMALLER 8.07, against the
+// published teacher's bytes) and data/latency.ts (REFERENCE_SPEEDUP 1.7, p95 against the 32-bit
+// teacher on the reference laptop, results/o3/o3-reference-timing.json).
+export const T2F_FRAME = {
+  studentOfPublished: { n: 905, of: 951 } as Count,
+  gainOverControl: { n: 905 - 844, of: 1121 } as Count,
+}
+
 // T1 OpenPII-1M (1,000 public texts, 7,275 values), same run.
 // :117 student 7158; :544 teacher v1 7211 (:625 "7211/7275"); :806 published 5867 (:887).
 export const T1_FINAL = {
