@@ -959,12 +959,16 @@
       const type = el('span', 't')
       const mark = el('span', 'src ' + value.by)
       mark.title = `found by a ${value.by}`
-      type.append(mark, value.type)
+      const name = el('span', '', value.type)
+      name.title = value.type
+      type.append(mark, name)
       const shown = el('span', 'v', value.value)
       shown.title = value.value
       shown.tabIndex = 0
       const slot = el('span', 'slot')
-      slot.append(el('span', 'skel'), chip(value.placeholder))
+      const placeholder = chip(value.placeholder)
+      placeholder.title = value.placeholder
+      slot.append(el('span', 'skel'), placeholder)
       li.append(type, shown, slot)
       return li
     }))
@@ -1012,7 +1016,9 @@
         fill.style.setProperty('--d', row.style.getPropertyValue('--d'))
         track.append(fill)
       }
-      row.append(el('span', '', type), track, el('b', 'fig', String((counts.model || 0) + (counts.rule || 0))))
+      const name = el('span', '', type)
+      name.title = type
+      row.append(name, track, el('b', 'fig', String((counts.model || 0) + (counts.rule || 0))))
       return row
     }))
     $('#typesEmpty').textContent = entries.length ? '' : 'Nothing personal in this message.'
