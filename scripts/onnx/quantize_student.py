@@ -8,8 +8,9 @@ It follows the int8 policy of our Python student (quantize_gliner2.py) where ONN
 allows it:
 
 - The linear layers with a constant weight use ONNX Runtime's dynamic int8: int8 weights,
-  per tensor (or per output channel with --per-channel), and uint8 activations quantized
-  at run time.
+  per tensor (or per output channel with --per-channel, for the 2-D weights; ONNX Runtime
+  cannot do it for the stacked 3-D attention weights, which stay per tensor), and uint8
+  activations quantized at run time.
 - The six feed-forward output projections (`encoder.encoder.layer.N.output.dense`) keep
   float activations. Their weights are stored in int8, per tensor and symmetric as in
   PyTorch, and a DequantizeLinear node turns them back into float. One outlier in their
@@ -149,23 +150,44 @@ def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path, *, per_channel
         model = onnx.load(str(prepared))
         float_activations = float_activation_weights(model, checkpoint)
         initializers = {item.name: item for item in model.graph.initializer}
-        exclude = []
+        exclude, stacked = [], []
         for node in model.graph.node:
             if node.op_type != "MatMul":
                 continue
             weight = initializers.get(node.input[1])
             if node.input[1] in float_activations or (weight is not None and len(weight.dims) < 2):
                 exclude.append(node.name)
-        quantize_dynamic(
-            str(prepared),
-            str(dynamic),
-            weight_type=QuantType.QInt8,
-            op_types_to_quantize=["MatMul"],
-            nodes_to_exclude=exclude,
-            per_channel=per_channel,
-            reduce_range=False,
-            extra_options={"MatMulConstBOnly": True},
-        )
+            elif weight is not None and len(weight.dims) > 2:
+                stacked.append(node.name)
+        settings = {
+            "weight_type": QuantType.QInt8,
+            "op_types_to_quantize": ["MatMul"],
+            "reduce_range": False,
+            "extra_options": {"MatMulConstBOnly": True},
+        }
+        if per_channel:
+            # ONNX Runtime's MatMulInteger takes one zero point per output column of a 2-D
+            # weight only, so the stacked [12, 64, 512] attention weights stay per tensor.
+            per_tensor = Path(temp) / "per-tensor.onnx"
+            quantize_dynamic(
+                str(prepared),
+                str(per_tensor),
+                nodes_to_exclude=exclude,
+                nodes_to_quantize=stacked,
+                per_channel=False,
+                **settings,
+            )
+            quantize_dynamic(
+                str(per_tensor),
+                str(dynamic),
+                nodes_to_exclude=exclude + stacked,
+                per_channel=True,
+                **settings,
+            )
+        else:
+            quantize_dynamic(
+                str(prepared), str(dynamic), nodes_to_exclude=exclude, per_channel=False, **settings
+            )
         model = onnx.load(str(dynamic))
         weight_only(model, float_activations)
         row_quantized_embedding(model)
