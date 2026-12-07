@@ -57,13 +57,19 @@ O1_T1_PUBLISHED_RECALL = "5867/7275"
 O1_PUBLISHED_RECALL_RATIO = "1/1"
 O1_SWISS_RECALL = "99/100"
 O2_PUBLISHED_PRECISION_RATIO = "1/1"
-# The amended T2-dev release gate. It is checked so that a silent change stops the run,
+# The paired T2-dev release gate. It is checked so that a silent change stops the run,
 # and recorded as provenance. It never sets a T2-final verdict.
 RELEASE = {
-    "champion_artifact_sha256": STUDENT_ARTIFACT_SHA256,
+    "champion_archive_sha256": "a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11",
+    "champion_files_sha256": "9e26f5444bbe5431be9639103795111da17b9b5a7178c363bd1c8e60ae9a9125",
+    "champion_artifact_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "champion_artifact_bytes": 154172538,
+    "champion_dvc_pointer": "models/champion/champion-int8.tar.gz.dvc",
+    "champion_selection_path": "models/champion/champion-int8.json",
+    "champion_selection_sha256": "47f8066fc47de3f4a5310176865fd5e5706f58f0181bee876514549c3d638c82",
+    "champion_prompts": "POLICY31",
+    "champion_threshold": 0.40,
     "min_teacher_recall_ratio": "95/100",
-    "min_champion_recall": "951/1080",
-    "min_char_precision": "12032/12683",
     "min_swiss_recall": "99/100",
     "teacher_size_bytes": 1244444426,
     "max_size_ratio": "1/8",
@@ -220,7 +226,7 @@ def smart_rules():
 
 def check_release_settings(release):
     if release != RELEASE:
-        raise ValueError("params.yaml release settings differ from the amended release gate")
+        raise ValueError("params.yaml release settings differ from the pinned paired release gate")
 
 
 def final_rules(models):
@@ -356,6 +362,7 @@ def evaluate(args, work, start_attempt):
         "elapsed_seconds": perf_counter() - start,
         "runtime": {
             "cpu": cpu_name(),
+            "architecture": platform.machine(),
             "python": platform.python_version(),
             "os": platform.system(),
             "threads": THREADS,

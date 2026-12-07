@@ -147,10 +147,10 @@ def test_wrong_artifact_precedes_text_parsing(sealed, monkeypatch):
     assert not (sealed / final.REPORT).exists()
 
 
-def test_pinned_release_matches_the_amended_params():
+def test_pinned_release_and_student_match_params():
     params = yaml.safe_load((Path(__file__).parents[1] / "params.yaml").read_text())
     assert params["quality_gate"]["release"] == final.RELEASE
-    assert params["delivery"]["artifact_sha256"] == final.RELEASE["champion_artifact_sha256"]
+    assert params["delivery"]["artifact_sha256"] == final.STUDENT_ARTIFACT_SHA256
 
 
 @pytest.mark.parametrize(
@@ -158,11 +158,12 @@ def test_pinned_release_matches_the_amended_params():
     [
         {"min_swiss_recall": "98/100"},
         {"min_teacher_recall_ratio": "94/100"},
-        {"min_champion_recall": "950/1080"},
-        {"min_char_precision": "12064/13072"},
+        {"champion_threshold": 0.45},
+        {"champion_prompts": "POLICY13"},
         {"champion_artifact_sha256": "0" * 64},
         {"max_p95_ratio": "3/4"},
-        {"min_published_recall": "959/1080"},
+        {"min_champion_recall": "951/1080"},
+        {"min_char_precision": "12032/12683"},
     ],
 )
 def test_release_drift_precedes_text_parsing(sealed, monkeypatch, drift):
@@ -180,7 +181,7 @@ def test_missing_release_key_precedes_text_parsing(sealed, monkeypatch):
     reject_final_read(monkeypatch, sealed)
     params_path = sealed / "params.yaml"
     params = yaml.safe_load(params_path.read_text())
-    del params["quality_gate"]["release"]["min_champion_recall"]
+    del params["quality_gate"]["release"]["champion_selection_sha256"]
     params_path.write_text(yaml.safe_dump(params))
     with pytest.raises(ValueError, match="release settings differ"):
         final.run(run_args(sealed))
@@ -253,12 +254,14 @@ def fake_models(monkeypatch):
 
 def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     models, regex = fake_models(monkeypatch)
+    monkeypatch.setattr(final.platform, "machine", lambda: "arm64")
     alternate = sealed / "alternate-t1.jsonl"
     alternate.write_bytes((sealed / final.T1).read_bytes())
     assert final.main(["--t1", str(alternate)]) == 0
     report = json.loads((sealed / final.REPORT).read_text())
     assert report["verdict"] == "FAIL"
     assert report["schema_version"] == 3
+    assert report["runtime"]["architecture"] == "arm64"
     assert report["release_settings_provenance"] == final.RELEASE
     assert report["smart_rules"] == {
         "source": "constants in pii_anonymizer.final_evaluation",
@@ -313,8 +316,8 @@ def test_operational_release_values_cannot_change_scientific_verdicts(sealed, mo
     operational = {
         **final.RELEASE,
         "min_teacher_recall_ratio": "1/100",
-        "min_champion_recall": "1/1080",
-        "min_char_precision": "1/12683",
+        "champion_artifact_sha256": "0" * 64,
+        "champion_threshold": 0.65,
         "min_swiss_recall": "101/100",
         "max_size_ratio": "1/1",
         "max_p95_ratio": "10/1",
@@ -355,9 +358,7 @@ def swiss_passes():
     }
 
 
-def test_champion_tie_one_short_of_the_same_run_published_model_fails():
-    champion = Fraction(final.RELEASE["min_champion_recall"])
-    assert champion == Fraction(951, 1080)
+def test_one_short_of_the_same_run_published_model_fails():
     t1 = scored(5867, 7275)
     models = {
         final.STUDENT: {"scores": {final.T1.stem: t1, final.FINAL.stem: scored(951, 1080)}},
@@ -367,7 +368,6 @@ def test_champion_tie_one_short_of_the_same_run_published_model_fails():
     }
     rules = final.final_rules(models)
     checks = rules["o1_model_only"][final.FINAL.stem]
-    assert models[final.STUDENT]["scores"][final.FINAL.stem]["strict_recall"] == champion
     assert checks["teacher_v1_retention"]["verdict"] == "PASS"
     assert checks["published_recall"]["minimum"] == Fraction(952, 1080)
     assert checks["published_recall"]["verdict"] == "FAIL"

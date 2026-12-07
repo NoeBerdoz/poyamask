@@ -251,7 +251,9 @@ uv run --no-sync --offline python -m pii_anonymizer.final_evaluation \
   --control-int8-selection "$w5/.pipeline/student-control-int8.json"
 ```
 
-The evaluator checks the clean Git commit, the amended release settings and T1, and verifies and loads every model before opening the final inputs. The `quality_gate.release` block in `params.yaml` must equal the amended release gate pinned in the evaluator, value for value, or the run stops before any final text is read. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
+The evaluator checks the clean Git commit, the paired release settings and T1, and verifies and loads every model before opening the final inputs. The `quality_gate.release` block in `params.yaml` must equal the paired release gate pinned in the evaluator, value for value, or the run stops before any final text is read. Once those inputs pass their hash checks, the evaluator saves a durable record in `.pipeline/final-evaluation.attempts/` before decoding the final rows. It checks the decoded IDs and text hashes against the manifest before inference. The evaluator writes `.pipeline/final-evaluation.json` with the exact counts and every O1 and O2 precision verdict, including failures. A started attempt blocks another run even if scoring or publication failed. An explicit `--allow-rerun` preserves and references earlier attempts and archives any existing report.
+
+On Apple silicon, the final evaluator uses automatic int8 engine and activation range selection. The report records the CPU and architecture under `runtime`, and the PyTorch version and selected int8 engine and range in each int8 model's runtime string.
 
 T2-final is judged on the frozen SMART rules only. The evaluator pins them as constants and never reads them from `quality_gate.release`:
 
@@ -262,7 +264,7 @@ T2-final is judged on the frozen SMART rules only. The evaluator pins them as co
 | O1 Swiss recall, regex and model, pooled AVS, IBAN and phone | 99/100 | not measured |
 | O2 character precision, model only | the published GLiNER2-PII character precision measured in the same run | not measured |
 
-Every comparison uses exact counts, so equality passes and one count below fails. The report lists these rules under `smart_rules` next to the verdicts. It also stores the release block under `release_settings_provenance`, as provenance only. The champion floors of the release gate apply to T2-dev, so the report gives no release verdict on T2-final.
+Every comparison uses exact counts, so equality passes and one count below fails. The report lists these rules under `smart_rules` next to the verdicts. It also stores the release block under `release_settings_provenance`, as provenance only. The release gate's same-job champion comparison applies to T2-dev.
 
 ## O4 response corruptions
 
