@@ -1,5 +1,46 @@
 # Final results
 
+## T2-final (7 December 2026)
+
+**Overall SMART verdict: FAIL.** O1 missed the T2-final published recall floor. The distilled student protected 905/1,121 entities, and GLiNER2-PII as published protected 951/1,121 in the same run. Teacher v1 retention passed on T2-final (905/820), and both T1 recall checks passed (7,158/7,211 teacher retention and 7,158/7,275 recall against the 5,867/7,275 published floor). The student with regex protected all 266 pooled AVS, IBAN and phone entities. O2 character precision missed the published floor, with 11,723/12,898 against 12,051/13,120. [Aggregate evaluator report](../results/t2-final/final-evaluation.json)
+
+On T2-dev, the same distilled student protected 954/1,080 entities and GLiNER2-PII as published protected 959/1,080. The labels-only control student protected 844/1,121 entities on T2-final, and the distilled student protected 905/1,121. [Development recall and precision](distillation.md#development-recall-and-precision)
+
+The run used an Apple silicon laptop with an Apple M5 Max (`arm64`) and PyTorch 2.15.0. Both int8 students used QNNPACK with full activation range.
+
+### T1 (OpenPII-1M)
+
+| Model | Strict recall | Character precision |
+|---|---:|---:|
+| Delivered distilled student int8 | 7,158/7,275 (98.4%) | 71,382/71,872 (99.3%) |
+| Teacher v1 | 7,211/7,275 (99.1%) | 71,673/71,954 (99.6%) |
+| GLiNER2-PII as published | 5,867/7,275 (80.6%) | 62,990/64,128 (98.2%) |
+
+### T2-final
+
+| Model or mode | Strict recall | Character precision | Pooled Swiss recall |
+|---|---:|---:|---:|
+| Delivered distilled student int8 | 905/1,121 (80.7%) | 11,723/12,898 (90.9%) | 245/266 (92.1%) |
+| Teacher v1 | 820/1,121 (73.1%) | 11,062/11,952 (92.6%) | — |
+| GLiNER2-PII as published | 951/1,121 (84.8%) | 12,051/13,120 (91.9%) | — |
+| Labels-only control student int8 | 844/1,121 (75.3%) | 10,953/11,937 (91.8%) | — |
+| Regex and delivered distilled student int8 | 926/1,121 (82.6%) | 12,032/13,207 (91.1%) | 266/266 (100.0%) |
+
+The control and regex comparison were scored on T2-final only. The combined detector protected 85/85 AVS, 74/74 IBAN and 107/107 phone entities.
+
+### SMART verdicts
+
+| Dataset | Rule | Measured fraction | Floor | Verdict |
+|---|---|---:|---:|---|
+| T1 | O1 teacher v1 retention | 7,158/7,211 | 95/100 | PASS |
+| T1 | O1 published recall | 7,158/7,275 | 5,867/7,275 | PASS |
+| T2-final | O1 teacher v1 retention | 905/820 | 95/100 | PASS |
+| T2-final | O1 published recall | 905/1,121 | 951/1,121 | FAIL |
+| T2-final | O1 pooled Swiss recall with regex | 266/266 | 99/100 | PASS |
+| T2-final | O2 character precision | 11,723/12,898 | 12,051/13,120 | FAIL |
+
+The comparisons use exact counts. The T2-final published floors come from the published model in the same run. The teacher retention, published recall and character precision comparisons use the models alone.
+
 ## Delivered artifact
 
 The `delivery` section of [params.yaml](../params.yaml) locks the distilled PTQ int8
