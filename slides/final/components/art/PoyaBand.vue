@@ -23,12 +23,13 @@ const props = withDefaults(
     // ink tick, 'missed' with a red cross, 'pending' stays empty; v pops it (0 to 1, see below)
     boxes?: ({ status: 'met' | 'missed' | 'pending'; v?: number } | null)[]
     border?: boolean
+    scene?: string // the drawing under the figures; the cover passes a lighter one (CoverBand)
     width?: number // the drawing's width in px
     ink?: string
     paper?: string
     label?: string
   }>(),
-  { top: 0, figures: () => [], gate: 0, border: true, width: 1280, ink: 'var(--ink, #161616)', paper: 'var(--paper, #F6F5F1)', label: 'A paper cut of the désalpe' },
+  { top: 0, figures: () => [], gate: 0, border: true, scene: BAND_SCENE, width: 1280, ink: 'var(--ink, #161616)', paper: 'var(--paper, #F6F5F1)', label: 'A paper cut of the désalpe' },
 )
 
 const scale = computed(() => props.width / props.view.w)
@@ -95,7 +96,7 @@ const boxes = computed(() =>
   <div class="poya-band" :style="{ width: width + 'px', height: height + 'px' }">
     <svg :viewBox="`${view.x} ${top} ${view.w} ${BAND.H - top}`" :width="width" :height="height" :style="colours(ink, paper)" role="img" :aria-label="label">
       <defs v-html="BAND_SYMBOLS" />
-      <g v-html="BAND_SCENE" />
+      <g v-html="scene" />
       <template v-for="(h, i) in hearts" :key="'h' + i">
         <g v-if="h">
           <circle v-if="h.ring" :cx="h.cx" :cy="h.cy" :r="h.ring.r" fill="none" :stroke="h.fill" :stroke-width="h.ring.w" :opacity="h.ring.o" />
