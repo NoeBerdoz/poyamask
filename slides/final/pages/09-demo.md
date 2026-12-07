@@ -4,9 +4,19 @@ eyebrow: Live demo
 clicks: 4
 ---
 
-# Our app replaces detected personal data *on the laptop*
+# We mask detected personal data *before* it leaves the laptop
 
 <AppDemo />
+
+<style>
+/* This headline runs 1,160 px at the deck's 44 px and wraps, which pushes the laptop's base
+   off the slide. At 42 px it fits on one line inside the 72 px margins. The scoped selector
+   (.slidev-layout h1[data-v]) outranks the theme's .slidev-layout h1. */
+.slidev-layout h1 {
+  font-size: 42px;
+  max-width: none;
+}
+</style>
 
 <!--
 Target time 0:30. [speaker] Block 3 continues. This simulation is the demo inside the 8 minutes. The real app on the laptop is shown only in the questions, if someone asks.
