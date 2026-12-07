@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pii_anonymizer.files import read_text
+from pii_pseudonymizer.files import read_text
 
 GENERATOR = Path(__file__).resolve().parents[1] / "scripts" / "generate_o2_prompts.py"
 

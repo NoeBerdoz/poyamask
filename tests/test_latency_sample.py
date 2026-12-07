@@ -2,8 +2,8 @@ from collections import Counter
 
 import pytest
 
-from pii_anonymizer.evaluate import read_ids
-from pii_anonymizer.latency_sample import latency_ids, main
+from pii_pseudonymizer.evaluate import read_ids
+from pii_pseudonymizer.latency_sample import latency_ids, main
 
 # The source mix of T2-dev: 24, 20, 16, 16, 16 and 8 snippets.
 MIX = {"prompt": 24, "email": 20, "pdf": 16, "docx": 16, "csv": 16, "txt": 8}

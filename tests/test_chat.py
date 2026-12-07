@@ -4,10 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_app import answer_text, post_message
 
-from pii_anonymizer import backend, chat, client, engine
-from pii_anonymizer.app import create_app
-from pii_anonymizer.local_model import LocalModel
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer import backend, chat, client, engine
+from pii_pseudonymizer.app import create_app
+from pii_pseudonymizer.local_model import LocalModel
+from pii_pseudonymizer.spans import Span
 
 NAMES = ("Marie Dupont", "Hans Müller", "Léa Fontannaz")
 
@@ -291,7 +291,7 @@ def test_a_comment_is_masked_with_the_conversation_and_new_values(api, llm):
 def test_a_comment_that_cannot_be_masked_is_not_saved(monkeypatch, api, llm):
     import json
 
-    from pii_anonymizer.feedback import FEEDBACK_FILE
+    from pii_pseudonymizer.feedback import FEEDBACK_FILE
 
     _, events = post_message(api, "Je suis Marie Dupont.")
 

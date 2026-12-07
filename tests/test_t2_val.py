@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from pii_anonymizer.swiss import render_templates
-from pii_anonymizer.t2_holdout import source_id, text_hash
-from pii_anonymizer.t2_marking import read_marked, write_dataset
-from pii_anonymizer.t2_val_overlap import main
+from pii_pseudonymizer.swiss import render_templates
+from pii_pseudonymizer.t2_holdout import source_id, text_hash
+from pii_pseudonymizer.t2_marking import read_marked, write_dataset
+from pii_pseudonymizer.t2_val_overlap import main
 
 
 def _row(row_id, *values):

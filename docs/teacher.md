@@ -1,6 +1,6 @@
 # The teacher
 
-`v2-aug-run2-e1` with ordered `POLICY31` at 0.40 is the teacher for distillation and the 7 December demo. It was promoted under Amendment 8 (NoeBerdoz/tsm-machledata-anonymizer#128). [Full teacher search](teacher-search.md) · [Amendments 6–8 scoring commands](t2-val.md#augmented-teacher-v2)
+`v2-aug-run2-e1` with ordered `POLICY31` at 0.40 is the teacher for distillation and the 7 December demo. It was promoted under Amendment 8 (NoeBerdoz/poyamask#128). [Full teacher search](teacher-search.md) · [Amendments 6–8 scoring commands](t2-val.md#augmented-teacher-v2)
 
 ## What changed in v2 run 2
 
@@ -59,15 +59,15 @@ V2 covered 32 more T2-dev spans than published GLiNER2-PII and 126 more than tea
 
 T2-val and public validation are tuning sets. T2-dev, T1 and Swiss are development sets and their scores are optimistic. T2-final remains untouched and reserved for the final evaluation.
 
-The [union M cache](distillation.md#union-targets) remains a historical comparison. The next pull request for NoeBerdoz/tsm-machledata-anonymizer#68 adds the v2 targets and updated loss contract.
+The [union M cache](distillation.md#union-targets) remains a historical comparison. The next pull request for NoeBerdoz/poyamask#68 adds the v2 targets and updated loss contract.
 
 ## Teacher v1 history
 
-NoeBerdoz/tsm-machledata-anonymizer#46 fine-tuned GLiNER2-PII (`fastino/gliner2-privacy-filter-PII-multi`) on our training data to get teacher v1. As published, GLiNER2-PII misses 1,408 of the 7,275 entities of T1 (80.65 % recall), mostly of types its model card has no label for (see [baselines.md](baselines.md)).
+NoeBerdoz/poyamask#46 fine-tuned GLiNER2-PII (`fastino/gliner2-privacy-filter-PII-multi`) on our training data to get teacher v1. As published, GLiNER2-PII misses 1,408 of the 7,275 entities of T1 (80.65 % recall), mostly of types its model card has no label for (see [baselines.md](baselines.md)).
 
 ## The labels
 
-GLiNER2 takes its labels as plain names, so the teacher can learn new ones. `src/pii_anonymizer/teacher_labels.py` gives every type of our training data one GLiNER2 label. Two rules:
+GLiNER2 takes its labels as plain names, so the teacher can learn new ones. `src/pii_pseudonymizer/teacher_labels.py` gives every type of our training data one GLiNER2 label. Two rules:
 
 - When the model card has a label with the same meaning, we keep it, so that the model starts from what it already knows.
 - When it has none, we add a new label, named after the type. The new labels are in **bold** below.
@@ -125,12 +125,12 @@ Of these 35 labels, 12 are new: `title`, `age`, `sex`, `gender`, `date`, `time`,
 
 ## The training subset
 
-`src/pii_anonymizer/teacher_data.py` writes `data/train/teacher-v1.jsonl`, versioned with DVC:
+`src/pii_pseudonymizer/teacher_data.py` writes `data/train/teacher-v1.jsonl`, versioned with DVC:
 
 ```sh
-uv run --group baselines python -m pii_anonymizer.public_data data/test/
-uv run python -m pii_anonymizer.swiss data/test/t1-openpii-1m.jsonl data/test/gretel-test-iban.jsonl data/test/t1-swiss.jsonl --seed 0
-uv run --group baselines python -m pii_anonymizer.teacher_data data/train/teacher-v1.jsonl \
+uv run --group baselines python -m pii_pseudonymizer.public_data data/test/
+uv run python -m pii_pseudonymizer.swiss data/test/t1-openpii-1m.jsonl data/test/gretel-test-iban.jsonl data/test/t1-swiss.jsonl --seed 0
+uv run --group baselines python -m pii_pseudonymizer.teacher_data data/train/teacher-v1.jsonl \
     --exclude data/test/t1-openpii-1m.jsonl --exclude data/test/t1-open-pii-500k.jsonl \
     --exclude data/test/gretel-test-iban.jsonl --exclude data/test/t1-swiss.jsonl \
     --exclude data/test/t2-dev.jsonl --exclude-manifest data/test/t2-final-holdout.json
@@ -160,7 +160,7 @@ The most frequent teacher labels are `date` (48,575 entities), `first_name` (34,
 
 ## The training job
 
-One launcher, `src/pii_anonymizer/cloud_training.py`, runs every training job on Agent Platform. Its modes are configured in `training.modes` in `params.yaml`.
+One launcher, `src/pii_pseudonymizer/cloud_training.py`, runs every training job on Agent Platform. Its modes are configured in `training.modes` in `params.yaml`.
 
 | Mode | Started by | Training rows | Epochs | Cap | Outputs |
 |---|---|---|---|---|---|
@@ -172,9 +172,9 @@ One launcher, `src/pii_anonymizer/cloud_training.py`, runs every training job on
 ```sh
 gcloud auth application-default login   # once, with the group account
 export MLFLOW_TRACKING_URI='<tracking HTTPS URL>'
-uv run python -m pii_anonymizer.cloud_training --trial --id <name>   # the short run
-uv run python -m pii_anonymizer.cloud_training --screen --run lora --id <name>
-uv run python -m pii_anonymizer.cloud_training --full --run lora --id <name>
+uv run python -m pii_pseudonymizer.cloud_training --trial --id <name>   # the short run
+uv run python -m pii_pseudonymizer.cloud_training --screen --run lora --id <name>
+uv run python -m pii_pseudonymizer.cloud_training --full --run lora --id <name>
 ```
 
 Choose a recipe from `training.runs`. Use `--run` for every screen and to select a recipe for a full run. CI, trial and full runs without a named profile use the `v1-fixed` training settings.
@@ -202,7 +202,7 @@ The two v1 profiles form a matched comparison. LoRA adapts the encoder attention
 **Public validation for screens.** With the subset, T1, Swiss, Gretel-IBAN and T2-dev files and the frozen T2-final manifest in place, run the following command.
 
 ```sh
-uv run --group baselines python -m pii_anonymizer.teacher_data \
+uv run --group baselines python -m pii_pseudonymizer.teacher_data \
     --validation data/test/teacher-public-val.jsonl --rows 1000
 ```
 
@@ -224,7 +224,7 @@ To score them, unpack each archive and give its folder to the detector:
 ```sh
 uv run dvc pull models/teacher-v1/model.tar.gz.dvc models/teacher-v1/epoch-1.tar.gz.dvc
 mkdir -p teacher-v1 && tar -xzf models/teacher-v1/model.tar.gz -C teacher-v1
-TEACHER_V1_DIR=teacher-v1 uv run --group baselines python -m pii_anonymizer.evaluate teacher-v1 data/test/t2-dev.jsonl results/
+TEACHER_V1_DIR=teacher-v1 uv run --group baselines python -m pii_pseudonymizer.evaluate teacher-v1 data/test/t2-dev.jsonl results/
 ```
 
 `teacher-v1-epoch-1` reads `TEACHER_V1_EPOCH_1_DIR` the same way.
@@ -244,11 +244,11 @@ Strict recall, with the protected entities in brackets. The character precision 
 
 - **On T1 and the Swiss set**, the teacher finds almost every entity. These sets come from the same datasets as the training subset (other splits), so this measures what it learned from them.
 - **On T2-dev, the teacher is 8.7 points below GLiNER2-PII as published.** It gains the types it was trained on and that the card lacks: AVS numbers (47 → 83 of 84), titles (6 → 17 of 43), sex (0 → 5 of 5) and gender (1 → 3 of 3). It loses on types GLiNER2-PII already found: first names (44 → 25 of 44), last names (42 → 26 of 45), IBANs (72 → 53 of 72), cities (73 → 57 of 76), dates (76 → 62 of 86), employee ids (34 → 20 of 39), account ids (23 → 13 of 28) and user names (20 → 8 of 21). The model of the `--trial` run, trained on 2,000 rows only, had 88.5 % on T2-dev (not in `results/`). The longer the training on the public datasets, the further the teacher moves from the documents of T2.
-- **First epoch and teacher v1 on T2-dev** (NoeBerdoz/tsm-machledata-anonymizer#67). They cover 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
+- **First epoch and teacher v1 on T2-dev** (NoeBerdoz/poyamask#67). They cover 806 and 865 of 1,080 entities, 74.63 % and 80.09 %, a gap of 5.46 points, more than the 3 points O5 asks for.
 
 ## Why the teacher is below GLiNER2-PII on T2-dev
 
-We compared, entity by entity, what GLiNER2-PII and teacher v1 find on T2-dev (2026-11-29, after NoeBerdoz/tsm-machledata-anonymizer#56 and NoeBerdoz/tsm-machledata-anonymizer#60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
+We compared, entity by entity, what GLiNER2-PII and teacher v1 find on T2-dev (2026-11-29, after NoeBerdoz/poyamask#56 and NoeBerdoz/poyamask#60 were closed). The teacher misses 165 entities that GLiNER2-PII finds, and finds 71 that GLiNER2-PII misses (959 − 165 + 71 = 865). The training data does not look like the documents of T2, and the longer the training, the more the teacher forgets what GLiNER2-PII already did well.
 
 - **No tables in training.** 74 of the 165 lost entities are in the CSV files of T2 (216 of its 1,080 entities). Our rows are sentences (OpenPII-1M) and financial documents (Gretel). In a row like `CUI-4036;Joséphine Noël;19.03.2026;…`, GLiNER2-PII marks the file number `CUI-4036`, the teacher no longer does. The same goes for employee ids, user names and cities in columns.
 - **No Swiss dates in training.** None of the 35,424 OpenPII-1M dates of the subset has the `dd.mm.yyyy` form. They are mostly birth dates in other forms (`28/10/1989`, `2. Februar 1940`, `1962-11-12T00:00:00`). The teacher misses dates like `01.01.2025` in the PDF files.

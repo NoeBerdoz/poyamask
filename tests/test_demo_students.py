@@ -12,13 +12,13 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from pii_anonymizer import gate, operating_points, quantize_gliner2, training_pipeline
-from pii_anonymizer.delivery import verify_demo_export
-from pii_anonymizer.demo_students import BY_ARCHIVE, CONTROL, DELIVERED
-from pii_anonymizer.model_identity import ModelArchiveError, files_digest, verify_archive
-from pii_anonymizer.results import sha256_file
-from pii_anonymizer.student_archive import write_archive
-from pii_anonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer import gate, operating_points, quantize_gliner2, training_pipeline
+from pii_pseudonymizer.delivery import verify_demo_export
+from pii_pseudonymizer.demo_students import BY_ARCHIVE, CONTROL, DELIVERED
+from pii_pseudonymizer.model_identity import ModelArchiveError, files_digest, verify_archive
+from pii_pseudonymizer.results import sha256_file
+from pii_pseudonymizer.student_archive import write_archive
+from pii_pseudonymizer.teacher_labels import POLICY31
 
 REPO = Path(__file__).resolve().parents[1]
 

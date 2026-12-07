@@ -12,10 +12,10 @@ import pytest
 import yaml
 from google import cloud
 
-from pii_anonymizer.baselines import GLINER2_THRESHOLD, load_gliner2_checkpoint
-from pii_anonymizer.spans import Span
-from pii_anonymizer.training_pipeline import unpack_checkpoint
-from pii_anonymizer.training_settings import settings_for
+from pii_pseudonymizer.baselines import GLINER2_THRESHOLD, load_gliner2_checkpoint
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.training_pipeline import unpack_checkpoint
+from pii_pseudonymizer.training_settings import settings_for
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("gliner2")
@@ -26,12 +26,14 @@ from tokenizers.models import WordLevel  # noqa: E402
 from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer.teacher_labels import TARGETS  # noqa: E402
+from pii_pseudonymizer.teacher_labels import TARGETS  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def worker():
-    return runpy.run_path("scripts/training/train.py", run_name="pii_anonymizer._training_worker")
+    return runpy.run_path(
+        "scripts/training/train.py", run_name="pii_pseudonymizer._training_worker"
+    )
 
 
 def tiny_model():

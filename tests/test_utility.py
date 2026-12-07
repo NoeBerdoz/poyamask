@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pii_anonymizer import backend, engine, o2_checks, utility
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer import backend, engine, o2_checks, utility
+from pii_pseudonymizer.spans import Span
 
 PARAMS = Path(__file__).resolve().parents[1] / "params.yaml"
 

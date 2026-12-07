@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import Forbidden, NotFound
 from mlflow.tracking import MlflowClient
 
-from pii_anonymizer import (
+from pii_pseudonymizer import (
     backend,
     client,
     delivery_service,
@@ -33,15 +33,15 @@ from pii_anonymizer import (
     operating_points,
     registry,
 )
-from pii_anonymizer.app import create_app
-from pii_anonymizer.demo_students import CONTROL, DELIVERED
-from pii_anonymizer.feedback import FEEDBACK_FILE
-from pii_anonymizer.local_model import LocalModel
-from pii_anonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
-from pii_anonymizer.model_identity import verify_archive
-from pii_anonymizer.spans import Span
-from pii_anonymizer.student_archive import write_archive
-from pii_anonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer.app import create_app
+from pii_pseudonymizer.demo_students import CONTROL, DELIVERED
+from pii_pseudonymizer.feedback import FEEDBACK_FILE
+from pii_pseudonymizer.local_model import LocalModel
+from pii_pseudonymizer.model_delivery import CHANNEL_MODELS, InstallError, ModelStore
+from pii_pseudonymizer.model_identity import verify_archive
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.student_archive import write_archive
+from pii_pseudonymizer.teacher_labels import POLICY31
 
 AUTH = {"Authorization": "Bearer delivery-test"}
 TRAINING_ID = "a" * 32
@@ -577,7 +577,7 @@ def test_demo_route_skips_a_registered_teacher_before_reading_or_signing(
 def test_demo_install_runs_the_locked_int8_operating_point(
     delivery, tmp_path, monkeypatch, student
 ):
-    from pii_anonymizer import quantize_gliner2
+    from pii_pseudonymizer import quantize_gliner2
 
     root = tmp_path / "store"
     root.mkdir()

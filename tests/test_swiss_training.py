@@ -4,11 +4,11 @@ from hashlib import sha256
 
 import pytest
 
-from pii_anonymizer.rules import ean13_ok, iban_ok
-from pii_anonymizer.swiss import inject_all
-from pii_anonymizer.swiss_training import check_disjoint, inject_share, main
-from pii_anonymizer.t2_holdout import Holdout, source_id
-from pii_anonymizer.t2_holdout import main as freeze_holdout
+from pii_pseudonymizer.rules import ean13_ok, iban_ok
+from pii_pseudonymizer.swiss import inject_all
+from pii_pseudonymizer.swiss_training import check_disjoint, inject_share, main
+from pii_pseudonymizer.t2_holdout import Holdout, source_id
+from pii_pseudonymizer.t2_holdout import main as freeze_holdout
 
 TEXT = "Anna Muster, AVS 1 69 01 75895 374 66, tel. +33 6 12 34 56 78, IBAN: DE12 3456, Bern"
 

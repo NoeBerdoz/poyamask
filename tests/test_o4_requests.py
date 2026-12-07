@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from pii_anonymizer.files import read_text
-from pii_anonymizer.rules import ean13_ok, find_email, find_phone, iban_ok
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer.files import read_text
+from pii_pseudonymizer.rules import ean13_ok, find_email, find_phone, iban_ok
+from pii_pseudonymizer.spans import Span
 
 GENERATOR = Path(__file__).resolve().parents[1] / "scripts" / "generate_o4_requests.py"
 

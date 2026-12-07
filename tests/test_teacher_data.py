@@ -3,9 +3,9 @@ from collections import Counter
 
 import pytest
 
-from pii_anonymizer import teacher_data
-from pii_anonymizer.t2_holdout import Holdout, text_hash
-from pii_anonymizer.teacher_data import build, check_labels, sample_gretel_train
+from pii_pseudonymizer import teacher_data
+from pii_pseudonymizer.t2_holdout import Holdout, text_hash
+from pii_pseudonymizer.teacher_data import build, check_labels, sample_gretel_train
 
 TEXT = "Anna Muster, tel. +33 6 12 34 56 78"
 

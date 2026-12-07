@@ -6,10 +6,10 @@ from hashlib import sha256
 
 import pytest
 
-from pii_anonymizer.baselines import UnionDetector
-from pii_anonymizer.rules import ean13_ok, iban_ok
-from pii_anonymizer.spans import Span
-from pii_anonymizer.swiss import (
+from pii_pseudonymizer.baselines import UnionDetector
+from pii_pseudonymizer.rules import ean13_ok, iban_ok
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.swiss import (
     AREA_CODES,
     AVS_FORMATS,
     IBAN_FORMATS,
@@ -204,7 +204,7 @@ def test_union_detector_merges_spans():
 
 
 def test_registry_has_the_combined_detector():
-    from pii_anonymizer.evaluate import DETECTORS
+    from pii_pseudonymizer.evaluate import DETECTORS
 
     assert "regex+gliner2" in DETECTORS
 

@@ -106,7 +106,7 @@ The average is 9.5 minutes (6 to 15), about twice our first estimate of 4 to 6 m
 
 ## T2 mix proposal
 
-Michael may rebalance this proposal in NoeBerdoz/tsm-machledata-anonymizer#60. Use the main language
+Michael may rebalance this proposal in NoeBerdoz/poyamask#60. Use the main language
 for bilingual prompts. Some prompts mix an instruction and personal data in two languages. Use
 `prompt` for code or logs with an instruction and `txt` for standalone text, code and logs. Use fake
 usernames, credentials and IP addresses in code and log cases.
@@ -171,12 +171,12 @@ Repeat the same slot name and kind to repeat a value. Use the same format settin
 Keep the Unicode brackets for marks. The builder preserves all other text and computes code-point offsets.
 
 ```sh
-uv run python -m pii_anonymizer.t2_marking build marked.jsonl data/test/t2-realistic.jsonl
-uv run python -m pii_anonymizer.t2_marking build marked-files.jsonl data/test/t2-files.jsonl
-uv run python -m pii_anonymizer.swiss data/test/t2-templates.jsonl data/test/t2-planted.jsonl \
+uv run python -m pii_pseudonymizer.t2_marking build marked.jsonl data/test/t2-realistic.jsonl
+uv run python -m pii_pseudonymizer.t2_marking build marked-files.jsonl data/test/t2-files.jsonl
+uv run python -m pii_pseudonymizer.swiss data/test/t2-templates.jsonl data/test/t2-planted.jsonl \
     --template-slots --assets-dir data/test/t2-planted-assets
-uv run python -m pii_anonymizer.t2_files verify data/test/t2-files.jsonl
-uv run python -m pii_anonymizer.t2_files verify data/test/t2-planted.jsonl
+uv run python -m pii_pseudonymizer.t2_files verify data/test/t2-files.jsonl
+uv run python -m pii_pseudonymizer.t2_files verify data/test/t2-planted.jsonl
 ```
 
 Use Typst to make text PDFs. Keep the `.typ` source with each PDF and record the Typst version and font.
@@ -184,9 +184,9 @@ Use an embedded font such as Libertinus Serif with
 `typst compile --ignore-system-fonts --creation-timestamp 0 layout.typ form.pdf`.
 For DOCX, write a JSON array of paragraphs and tables, for example
 `["Formulaire", {"table": [["Nom", "Élise Exemple"]]}]`.
-Run `uv run python -m pii_anonymizer.t2_files docx layout.json form.docx` to render it.
+Run `uv run python -m pii_pseudonymizer.t2_files docx layout.json form.docx` to render it.
 Cover salary certificates, void QR bills, leases and insurance forms.
-Use `uv run python -m pii_anonymizer.t2_files extract FILE` and mark the resulting text verbatim
+Use `uv run python -m pii_pseudonymizer.t2_files extract FILE` and mark the resulting text verbatim
 before building the JSONL. The verification command reads the stored files with the app extractor.
 
 For planted file rows, name the recipe by base ID, such as `t2-0021.typ` or `t2-0023.json`.
@@ -212,8 +212,8 @@ template groups printed by the review command and the per-group source, kind, la
 #57, #58 and #59 each write their own file: `t2-realistic.jsonl`, `t2-files.jsonl` and `t2-planted.jsonl`. The second reader re-checks 24 units (20 %) drawn with seed 42 from the 80 realistic snippets and the templates. A template counts as one unit, all its variants together. Then the split writes both files and prints their mix as a table for this note. It stops if an `id` appears twice, and it sorts both outputs by `id`, so their SHA-256 does not depend on the order of the input files:
 
 ```sh
-uv run python -m pii_anonymizer.t2_split data/test/t2-{realistic,files,planted}.jsonl --review
-uv run python -m pii_anonymizer.t2_split data/test/t2-{realistic,files,planted}.jsonl \
+uv run python -m pii_pseudonymizer.t2_split data/test/t2-{realistic,files,planted}.jsonl --review
+uv run python -m pii_pseudonymizer.t2_split data/test/t2-{realistic,files,planted}.jsonl \
     --dev data/test/t2-dev.jsonl --final data/test/t2-final.jsonl
 ```
 
@@ -235,7 +235,7 @@ Each half has 25 snippets per language, 60 planted and 40 realistic, and by sour
 After splitting T2, export the Teacher exclusion manifest on the freeze side:
 
 ```sh
-uv run python -m pii_anonymizer.t2_holdout data/test/t2-final.jsonl data/test/t2-final-holdout.json
+uv run python -m pii_pseudonymizer.t2_holdout data/test/t2-final.jsonl data/test/t2-final-holdout.json
 ```
 
 Track the manifest as a separate DVC artifact so training can fetch it independently. It contains sorted, deduplicated source IDs with trailing `-ch` suffixes removed and SHA-256 digests of the exact UTF-8 row texts. Give the [Teacher training command](swiss-identifiers.md#the-training-rows) the manifest and keep the raw final split on the freeze side.

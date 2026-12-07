@@ -2,7 +2,7 @@
 //
 // What the user types and what the cloud model answers are made up, with the person and the AVS
 // number used on the workflow slide. The app is drawn as an illustration of the real one
-// (src/pii_anonymizer/web/): the prompt, the answer, the values and their placeholders are what
+// (src/pii_pseudonymizer/web/): the prompt, the answer, the values and their placeholders are what
 // the real app shows for this prompt; most other interface text is drawn as lines.
 //
 // One clock drives the run: app time in seconds, tweened by the clicks. The install steps, the
@@ -17,7 +17,7 @@ export type Val = { text: string; ph: string; type: string; by: 'model' | 'rule'
 export type Part = { t?: string; v?: Val }
 
 // The name is found by our student; the AVS number by a rule with its checksum
-// (src/pii_anonymizer/rules.py), so the masking panel marks it "rule", as the real app does.
+// (src/pii_pseudonymizer/rules.py), so the masking panel marks it "rule", as the real app does.
 export const PERSON: Val = { text: 'Marie Dupont', ph: '<PERSON_1>', type: 'PERSON', by: 'model' }
 export const AVS: Val = { text: '756.1234.5678.97', ph: '<AVS_1>', type: 'AVS', by: 'rule' }
 export const VALUES = [PERSON, AVS]

@@ -10,12 +10,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from pii_anonymizer import cloud_training as cloud
-from pii_anonymizer import student_attempts, student_continuation
-from pii_anonymizer import student_screens as screens
-from pii_anonymizer.student import student_submission_id
-from pii_anonymizer.student_attempts import FROZEN_EXPERIMENT, MAX_SUBMISSIONS, canonical_hash
-from pii_anonymizer.student_continuation import (
+from pii_pseudonymizer import cloud_training as cloud
+from pii_pseudonymizer import student_attempts, student_continuation
+from pii_pseudonymizer import student_screens as screens
+from pii_pseudonymizer.student import student_submission_id
+from pii_pseudonymizer.student_attempts import FROZEN_EXPERIMENT, MAX_SUBMISSIONS, canonical_hash
+from pii_pseudonymizer.student_continuation import (
     DEPENDENCY_LIMITATION,
     EFFECTIVE_JOBS,
     PLAN_URI,
@@ -23,7 +23,7 @@ from pii_anonymizer.student_continuation import (
     WORKER_REVISION,
     Continuation,
 )
-from pii_anonymizer.student_selection import run_attempts
+from pii_pseudonymizer.student_selection import run_attempts
 
 
 @pytest.mark.parametrize(
@@ -364,7 +364,7 @@ def test_continuation_refuses_worker_source_revision_change(monkeypatch, tmp_pat
     monkeypatch.setattr(
         student_continuation,
         "git_bytes",
-        lambda *args: b"src/pii_anonymizer/student.py\x00",
+        lambda *args: b"src/pii_pseudonymizer/student.py\x00",
     )
     with pytest.raises(ValueError, match="outside the host launcher"):
         Continuation("a" * 40, tmp_path, tmp_path / "receipt", None, None, [])

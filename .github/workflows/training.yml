@@ -26,17 +26,17 @@ on:
       - 'uv.lock'
       - 'data/**/*.dvc'
       - 'scripts/training/**'
-      - 'src/pii_anonymizer/cloud_training.py'
-      - 'src/pii_anonymizer/teacher_labels.py'
-      - 'src/pii_anonymizer/training_pipeline.py'
-      - 'src/pii_anonymizer/tracking.py'
-      - 'src/pii_anonymizer/gate.py'
-      - 'src/pii_anonymizer/evaluate.py'
-      - 'src/pii_anonymizer/baselines.py'
-      - 'src/pii_anonymizer/benchmark.py'
-      - 'src/pii_anonymizer/metrics.py'
-      - 'src/pii_anonymizer/results.py'
-      - 'src/pii_anonymizer/spans.py'
+      - 'src/pii_pseudonymizer/cloud_training.py'
+      - 'src/pii_pseudonymizer/teacher_labels.py'
+      - 'src/pii_pseudonymizer/training_pipeline.py'
+      - 'src/pii_pseudonymizer/tracking.py'
+      - 'src/pii_pseudonymizer/gate.py'
+      - 'src/pii_pseudonymizer/evaluate.py'
+      - 'src/pii_pseudonymizer/baselines.py'
+      - 'src/pii_pseudonymizer/benchmark.py'
+      - 'src/pii_pseudonymizer/metrics.py'
+      - 'src/pii_pseudonymizer/results.py'
+      - 'src/pii_pseudonymizer/spans.py'
 
 permissions:
   contents: read
@@ -72,7 +72,7 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
       - name: Prepare the dataset
-        run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline prepare $PROOF_MODE
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline prepare $PROOF_MODE
       - name: Reproduce train, evaluate and gate
         id: repro
         env:
@@ -84,12 +84,12 @@ jobs:
           uv run --locked --no-sync dvc repro --pull
       - name: Save reusable DVC stages
         if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
-        run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline push-cache
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline push-cache
       - name: Summarize the run
         if: ${{ always() }}
         run: |
           if [[ -x .venv/bin/python ]]; then
-            .venv/bin/python -m pii_anonymizer.training_pipeline summary $PROOF_MODE
+            .venv/bin/python -m pii_pseudonymizer.training_pipeline summary $PROOF_MODE
           else
             printf '## Training quality gate\n\n**Gate result:** NOT RUN\n' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -107,7 +107,7 @@ jobs:
             .pipeline/gate.json
       - name: Require a passing gate
         if: ${{ steps.repro.outcome == 'success' }}
-        run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline verdict
 
   delivered-student:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.evaluate == 'delivered-student'
@@ -160,16 +160,16 @@ jobs:
         run: |
           test -n "$MLFLOW_TRACKING_URI" && test -n "$MLFLOW_TRACKING_PASSWORD" ||
             { echo "::error::Configure the training-gate MLflow credentials."; exit 1; }
-          uv run --locked --no-sync python -m pii_anonymizer.training_pipeline evaluate --delivered-student
-          uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate --delivered-student
+          uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline evaluate --delivered-student
+          uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline gate --delivered-student
       - name: Summarize the release gate
         if: ${{ always() }}
         run: |
           if [[ -x .venv/bin/python ]]; then
-            .venv/bin/python -m pii_anonymizer.training_pipeline summary --delivered-student
+            .venv/bin/python -m pii_pseudonymizer.training_pipeline summary --delivered-student
           else
             printf '## Delivered student release gate\n\n**Gate result:** NOT RUN\n\nOfficial O3 on the reference laptop: not measured here\n' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Require a passing release gate
         if: ${{ steps.release-gate.outcome == 'success' }}
-        run: uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict --delivered-student
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline verdict --delivered-student

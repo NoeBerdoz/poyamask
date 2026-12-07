@@ -13,7 +13,7 @@ from tokenizers.pre_tokenizers import ByteLevel, Whitespace  # noqa: E402
 from tokenizers.processors import TemplateProcessing  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer import prune_gliner2  # noqa: E402
+from pii_pseudonymizer import prune_gliner2  # noqa: E402
 
 
 def _tokenizer(kind):

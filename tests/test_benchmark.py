@@ -1,7 +1,7 @@
 import pytest
 
-import pii_anonymizer.benchmark
-from pii_anonymizer.benchmark import cpu_name, measure_latency, percentile, size_on_disk
+import pii_pseudonymizer.benchmark
+from pii_pseudonymizer.benchmark import cpu_name, measure_latency, percentile, size_on_disk
 
 
 def test_size_of_a_folder_and_a_file(tmp_path):
@@ -75,9 +75,9 @@ def test_cpu_name_never_raises(monkeypatch):
     def broken():
         raise OSError("no access")
 
-    monkeypatch.setattr(pii_anonymizer.benchmark, "_read_cpu_name", broken)
-    monkeypatch.setattr(pii_anonymizer.benchmark.platform, "processor", lambda: "")
+    monkeypatch.setattr(pii_pseudonymizer.benchmark, "_read_cpu_name", broken)
+    monkeypatch.setattr(pii_pseudonymizer.benchmark.platform, "processor", lambda: "")
     assert cpu_name() == "unknown"
 
-    monkeypatch.setattr(pii_anonymizer.benchmark.platform, "processor", lambda: "x86_64")
+    monkeypatch.setattr(pii_pseudonymizer.benchmark.platform, "processor", lambda: "x86_64")
     assert cpu_name() == "x86_64"

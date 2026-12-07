@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from pii_anonymizer.vocab import token_counts
+from pii_pseudonymizer.vocab import token_counts
 
 
 class FakeTokenizer:

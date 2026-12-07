@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from pii_anonymizer.t2_split import main, review_sample, split
+from pii_pseudonymizer.t2_split import main, review_sample, split
 
 
 def records():

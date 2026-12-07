@@ -9,10 +9,10 @@ from gliner2 import AutoExtractor  # noqa: E402
 from test_prune_gliner2 import _tiny_model, _tokenizer  # noqa: E402
 from tokenizers.models import WordLevel  # noqa: E402
 
-from pii_anonymizer import operating_points  # noqa: E402
-from pii_anonymizer.model_identity import ModelArchiveError  # noqa: E402
-from pii_anonymizer.student import build_student, kept_layers  # noqa: E402
-from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
+from pii_pseudonymizer import operating_points  # noqa: E402
+from pii_pseudonymizer.model_identity import ModelArchiveError  # noqa: E402
+from pii_pseudonymizer.student import build_student, kept_layers  # noqa: E402
+from pii_pseudonymizer.teacher_labels import POLICY31  # noqa: E402
 
 
 def test_kept_layers():

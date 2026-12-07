@@ -8,11 +8,11 @@ from test_o3_curve import TEXT, _tiny_checkpoint
 from test_student_evaluation import locked_runs as locked_runs
 from test_student_evaluation import validation_report, write_delivery_lock, write_json
 
-from pii_anonymizer import delivery, o3_curve, o3_reference, prune_gliner2, student
-from pii_anonymizer import student_evaluation as w5
-from pii_anonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
-from pii_anonymizer.results import sha256_file
-from pii_anonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer import delivery, o3_curve, o3_reference, prune_gliner2, student
+from pii_pseudonymizer import student_evaluation as w5
+from pii_pseudonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
+from pii_pseudonymizer.results import sha256_file
+from pii_pseudonymizer.teacher_labels import POLICY31
 
 pytestmark = pytest.mark.usefixtures("isolate_quantized_engine")
 
