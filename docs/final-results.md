@@ -66,6 +66,36 @@ Only a fresh passing run under the amended policy confirms it.
 The pipeline reports its paired timing as CI p95 on the hosted runner.
 Official O3 timing uses the reference laptop. [App release amendments](distillation.md#inputs-and-failures)
 
+## O2 utility
+
+**FAIL.** On 4 December 2026, the delivered student with pseudonymization
+solved 17 of 20 frozen test prompts. The baseline without pseudonymization
+solved 20 of 20. The 17 prompts solved in both conditions give 85 % paired
+utility, below the [frozen 90 % threshold](smart-goals.md#o2-utility). Each
+prompt had three attempts per condition and counted as solved with at least
+two passes. The run used local Ollama with the pinned `qwen3:4b` model and
+settings. [Frozen baseline](../results/o2/baseline-5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2.json) · [Pseudonymized run](../results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json)
+
+Three test prompts that were solved in the baseline became unsolved. All
+three attempts on each prompt missed its check. The French summary returned
+the source date in words instead of the required numeric format
+(`o2-fr-03`). The German expense answer matched the sum of the employee’s
+October and November expenses (`o2-de-01`). The English invoice lookup
+selected an unpaid invoice whose due date was still ahead (`o2-en-05`).
+
+The stress prompts had 5 of 5 solved without pseudonymization and 3 of 5
+solved with it, with 3 solved in both conditions (60 %). These prompts are
+outside the 90 % threshold. The two unsolved prompts looked up a salary
+and a department in tables with first and last names in separate columns
+(`o2-stress-fr-01` and `o2-stress-en-01`).
+
+The format-3 JSON records `model_mode: delivered-student`. It does not store
+the detector pins. The run was written from `c554078`, whose runner sets
+that mode only after the loader verifies the export and selection report
+against the delivery lock. The `delivery` block at that revision is
+identical to the one on main, including the export digest, selection report
+path and digest, ordered `POLICY31`, and cutoff of 0.40.
+
 ## O3 compression curve
 
 Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73).
@@ -169,6 +199,13 @@ uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.json
 ```
 
 The rows go to `results/results.csv`, `results/recall_per_type.csv` and `results/summary.md`. The CSVs record the CPU and `span_scorer` in the `cpu` and `runtime` columns. The shared-scorer model names end in `-shared-scorer`, so both modes can be saved for the same CPU. Pass `--shared-scorer` to `table` or `plot` to select those rows.
+
+## O4 leaks and restoration
+
+On 7 December 2026, GLiNER2-PII and the delivered student, each with the app
+rules, detected 100/100 planted IDs and had zero app leaks across the backend,
+LLM and Sentry captures. GLiNER2-PII restored 112/112 intact placeholders, and
+the delivered student restored 111/111. [O4 run results](../results/o4.md)
 
 ## O4 response corruptions and failures
 
