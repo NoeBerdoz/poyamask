@@ -1,7 +1,11 @@
-"""The variant rule and the paired champion checks of the ONNX gate (#148)."""
+"""The variant rule and paired checks (NoeBerdoz/tsm-machledata-anonymizer#148)."""
 
 import json
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -238,10 +242,7 @@ def score_args(tmp_path, *extra):
 
 
 @pytest.mark.parametrize("level", ["all", "extended", "disabled"])
-def test_the_amendment_scores_only_the_browser_level(tmp_path, monkeypatch, capsys, level):
-    monkeypatch.setattr(
-        onnx_gate, "_frozen_choice", lambda path: {"chosen": {"archive_sha256": "a"}}
-    )
+def test_the_amendment_scores_only_the_browser_level(tmp_path, capsys, level):
     with pytest.raises(SystemExit):
         onnx_gate.main(
             score_args(tmp_path, "--rule", onnx_gate.EQUIVALENCE, "--graph-optimization", level)
@@ -250,9 +251,6 @@ def test_the_amendment_scores_only_the_browser_level(tmp_path, monkeypatch, caps
 
 
 def test_the_amendment_runs_only_on_the_reference_cpu(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(
-        onnx_gate, "_frozen_choice", lambda path: {"chosen": {"archive_sha256": "a"}}
-    )
     monkeypatch.setattr(onnx_gate, "cpu_name", lambda: "Other CPU")
     with pytest.raises(SystemExit):
         onnx_gate.main(
@@ -261,23 +259,218 @@ def test_the_amendment_runs_only_on_the_reference_cpu(tmp_path, monkeypatch, cap
     assert "Apple M5 Max" in capsys.readouterr().err
 
 
-def test_the_amendment_applies_once_per_archive(tmp_path):
-    earlier = {"rule": onnx_gate.EQUIVALENCE, "candidate": {"archive_sha256": "a" * 64}}
-    (tmp_path / "earlier.json").write_text(json.dumps(earlier), encoding="utf-8")
-    (tmp_path / "old-rule.json").write_text(
-        json.dumps({"candidate": {"archive_sha256": "b" * 64}}), encoding="utf-8"
+@pytest.mark.parametrize("level", ["basic", "extended", "disabled"])
+def test_champion_requires_default_graph_optimization(tmp_path, capsys, level):
+    with pytest.raises(SystemExit):
+        onnx_gate.main(score_args(tmp_path, "--rule", "champion", "--graph-optimization", level))
+    assert "--rule champion requires --graph-optimization all" in capsys.readouterr().err
+
+
+@pytest.fixture
+def amended_score(tmp_path, monkeypatch):
+    parity = onnx_gate.RESULTS / onnx_gate.PARITY_RECORD
+    record = json.loads(parity.read_bytes())
+    digest = record["archive_sha256"]
+    monkeypatch.chdir(tmp_path)
+    git(tmp_path, "init", "-q")
+    parity.parent.mkdir(parents=True)
+    parity.write_text(json.dumps(record), encoding="utf-8")
+    choice = {"chosen": {"archive_sha256": digest, "variant": "weight-only-per-channel"}}
+    Path("choice.json").write_text(json.dumps(choice), encoding="utf-8")
+
+    def commit(*paths):
+        git(tmp_path, "add", *map(str, paths))
+        git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "c")
+
+    commit(parity, "choice.json")
+    # A plain fixture file stands in for the dataset, plus fixture detector and evaluation.
+    dataset = Path("fixture.jsonl")
+    dataset.touch()
+    monkeypatch.setattr(onnx_gate, "T2_DEV", dataset)
+    monkeypatch.setattr(onnx_gate, "_verified_dataset", lambda path: "dataset")
+    Path("params.yaml").write_text(
+        "quality_gate:\n  t2_dev_sha256: dataset\n  release:\n"
+        "    teacher_size_bytes: 155555553\n    max_size_ratio: 1\n",
+        encoding="utf-8",
     )
-    with pytest.raises(OnnxGateError, match="already scores"):
-        onnx_gate._scored_once("a" * 64, [tmp_path])
-    # A verdict under the original rule does not block the amendment.
-    onnx_gate._scored_once("b" * 64, [tmp_path, tmp_path / "missing"])
+    archive = tmp_path / "a.tar.gz"
+    archive.touch()
+    runtime_version = record["native_ort"]["version"]
+    detector = SimpleNamespace(student=SimpleNamespace(runtime_version=runtime_version))
+    lock = SimpleNamespace(artifact_sha256="artifact", archive_sha256="champion")
+    monkeypatch.setattr(onnx_gate, "cpu_name", lambda: onnx_gate.EQUIVALENCE_CPU)
+    monkeypatch.setattr(onnx_gate, "set_thread_variables", lambda: None)
+    monkeypatch.setattr(onnx_gate.onnx_student, "load_onnx_detector", lambda *a, **kw: detector)
+    monkeypatch.setattr(onnx_gate, "_load_champion", lambda path: (None, None, lock, {}))
+    rows = {
+        name: {
+            **REFERENCE,
+            "cpu": onnx_gate.EQUIVALENCE_CPU,
+            "model_sha256": digest,
+            "dataset_sha256": "dataset",
+            "runtime": runtime_version,
+            "size_bytes": 100,
+        }
+        for name in (onnx_gate.CANDIDATE, onnx_gate.gate.CHAMPION)
+    }
+    calls = []
+
+    def evaluate(name, *args):
+        assert (canonical / "reservation.json").is_file()
+        calls.append(name)
+        return rows[name]
+
+    monkeypatch.setattr(onnx_gate, "_evaluate", evaluate)
+    canonical = onnx_gate.RESULTS / onnx_gate.SCORE_ATTEMPTS / onnx_gate.EQUIVALENCE / digest
+
+    def run(out=tmp_path / "verdict.json"):
+        onnx_gate.main(
+            score_args(
+                tmp_path,
+                "--rule",
+                onnx_gate.EQUIVALENCE,
+                "--graph-optimization",
+                "basic",
+                "--out",
+                str(out),
+            )
+        )
+
+    return SimpleNamespace(
+        run=run,
+        rows=rows,
+        calls=calls,
+        canonical=canonical,
+        commit=commit,
+        parity=parity,
+        record=record,
+        detector=detector,
+    )
 
 
-def test_the_two_earlier_verdicts_are_kept_and_do_not_block_the_amendment():
+def test_second_output_path_cannot_repeat_evaluation(amended_score, tmp_path, capsys):
+    amended_score.run(tmp_path / "one" / "verdict.txt")
+    verdict = (amended_score.canonical / "verdict.json").read_bytes()
+    assert json.loads(verdict)["verdict"] == "PASS"
+    assert (tmp_path / "one" / "verdict.txt").read_bytes() == verdict
+    with pytest.raises(SystemExit):
+        amended_score.run(tmp_path / "another" / "verdict.json")
+    assert "already reserves" in capsys.readouterr().err
+    assert len(amended_score.calls) == 2
+
+
+def test_interrupted_score_stays_reserved(amended_score, monkeypatch, tmp_path, capsys):
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(onnx_gate, "_evaluate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        amended_score.run()
+    assert (amended_score.canonical / "reservation.json").is_file()
+    assert not (amended_score.canonical / "verdict.json").exists()
+    with pytest.raises(SystemExit):
+        amended_score.run(tmp_path / "retry.txt")
+    assert "already reserves" in capsys.readouterr().err
+
+
+def test_concurrent_scores_only_evaluate_once(amended_score, monkeypatch, tmp_path):
+    both_ready = threading.Barrier(2)
+    publish = onnx_gate._publish_json
+
+    def synchronized_publish(path, *args):
+        if path.name == "reservation.json":
+            both_ready.wait(timeout=10)
+        publish(path, *args)
+
+    monkeypatch.setattr(onnx_gate, "_publish_json", synchronized_publish)
+
+    def attempt(index):
+        try:
+            amended_score.run(tmp_path / f"verdict-{index}.json")
+        except SystemExit as error:
+            return error.code
+        return 0
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(attempt, range(2))) == [0, 2]
+    assert len(amended_score.calls) == 2
+
+
+def test_new_output_created_during_run_is_kept(amended_score, monkeypatch, tmp_path, capsys):
+    out = tmp_path / "verdict.json"
+    evaluate = onnx_gate._evaluate
+
+    def competing_output(name, *args):
+        out.write_text("other result", encoding="utf-8")
+        return evaluate(name, *args)
+
+    monkeypatch.setattr(onnx_gate, "_evaluate", competing_output)
+    with pytest.raises(SystemExit):
+        amended_score.run(out)
+    assert "every result is kept" in capsys.readouterr().err
+    assert out.read_text(encoding="utf-8") == "other result"
+    assert json.loads((amended_score.canonical / "verdict.json").read_bytes())["verdict"] == "PASS"
+
+
+@pytest.mark.parametrize("problem", ["archive", "runtime", "agreement", "uncommitted"])
+def test_score_requires_committed_matching_parity(amended_score, problem, capsys):
+    record = amended_score.record
+    if problem == "archive":
+        choice = json.loads(Path("choice.json").read_bytes())
+        choice["chosen"]["archive_sha256"] = "b" * 64
+        Path("choice.json").write_text(json.dumps(choice), encoding="utf-8")
+        amended_score.commit("choice.json")
+    elif problem == "runtime":
+        amended_score.detector.student.runtime_version = "1.32.1"
+    else:
+        record["span_agreement"]["matched"] = 104
+        amended_score.parity.write_text(json.dumps(record), encoding="utf-8")
+        amended_score.commit(amended_score.parity)
+        if problem == "uncommitted":
+            record["span_agreement"]["matched"] = 105
+            amended_score.parity.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        amended_score.run()
+    assert "committed 105/105 browser parity" in capsys.readouterr().err
+    assert not amended_score.calls
+    assert not (onnx_gate.RESULTS / onnx_gate.SCORE_ATTEMPTS).exists()
+
+
+@pytest.mark.parametrize("row_name", [onnx_gate.CANDIDATE, onnx_gate.gate.CHAMPION])
+def test_undefined_character_precision_fails(amended_score, row_name):
+    amended_score.rows[row_name].update(correct_chars=0, predicted_chars=0)
+    amended_score.run()
+    report = json.loads((amended_score.canonical / "verdict.json").read_bytes())
+    assert report["verdict"] == "FAIL"
+    check = report["checks"]["champion character precision"]
+    assert check["passed"] is False
+    assert "undefined with zero predicted characters" in check["detail"]
+
+
+def test_in_run_champion_mismatch_fails_even_when_metrics_match(amended_score):
+    for row in amended_score.rows.values():
+        row["n_protected"] -= 1
+    amended_score.run()
+    report = json.loads((amended_score.canonical / "verdict.json").read_bytes())
+    assert report["verdict"] == "FAIL"
+    assert report["checks"]["champion recall"]["passed"] is True
+    assert report["checks"]["champion character precision"]["passed"] is True
+    assert report["checks"]["champion reproduces the band's reference"]["passed"] is False
+
+
+def test_champion_gold_count_mismatch_publishes_failure(amended_score):
+    amended_score.rows[onnx_gate.gate.CHAMPION]["n_entities"] -= 1
+    amended_score.run(amended_score.canonical / "verdict.json")
+    report = json.loads((amended_score.canonical / "verdict.json").read_bytes())
+    assert report["verdict"] == "FAIL"
+    assert "gold counts differ" in report["checks"]["champion recall"]["detail"]
+    assert report["checks"]["champion reproduces the band's reference"]["passed"] is False
+
+
+def test_the_two_earlier_verdicts_are_kept():
     for name in ("onnx-gate-t2dev.json", "onnx-gate-t2dev-2.json"):
         report = json.loads((onnx_gate.RESULTS / name).read_text(encoding="utf-8"))
         assert report["verdict"] == "FAIL" and "rule" not in report
-    onnx_gate._scored_once("0" * 64, [onnx_gate.RESULTS])
 
 
 def test_the_default_rule_is_the_original_one(monkeypatch):

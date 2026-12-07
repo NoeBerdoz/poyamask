@@ -233,9 +233,9 @@ The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so th
 
 **What we learned.** The release gate asks one question: is a new model at least as good as the champion? A browser file is not a new model. It is the same delivered student, run by another runtime. Two honest FAILs showed that the first question is the wrong one for it. Both candidates protected 952/1,080 entities against the champion's 954/1,080 ([record 1](../results/browser/onnx-gate-t2dev.json), [record 2](../results/browser/onnx-gate-t2dev-2.json)). The same champion file itself moves more than that from one CPU to another. A port needs an **equivalence** test: does it behave like the champion, within the variation that the champion shows by itself? We also learned that the second run scored a path the browser does not run (native `all` fuses the products into `MatMulNBits`, while ORT Web computes in float like native `basic`). Both FAIL verdicts stay on record as they are. The new rule is written here, dated and committed before any new score, and it is applied once.
 
-**Rule 1: measure what runs.** A browser port is scored with native ONNX Runtime at the graph optimization level that the browser uses. For ORT Web 1.31.1 this is `basic`: ORT Web equals native `basic` on 105/105 texts (table above). `onnx_gate score --rule browser-equivalence` refuses any other level than `--graph-optimization basic`, and the runtime string of the result row records it (`graph_optimization=basic`).
+**Rule 1.** Use native ONNX Runtime 1.32.0 at `basic` as the scoring proxy for the frozen weight-only per-channel archive. The page worker runs ORT Web 1.31.1 with WASM at `all` and leaves the `DequantizeLinear` + `MatMul` pairs unfused. The scorer requires a committed parity record matching the archive SHA-256 and the loaded native runtime version, with exact labelled-span agreement on all 105 texts. The maximum difference between matching span scores was about 3.3e-6. The result records the native optimization level and the parity record's commit. [Runtime parity record](../results/browser/onnx-runtime-parity-2.json)
 
-**Rule 2: the equivalence band.** The port and the locked champion are scored in the same run, on the same machine. The port passes if its exact model-only strict recall and, separately, its exact character precision are each within a band around the champion's same-run fraction. Both edges are included. The band comes only from the recorded T2-dev scores of the **same champion file** on different machines. All of them were recorded on 5 and 6 December, before any ONNX file was scored ([distillation.md](distillation.md#inputs-and-failures)):
+**Rule 2.** The equivalence claim rests on two aggregate metrics, model-only strict recall and character precision. The port and the locked champion are scored in the same run on the same machine. Each exact fraction must fall within its own inclusive band around the champion's same-run fraction. Character precision is undefined with zero predicted characters and gives a FAIL verdict. The band comes from the recorded T2-dev scores of the **same champion file** on different machines. All were recorded on 5 and 6 December, before any ONNX file was scored. [Historical measurements](distillation.md#inputs-and-failures)
 
 | Machine and runtime of the champion | Source | Recall | Character precision |
 |---|---|---:|---:|
@@ -243,7 +243,7 @@ The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so th
 | Hosted x86_64, engine not logged | Actions run 47450043902 | 951/1,080 | 12,032/12,683 (94.867 %) |
 | Xeon 6975P-C, oneDNN reduced range (twice) | Actions runs 47679087504, 47682085708 | 958/1,080 | 12,083/12,735 (94.880 %) |
 | Xeon Platinum 8573C, oneDNN reduced range | Actions run 47680488755 | 957/1,080 | 12,082/12,818 (94.258 %) |
-| Unlogged CPUs, oneDNN reduced range | earlier #153 runs | 956/1,080 | 12,063/12,754 (94.582 %) |
+| Unlogged CPUs, oneDNN reduced range | earlier NoeBerdoz/tsm-machledata-anonymizer#153 runs | 956/1,080 | 12,063/12,754 (94.582 %) |
 
 Each edge is the lowest or the highest recorded fraction minus the fraction on this laptop:
 
@@ -254,7 +254,9 @@ Each edge is the lowest or the highest recorded fraction minus the fraction on t
 
 The band has an upper edge because the test asks "the same model?", not "a better model?". A port far above the champion would compute something else. A better model goes through the release gate. The band was taken from the measured spread alone. We did not look at the two ONNX scores to choose it, and it is the same for every port.
 
-**Rule 3: everything else stays.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU. No verdict is overwritten. Three checks are new, because the band was measured from this laptop: the run must be on the Apple M5 Max, the champion must reproduce 954/1,080 and 12,052/12,724 in the run (otherwise FAIL), and `score` refuses an archive that already has a verdict under this rule in `results/browser/`.
+**Rule 3.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU, the run must be on the Apple M5 Max, and the champion must reproduce 954/1,080 and 12,052/12,724 in the run or the verdict is FAIL.
+
+Before evaluation, the scorer exclusively creates `reservation.json` in `results/browser/score-attempts/browser-equivalence/<archive-sha256>/`. That reservation allows one attempt, including when the process is interrupted. A completed attempt publishes a write-once `verdict.json` alongside the reservation and copies it to the requested `--out` path if different. The champion rule requires its default native optimization level, `all`.
 
 **What it does not change.** The release gate for new app models stays as it is: a candidate must match or beat the champion's same-job fractions (paired champion scoring, 6 December). Teacher recall, Swiss recall and the p95 latency are still not scored here. The two FAIL verdicts above stay as they are. A port that passes this rule is equivalent to the champion on this laptop only. A CI verdict on another runner would be a new verdict.
 
@@ -361,7 +363,7 @@ $P -m pii_anonymizer.onnx_gate score $O/student-int8-per-channel.tar.gz \
 
 The second candidate uses the same commands with `--weight-only` on `quantize_student.py`, the variants `weight-only-per-tensor` and `weight-only-per-channel`, and `choose --candidate weight-only`; its choice file is `results/browser/onnx-variant-choice-2.json`.
 
-Under the [browser-port amendment](#the-browser-port-amendment-7-december-2026), the second candidate is scored once, at the browser's level:
+Under the [browser-port amendment](#the-browser-port-amendment-7-december-2026), the second candidate is scored once, using native `basic` with committed browser parity:
 
 ```sh
 $P -m pii_anonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.tar.gz \
