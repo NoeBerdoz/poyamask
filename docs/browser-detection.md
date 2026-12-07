@@ -186,7 +186,7 @@ The release job of `training.yml` would get a third dispatch choice, `evaluate: 
 
 ## The live demonstration
 
-The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
+For the final talk the page and the model files are served by Firebase Hosting on our Google Cloud project, and the backend keeps running on Cloud Run behind the same address. Any static host that sets the headers below, plus the backend container, can serve it later. Nothing is deployed before the owner says so.
 
 - **What leaves the browser.** Only the masked text goes to the backend, as in the app. The page never holds the Gemini key.
 - **Access.** One access code for the talk, shown on the last slide and stored as a hash on the server. The code expires after the talk.
