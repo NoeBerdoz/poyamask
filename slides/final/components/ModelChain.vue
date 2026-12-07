@@ -157,7 +157,7 @@ const card = (i: number) => {
 
     <!-- what the whole project cost -->
     <div class="foot" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
-      <p>Through {{ PROJECT_COST.to.replace(' 2026', '') }}, Google Cloud reported <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> gross, covered by {{ PROJECT_COST.coveredBy }}.</p>
+      <p>The project: Google Cloud reported <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> gross, covered by {{ PROJECT_COST.coveredBy }}.</p>
     </div>
   </div>
 </template>

@@ -15,7 +15,7 @@ Here is the whole path. We started from GLiNER2-PII, a public model. On T2-dev, 
 [click] Step 1, we fine-tuned it on our data. Version 1 had no tables and hid less. Version 2 added tables: 91.8 percent.
 [click] Step 2, the teacher taught a student with half the layers: 88.3 percent.
 [click] Step 3, smaller numbers for the weights: 8 times lighter than the teacher, still 88.3.
-[click] Through 6 December: 37 dollars 45 gross on Google Cloud, covered by education credits.
+[click] The project: 37 dollars 45 gross on Google Cloud, covered by education credits.
 
 Counts behind the percentages, of 1,080 test values: published model 959, teacher v1 865, teacher v2 991, student 954 before and after int8.
 If asked: the cost is gross, from 2 November to 6 December. Vertex AI 28.43 dollars, Compute Engine 8.05, the rest under 1 dollar. The billing export is not in the repository.
