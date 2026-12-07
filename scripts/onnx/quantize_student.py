@@ -20,9 +20,16 @@ allows it:
 - Layers whose weight the graph computes from another tensor, the two Gemm layers of the
   count head and the GRU step, and the norms stay in float.
 
+With --weight-only (the second candidate, "int8 weights, float compute"), no activation is
+quantized: every constant MatMul weight is stored in int8, symmetric as in PyTorch, one
+scale per tensor (or per output column with --per-channel), and a DequantizeLinear node
+turns it back into float, so every MatMul and Gather computes in float. The graph has no
+DynamicQuantizeLinear and no MatMulInteger, whose kernels round differently from one
+runtime to another (docs/browser-detection.md). The word table is the same uint8 table.
+
 Usage:
     python scripts/onnx/quantize_student.py <student-fp32.onnx> <fp32 checkpoint folder> \
-        <student-int8.onnx> [--per-channel]
+        <student-int8.onnx> [--per-channel] [--weight-only]
 """
 
 import argparse
@@ -75,6 +82,14 @@ def symmetric_int8(weight: np.ndarray) -> tuple[np.ndarray, np.float32]:
     return quantized, scale
 
 
+def symmetric_int8_columns(weight: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The same observer per output column (the last axis of a MatMul weight)."""
+    reduce = tuple(range(weight.ndim - 1))
+    scale = (np.maximum(np.abs(weight).max(axis=reduce), 1e-12) / 127.5).astype(np.float32)
+    quantized = np.clip(np.round(weight / scale), -128, 127).astype(np.int8)
+    return quantized, scale
+
+
 def per_row_uint8(table: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """PyTorch's float_qparams embedding: x = (q - zero_point) * scale, one pair per row."""
     low, high = table.min(axis=1), table.max(axis=1)
@@ -85,17 +100,25 @@ def per_row_uint8(table: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return quantized.astype(np.uint8), scale, zero_point
 
 
-def weight_only(model: onnx.ModelProto, names: dict[str, int]) -> None:
+def weight_only(model: onnx.ModelProto, names, *, per_channel: bool = False) -> None:
+    """Store each named weight in int8 and turn it back into float with DequantizeLinear."""
     initializers = {item.name: item for item in model.graph.initializer}
     for name in names:
         weight = numpy_helper.to_array(initializers[name])
-        quantized, scale = symmetric_int8(weight)
+        attributes = {}
+        if per_channel:
+            quantized, scale = symmetric_int8_columns(weight)
+            zero = np.zeros(scale.shape, dtype=np.int8)
+            attributes["axis"] = weight.ndim - 1
+        else:
+            quantized, scale = symmetric_int8(weight)
+            scale, zero = np.array(scale, dtype=np.float32), np.array(0, dtype=np.int8)
         model.graph.initializer.remove(initializers[name])
         model.graph.initializer.extend(
             [
                 numpy_helper.from_array(quantized, f"{name}_int8"),
-                numpy_helper.from_array(np.array(scale, dtype=np.float32), f"{name}_scale"),
-                numpy_helper.from_array(np.array(0, dtype=np.int8), f"{name}_zero"),
+                numpy_helper.from_array(scale, f"{name}_scale"),
+                numpy_helper.from_array(zero, f"{name}_zero"),
             ]
         )
         model.graph.node.insert(
@@ -105,8 +128,67 @@ def weight_only(model: onnx.ModelProto, names: dict[str, int]) -> None:
                 [f"{name}_int8", f"{name}_scale", f"{name}_zero"],
                 [name],
                 name=f"{name}_dequantize",
+                **attributes,
             ),
         )
+
+
+def constant_matmul_weights(model: onnx.ModelProto) -> list[str]:
+    """The constant weights of at least two dimensions that a MatMul multiplies by."""
+    initializers = {item.name: item for item in model.graph.initializer}
+    names = []
+    for node in model.graph.node:
+        weight = initializers.get(node.input[1]) if node.op_type == "MatMul" else None
+        if weight is not None and len(weight.dims) >= 2 and weight.name not in names:
+            names.append(weight.name)
+    return names
+
+
+def summary(model: onnx.ModelProto, fp32_onnx: Path, out: Path, details: dict) -> dict:
+    counts: dict[str, int] = {}
+    for node in model.graph.node:
+        counts[node.op_type] = counts.get(node.op_type, 0) + 1
+    size = out.stat().st_size
+    return {
+        "source": fp32_onnx.name,
+        "source_sha256": file_sha256(fp32_onnx),
+        **details,
+        "model_file": out.name,
+        "model_bytes": size,
+        "model_sha256": file_sha256(out),
+        "o3_limit_bytes": O3_LIMIT_BYTES,
+        "under_o3_limit": size < O3_LIMIT_BYTES,
+        "dynamic_int8_matmuls": counts.get("MatMulInteger", 0),
+        "dynamic_quantize_nodes": counts.get("DynamicQuantizeLinear", 0),
+        "dequantize_nodes": counts.get("DequantizeLinear", 0),
+        "float_matmuls": counts.get("MatMul", 0),
+        "float_gemms": counts.get("Gemm", 0),
+    }
+
+
+def quantize_weight_only(fp32_onnx: Path, out: Path, *, per_channel: bool) -> dict:
+    """The second candidate: int8 weights, float compute, no activation quantized."""
+    with TemporaryDirectory() as temp:
+        prepared = Path(temp) / "prepared.onnx"
+        # The same constant folding as the first candidate, so the same weights are int8.
+        quant_pre_process(str(fp32_onnx), str(prepared), skip_symbolic_shape=True)
+        model = onnx.load(str(prepared))
+    weights = constant_matmul_weights(model)
+    weight_only(model, weights, per_channel=per_channel)
+    row_quantized_embedding(model)
+    onnx.checker.check_model(model)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    onnx.save_model(model, str(out))
+    return summary(
+        model,
+        fp32_onnx,
+        out,
+        {
+            "recipe": "weight-only",
+            "weights": "per-channel" if per_channel else "per-tensor",
+            "int8_weights": len(weights),
+        },
+    )
 
 
 def row_quantized_embedding(model: onnx.ModelProto) -> None:
@@ -195,24 +277,15 @@ def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path, *, per_channel
         out.parent.mkdir(parents=True, exist_ok=True)
         onnx.save_model(model, str(out))
 
-    counts: dict[str, int] = {}
-    for node in model.graph.node:
-        counts[node.op_type] = counts.get(node.op_type, 0) + 1
-    size = out.stat().st_size
-    return {
-        "source": fp32_onnx.name,
-        "source_sha256": file_sha256(fp32_onnx),
-        "dynamic_weights": "per-channel" if per_channel else "per-tensor",
-        "model_file": out.name,
-        "model_bytes": size,
-        "model_sha256": file_sha256(out),
-        "o3_limit_bytes": O3_LIMIT_BYTES,
-        "under_o3_limit": size < O3_LIMIT_BYTES,
-        "dynamic_int8_matmuls": counts.get("MatMulInteger", 0),
-        "float_activation_layers": len(float_activations),
-        "float_matmuls": counts.get("MatMul", 0),
-        "float_gemms": counts.get("Gemm", 0),
-    }
+    return summary(
+        model,
+        fp32_onnx,
+        out,
+        {
+            "dynamic_weights": "per-channel" if per_channel else "per-tensor",
+            "float_activation_layers": len(float_activations),
+        },
+    )
 
 
 def main() -> None:
@@ -223,12 +296,20 @@ def main() -> None:
     parser.add_argument(
         "--per-channel",
         action="store_true",
-        help="one int8 scale per output channel for the dynamic linear layers",
+        help="one int8 scale per output channel (per output column with --weight-only)",
+    )
+    parser.add_argument(
+        "--weight-only",
+        action="store_true",
+        help="int8 weights expanded to float by DequantizeLinear, float compute",
     )
     args = parser.parse_args()
-    summary = quantize(args.fp32_onnx, args.checkpoint, args.out, per_channel=args.per_channel)
-    args.out.with_suffix(".json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+    if args.weight_only:
+        result = quantize_weight_only(args.fp32_onnx, args.out, per_channel=args.per_channel)
+    else:
+        result = quantize(args.fp32_onnx, args.checkpoint, args.out, per_channel=args.per_channel)
+    args.out.with_suffix(".json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

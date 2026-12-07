@@ -105,3 +105,59 @@ def test_results_are_never_overwritten(tmp_path):
     verdict.write_text("{}", encoding="utf-8")
     with pytest.raises(OnnxGateError, match="every result is kept"):
         onnx_gate._new_file(verdict)
+
+
+SMALL, LARGE = {"weight-only-per-tensor": 100}, {"weight-only-per-channel": 101}
+
+
+@pytest.mark.parametrize(
+    ("per_tensor", "per_channel", "chosen"),
+    [
+        # Exactly one meets the champion: it wins, whatever the other's recall.
+        (row(950, 900), row(960, 890), "weight-only-per-tensor"),
+        (row(960, 890), row(950, 900), "weight-only-per-channel"),
+        # Both meet: the higher pooled recall.
+        (row(950, 900), row(951, 900), "weight-only-per-channel"),
+        # Neither meets: the higher pooled recall, whatever the precision.
+        (row(949, 990), row(948, 999), "weight-only-per-tensor"),
+        (row(940, 990), row(945, 800), "weight-only-per-channel"),
+        # Equal recall: the smaller file.
+        (row(945, 880), row(945, 899), "weight-only-per-tensor"),
+        (row(950, 900), row(950, 990), "weight-only-per-tensor"),
+    ],
+)
+def test_weight_only_rule(per_tensor, per_channel, chosen):
+    variants = {"weight-only-per-tensor": per_tensor, "weight-only-per-channel": per_channel}
+    assert onnx_gate.choose_weight_only(variants, CHAMPION, {**SMALL, **LARGE}) == chosen
+
+
+def test_weight_only_rule_breaks_a_size_tie_with_per_tensor_and_prefers_a_smaller_file():
+    variants = {"weight-only-per-tensor": row(945, 880), "weight-only-per-channel": row(945, 880)}
+    sizes = {"weight-only-per-tensor": 100, "weight-only-per-channel": 100}
+    assert onnx_gate.choose_weight_only(variants, CHAMPION, sizes) == "weight-only-per-tensor"
+    sizes["weight-only-per-channel"] = 99
+    assert onnx_gate.choose_weight_only(variants, CHAMPION, sizes) == "weight-only-per-channel"
+
+
+def test_weight_only_rule_needs_both_variants_and_their_sizes():
+    with pytest.raises(OnnxGateError, match="exactly"):
+        onnx_gate.choose_weight_only({"weight-only-per-tensor": row(1, 1)}, CHAMPION, SMALL)
+    both = {"weight-only-per-tensor": row(1, 1), "weight-only-per-channel": row(1, 1)}
+    with pytest.raises(OnnxGateError, match="exactly"):
+        onnx_gate.choose_weight_only(both, CHAMPION, SMALL)
+
+
+def test_weight_only_rule_sets_aside_a_file_over_the_size_limit():
+    variants = {"weight-only-per-tensor": row(940, 880), "weight-only-per-channel": row(960, 990)}
+    sizes = {"weight-only-per-tensor": 100, "weight-only-per-channel": 155_555_554}
+    assert onnx_gate.choose_weight_only(variants, CHAMPION, sizes) == "weight-only-per-tensor"
+    sizes["weight-only-per-tensor"] = 155_555_554
+    with pytest.raises(OnnxGateError, match="size limit"):
+        onnx_gate.choose_weight_only(variants, CHAMPION, sizes)
+
+
+def test_the_first_candidate_keeps_its_rule():
+    variants, rule, _ = onnx_gate.CANDIDATES["dynamic"]
+    assert variants == ("per-tensor", "per-channel")
+    assert rule == onnx_gate.VARIANT_RULE
+    assert onnx_gate.CANDIDATES["weight-only"][1] == onnx_gate.WEIGHT_ONLY_RULE

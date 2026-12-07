@@ -8,14 +8,19 @@ Three commands, run in this order:
         <out.tar.gz> --variant per-tensor --source-checkpoint-sha256 <sha> --fp32-onnx-sha256 <sha>
     python -m pii_anonymizer.onnx_gate choose --variant per-tensor=<a.tar.gz> \
         --variant per-channel=<b.tar.gz> --out results/browser/onnx-variant-choice.json
+        [--candidate weight-only]
     python -m pii_anonymizer.onnx_gate score <chosen.tar.gz> \
         --choice results/browser/onnx-variant-choice.json --out results/browser/<verdict>.json
 
 `choose` reads only T2-val and the public validation set. It scores the locked champion and
-every variant in one run and applies `VARIANT_RULE`, which was written before any variant
-was scored. `score` reads frozen T2-dev. It refuses to run unless the choice file is
-committed and unchanged, scores the chosen archive and the champion in one run, on the same
-machine, and compares exact fractions as the release gate does: model-only strict recall
+every variant of one candidate in one run and applies that candidate's rule, which was
+written before any of its variants was scored. Two candidates exist: `dynamic` (dynamic
+int8 activations, `VARIANT_RULE`, chosen and scored first) and `weight-only` (int8 weights
+expanded to float, float compute, `WEIGHT_ONLY_RULE`).
+
+`score` reads frozen T2-dev. It refuses to run unless the choice file is committed and
+unchanged, scores the chosen archive and the champion in one run, on the same machine, and
+compares exact fractions as the release gate does: model-only strict recall
 and, separately, character precision must each be at least the champion's. Equality passes.
 Neither command overwrites an earlier result, so every verdict is kept.
 """
@@ -55,6 +60,32 @@ VARIANT_RULE = (
 )
 
 
+WEIGHT_ONLY_VARIANTS = ("weight-only-per-tensor", "weight-only-per-channel")
+
+WEIGHT_ONLY_RULE = (
+    "Second candidate, int8 weights expanded to float by DequantizeLinear, float compute. "
+    "Pool the counts of T2-val and the public validation set. A variant meets the champion "
+    "when its pooled model-only strict recall and, separately, its pooled character "
+    "precision are each at least the champion's pooled fraction from the same run (exact "
+    "fractions, equality passes). A variant whose unpacked archive files exceed 155,555,553 "
+    "bytes is set aside first. If exactly one variant meets the champion, choose it. If "
+    "both or neither do, choose the higher pooled recall, then the smaller size of the "
+    "unpacked archive files, then weight-only-per-tensor."
+)
+O3_LIMIT_BYTES = 155_555_553
+
+# candidate -> (its variants in tie-break order, its rule, the step it records)
+CANDIDATES = {
+    "dynamic": (VARIANTS, VARIANT_RULE, "7: int8 variant choice on validation"),
+    "weight-only": (
+        WEIGHT_ONLY_VARIANTS,
+        WEIGHT_ONLY_RULE,
+        "7, second candidate: int8 weights with float compute, variant choice on validation",
+    ),
+}
+ALL_VARIANTS = VARIANTS + WEIGHT_ONLY_VARIANTS
+
+
 class OnnxGateError(ValueError):
     """Missing or invalid input for the ONNX choice or score."""
 
@@ -82,8 +113,32 @@ def meets(candidate: dict[str, int], champion: dict[str, int]) -> dict[str, bool
     }
 
 
+def choose_weight_only(
+    variants: dict[str, dict[str, int]], champion: dict[str, int], sizes: dict[str, int]
+) -> str:
+    """Apply WEIGHT_ONLY_RULE to pooled validation counts and unpacked sizes."""
+    if sorted(variants) != sorted(WEIGHT_ONLY_VARIANTS) or sorted(sizes) != sorted(variants):
+        raise OnnxGateError(f"score exactly the variants {WEIGHT_ONLY_VARIANTS}")
+    eligible = [name for name in WEIGHT_ONLY_VARIANTS if sizes[name] <= O3_LIMIT_BYTES]
+    if not eligible:
+        raise OnnxGateError("no variant fits the O3 size limit")
+    passing = [name for name in eligible if all(meets(variants[name], champion).values())]
+    if len(passing) == 1:
+        return passing[0]
+
+    def rank(name: str) -> tuple[Fraction, int, int]:
+        row = variants[name]
+        return (
+            Fraction(row["n_protected"], row["n_entities"]),
+            -sizes[name],
+            -WEIGHT_ONLY_VARIANTS.index(name),
+        )
+
+    return max(eligible, key=rank)
+
+
 def choose_variant(variants: dict[str, dict[str, int]], champion: dict[str, int]) -> str:
-    """Apply VARIANT_RULE to pooled validation counts."""
+    """Apply VARIANT_RULE (the first, dynamic int8 candidate) to pooled validation counts."""
     if sorted(variants) != sorted(VARIANTS):
         raise OnnxGateError(f"score exactly the variants {VARIANTS}")
     for name in VARIANTS:
@@ -168,8 +223,8 @@ def _row_record(row: dict[str, str]) -> dict:
 
 
 def package(args: argparse.Namespace) -> None:
-    if args.variant not in VARIANTS:
-        raise OnnxGateError(f"variant must be one of {VARIANTS}")
+    if args.variant not in ALL_VARIANTS:
+        raise OnnxGateError(f"variant must be one of {ALL_VARIANTS}")
     labels = json.loads(args.labels.read_bytes())
     if labels != list(POLICY31):
         raise OnnxGateError("labels.json must hold the ordered POLICY31 prompts")
@@ -202,9 +257,10 @@ def package(args: argparse.Namespace) -> None:
 
 
 def choose(args: argparse.Namespace) -> None:
+    names, rule, step = CANDIDATES[args.candidate]
     archives = dict(item.split("=", 1) for item in args.variant)
-    if sorted(archives) != sorted(VARIANTS):
-        raise OnnxGateError(f"give one archive for each of {VARIANTS}")
+    if sorted(archives) != sorted(names):
+        raise OnnxGateError(f"give one archive for each of {names}")
     _new_file(args.out)
     hashes = {name: sha256_file(Path(path)) for name, path in archives.items()}
     datasets = {path.stem: _verified_dataset(path) for path in VALIDATION}
@@ -221,7 +277,7 @@ def choose(args: argparse.Namespace) -> None:
             rows.setdefault(gate.CHAMPION, {})[path.stem] = counts(row)
             records.setdefault(gate.CHAMPION, {})[path.stem] = _row_record(row)
         del champion
-        for name in VARIANTS:
+        for name in names:
             detector = onnx_student.load_onnx_detector(
                 Path(archives[name]), Path(temp) / name, hashes[name], threads=THREADS
             )
@@ -233,11 +289,17 @@ def choose(args: argparse.Namespace) -> None:
                 records.setdefault(name, {})[path.stem] = _row_record(row)
             del detector
     totals = {name: pooled(list(by_set.values())) for name, by_set in rows.items()}
-    chosen = choose_variant({name: totals[name] for name in VARIANTS}, totals[gate.CHAMPION])
+    variants = {name: totals[name] for name in names}
+    if args.candidate == "weight-only":
+        sizes = {name: int(next(iter(records[name].values()))["size_bytes"]) for name in names}
+        chosen = choose_weight_only(variants, totals[gate.CHAMPION], sizes)
+    else:
+        chosen = choose_variant(variants, totals[gate.CHAMPION])
     report = {
         "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
-        "step": "7: int8 variant choice on validation",
-        "rule": VARIANT_RULE,
+        "step": step,
+        "candidate": args.candidate,
+        "rule": rule,
         "datasets_sha256": datasets,
         "benchmark_job": job,
         "git_sha": _git("rev-parse", "HEAD"),
@@ -251,14 +313,14 @@ def choose(args: argparse.Namespace) -> None:
         "pooled": {
             name: {"counts": total, **fraction_text(total)} for name, total in totals.items()
         },
-        "meets_champion": {name: meets(totals[name], totals[gate.CHAMPION]) for name in VARIANTS},
+        "meets_champion": {name: meets(totals[name], totals[gate.CHAMPION]) for name in names},
         "per_dataset": records,
         "archives": {
             name: {
                 "sha256": hashes[name],
                 "bytes": Path(archives[name]).stat().st_size,
             }
-            for name in VARIANTS
+            for name in names
         },
         "chosen": {"variant": chosen, "archive_sha256": hashes[chosen]},
     }
@@ -370,7 +432,7 @@ def main(argv: list[str] | None = None) -> None:
     packing.add_argument("tokenizer", type=Path)
     packing.add_argument("labels", type=Path)
     packing.add_argument("out", type=Path)
-    packing.add_argument("--variant", required=True, choices=VARIANTS)
+    packing.add_argument("--variant", required=True, choices=ALL_VARIANTS)
     packing.add_argument("--threshold", type=float, default=0.40)
     packing.add_argument("--source-checkpoint-sha256", required=True)
     packing.add_argument("--fp32-onnx-sha256", required=True)
@@ -378,6 +440,12 @@ def main(argv: list[str] | None = None) -> None:
     choosing = commands.add_parser("choose", help="choose the int8 variant on validation")
     choosing.add_argument("--variant", action="append", required=True, help="name=archive")
     choosing.add_argument("--out", type=Path, required=True)
+    choosing.add_argument(
+        "--candidate",
+        choices=sorted(CANDIDATES),
+        default="dynamic",
+        help="dynamic int8 (the first candidate) or weight-only (int8 weights, float compute)",
+    )
 
     scoring = commands.add_parser("score", help="score the frozen archive on T2-dev")
     scoring.add_argument("archive", type=Path)
