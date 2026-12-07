@@ -146,13 +146,11 @@ function status() {
   };
 }
 
-function refusal(error) {
-  if (error.refused) {
-    return `${error.file} does not match the approved model (SHA-256 ${error.found.slice(0, 12)}…, ` +
-      `expected ${error.expected.slice(0, 12)}…), so it was refused and nothing was loaded. ` +
-      `Retry with ${ACTION} to download it again`;
-  }
-  return 'The approved model could not be installed';
+/** The action first, then the file and both hash prefixes as detail. */
+function refusal(error, lead) {
+  return `${lead} Try again with ${ACTION}. ` +
+    `Detail: ${error.file} has SHA-256 ${error.found.slice(0, 12)}…, ` +
+    `expected ${error.expected.slice(0, 12)}…, so nothing was loaded.`;
 }
 
 /** Load the model in the worker: from the cache, or downloaded with progress. */
@@ -219,7 +217,7 @@ const started = (async () => {
       model.outcome = {
         tone: 'warning',
         message: error.refused
-          ? `The model stored in this browser was refused: ${refusal(error)}.`
+          ? refusal(error, 'The model stored in this browser failed its check.')
           : `The model stored in this browser could not be loaded. Click ${ACTION} to download it again.`,
       };
     },
@@ -238,7 +236,12 @@ async function install() {
     model.progress = { ...model.progress, phase: 'installed', running: false, seconds_left: null };
     model.outcome = { tone: 'success', message: `Installed ${LABEL}. Enter a prompt or attach files to try it.` };
   } catch (error) {
-    model.outcome = { tone: 'warning', message: `${refusal(error)}, so retry with ${ACTION} to get the approved model you need before sending.` };
+    model.outcome = {
+      tone: 'warning',
+      message: error.refused
+        ? refusal(error, 'Download failed its check.')
+        : `The approved model could not be installed, so retry with ${ACTION} to get the approved model you need before sending.`,
+    };
   } finally {
     model.installing = false;
   }

@@ -311,7 +311,9 @@
     $('#modelBar').hidden = s.state !== 'loading'
     renderInstallProgress(s.install_progress)
     const quiet = s.installing || (s.tone === 'info' && (s.state === 'ready' || s.state === 'loading'))
-    $('#modelMsg').textContent = quiet ? '' : s.message
+    $('#modelMsg').textContent = s.installing && !s.can_send
+      ? 'You can start typing now. Send unlocks when the model is installed.'
+      : quiet ? '' : s.message
     $('#modelCap').textContent = s.caption || ''
     const install = $('#install')
     install.hidden = !s.action
@@ -340,7 +342,7 @@
     }
     // The card on the left says why; here only where to look.
     $('#heroFailed').textContent = s.installing
-      ? 'Follow the installation in the model card, bottom left.'
+      ? 'You can start typing now. The model installs in the card at the bottom left, and Send unlocks when it is ready.'
       : s.action
         ? `Install the detection model to find personal details on this laptop before sending. Use “${s.action}” in the model card, bottom left.`
         : s.message
@@ -684,7 +686,7 @@
       const nFound = $('.n-found', this.node)
       if (this.instant) nFound.textContent = event.found
       else count(nFound, event.found, { duration: 900 })
-      nFound.nextSibling.textContent = event.found === 1 ? ' value' : ' values'
+      nFound.nextSibling.textContent = event.found === 1 ? ' value in this message' : ' values in this message'
       trail(this.node, [], 'found')
       showDetected(event, this.instant)
       this.detected = event
