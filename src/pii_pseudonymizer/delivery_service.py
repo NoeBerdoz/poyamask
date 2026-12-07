@@ -157,7 +157,7 @@ def _examine(channel: Channel, client, policy, version, opened: dict):
     return publication, blob, opened["credentials"]
 
 
-def _confirm(channel: Channel) -> tuple[Publication, object, object]:
+def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
     """Ask MLflow for the newest deliverable version and remember it.
 
     Runs on the lookup thread. Versions come newest first, so once the scan has passed the
@@ -187,14 +187,17 @@ def _confirm(channel: Channel) -> tuple[Publication, object, object]:
             for version in versions:
                 if version.name != name:
                     continue
+                number = int(version.version)
+                if remembered is not None and number < remembered.publication.version:
+                    forget()  # before any call for this version, which may fail
                 found = _examine(channel, client, policy, version, opened)
                 if isinstance(found, tuple):
+                    publication, blob, credentials = found
+                    entry = _Confirmed(publication, _clock())
                     with _lock:
-                        _confirmed[channel] = _Confirmed(found[0], _clock())
-                    return found
-                if remembered is not None and (
-                    int(version.version) <= remembered.publication.version
-                ):
+                        _confirmed[channel] = entry
+                    return entry, blob, credentials
+                if remembered is not None and number == remembered.publication.version:
                     forget()
                 archive_unavailable |= found == "unreadable"
             token = versions.token
@@ -234,20 +237,45 @@ def _remembered(channel: Channel) -> tuple[_Confirmed | None, float | None]:
     return entry, None if entry is None else _clock() - entry.at
 
 
+class _Superseded(Exception):
+    """The offer was signed from an entry that is no longer current."""
+
+
+def _still_current(channel: Channel, entry: _Confirmed, stale_limit: float) -> bool:
+    """True while the entry is the remembered one and not older than the stale limit."""
+    with _lock:
+        return _confirmed.get(channel) is entry and _clock() - entry.at <= stale_limit
+
+
 def latest_model(channel: Channel) -> ApprovedModel:
     """Offer the newest approved version with a fresh signed URL.
 
     Raises NoApprovedModel when MLflow says no version is deliverable. Any other exception
     means delivery is unavailable.
     """
+    try:
+        return _offer(channel)
+    except _Superseded:
+        # Another request changed the memory while this one signed: answer from the new state.
+        try:
+            return _offer(channel)
+        except _Superseded:
+            raise OSError("The model offer kept changing while it was signed") from None
+
+
+def _offer(channel: Channel) -> ApprovedModel:
+    """Sign an offer, then check that its entry is still current, on every path."""
     stale_limit = _seconds("PII_OFFER_STALE_SECONDS", STALE_SECONDS)
     remembered, age = _remembered(channel)
     if age is not None and age < _seconds("PII_OFFER_FRESH_SECONDS", FRESH_SECONDS):
-        return _sign_again(remembered.publication)
+        offer = _sign_again(remembered.publication)
+        if not _still_current(channel, remembered, stale_limit):
+            raise _Superseded
+        return offer
     usable = age is not None and age <= stale_limit
     future = _start_lookup(channel)
     try:
-        publication, blob, credentials = future.result(
+        entry, blob, credentials = future.result(
             timeout=_seconds("PII_OFFER_BUDGET_SECONDS", BUDGET_SECONDS) if usable else None
         )
     except NoApprovedModel:
@@ -257,25 +285,26 @@ def latest_model(channel: Channel) -> ApprovedModel:
             raise
         # The lookup may have dropped or replaced the memory while this request waited, and
         # time has passed: only the entry as it is now, and only if it is not too old.
-        current, age = _remembered(channel)
-        if current is not remembered or age > stale_limit:
+        if not _still_current(channel, remembered, stale_limit):
             raise error
-        offer = _sign_again(current.publication)
-        with _lock:
-            if _confirmed.get(channel) is not current:
-                raise error
+        offer = _sign_again(remembered.publication)
+        if not _still_current(channel, remembered, stale_limit):
+            raise _Superseded from None
         # Only the version, the age and the kind of error: messages can carry credentials.
         reason = "too slow" if isinstance(error, TimeoutError) else type(error).__name__
         log.warning(
             "MLflow lookup failed (%s), served the remembered offer of %s version %d "
             "confirmed %d s ago",
             reason,
-            current.publication.model,
-            current.publication.version,
-            age,
+            remembered.publication.model,
+            remembered.publication.version,
+            _clock() - remembered.at,
         )
         return offer
-    return _sign(publication, blob, credentials)
+    offer = _sign(entry.publication, blob, credentials)
+    if not _still_current(channel, entry, stale_limit):
+        raise _Superseded
+    return offer
 
 
 def forget_offers() -> None:

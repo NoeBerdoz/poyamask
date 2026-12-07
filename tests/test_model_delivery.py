@@ -447,7 +447,7 @@ def test_slow_or_failing_mlflow_serves_the_remembered_offer(
         assert delivery.mlflow.search_model_versions.call_count == 2
         running = delivery_service._lookups["release"]
         released.set()
-        assert running.result(5)[0].version == 2  # the late answer refreshes the memory
+        assert running.result(5)[0].publication.version == 2  # the late answer refreshes the memory
     delivery.mlflow.search_model_versions.side_effect = search
     assert offered(delivery) == (200, 2)
 
@@ -565,6 +565,68 @@ def test_fallback_rereads_the_memory_after_the_wait(delivery, clock, monkeypatch
     running = delivery_service._lookups["release"]
     released.set()
     running.result(5)
+
+
+@pytest.mark.parametrize("path", ["fresh memory", "new lookup"])
+def test_an_offer_revoked_while_it_is_signed_is_not_returned(delivery, clock, monkeypatch, path):
+    first = delivery.publish("release", 1)
+    if path == "fresh memory":
+        monkeypatch.setenv("PII_OFFER_FRESH_SECONDS", "60")
+        assert offered(delivery) == (200, 1)
+        clock[0] += 59
+    signing, resume = threading.Event(), threading.Event()
+
+    def slow_sign(**kwargs):
+        signing.set()
+        resume.wait(10)
+        return first.url
+
+    first.blob.generate_signed_url.side_effect = slow_sign
+    replies = []
+    request = threading.Thread(target=lambda: replies.append(offered(delivery)), daemon=True)
+    request.start()
+    assert signing.wait(5)
+    # A second request sees the failed gate and clears the memory while the first one signs.
+    clock[0] += 2
+    first.gate.data.params["gate_status"] = "FAIL"
+    first.blob.generate_signed_url.side_effect = None
+    assert offered(delivery) == (404, "No approved model is available.")
+    resume.set()
+    request.join(5)
+    assert replies == [(404, "No approved model is available.")]
+
+
+def test_the_stale_limit_is_checked_again_after_fallback_signing(delivery, clock, monkeypatch):
+    monkeypatch.setenv("PII_OFFER_STALE_SECONDS", "86400")
+    first = delivery.publish("release", 1)
+    assert offered(delivery) == (200, 1)
+    clock[0] += 86399
+    delivery.mlflow.search_model_versions.side_effect = ConnectionError("down")
+
+    def sign_slowly(**kwargs):
+        clock[0] += 2
+        return first.url
+
+    first.blob.generate_signed_url.side_effect = sign_slowly
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+
+
+def test_a_version_missing_from_mlflow_is_forgotten_before_older_ones_are_read(delivery, clock):
+    delivery.publish("release", 1)
+    deleted = delivery.publish("release", 2)
+    assert offered(delivery) == (200, 2)
+    search = delivery.mlflow.search_model_versions.side_effect
+
+    def without_version_2(*args, **kwargs):
+        page = search(*args, **kwargs)
+        return type(page)(version for version in page if version.version != "2")
+
+    delivery.mlflow.search_model_versions.side_effect = without_version_2
+    delivery.mlflow.get_run.side_effect = ConnectionError("down")
+    clock[0] += 61
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+    assert deleted.blob.generate_signed_url.call_count == 1
+    assert "release" not in delivery_service._confirmed
 
 
 def test_app_rejects_an_unencrypted_remote_backend(delivery, monkeypatch, tmp_path):
