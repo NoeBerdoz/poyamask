@@ -98,7 +98,7 @@ path and digest, ordered `POLICY31`, and cutoff of 0.40.
 
 ## O3 compression curve
 
-Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/tsm-machledata-anonymizer#71 and NoeBerdoz/tsm-machledata-anonymizer#72, and a second one scores each point alone on a test set (NoeBerdoz/tsm-machledata-anonymizer#73).
+Each checkpoint gets three points: the checkpoint as is (fp32), the same with the frozen vocabulary of [baselines.md](baselines.md#the-vocabulary-of-our-four-languages) (pruned), and the pruned checkpoint in int8 with the mixed policy of [baselines.md](baselines.md#gliner2-int8) (pruned-int8). One command builds the pruned and int8 points of any GLiNER2 checkpoint folder with the code of NoeBerdoz/poyamask#71 and NoeBerdoz/poyamask#72, and a second one scores each point alone on a test set (NoeBerdoz/poyamask#73).
 
 ### Delivered curve
 
@@ -133,7 +133,7 @@ The figure below still shows only the earlier GLiNER2-PII points. The `plot` com
 
 This first curve used GLiNER2-PII as published (`1cb4166`), before the teacher and the student existed. We keep it as the earlier measurement.
 
-The size counts every file in the point's folder, in exact bytes: weights, configs, tokenizer and, for int8, its manifest. The digest is the SHA-256 over each file's SHA-256 and relative name, as in the int8 manifest of NoeBerdoz/tsm-machledata-anonymizer#72 (the manifest itself left out). The int8 point is converted on the machine that scores it, so its digest can differ by CPU ([baselines.md](baselines.md#gliner2-int8)). The `runtime` column of `results/results.csv` records each point's digest.
+The size counts every file in the point's folder, in exact bytes: weights, configs, tokenizer and, for int8, its manifest. The digest is the SHA-256 over each file's SHA-256 and relative name, as in the int8 manifest of NoeBerdoz/poyamask#72 (the manifest itself left out). The int8 point is converted on the machine that scores it, so its digest can differ by CPU ([baselines.md](baselines.md#gliner2-int8)). The `runtime` column of `results/results.csv` records each point's digest.
 
 | Point | Checkpoint | Size (bytes) | Smaller than the fp32 teacher | Digest (SHA-256) |
 |---|---|---:|---:|---|
@@ -162,9 +162,9 @@ Pruning the vocabulary costs 1 entity on T2-dev and none on OpenPII-1M. The int8
 
 ### Latency
 
-The frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): the 30 T2-dev texts of `src/pii_anonymizer/latency_ids.txt`, 4 threads, batch 1, 5 warm-up calls, 10 runs per text, so 300 calls per point.
+The frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): the 30 T2-dev texts of `src/pii_pseudonymizer/latency_ids.txt`, 4 threads, batch 1, 5 warm-up calls, 10 runs per text, so 300 calls per point.
 
-**Reference laptop (Intel Core i5-1130G7).** The official O3 timing of the four delivered points is in [Delivered curve](#delivered-curve). It was measured with `pii_anonymizer.o3_reference time`, following the [reference-laptop O3 protocol](distillation.md#reference-laptop-o3-protocol). The GLiNER2-PII rows below come from other CPUs.
+**Reference laptop (Intel Core i5-1130G7).** The official O3 timing of the four delivered points is in [Delivered curve](#delivered-curve). It was measured with `pii_pseudonymizer.o3_reference time`, following the [reference-laptop O3 protocol](distillation.md#reference-laptop-o3-protocol). The GLiNER2-PII rows below come from other CPUs.
 
 **Apple M5 Max.** Measured on 2026-11-29 with macOS 27.2.1, Python 3.13.14 and torch 2.15.0. The original rows measure the deployed paths, with the factorized scorer for fp32 and pruned and the non-factorized scorer for pruned-int8. That run had a load average of about 1.3 before it started. The int8 point uses QNNPACK on this CPU.
 
@@ -183,19 +183,19 @@ Build the points of a checkpoint, then score them. `published` downloads GLiNER2
 
 ```sh
 uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc
-uv run --group gliner2-tests python -m pii_anonymizer.o3_curve build published models/o3/gliner2-pii
-uv run --group gliner2-tests python -m pii_anonymizer.o3_curve score models/o3/gliner2-pii \
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build published models/o3/gliner2-pii
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/gliner2-pii \
   data/test/t1-openpii-1m.jsonl data/test/t1-open-pii-500k.jsonl data/test/t2-dev.jsonl
-uv run python -m pii_anonymizer.o3_curve table gliner2-pii --cpu "Apple M5 Max"
-uv run --group figures python -m pii_anonymizer.o3_curve plot gliner2-pii --cpu "Apple M5 Max"
+uv run python -m pii_pseudonymizer.o3_curve table gliner2-pii --cpu "Apple M5 Max"
+uv run --group figures python -m pii_pseudonymizer.o3_curve plot gliner2-pii --cpu "Apple M5 Max"
 ```
 
-The T1 files are rebuilt with `uv run --group baselines python -m pii_anonymizer.public_data data/test/`. The `score` command refuses T2-final.
+The T1 files are rebuilt with `uv run --group baselines python -m pii_pseudonymizer.public_data data/test/`. The `score` command refuses T2-final.
 
 On the reference laptop, this command builds the points on that CPU and times all three with the non-factorized scorer on T2-dev.
 
 ```sh
-uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc && uv run --group gliner2-tests python -m pii_anonymizer.o3_curve build published models/o3/gliner2-pii && uv run --group gliner2-tests python -m pii_anonymizer.o3_curve score models/o3/gliner2-pii data/test/t2-dev.jsonl --shared-scorer
+uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc && uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build published models/o3/gliner2-pii && uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/gliner2-pii data/test/t2-dev.jsonl --shared-scorer
 ```
 
 The rows go to `results/results.csv`, `results/recall_per_type.csv` and `results/summary.md`. The CSVs record the CPU and `span_scorer` in the `cpu` and `runtime` columns. The shared-scorer model names end in `-shared-scorer`, so both modes can be saved for the same CPU. Pass `--shared-scorer` to `table` or `plot` to select those rows.

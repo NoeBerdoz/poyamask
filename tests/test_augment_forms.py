@@ -10,11 +10,11 @@ from io import BytesIO, StringIO
 import pytest
 from docx import Document
 
-from pii_anonymizer import augment_forms as forms
-from pii_anonymizer.files import read_text
-from pii_anonymizer.public_data import LANGUAGES, write_jsonl
-from pii_anonymizer.rules import iban_ok
-from pii_anonymizer.t2_holdout import Holdout, text_hash
+from pii_pseudonymizer import augment_forms as forms
+from pii_pseudonymizer.files import read_text
+from pii_pseudonymizer.public_data import LANGUAGES, write_jsonl
+from pii_pseudonymizer.rules import iban_ok
+from pii_pseudonymizer.t2_holdout import Holdout, text_hash
 
 
 def record(record_id, lang="en", source=forms.GRETEL_NAME, pairs=()):

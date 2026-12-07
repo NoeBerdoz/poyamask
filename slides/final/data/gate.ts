@@ -1,6 +1,6 @@
 // The MLOps workflow slide and the appendix: the quality gate in the demonstration (goal O5), rehearsed on 5 and 6 December.
 // Source: the public evidence comment on issue #67, "Rehearsal with the students, 5 and
-// 6 December" (github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/67#issuecomment-7461271732),
+// 6 December" (github.com/NoeBerdoz/poyamask/issues/67#issuecomment-7461271732),
 // table rows 1 to 4 and its last two paragraphs. Each run is a public GitHub Actions run.
 // The same numbers: docs/demonstration.md lines 3, 69, 131 and 185.
 import type { Count } from './util'

@@ -35,13 +35,13 @@ stages:
     outs:
       - .pipeline/model.tar.gz
   evaluate:
-    cmd: python -m pii_anonymizer.training_pipeline evaluate
+    cmd: python -m pii_pseudonymizer.training_pipeline evaluate
     deps:
       - .pipeline/model.tar.gz
       - data/test/t2-dev.jsonl
-      - src/pii_anonymizer/model_identity.py
-      - src/pii_anonymizer/operating_points.py
-      - src/pii_anonymizer/teacher_labels.py
+      - src/pii_pseudonymizer/model_identity.py
+      - src/pii_pseudonymizer/operating_points.py
+      - src/pii_pseudonymizer/teacher_labels.py
     outs:
       - .pipeline/evaluation
 YAML
@@ -58,7 +58,7 @@ Start the separate app on port 8502 from a second laptop shell at `DEMO_REV`, wi
   SLOW_MODEL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pii-slow-model.XXXXXX")
   tar -xzf models/teacher-v2/model.tar.gz -C "$SLOW_MODEL_DIR"
   export PII_MODEL_DIR="$SLOW_MODEL_DIR" PII_APP_PORT=8502 PII_TEST_SLOWDOWN_SECONDS=12
-  uv run --locked --no-sync python -m pii_anonymizer
+  uv run --locked --no-sync python -m pii_pseudonymizer
 )
 ```
 
@@ -74,12 +74,12 @@ Dispatch `degraded-epoch-1`. The Summary shows **FAIL**, strict recall of `806/1
 cp models/teacher-v1/epoch-1.tar.gz .pipeline/input.tar.gz
 cp models/teacher-v1/training.json .pipeline/training.json
 uv run --locked --no-sync dvc repro evaluate
-uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate \
+uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline gate \
   > .pipeline/epoch-1-gate.log 2>&1
 cat .pipeline/epoch-1-gate.log
 cp .pipeline/gate.json .pipeline/epoch-1-gate.json
 cp dvc.lock .pipeline/epoch-1-dvc.lock
-if uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict \
+if uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline verdict \
     > .pipeline/epoch-1-verdict.log 2>&1; then
   verdict_status=0
 else
@@ -94,7 +94,7 @@ if [ "$verdict_status" -ne 1 ] ||
 fi
 ```
 
-The gate logs `demonstration recall: FAIL` with `806/1080`. The separate `verdict` command must exit with status 1. Keep both logs, the report and the MLflow gate run link. Continue in the same shell. This needs the epoch-one archive from [NoeBerdoz/tsm-machledata-anonymizer#117](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/117).
+The gate logs `demonstration recall: FAIL` with `806/1080`. The separate `verdict` command must exit with status 1. Keep both logs, the report and the MLflow gate run link. Continue in the same shell. This needs the epoch-one archive from [NoeBerdoz/poyamask#117](https://github.com/NoeBerdoz/poyamask/pull/117).
 
 ## 2. An archive without evaluation results is refused
 
@@ -108,7 +108,7 @@ Before evaluating teacher v2 run 2, give the gate a results file with only a hea
 mkdir .pipeline/no-evaluation
 printf '%s\n' model,dataset,benchmark_job > .pipeline/no-evaluation/results.csv
 gate_git_sha=$(git rev-parse HEAD)
-if uv run --locked --no-sync python -m pii_anonymizer.gate checkpoint \
+if uv run --locked --no-sync python -m pii_pseudonymizer.gate checkpoint \
     --model-file models/teacher-v2/model.tar.gz --thresholds demonstration \
     --benchmark-job demo-no-evaluation --git-sha "$gate_git_sha" \
     --results-dir .pipeline/no-evaluation > .pipeline/no-evaluation-gate.log 2>&1; then
@@ -137,16 +137,16 @@ Run this in the fallback worktree after preserving the scenario 1 and 2 files. U
 ```bash
 mv .pipeline .pipeline-scenarios-1-2
 gate_student() {
-  uv run --locked --no-sync python -m pii_anonymizer.demo_publish "$1" stage &&
+  uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$1" stage &&
     uv run --locked --no-sync dvc repro evaluate &&
-    uv run --locked --no-sync python -m pii_anonymizer.training_pipeline gate &&
-    uv run --locked --no-sync python -m pii_anonymizer.training_pipeline verdict &&
+    uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline gate &&
+    uv run --locked --no-sync python -m pii_pseudonymizer.training_pipeline verdict &&
     cp dvc.yaml dvc.lock .pipeline/
 }
 publish_student() {
   local gate_run_id
   gate_run_id=$(python3 -c 'import json; print(json.load(open(".pipeline/gate.json"))["run_id"])') || return
-  uv run --locked --no-sync python -m pii_anonymizer.registry \
+  uv run --locked --no-sync python -m pii_pseudonymizer.registry \
     --archive .pipeline/model.tar.gz --gate-run-id "$gate_run_id" \
     --model student --target demo
 }
@@ -175,7 +175,7 @@ PII_MODEL_STORE=$(mktemp -d "${TMPDIR:-/tmp}/pii-demo-store.XXXXXX") || exit 1
 test -n "$PII_BACKEND_URL" && test -n "$PII_BACKEND_TOKEN" || exit 1
 export PII_BACKEND_URL PII_BACKEND_TOKEN PII_MODEL_STORE PII_MODEL_CHANNEL=demo PII_APP_PORT=8501
 unset PII_MODEL_DIR PII_TEST_SLOWDOWN_SECONDS
-uv run --locked --no-sync python -m pii_anonymizer
+uv run --locked --no-sync python -m pii_pseudonymizer
 ```
 
 Click **Install latest approved detection model**, then send a short prompt with fake data. Open **Installed models** and keep the screenshot, the installation record, the `models:/pii-student-demo/<version>` identifier, the MLflow version link and the PASS report. Match the installed hash and gate run ID to the published version. Keep the signed URL and token out of the evidence.
@@ -246,7 +246,7 @@ PY
   unset HTTP_PROXY http_proxy ALL_PROXY all_proxy
   export HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" NO_PROXY
   export https_proxy="$HTTPS_PROXY" no_proxy="$NO_PROXY"
-  uv run --locked --no-sync python -m pii_anonymizer
+  uv run --locked --no-sync python -m pii_pseudonymizer
 )
 ```
 
@@ -261,7 +261,7 @@ Expect no differences. Check that the active hash is still the one recorded in s
 
 ## 5. An injected slowdown fires the alert
 
-Record a normal masking time during rehearsal. Before the presentation, confirm that the app project's `pseudonymization_time` rule is resolved (`OK`) and uses p95 above 10,000 milliseconds over 10 minutes. Check that the app has that project's `SENTRY_DSN`. [Alert setup](architecture.md#monitoring) · [NoeBerdoz/tsm-machledata-anonymizer#65](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/65)
+Record a normal masking time during rehearsal. Before the presentation, confirm that the app project's `pseudonymization_time` rule is resolved (`OK`) and uses p95 above 10,000 milliseconds over 10 minutes. Check that the app has that project's `SENTRY_DSN`. [Alert setup](architecture.md#monitoring) · [NoeBerdoz/poyamask#65](https://github.com/NoeBerdoz/poyamask/issues/65)
 
 Early in the demo, send three to five short fake requests from the warmed app on port 8502 started during preparation. Keep it alive for at least 15 seconds after the last request so the metrics can flush. Watch the Sentry rule for a new incident and record its window, threshold and observed p95. If the alert arrives too late to show live, use the dated rehearsal link or screenshot and say when it was captured. Stop the separate process after collecting evidence.
 
@@ -274,4 +274,4 @@ Early in the demo, send three to five short fake requests from the warmed app on
 - [ ] Publish the delivered int8 student first and the int8 control second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
 - [ ] Check the refused archive download, unchanged SQLite rows and active hash, and a successful fake prompt after the failure. Match all installs to same-hash PASS runs and record zero unmatched installs.
 - [ ] Check the Sentry rule is resolved before presenting. Warm the separate app, record a dated rehearsal alert as fallback and keep the slow app alive for the flush.
-- [ ] Link the five pieces of evidence in [NoeBerdoz/tsm-machledata-anonymizer#67](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/67).
+- [ ] Link the five pieces of evidence in [NoeBerdoz/poyamask#67](https://github.com/NoeBerdoz/poyamask/issues/67).

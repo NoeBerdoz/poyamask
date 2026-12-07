@@ -12,7 +12,7 @@ import pytest
 import torch
 import yaml
 
-from pii_anonymizer import (
+from pii_pseudonymizer import (
     baselines,
     benchmark,
     delivery,
@@ -21,19 +21,19 @@ from pii_anonymizer import (
     tracking,
     training_pipeline,
 )
-from pii_anonymizer import student_evaluation as w5
-from pii_anonymizer import student_selection as selection
-from pii_anonymizer.candidate_report import VALIDATION_SHA256, Counts
-from pii_anonymizer.model_identity import (
+from pii_pseudonymizer import student_evaluation as w5
+from pii_pseudonymizer import student_selection as selection
+from pii_pseudonymizer.candidate_report import VALIDATION_SHA256, Counts
+from pii_pseudonymizer.model_identity import (
     ModelArchiveError,
     files_digest,
     folder_digest,
     verify_archive,
 )
-from pii_anonymizer.results import RESULT_COLUMNS, replace_rows, sha256_file
-from pii_anonymizer.spans import Example, Span
-from pii_anonymizer.student_archive import write_archive
-from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_pseudonymizer.results import RESULT_COLUMNS, replace_rows, sha256_file
+from pii_pseudonymizer.spans import Example, Span
+from pii_pseudonymizer.student_archive import write_archive
+from pii_pseudonymizer.teacher_labels import POLICY31, TARGETS
 
 
 def write_json(path, content):
@@ -1156,7 +1156,7 @@ def test_o1_and_qat_use_exact_frozen_inequalities(student, teacher, size_pass, t
 def test_control_export_binds_its_epoch_and_checks_deployable_bytes(
     locked_runs, monkeypatch, tmp_path, limit
 ):
-    from pii_anonymizer import quantize_gliner2
+    from pii_pseudonymizer import quantize_gliner2
 
     def export(source, destination):
         assert json.loads((source / "labels.json").read_bytes()) == POLICY31
@@ -1344,7 +1344,7 @@ def test_original_full_cli_with_registered_qat(tmp_path, monkeypatch):
     ],
 )
 def test_qat_exhaustion_binds_ptq_delivery(locked_runs, qat_history, kind, count, eligible):
-    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+    from pii_pseudonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
 
     _, write = qat_history
     for number in range(1, count + 1):
@@ -1387,7 +1387,7 @@ def test_qat_exhaustion_binds_ptq_delivery(locked_runs, qat_history, kind, count
 def test_qat_calibration_and_lock_require_latest_success(
     locked_runs, qat_history, monkeypatch, tmp_path, defect
 ):
-    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+    from pii_pseudonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
 
     _, write = qat_history
     folder, attempt = write(1, "succeeded")
@@ -1454,10 +1454,10 @@ def test_qat_calibration_and_lock_require_latest_success(
 def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, monkeypatch, defect):
     from decimal import Decimal
 
-    from pii_anonymizer import cloud_training as cloud
-    from pii_anonymizer import student_screens as screens
-    from pii_anonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
-    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
+    from pii_pseudonymizer import cloud_training as cloud
+    from pii_pseudonymizer import student_screens as screens
+    from pii_pseudonymizer.student import QAT_PROFILE, QAT_PTQ_SHA256, QAT_SOURCE_SHA256
+    from pii_pseudonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
 
     cell, write = qat_history
     baseline = QAT_SPEND_CEILING - 3
@@ -1569,10 +1569,10 @@ def test_qat_spend_refusal_from_launcher_to_delivery(locked_runs, qat_history, m
 def test_qat_spend_refusal_before_first_worker(locked_runs, qat_history, monkeypatch):
     from decimal import Decimal
 
-    from pii_anonymizer import cloud_training as cloud
-    from pii_anonymizer import student_screens as screens
-    from pii_anonymizer.student import QAT_PROFILE
-    from pii_anonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
+    from pii_pseudonymizer import cloud_training as cloud
+    from pii_pseudonymizer import student_screens as screens
+    from pii_pseudonymizer.student import QAT_PROFILE
+    from pii_pseudonymizer.student_attempts import QAT_SPEND_CEILING, canonical_hash
 
     cell, _ = qat_history
     args = SimpleNamespace(

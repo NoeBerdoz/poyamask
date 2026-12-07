@@ -42,9 +42,9 @@ uv run dvc pull data/val/t2-val.jsonl.dvc data/val/t2-val.dvc
 With the project dependencies and Typst installed, rebuild and verify locally.
 
 ```sh
-uv run python -m pii_anonymizer.t2_val
-uv run python -m pii_anonymizer.t2_files verify data/val/t2-val.jsonl --include-csv
-uv run python -m pii_anonymizer.t2_val_overlap
+uv run python -m pii_pseudonymizer.t2_val
+uv run python -m pii_pseudonymizer.t2_files verify data/val/t2-val.jsonl --include-csv
+uv run python -m pii_pseudonymizer.t2_val_overlap
 shasum -a 256 data/val/t2-val.jsonl
 ```
 
@@ -105,7 +105,7 @@ the final archive recorded for the run.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report --official \
+  uv run --offline python -m pii_pseudonymizer.candidate_report --official \
   --candidate v1-legacy=/path/to/v1-legacy/final,targets \
   --training-record v1-legacy=/path/to/v1-legacy/training.json \
   --candidate v1-fixed=/path/to/v1-fixed/final,targets \
@@ -121,7 +121,7 @@ HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
 List the four `--candidate` arguments in the declared screen order. Use
 `--report-only` for 10,000-row checkpoints. Runs without `--official` and
 incomplete official inputs produce descriptive reports. A partial run can
-use detector names from `pii_anonymizer.evaluate` and custom validation
+use detector names from `pii_pseudonymizer.evaluate` and custom validation
 paths. Checkpoints supply their labels through `labels.json`. Append
 `,card` or `,targets` to use the 42 published or 35 training labels.
 An explicit threshold adds a descriptive score while selection starts at
@@ -167,7 +167,7 @@ the screens and Teacher v1. All gold entities stay in the denominators.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report --official-round2 \
+  uv run --offline python -m pii_pseudonymizer.candidate_report --official-round2 \
   --candidate v1-legacy=/path/to/v1-legacy/final,policy31 \
   --training-record v1-legacy=/path/to/v1-legacy/training.json \
   --candidate v1-fixed=/path/to/v1-fixed/final,policy31 \
@@ -251,7 +251,7 @@ also requires the original checkpoints.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v2 \
+  uv run --offline python -m pii_pseudonymizer.candidate_report --augmented-v2 \
   --run-dir /path/to/v2-aug --data-md5 AUGMENTED_DVC_MD5 \
   --round3-report /path/to/round3-report.json --round3-run-dir /path/to/round3/v1-fixed \
   --out-dir /tmp/v2-aug-selection
@@ -271,7 +271,7 @@ Run promotion only if the JSON reports `locked`. Set `--checkpoint` to
 the unpacked directory in the lock.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.v2_promotion \
   --stage1 /tmp/v2-aug-selection/candidate-report.json \
   --checkpoint /path/to/v2-aug/epoch-1 --out-dir /tmp/v2-aug-promotion
 ```
@@ -300,7 +300,7 @@ Amendment 8 exception below. Set `RUN_DIR` to the one-epoch run and
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v2-run2 \
+  uv run --offline python -m pii_pseudonymizer.candidate_report --augmented-v2-run2 \
   --run-dir "$RUN_DIR" --data-md5 4a131158bdd933649e08f663bb65650b \
   --round2-run-dir "$ROUND2_RUN_DIR" \
   --run1-report .review/v2-aug-selection/candidate-report.json \
@@ -308,7 +308,7 @@ HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
 ```
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.v2_promotion \
   --stage1 .review/v2-aug-run2-selection/candidate-report.json \
   --checkpoint "$RUN_DIR/final" --out-dir .review/v2-aug-run2-promotion
 ```
@@ -325,7 +325,7 @@ v2 run 2 at 0.40.
 
 ```sh
 HF_HUB_OFFLINE=1 TEACHER_V1_DIR=/path/to/teacher-v1 \
-  uv run --offline python -m pii_anonymizer.candidate_report --augmented-v3 \
+  uv run --offline python -m pii_pseudonymizer.candidate_report --augmented-v3 \
   --run-dir "$V3_RUN_DIR" --data-md5 "$V3_DATA_MD5" \
   --v2-run2-checkpoint "$RUN2_DIR/final" --out-dir .review/v3-aug-selection
 ```
@@ -336,7 +336,7 @@ report. Pass `--v3-stage1` whenever the v3 report exists. Omit the option
 and its value only if no v3 report exists at the deadline.
 
 ```sh
-uv run --offline python -m pii_anonymizer.v2_promotion \
+uv run --offline python -m pii_pseudonymizer.v2_promotion \
   --create-exception-lock "$RUN2_STAGE1" --checkpoint "$RUN2_DIR/final" \
   --v3-stage1 .review/v3-aug-selection/candidate-report.json \
   --out-dir .review/amendment-8-exception
@@ -352,7 +352,7 @@ user account for either choice. An interrupted scoring attempt consumes
 the claim. A completed attempt can be reopened from byte-identical reports.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.v2_promotion \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.v2_promotion \
   --stage1 "$STAGE2_LOCK" --checkpoint "$STAGE2_CHECKPOINT" \
   --out-dir .review/amendment-8-promotion
 ```

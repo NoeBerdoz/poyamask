@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from pii_anonymizer import client, engine, model_delivery
-from pii_anonymizer.app import create_app
-from pii_anonymizer.local_model import LocalModel
+from pii_pseudonymizer import client, engine, model_delivery
+from pii_pseudonymizer.app import create_app
+from pii_pseudonymizer.local_model import LocalModel
 
 PROGRESS = "/api/model/install/progress"
 INSTALL = "/api/model/install"

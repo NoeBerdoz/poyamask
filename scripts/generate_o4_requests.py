@@ -14,8 +14,8 @@ from docx import Document
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from pii_anonymizer.files import read_text
-from pii_anonymizer.swiss import fake_value, format_iban, iban_number
+from pii_pseudonymizer.files import read_text
+from pii_pseudonymizer.swiss import fake_value, format_iban, iban_number
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "test" / "o4_requests"
 LABELS = ("PERSON", "EMAIL", "PHONE", "AVS", "IBAN")

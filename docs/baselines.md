@@ -2,11 +2,11 @@
 
 What off-the-shelf detectors already reach, before we train anything (issue #6). We ran four detectors through the evaluation script of [evaluation.md](evaluation.md) on samples of the two candidate T1 validation splits named in [datasets.md](datasets.md).
 
-These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/tsm-machledata-anonymizer#5), so the T2-dev rows, the latency, the 30-text latency sample and the one threshold that a rule still sets on T2-dev (the character precision of O2, see [smart-goals.md](smart-goals.md)) come later. Most rows come from the Apple M5 Max (ARM). The int8 section also gives results from an Intel Core i7-1355U. Each wall time applies to its own CPU. The reference laptop measurements come later.
+These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/poyamask#5), so the T2-dev rows, the latency, the 30-text latency sample and the one threshold that a rule still sets on T2-dev (the character precision of O2, see [smart-goals.md](smart-goals.md)) come later. Most rows come from the Apple M5 Max (ARM). The int8 section also gives results from an Intel Core i7-1355U. Each wall time applies to its own CPU. The reference laptop measurements come later.
 
 ## The detectors
 
-- **regex** (`src/pii_anonymizer/rules.py`): our rules for Swiss identifiers, pure Python. AVS numbers (756 and 10 digits, EAN-13 check digit), CH and LI IBANs (mod-97 checksum), Swiss phone numbers (+41, 0041 or 0, then nine digits in the usual groups) and e-mail addresses. Labels `AVS`, `IBAN`, `PHONE`, `EMAIL`.
+- **regex** (`src/pii_pseudonymizer/rules.py`): our rules for Swiss identifiers, pure Python. AVS numbers (756 and 10 digits, EAN-13 check digit), CH and LI IBANs (mod-97 checksum), Swiss phone numbers (+41, 0041 or 0, then nine digits in the usual groups) and e-mail addresses. Labels `AVS`, `IBAN`, `PHONE`, `EMAIL`.
 - **presidio**: Presidio's `AnalyzerEngine` 2.2.366 with the spaCy large models for English, French, German and Italian, the default recognizers and the default score threshold. The default configuration already gives the language-independent pattern recognizers (e-mail, IBAN, phone, IP, URL, date) to every language. We add the credit card recognizer to French and German, because the default lists it only for English and Italian. Presidio receives the true language of each text, which slightly favours it (see [evaluation.md](evaluation.md)).
 - **gliner2**: `fastino/gliner2-privacy-filter-PII-multi` as published, on the CPU, with the 42 labels of its model card and the card's threshold of 0.5. Texts go through `extract_entities_long`, the library's way to handle long texts. Our texts are short (at most 177 words), so each text fits in one chunk. On a long Gretel document, the library gave the last word an end one character past the text. We clip such a span to the text.
 - **gliner2-int8**: the same labels, threshold and span offsets, with a local [int8 checkpoint](#gliner2-int8).
@@ -16,11 +16,11 @@ These are **T1 candidate numbers only**. T2-dev does not exist yet (NoeBerdoz/ts
 - **engine**: the detector of our app, `engine.detect()`. Since issue #66 it runs the rules of `rules.py` and the GLiNER2 model of the `PII_MODEL_DIR` folder (README), merged as the app merges them. Its runtime and size are the model's.
 - **engine-qwen3**: the rows of the engine before issue #66, kept under this name. It had its own regex rules (AVS, IBAN, e-mail, phone) and asked qwen3:4b, through Ollama, for names, addresses, birth dates and health data. It ran as in the app, so Ollama chose the device (the GPU on a Mac). **engine-qwen3-cpu** is the same detector on the CPU with the protocol's 4 threads, for the latency (see below).
 
-The code of the detectors is in `src/pii_anonymizer/baselines.py`. They need the `baselines` dependency group ([development.md](development.md)).
+The code of the detectors is in `src/pii_pseudonymizer/baselines.py`. They need the `baselines` dependency group ([development.md](development.md)).
 
 ## The samples
 
-`uv run python -m pii_anonymizer.public_data data/test/` writes two T1 files (and the Gretel sample of [swiss-identifiers.md](swiss-identifiers.md)). Each T1 file holds 250 rows per language (FR, DE, IT, EN) of a validation split, drawn with a fixed seed (42). The labels stay as the datasets write them. The script reads a pinned commit of each dataset (`PARQUET_REVISIONS` in `public_data.py`), so it rebuilds the same files byte for byte. The downloaded models are pinned the same way (`GLINER2_REVISION` and `PRIVACY_FILTER_REVISION` in `baselines.py`). The `runtime` column of `results/results.csv` records the commit for those downloads and the engine and activation policy for the local int8 run.
+`uv run python -m pii_pseudonymizer.public_data data/test/` writes two T1 files (and the Gretel sample of [swiss-identifiers.md](swiss-identifiers.md)). Each T1 file holds 250 rows per language (FR, DE, IT, EN) of a validation split, drawn with a fixed seed (42). The labels stay as the datasets write them. The script reads a pinned commit of each dataset (`PARQUET_REVISIONS` in `public_data.py`), so it rebuilds the same files byte for byte. The downloaded models are pinned the same way (`GLINER2_REVISION` and `PRIVACY_FILTER_REVISION` in `baselines.py`). The `runtime` column of `results/results.csv` records the commit for those downloads and the engine and activation policy for the local int8 run.
 
 | File | Source | Texts | Entities | Words per text (median, max) |
 |---|---|---|---|---|
@@ -89,10 +89,10 @@ T2-dev (`data/test/t2-dev.jsonl`, 100 snippets, 1,080 entities, SHA-256 `17449f0
 
 GLiNER2-PII's character precision, 12,064 of 13,072 (92.29 %), is the O2 floor of the development gate ([smart-goals.md](smart-goals.md#thresholds)). `engine-qwen3-cpu` is left out, as the issue asks. `gliner2-int8` is the published checkpoint at `1cb4166`, quantized with `quantize_gliner2`. The regex adds 47 entities to GLiNER2 here, against 5 on T1, because T2-dev holds Swiss identifiers. The per-type counts are in `results/recall_per_type.csv`.
 
-The latency sample `src/pii_anonymizer/latency_ids.txt` was drawn before these runs: 30 snippets with seed 0, each source getting its share (7 prompts, 6 e-mails, 5 each of CSV, PDF and DOCX, 2 plain text), of 6 to 167 words, 57 in the median (`python -m pii_anonymizer.latency_sample`). These runs timed it on an Intel i9-10850K desktop, not the reference laptop, so the latency in `results/results.csv` compares only with rows of that CPU. The `engine-qwen3` row let Ollama 0.40.18 choose the device, and the PC has an NVIDIA GPU.
+The latency sample `src/pii_pseudonymizer/latency_ids.txt` was drawn before these runs: 30 snippets with seed 0, each source getting its share (7 prompts, 6 e-mails, 5 each of CSV, PDF and DOCX, 2 plain text), of 6 to 167 words, 57 in the median (`python -m pii_pseudonymizer.latency_sample`). These runs timed it on an Intel i9-10850K desktop, not the reference laptop, so the latency in `results/results.csv` compares only with rows of that CPU. The `engine-qwen3` row let Ollama 0.40.18 choose the device, and the PC has an NVIDIA GPU.
 
 ```
-uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/t2-dev.jsonl results/
+uv run --group baselines python -m pii_pseudonymizer.evaluate <detector> data/test/t2-dev.jsonl results/
 ```
 
 ## The main misses
@@ -134,8 +134,8 @@ GLiNER2 reaches 81 % and 82 %, with a precision of 97 to 98 %. It finds almost e
 The converter applies dynamic int8 quantization to the linear layers and 8-bit weight-only quantization to the input word table. The checkpoint holds the quantized weights, tokenizer and configs. It loads offline from that folder. The run below uses the published checkpoint at `1cb4166`.
 
 ```sh
-uv run --group baselines python -m pii_anonymizer.quantize_gliner2 <fp32-folder> gliner2-int8
-GLINER2_INT8_DIR=gliner2-int8 uv run --group baselines python -m pii_anonymizer.evaluate gliner2-int8 data/test/t1-openpii-1m.jsonl results/
+uv run --group baselines python -m pii_pseudonymizer.quantize_gliner2 <fp32-folder> gliner2-int8
+GLINER2_INT8_DIR=gliner2-int8 uv run --group baselines python -m pii_pseudonymizer.evaluate gliner2-int8 data/test/t1-openpii-1m.jsonl results/
 ```
 
 Reuse an existing int8 folder or convert to a new path. The published fp32 folder weighed 1,244,444,426 bytes. The Mac's int8 folder weighs 337,560,744 bytes, including its tokenizer and manifest, a 72.87 % reduction. The folder for the Intel Core i7-1355U was converted on that CPU and has a different digest and 2,048 more bytes. The saved tensors match except for 230 word-embedding codes that differ by one quantization step. The manifest records the source model, artifact digest and emitted files.
@@ -148,7 +148,7 @@ The 12 float projections add 84,934,656 bytes of weight payload in RAM, computed
 
 Can we keep the size gain and recover the recall? **Yes. We keep int8 weights on disk and use float activations in the feed-forward output projections.**
 
-Our first loader ran every linear in dynamic int8 with PyTorch's default engine. It lost about 17 recall points on OpenPII-1M with QNNPACK on the Mac. Michael's review on the reference laptop found 0.2 % recall on the OpenPII-1M subset with the default x86 engine and 66.1 % with QNNPACK forced. The original Mac ablation reached 80.67 % with just the word table in 8 bits, 63.07 % with just the linears in int8, and 63.84 % with both the word table and encoder linears quantized. The feed-forward output projections had the largest activation error. One outlier sets the scale for the whole input, so many ordinary values round to zero. The x86 reduced range made the loss worse. GLiNER2 first predicts how many entities a text has and skips span scoring when that count is zero. [Review on NoeBerdoz/tsm-machledata-anonymizer#82](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/pull/82#issuecomment-6975713648)
+Our first loader ran every linear in dynamic int8 with PyTorch's default engine. It lost about 17 recall points on OpenPII-1M with QNNPACK on the Mac. Michael's review on the reference laptop found 0.2 % recall on the OpenPII-1M subset with the default x86 engine and 66.1 % with QNNPACK forced. The original Mac ablation reached 80.67 % with just the word table in 8 bits, 63.07 % with just the linears in int8, and 63.84 % with both the word table and encoder linears quantized. The feed-forward output projections had the largest activation error. One outlier sets the scale for the whole input, so many ordinary values round to zero. The x86 reduced range made the loss worse. GLiNER2 first predicts how many entities a text has and skips span scoring when that count is zero. [Review on NoeBerdoz/poyamask#82](https://github.com/NoeBerdoz/poyamask/pull/82#issuecomment-6975713648)
 
 These Intel Core i7-1355U runs use the same OpenPII-1M subset and latency IDs.
 
@@ -188,7 +188,7 @@ The p95 values use the fixed OpenPII-1M subset.
 | OpenPII-1M subset | `gliner2` | 1,195 / 1,459 | 81.91 % | 98.53 % | 1,372.40 |
 | OpenPII-1M subset | `gliner2-int8` | 1,179 / 1,459 | 80.81 % | 98.67 % | 996.72 |
 
-Use the Intel table for the current latency comparison and the reference laptop to judge O3. The deployed int8 detector uses a non-factorized span scorer. In an earlier Mac run, using that scorer for fp32 added about 7.5 % to p95. For the O3 comparison, use `score --shared-scorer` to run all three points with the non-factorized scorer. The result rows record the scorer in `runtime`. [O3 reference laptop command](final-results.md#commands) · [NoeBerdoz/tsm-machledata-anonymizer#73](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/issues/73)
+Use the Intel table for the current latency comparison and the reference laptop to judge O3. The deployed int8 detector uses a non-factorized span scorer. In an earlier Mac run, using that scorer for fp32 added about 7.5 % to p95. For the O3 comparison, use `score --shared-scorer` to run all three points with the non-factorized scorer. The result rows record the scorer in `runtime`. [O3 reference laptop command](final-results.md#commands) · [NoeBerdoz/poyamask#73](https://github.com/NoeBerdoz/poyamask/issues/73)
 
 ### privacy-filter
 
@@ -229,7 +229,7 @@ These samples cannot measure the Swiss part of O1: they have no Swiss IBAN and a
 
 `engine-qwen3` is the engine before issue #66, with qwen3:4b, and the text below describes it. `engine` is the engine since issue #66, with GLiNER2-PII as published. We scored it on OpenPII-1M only, on 2026-11-25 on an Intel i5-10300H (Windows), without the latency. The other rows come from an Apple M5 Max.
 
-A 4B model is slow, so we scored the engine on 200 texts per test set, 50 per language, drawn with a fixed seed by `uv run python -m pii_anonymizer.subset` (for example `data/test/t1-openpii-1m.jsonl data/test/t1-openpii-1m-200.jsonl`). Every other detector ran on the same 200 texts, so the table compares like with like. The engine ran on this Mac's GPU, as the app runs it, and no call failed. Forced on the CPU (`engine-qwen3-cpu`, see the latency below), a few of its answers differ, and it scores 63.3 % / 86.6 % on OpenPII-1M.
+A 4B model is slow, so we scored the engine on 200 texts per test set, 50 per language, drawn with a fixed seed by `uv run python -m pii_pseudonymizer.subset` (for example `data/test/t1-openpii-1m.jsonl data/test/t1-openpii-1m-200.jsonl`). Every other detector ran on the same 200 texts, so the table compares like with like. The engine ran on this Mac's GPU, as the app runs it, and no call failed. Forced on the CPU (`engine-qwen3-cpu`, see the latency below), a few of its answers differ, and it scores 63.3 % / 86.6 % on OpenPII-1M.
 
 Strict recall / character precision on the two T1 samples, and recall on the three Swiss types (AVS, IBAN, PHONE) of the Swiss sample. The size counts every file the detector needs to run.
 
@@ -276,7 +276,7 @@ The per-100-words values are higher than the per-call ones because most texts ar
 
 ```
 git show 53a2831^:src/pii_anonymizer/latency_ids_t1.txt > /tmp/latency_ids_t1.txt
-uv run --group baselines python -m pii_anonymizer.evaluate <detector> data/test/t1-openpii-1m-200.jsonl results/ --latency-ids /tmp/latency_ids_t1.txt
+uv run --group baselines python -m pii_pseudonymizer.evaluate <detector> data/test/t1-openpii-1m-200.jsonl results/ --latency-ids /tmp/latency_ids_t1.txt
 ```
 
 ## The vocabulary of our four languages
@@ -288,11 +288,11 @@ The published GLiNER2-PII checkpoint is **1,244,444,426 bytes**. The pruned chec
 With the published snapshot in `$MODEL_DIR`, write the pruned checkpoint to a new folder.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --group gliner2-tests python -m pii_anonymizer.prune_gliner2 prune \
+HF_HUB_OFFLINE=1 uv run --group gliner2-tests python -m pii_pseudonymizer.prune_gliner2 prune \
   "$MODEL_DIR" data/train/teacher-v1-kept-tokens.json .pipeline/gliner2-pruned
 ```
 
-`uv run --group baselines python -m pii_anonymizer.vocab` provides the earlier estimate from the 103,718 French, German, Italian and English texts of the OpenPII-1M validation split. They use 77,347 of its 250,112 tokens (30.9 %, special tokens included), or 59.4M embedding parameters.
+`uv run --group baselines python -m pii_pseudonymizer.vocab` provides the earlier estimate from the 103,718 French, German, Italian and English texts of the OpenPII-1M validation split. They use 77,347 of its 250,112 tokens (30.9 %, special tokens included), or 59.4M embedding parameters.
 
 Many of these tokens are rare. Keeping only the tokens seen at least 10 times leaves 42,073 tokens (32.3M parameters), which still cover 98.8 % of the text. A word that loses its token would be cut into smaller tokens that remain, so recall must be measured after any pruning.
 

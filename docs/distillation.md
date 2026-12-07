@@ -1,6 +1,6 @@
 # Distillation: the student
 
-The student starts from v2 run 2 and learns from its targets at the promoted operating point, ordered `POLICY31` at 0.40. The architecture and candidate settings of NoeBerdoz/tsm-machledata-anonymizer#69 are in `distillation` in `params.yaml`. NoeBerdoz/tsm-machledata-anonymizer#70 trains the candidates and keeps one. [Teacher selection](teacher.md)
+The student starts from v2 run 2 and learns from its targets at the promoted operating point, ordered `POLICY31` at 0.40. The architecture and candidate settings of NoeBerdoz/poyamask#69 are in `distillation` in `params.yaml`. NoeBerdoz/poyamask#70 trains the candidates and keeps one. [Teacher selection](teacher.md)
 
 [Student phase results](#results-23-december-2026)
 
@@ -10,14 +10,14 @@ The student keeps **6** of the teacher's 12 encoder layers. With half the layers
 
 ## Candidates
 
-We do not know in advance which starting weights and which vocabulary work best, so we build each combination and let NoeBerdoz/tsm-machledata-anonymizer#70 compare them after training.
+We do not know in advance which starting weights and which vocabulary work best, so we build each combination and let NoeBerdoz/poyamask#70 compare them after training.
 
 **Starting weights.** Both copy layers of v2 run 2.
 
 - `every-other` keeps layers 0, 2, 4, 6, 8 and 10, as DistilBERT did. The student sees features from the bottom to the top of the teacher.
 - `first` keeps layers 0 to 5. The layers stay in their original order, but the student starts without the teacher's top layers.
 
-**Vocabulary.** The two original candidates pruned the 250,112-token vocabulary with lists built on the v1 subset, as in NoeBerdoz/tsm-machledata-anonymizer#71.
+**Vocabulary.** The two original candidates pruned the 250,112-token vocabulary with lists built on the v1 subset, as in NoeBerdoz/poyamask#71.
 
 - `data/train/teacher-v1-kept-tokens.json` holds the 82,857 tokens of the v1 training subset.
 - `data/train/teacher-v1-kept-tokens-min10.json`: the 43,382 of them counted at least 10 times, plus the special and prompt tokens. A token counts once per occurrence in the training texts and once per distinct word that uses it. A word that loses its token is cut into smaller tokens that remain, so the two lists must be compared on recall, not only on size.
@@ -51,7 +51,7 @@ Each training ID and text SHA-256 has two targets from one teacher inference pas
 - The teacher's decoded `(start, end, label)` spans at 0.40, with exclusive ends.
   These are the fallback targets. Rows without decoded spans also have entries.
 
-Open the cache with `open_training_cache()` from `pii_anonymizer.teacher_targets`
+Open the cache with `open_training_cache()` from `pii_pseudonymizer.teacher_targets`
 to validate the complete row set and text hashes against the frozen JSONL. The
 loader also validates every row's SHA-256 binding its key, spans and probability
 payload before opening the cache for training. Use
@@ -71,7 +71,7 @@ See [the cache build instructions](cloud-training.md#build-the-promoted-teacher-
 
 The union M cache remains a historical comparison. A rule fixed before scoring selected M as the fallback on T2-val and public validation. Published GLiNER2-PII uses its 42 card prompts and teacher v1 uses the 35 ordered `TARGETS`. Each runs its own `detect()` at 0.50. Each non-whitespace character gets 0 if neither member covers it, 0.75 if one covers it, and 1 if both cover it.
 
-`python -m pii_anonymizer.union_targets --teacher-dir teacher-v1 --teacher-archive models/teacher-v1/model.tar.gz` builds `data/train/teacher-v1-union-targets.sqlite` from the frozen 50,000 training rows. Set `HF_HUB_OFFLINE=1` to use a local copy of the pinned published snapshot. The cache stores each member's decoded `(start, end, label)` triples, including empty results, by row ID and text SHA-256. Offsets index the original Python string and ends are exclusive. Metadata records the subset MD5, checkpoint identities, prompt order, cutoff and GLiNER2 runtime version. Run the same command to resume, or add `--verify N` to recheck N evenly spaced cached rows. After the full build and verification, use `dvc add data/train/teacher-v1-union-targets.sqlite` and `dvc push data/train/teacher-v1-union-targets.sqlite.dvc` to version and publish the cache to the project's DVC remote.
+`python -m pii_pseudonymizer.union_targets --teacher-dir teacher-v1 --teacher-archive models/teacher-v1/model.tar.gz` builds `data/train/teacher-v1-union-targets.sqlite` from the frozen 50,000 training rows. Set `HF_HUB_OFFLINE=1` to use a local copy of the pinned published snapshot. The cache stores each member's decoded `(start, end, label)` triples, including empty results, by row ID and text SHA-256. Offsets index the original Python string and ends are exclusive. Metadata records the subset MD5, checkpoint identities, prompt order, cutoff and GLiNER2 runtime version. Run the same command to resume, or add `--verify N` to recheck N evenly spaced cached rows. After the full build and verification, use `dvc add data/train/teacher-v1-union-targets.sqlite` and `dvc push data/train/teacher-v1-union-targets.sqlite.dvc` to version and publish the cache to the project's DVC remote.
 
 ### Target selection
 
@@ -79,7 +79,7 @@ The pre-scoring rule required floors for weighted T2-val strict recall and chara
 
 ## Loss
 
-NoeBerdoz/tsm-machledata-anonymizer#70 mixes a character BCE against the v2
+NoeBerdoz/poyamask#70 mixes a character BCE against the v2
 teacher probabilities with a typed gold span BCE.
 
 ```text
@@ -102,13 +102,13 @@ L = alpha * BCE(student character probabilities, teacher character probabilities
 With the teacher v1 unpacked in `teacher-v1/`, reproduce the earlier untrained student build and print its parameter count. [Teacher v1 archive](teacher.md#the-run)
 
 ```sh
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student teacher-v1 student-every-other --init every-other
+HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.student teacher-v1 student-every-other --init every-other
 ```
 
 The count includes the teacher's full vocabulary: 264,571,413 parameters. Then measure its pruned and int8 points with each vocabulary:
 
 ```sh
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.o3_curve build student-every-other points/student-every-other-min10 \
+HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.o3_curve build student-every-other points/student-every-other-min10 \
   --tokens data/train/teacher-v1-kept-tokens-min10.json
 ```
 
@@ -117,7 +117,7 @@ Freeze a vocabulary with a minimum count with `prune_gliner2 freeze --min-count 
 ## Student selection
 
 **Frozen on the night of 2–3 December 2026, revision 2, before any student was trained or scored.**
-This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
+This rule covers NoeBerdoz/poyamask#70.
 [Student phase results](#results-23-december-2026)
 
 ### Inputs and failures
@@ -149,7 +149,7 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   for the locked distilled PTQ int8 student. In W5 it protected 954/1,080
   entities on T2-dev, five fewer than the published GLiNER2-PII floor of
   959/1,080 (0.463 percentage points). Those counts would fail the original
-  release gate used by NoeBerdoz/tsm-machledata-anonymizer#149. The W5
+  release gate used by NoeBerdoz/poyamask#149. The W5
   shortfall was a SMART O1 development miss and triggered QAT, which scored
   936/1,080.
 - **5 December 2026. Champion rule.** The project owner designated the
@@ -176,7 +176,7 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   12,032/12,683. Against the published recall floor of 959/1,080, the
   shortfalls were five and eight entities respectively. The CI gate recorded
   FAIL. Both measurements and the original verdict stand.
-  [Actions run 47450043902, MLflow run `8aee0a76d980459f84ec246e0f0f0986`](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47450043902)
+  [Actions run 47450043902, MLflow run `8aee0a76d980459f84ec246e0f0f0986`](https://github.com/NoeBerdoz/poyamask/actions/runs/47450043902)
 
   The two CI fractions set the founding release floors. Compare exact
   fractions for model-only strict recall and character precision
@@ -201,7 +201,7 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   the replacement platform and version both reference fractions before
   scoring challengers there.
 - **6 December 2026. Paired champion scoring.** With oneDNN forced to reduced
-  range (NoeBerdoz/tsm-machledata-anonymizer#153), the locked founding
+  range (NoeBerdoz/poyamask#153), the locked founding
   champion gave identical counts twice on the same CPU model and different
   counts on another one. On the Xeon 6975P-C it protected 958/1,080 entities
   with character precision 12,083/12,735 in both runs. On the Xeon Platinum
@@ -211,9 +211,9 @@ This rule covers NoeBerdoz/tsm-machledata-anonymizer#70.
   floors on those counts required exact reproduction across runners. That
   condition failed, so we dropped the re-base and the floors were never
   changed.
-  [Actions run 47679087504](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47679087504),
-  [run 47680488755](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47680488755),
-  [run 47682085708](https://github.com/NoeBerdoz/tsm-machledata-anonymizer/actions/runs/47682085708)
+  [Actions run 47679087504](https://github.com/NoeBerdoz/poyamask/actions/runs/47679087504),
+  [run 47680488755](https://github.com/NoeBerdoz/poyamask/actions/runs/47680488755),
+  [run 47682085708](https://github.com/NoeBerdoz/poyamask/actions/runs/47682085708)
 
   The release job now scores the locked champion and the candidate in the
   same job, on the same runner, with the same frozen T2-dev, ordered
@@ -467,7 +467,7 @@ both development sets. Distilled PTQ int8 protected
 
 ### Quantization-aware training
 
-NoeBerdoz/tsm-machledata-anonymizer#74 continued the locked distilled epoch 2
+NoeBerdoz/poyamask#74 continued the locked distilled epoch 2
 for one epoch. It kept the first six layers, full vocabulary, target cache,
 50,000 training rows and alpha 0.5. The fresh optimizer used encoder and task
 learning rates of 1e-6 and 5e-5, weight decay 0.01 and 10.0% linear warmup
@@ -561,12 +561,12 @@ uv run dvc pull models/teacher-v2/model.tar.gz.dvc \
   data/test/teacher-public-val.jsonl.dvc
 for init in every-other first; do
   for vocab in full min10; do
-    HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student \
+    HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.student \
       models/teacher-v2/model.tar.gz ".pipeline/student-init/$init-$vocab" \
       --init "$init" --vocabulary "$vocab"
   done
 done
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection references \
+HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.student_selection references \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-references.json
 ```
 
@@ -582,7 +582,7 @@ for init in every-other first; do
   for vocab in full min10; do
     for alpha in a5 a7; do
       profile="student-$init-$vocab-$alpha"
-      uv run python -m pii_anonymizer.cloud_training --screen --run "$profile" \
+      uv run python -m pii_pseudonymizer.cloud_training --screen --run "$profile" \
         --id "$profile" --machine l4 --flex-start --cache-sha256 "$CACHE_SHA256" \
         --student-init ".pipeline/student-init/$init-$vocab"
     done
@@ -620,7 +620,7 @@ Later retries advance through the supplied order. `--plan` reads existing
 records and verifies local inputs without submitting jobs.
 
 ```sh
-uv run python -m pii_anonymizer.cloud_training --screens --plan \
+uv run python -m pii_pseudonymizer.cloud_training --screens --plan \
   --student-init .pipeline/student-init --cache-sha256 "$CACHE_SHA256"
 ```
 
@@ -629,7 +629,7 @@ in the round 3 report with `--carry-attempts`. The driver checks the staged
 training files against the receipt before it carries submission 1 to the new
 revision, with the original submission ID and fingerprint in the history.
 
-To continue the frozen `4d8a525` experiment from a launcher-only revision,
+Since the rename on 7 December 2026, no new continuation can start from a later revision; existing receipts still validate. To continue the frozen `4d8a525` experiment from a pre-rename launcher-only revision, use `pii_anonymizer.cloud_training` and
 pass `--continue-experiment "$EXPERIMENT"` and
 `--continuation-receipt .review/round3-placement-recovery.json` to the grid and
 both full runs. Point to the original experiment directory and run one launcher
@@ -676,7 +676,7 @@ After a placement correction, rerun the original command without the recovery
 flag to continue within the existing placement deadline and attempt limits.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection screen \
+HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.student_selection screen \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-screen.json \
   --run "student-every-other-full-a5=$SCREEN_RUN_DIRECTORY"
 ```
@@ -693,15 +693,15 @@ launches require that identity along with the selected initial weights.
 SELECTION=.pipeline/student-screen.json
 INITIAL=".pipeline/student-init/$(jq -er '.choice | .init + "-" + .vocabulary' "$SELECTION")"
 CACHE_SHA256=$(jq -er '.choice.cache_sha256' "$SELECTION")
-uv run python -m pii_anonymizer.cloud_training --full --run student-distilled \
+uv run python -m pii_pseudonymizer.cloud_training --full --run student-distilled \
   --id student-distilled --student-init "$INITIAL" \
   --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION" --cache-sha256 "$CACHE_SHA256"
-uv run python -m pii_anonymizer.cloud_training --full --run student-control \
+uv run python -m pii_pseudonymizer.cloud_training --full --run student-control \
   --id student-control --student-init "$INITIAL" \
   --placement us-central1:on-demand --placement europe-west4:on-demand \
   --student-selection "$SELECTION"
-HF_HUB_OFFLINE=1 uv run python -m pii_anonymizer.student_selection full \
+HF_HUB_OFFLINE=1 uv run python -m pii_pseudonymizer.student_selection full \
   --teacher-archive models/teacher-v2/model.tar.gz --output .pipeline/student-full.json \
   --screen-selection "$SELECTION" --run "student-distilled=$DISTILLED_RUN_DIRECTORY" \
   --run "student-control=$CONTROL_RUN_DIRECTORY"
@@ -732,16 +732,16 @@ locked_archive() {
 DISTILLED_ARCHIVE=$(locked_archive student-distilled "$DISTILLED_RUN_DIRECTORY")
 CONTROL_ARCHIVE=$(locked_archive student-control "$CONTROL_RUN_DIRECTORY")
 
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_selection int8 \
   --profile student-distilled --teacher-archive "$TEACHER_V2" \
   --full-selection "$FULL_SELECTION" --checkpoint "$DISTILLED_ARCHIVE" \
   --int8-output .pipeline/student-distilled-int8 --output .pipeline/student-distilled-int8.json
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_selection int8 \
   --profile student-control --teacher-archive "$TEACHER_V2" \
   --full-selection "$FULL_SELECTION" --checkpoint "$CONTROL_ARCHIVE" \
   --int8-output .pipeline/student-control-int8 --output .pipeline/student-control-int8.json
 
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation verify-locks \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_evaluation verify-locks \
   --full-selection "$FULL_SELECTION" \
   --distilled-int8 .pipeline/student-distilled-int8 \
   --distilled-int8-selection .pipeline/student-distilled-int8.json \
@@ -766,7 +766,7 @@ published GLiNER2 reproduces W5's frozen T2-dev baseline of 959/1,080 strict
 recall and 12,064/13,072 character precision. [T2-dev baselines](baselines.md#t2-dev)
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation development \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_evaluation development \
   --full-selection "$FULL_SELECTION" --teacher-v2 "$TEACHER_V2" \
   --teacher-v1 models/teacher-v1/model.tar.gz \
   --distilled-checkpoint "$DISTILLED_ARCHIVE" --control-checkpoint "$CONTROL_ARCHIVE" \
@@ -804,7 +804,7 @@ report under `models/student/`. Materialize `models/student/student-distilled-in
 `data/test/t2-dev.jsonl` from their DVC pointers before preparing.
 
 ```sh
-uv run --offline --locked python -m pii_anonymizer.o3_reference prepare \
+uv run --offline --locked python -m pii_pseudonymizer.o3_reference prepare \
   --teacher-v2 models/teacher-v2/model.tar.gz \
   --full-selection .pipeline/student-full.json \
   --distilled-int8 models/student/student-distilled-int8 \
@@ -817,7 +817,7 @@ int8 teacher. It bundles those two models with the original fp32 teacher and
 the locked distilled int8 student. The teacher points use 0.40 from the
 operating-point mapping and the student uses its locked int8 threshold. All
 four use ordered `POLICY31`. The bundle includes the delivered selection report,
-30 frozen T2-dev snippets from `src/pii_anonymizer/latency_ids.txt` in file order,
+30 frozen T2-dev snippets from `src/pii_pseudonymizer/latency_ids.txt` in file order,
 and a manifest with the operating points and a SHA-256 for each payload file.
 The command prints the total bundle size in bytes.
 
@@ -832,7 +832,7 @@ venv and runs offline.
 
 ```sh
 python -c 'import torch, gliner2, transformers, huggingface_hub, numpy, tokenizers, safetensors, peft; print(torch.__version__, torch.backends.quantized.supported_engines)'
-PYTHONPATH=/path/to/repository/src python -m pii_anonymizer.o3_reference time \
+PYTHONPATH=/path/to/repository/src python -m pii_pseudonymizer.o3_reference time \
   --bundle /path/to/o3-reference-bundle --output ./o3-reference-timing.json
 ```
 
@@ -864,7 +864,7 @@ For a plumbing check with the initial `every-other-min10` checkpoint, run the
 validation sweep, followed by fixed-point scoring and timing on T2-val.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_evaluation dry-run \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_evaluation dry-run \
   --initial .pipeline/student-init/every-other-min10 \
   --int8-output .pipeline/student-dry-int8 --output .pipeline/student-dry.json
 ```
@@ -875,7 +875,7 @@ threshold. That probe leaves the checkpoint without a locked threshold.
 
 ### Quantization-aware continuation
 
-NoeBerdoz/tsm-machledata-anonymizer#74 continues the locked distilled epoch-2
+NoeBerdoz/poyamask#74 continues the locked distilled epoch-2
 archive with SHA-256
 `a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a`.
 It keeps the first six layers, 82,857-token vocabulary, ordered `POLICY31`,
@@ -917,7 +917,7 @@ calculation. Reconcile final billed cost alongside the attempt records.
 ```sh
 uv run --offline pytest -q tests/test_student_qat.py
 
-uv run --offline python -m pii_anonymizer.cloud_training --full \
+uv run --offline python -m pii_pseudonymizer.cloud_training --full \
   --run student-qat --id student-qat --qat-source "$DISTILLED_ARCHIVE" \
   --target-cache "$TARGET_CACHE" \
   --cache-sha256 d23d2d2f78badd253259c6aa50e084dae14f695e18dd05b55f250a6ead9ddc5f \
@@ -925,12 +925,12 @@ uv run --offline python -m pii_anonymizer.cloud_training --full \
 ```
 
 For the approved launch, run the same command without `--plan` from the
-published worker revision. The launcher downloads and verifies the final
+published worker revision, which predates the rename, so the module there is `pii_anonymizer.cloud_training`. The launcher downloads and verifies the final
 archive in the successful attempt directory. Use that directory for
 `QAT_ATTEMPT`.
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.student_selection int8 \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.student_selection int8 \
   --profile student-qat --full-selection "$FULL_SELECTION" \
   --teacher-archive "$TEACHER_V2" --checkpoint "$QAT_ATTEMPT/model.tar.gz" \
   --int8-output .pipeline/student-qat-int8 --output .pipeline/student-qat-int8.json

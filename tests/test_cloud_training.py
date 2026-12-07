@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pii_anonymizer import cloud_training
-from pii_anonymizer.cloud_training import (
+from pii_pseudonymizer import cloud_training
+from pii_pseudonymizer.cloud_training import (
     TrainingError,
     build_job,
     cap_seconds,
@@ -19,7 +19,7 @@ from pii_anonymizer.cloud_training import (
     submission_fingerprint,
     submission_id,
 )
-from pii_anonymizer.training_settings import MODES
+from pii_pseudonymizer.training_settings import MODES
 
 PARAMS = yaml.safe_load(Path("params.yaml").read_bytes())
 SHA = "0" * 40

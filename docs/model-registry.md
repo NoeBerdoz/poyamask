@@ -38,7 +38,7 @@ publisher reads and writes archive bytes directly in GCS.
 From the repository root, using its trusted experiment configuration, run:
 
 ```sh
-uv run --locked python -m pii_anonymizer.registry \
+uv run --locked python -m pii_pseudonymizer.registry \
   --archive .pipeline/model.tar.gz \
   --gate-run-id "<finished gate run ID>" \
   --model student \
@@ -64,7 +64,7 @@ as a failure. MLflow's ordinary artifact reader resolves the live object.
 The [demonstration workflow](demonstration.md) publishes the distilled and
 gold-label control PTQ int8 exports to `pii-student-demo` following a
 `demonstration` PASS for the same archive SHA-256. The
-[demo student locks](../src/pii_anonymizer/demo_students.py) pin the archive,
+[demo student locks](../src/pii_pseudonymizer/demo_students.py) pin the archive,
 installed files, int8 export, selection report, fp32 source checkpoint, and
 original training run. The gate and registry version record
 `export.artifact_sha256`, `export.selection_sha256` and
@@ -85,8 +85,8 @@ To reproduce the archives from the tracked export directories, pull
 `models/student/student-control-int8.dvc`, then run:
 
 ```sh
-uv run --locked --no-sync python -m pii_anonymizer.student_archive student-distilled-int8
-uv run --locked --no-sync python -m pii_anonymizer.student_archive student-control-int8
+uv run --locked --no-sync python -m pii_pseudonymizer.student_archive student-distilled-int8
+uv run --locked --no-sync python -m pii_pseudonymizer.student_archive student-control-int8
 ```
 
 The packer writes sorted USTAR regular-file entries with mode 0644, zero

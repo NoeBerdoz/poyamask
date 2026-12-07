@@ -4,9 +4,9 @@ from collections import defaultdict
 
 import pytest
 
-from pii_anonymizer import swiss, t2_marking
-from pii_anonymizer.rules import ean13_ok, find_phone, iban_ok
-from pii_anonymizer.spans import load_dataset
+from pii_pseudonymizer import swiss, t2_marking
+from pii_pseudonymizer.rules import ean13_ok, find_phone, iban_ok
+from pii_pseudonymizer.spans import load_dataset
 
 
 def _write_rows(path, *rows):

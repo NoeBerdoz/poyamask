@@ -86,5 +86,5 @@ If asked: the weaker model is our teacher after one epoch. Each run is a public 
 If asked: the 837 floor is for the demo channel only. That is how the control, with 890, could pass as version 2 in the demo.
 If asked: across cloud runs, the champion found 951 to 958 values. That is why both models are scored in one run, on one machine.
 
-Sources: docs/test-set-decision.md, params.yaml, demo-publish.yml, docs/model-registry.md. Runs: NoeBerdoz/tsm-machledata-anonymizer#67 and #154.
+Sources: docs/test-set-decision.md, params.yaml, demo-publish.yml, docs/model-registry.md. Runs: NoeBerdoz/poyamask#67 and #154.
 -->

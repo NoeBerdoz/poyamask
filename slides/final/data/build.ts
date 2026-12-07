@@ -144,12 +144,12 @@ export const DISTILL_RECIPE = {
   vocabularyFull: '250’112',
 }
 
-// How int8 works in our files (PTQ, dynamic): src/pii_anonymizer/quantization.py:182-185
+// How int8 works in our files (PTQ, dynamic): src/pii_pseudonymizer/quantization.py:182-185
 // (quantize_dynamic with default_dynamic_qconfig for nn.Linear and
 // float_qparams_weight_only_qconfig for the word embedding), the same scheme as the QAT run
 // simulated (docs/distillation.md:889-895):
 //   - linear weights: signed int8, symmetric, one scale per matrix (per tensor), zero point 0.
-//     PyTorch's observer, which src/pii_anonymizer/student_qat.py:22-28 reproduces (and
+//     PyTorch's observer, which src/pii_pseudonymizer/student_qat.py:22-28 reproduces (and
 //     tests/test_student_qat.py:22-30 checks against PTQ): scale = max(max|w| / 127.5, float32
 //     epsilon), integer = clamp(round(w / scale), -128, 127), weight ~ scale x integer;
 //   - the inputs of those layers: unsigned int8, scaled on the fly for each input while the
@@ -159,7 +159,7 @@ export const DISTILL_RECIPE = {
 //     the symmetric rule above);
 //   - the six feed-forward output projections keep float activations (their weights stay int8):
 //     one outlier would set the scale of the whole input (docs/baselines.md:151,
-//     src/pii_anonymizer/quantize_gliner2.py:30, docs/distillation.md:891-892);
+//     src/pii_pseudonymizer/quantize_gliner2.py:30, docs/distillation.md:891-892);
 //   - biases, norms and relative-position weights stay in floating point (docs/distillation.md:894).
 // The illustration on the quantization slide: four made-up weights of one matrix, not ours, and
 // a chosen round scale of 0.01 (PyTorch's rule would give 1.27 / 127.5 = 0.00996; the slide keeps
@@ -175,4 +175,4 @@ export const INT8_EXAMPLE = {
 // data/distillation.ts (DISTILLED.int8 954, CONTROL.int8 895, QAT_INT8 936).
 // The same int8 file on different cloud CPUs: 951 to 958 (data/champion.ts CLOUD_RANGE), so the
 // release gate scores the champion in the same job, on the same machine, since
-// NoeBerdoz/tsm-machledata-anonymizer#154 (docs/distillation.md:218-234).
+// NoeBerdoz/poyamask#154 (docs/distillation.md:218-234).

@@ -11,10 +11,10 @@ import pytest
 import torch
 from gliner2.inference.chunking import TextChunk
 
-from pii_anonymizer import operating_points, teacher_targets
-from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import POLICY31
-from pii_anonymizer.union_scores import ScoredWindow
+from pii_pseudonymizer import operating_points, teacher_targets
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer.union_scores import ScoredWindow
 
 
 @pytest.fixture
@@ -135,7 +135,7 @@ def test_resume_refuses_a_different_code_revision(tiny_cache):
 
 @pytest.mark.parametrize("existing_cache", [False, True])
 def test_cli_rejects_dirty_tracked_build_sources(tmp_path, monkeypatch, capsys, existing_cache):
-    source = tmp_path / "src/pii_anonymizer/teacher_targets.py"
+    source = tmp_path / "src/pii_pseudonymizer/teacher_targets.py"
     source.parent.mkdir(parents=True)
     source.write_text("# Dirty fixture\n")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)

@@ -1,6 +1,6 @@
 import pytest
 
-from pii_anonymizer.live_metrics import Process, Session, percentile
+from pii_pseudonymizer.live_metrics import Process, Session, percentile
 
 
 def test_median_and_p95_from_the_first_message():

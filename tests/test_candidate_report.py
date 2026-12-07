@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pii_anonymizer import augmented_v2 as aug
-from pii_anonymizer import candidate_report as report
-from pii_anonymizer import t2_dev_check as dev
-from pii_anonymizer import v2_promotion as promotion
-from pii_anonymizer.spans import Example, Span
-from pii_anonymizer.training_settings import settings_for
+from pii_pseudonymizer import augmented_v2 as aug
+from pii_pseudonymizer import candidate_report as report
+from pii_pseudonymizer import t2_dev_check as dev
+from pii_pseudonymizer import v2_promotion as promotion
+from pii_pseudonymizer.spans import Example, Span
+from pii_pseudonymizer.training_settings import settings_for
 
 
 def test_t2_weights_entity_char_and_loss_counts_before_aggregation():

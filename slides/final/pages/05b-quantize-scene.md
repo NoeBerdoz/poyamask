@@ -23,8 +23,8 @@ const to = { name: 'Our student', sub: `${ours.layers} layers, int8`, mb: ours.b
 const smaller = `${Math.floor(Number(STUDENT_TIMES_SMALLER))} times smaller`
 // int8 in one matrix: the weights and the round scale are made up (data/build.ts INT8_EXAMPLE),
 // the scheme is ours: one scale per matrix for the linear layers (scale = max|w| / 127.5 in
-// PyTorch, src/pii_anonymizer/student_qat.py:22-28), a scale and zero point per row for the word
-// table; biases and norms stay 32-bit (src/pii_anonymizer/quantization.py:182-185,
+// PyTorch, src/pii_pseudonymizer/student_qat.py:22-28), a scale and zero point per row for the word
+// table; biases and norms stay 32-bit (src/pii_pseudonymizer/quantization.py:182-185,
 // docs/distillation.md:889-895)
 const int8 = {
   title: 'One matrix, illustrative weights and scale',
@@ -64,5 +64,5 @@ The theory, if asked (appendix "Distillation and quantization, the theory we use
 If asked, the CPU surprise: int8 counts depend on the CPU's int8 kernels. The same file found 951 to 958 values on different cloud CPUs. So our gate scores the new model and the champion in the same run, on one machine (pull request 154).
 If asked: the size path is 1,244 MB for the teacher, 720 MB with the smaller dictionary, 197 MB in int8, and 154 MB with 6 layers. A 32-bit weight takes 4 bytes, an int8 one 1 byte.
 If asked: the teacher hides 91.8 percent.
-Sources: src/pii_anonymizer/quantization.py (quantize_weights, lines 182 to 185), src/pii_anonymizer/student_qat.py (fake_weight, lines 22 to 28), src/pii_anonymizer/quantize_gliner2.py (line 30), docs/distillation.md (lines 411 to 417, 889 to 895, 963 to 970, sizes in exact bytes, PTQ, QAT), docs/baselines.md (line 151), NoeBerdoz/tsm-machledata-anonymizer#154, data/size.ts, data/distillation.ts, data/build.ts, data/champion.ts.
+Sources: src/pii_pseudonymizer/quantization.py (quantize_weights, lines 182 to 185), src/pii_pseudonymizer/student_qat.py (fake_weight, lines 22 to 28), src/pii_pseudonymizer/quantize_gliner2.py (line 30), docs/distillation.md (lines 411 to 417, 889 to 895, 963 to 970, sizes in exact bytes, PTQ, QAT), docs/baselines.md (line 151), NoeBerdoz/poyamask#154, data/size.ts, data/distillation.ts, data/build.ts, data/champion.ts.
 -->

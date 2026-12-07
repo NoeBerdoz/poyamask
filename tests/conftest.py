@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-_ISOLATED_CHILD = "PII_ANONYMIZER_QUANTIZATION_TEST_CHILD"
+_ISOLATED_CHILD = "PII_PSEUDONYMIZER_QUANTIZATION_TEST_CHILD"
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def sentry_sent(monkeypatch):
     import sentry_sdk
     from sentry_sdk.transport import Transport
 
-    from pii_anonymizer.monitoring import init_sentry
+    from pii_pseudonymizer.monitoring import init_sentry
 
     class Keep(Transport):
         """Keeps what would be sent, as bytes, instead of sending it."""
@@ -123,8 +123,8 @@ def sentry_sent(monkeypatch):
 
 @pytest.fixture
 def map_model_folder(monkeypatch):
-    from pii_anonymizer import operating_points
-    from pii_anonymizer.model_identity import folder_digest
+    from pii_pseudonymizer import operating_points
+    from pii_pseudonymizer.model_identity import folder_digest
 
     def register(folder, archive_sha256, *, name="fixture-v2", threshold=0.40):
         entry = operating_points.Settings(
@@ -140,7 +140,7 @@ def map_model_folder(monkeypatch):
 
 @pytest.fixture
 def qat_history(tmp_path):
-    from pii_anonymizer.student import QAT_PROFILE, student_experiment_id, student_submission_id
+    from pii_pseudonymizer.student import QAT_PROFILE, student_experiment_id, student_submission_id
 
     experiment = student_experiment_id("revision", "params", QAT_PROFILE)
     cell = tmp_path / experiment / QAT_PROFILE

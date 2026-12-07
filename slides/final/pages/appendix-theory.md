@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/distillation.md (18, 46-48, 84-98, 394, 411-417, 889-895, 963-970), params.yaml (142-149), src/pii_anonymizer/quantization.py (182-185) and student_qat.py (22-28), docs/baselines.md (151).'
+source: 'docs/distillation.md (18, 46-48, 84-98, 394, 411-417, 889-895, 963-970), params.yaml (142-149), src/pii_pseudonymizer/quantization.py (182-185) and student_qat.py (22-28), docs/baselines.md (151).'
 ---
 
 <script setup>

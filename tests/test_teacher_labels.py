@@ -1,8 +1,8 @@
 import pytest
 
-from pii_anonymizer.baselines import GLINER2_LABELS
-from pii_anonymizer.swiss import KINDS
-from pii_anonymizer.teacher_labels import (
+from pii_pseudonymizer.baselines import GLINER2_LABELS
+from pii_pseudonymizer.swiss import KINDS
+from pii_pseudonymizer.teacher_labels import (
     GRETEL,
     LABELS,
     NEW_LABELS,

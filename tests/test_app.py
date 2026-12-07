@@ -7,12 +7,12 @@ from fastapi.testclient import TestClient
 from google.protobuf import json_format
 from google.protobuf.empty_pb2 import Empty
 
-from pii_anonymizer import client, engine
-from pii_anonymizer.app import WEB, create_app
-from pii_anonymizer.feedback import FEEDBACK_FILE
-from pii_anonymizer.local_model import LocalModel, model_name
-from pii_anonymizer.monitoring import injected_slowdown
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer import client, engine
+from pii_pseudonymizer.app import WEB, create_app
+from pii_pseudonymizer.feedback import FEEDBACK_FILE
+from pii_pseudonymizer.local_model import LocalModel, model_name
+from pii_pseudonymizer.monitoring import injected_slowdown
+from pii_pseudonymizer.spans import Span
 
 SENTRY_PROMPT = "Marie Dupont, Zorbaweg 17, Zuckerkrankheit"
 SENTRY_FORBIDDEN = ["Marie", "Dupont", "Zorbaweg", "Zuckerkrankheit", "Bonjour", "PERSON_1"]

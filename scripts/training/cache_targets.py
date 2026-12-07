@@ -6,9 +6,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from pii_anonymizer.results import sha256_file
-from pii_anonymizer.target_tracking import SUMMARY, TRACKING_RECEIPT, log_tracking
-from pii_anonymizer.teacher_targets import CACHE, SUBSET, TEACHER_ARCHIVE, run
+from pii_pseudonymizer.results import sha256_file
+from pii_pseudonymizer.target_tracking import SUMMARY, TRACKING_RECEIPT, log_tracking
+from pii_pseudonymizer.teacher_targets import CACHE, SUBSET, TEACHER_ARCHIVE, run
 
 PASSWORD_RESOURCE = "projects/tsmmachledata-projet/secrets/mlflow-training-password/versions/latest"
 

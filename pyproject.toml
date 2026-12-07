@@ -1,7 +1,7 @@
 [project]
-name = "pii-anonymizer"
+name = "pii-pseudonymizer"
 version = "0.1.0"
-description = "On-device PII anonymizer for AI agents"
+description = "On-device PII pseudonymizer for AI agents"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -48,7 +48,7 @@ baselines = [
     "de-core-news-lg",
     "it-core-news-lg",
 ]
-# The plots of report/figures/ (python -m pii_anonymizer.o3_curve plot).
+# The plots of report/figures/ (python -m pii_pseudonymizer.o3_curve plot).
 figures = [
     "matplotlib>=3.11.2",
 ]
@@ -87,6 +87,8 @@ explicit = true
 [tool.ruff]
 line-length = 100
 extend-include = ["*.ipynb"]
+# Frozen evidence: the scripts in results/ record what ran before the rename.
+extend-exclude = ["results"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
