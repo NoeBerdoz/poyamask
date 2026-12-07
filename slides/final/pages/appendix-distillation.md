@@ -33,7 +33,7 @@ const below = (c) => c.n * PRECISION_FLOOR.of < PRECISION_FLOOR.n * c.of
 <div class="cols notes">
 <div>
 
-- Both students start from the same teacher layers and train on the same 50,000 rows, with the same steps and the same budget. The control learns from the gold labels only (alpha = 0). Our student mixes the teacher's scores and the gold labels (alpha = 0.5).
+- Both students start from the same teacher layers and train on the same 50’000 rows, with the same steps and the same budget. The control learns from the gold labels only (alpha = 0). Our student mixes the teacher's scores and the gold labels (alpha = 0.5).
 - The cutoff is the score above which a span is masked. Each model picks its own on validation data, never on T2-dev.
 
 </div>

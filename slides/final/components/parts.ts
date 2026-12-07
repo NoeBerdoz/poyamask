@@ -4,5 +4,5 @@
 //   2 Training     data and training in the cloud, MLflow
 //   3 Compression  what training gave us: size, recall, speed
 //   4 Release      how the gate is made, the gate, registry to the app, the demo
-//   5 Results      T2-final, the goals, the two lesson slides
+//   5 Results      T2-final, the goals, the lesson slide
 export const PARTS = ['Recap', 'Training', 'Compression', 'Release', 'Results']

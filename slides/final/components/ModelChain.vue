@@ -22,7 +22,7 @@ import { PROJECT_COST } from '../data/cost'
 import { pct } from '../data/util'
 
 const W = 1136
-const MB = (b: number) => Math.round(b / 1e6).toLocaleString('en-US')
+const MB = (b: number) => Math.round(b / 1e6).toLocaleString('de-CH')
 const P = (n: number) => pct({ n, of: PUBLISHED.t2dev.of }).replace(' ', '\u00a0')
 const student = SIZE_PATH[SIZE_PATH.length - 1]
 
@@ -154,7 +154,7 @@ const card = (i: number) => {
 
     <!-- what the whole project cost -->
     <div class="foot" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
-      <p>The project: Google Cloud reported <span class="figure-num">USD {{ PROJECT_COST.grossUsd }}</span> gross, covered by {{ PROJECT_COST.coveredBy }}.</p>
+      <p>The project: Google Cloud reported <span class="figure-num">${{ PROJECT_COST.grossUsd }}</span> gross, covered by {{ PROJECT_COST.coveredBy }}.</p>
     </div>
   </div>
 </template>

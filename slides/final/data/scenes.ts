@@ -2,7 +2,7 @@
 // pictures need that the other data files do not hold. Every measured number of those slides
 // comes from data/distillation.ts, data/size.ts and data/build.ts, each with its source line.
 
-// The distillation scene's example sentence: a made-up person and address, as on the recap and
+// The distillation scene's example sentence: a made-up person and address, as on the demo and
 // workflow slides. Nothing here is real data.
 // The bar heights (0 to 1, how sure a model is that a word is personal) are an ILLUSTRATION,
 // drawn by hand to show the idea: they are not scores from our models, and the slide prints no

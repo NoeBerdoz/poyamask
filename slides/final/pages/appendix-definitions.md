@@ -27,7 +27,7 @@ The teacher is our fine-tuned GLiNER2-PII, 12 layers. The student has 6 layers a
 int8 stores most weights in 1 byte instead of 4. Norms stay in floating point. PTQ rounds a trained model, with no new training. QAT trains with the rounding simulated, so the model can adapt.
 
 ### T1, T2-dev, T2-final
-T1: 1,000 public texts in four languages. T2: our own snippets of what users send. T2-dev helps us develop and runs in the gate. T2-final is read once, at the end.
+T1: 1’000 public texts in four languages. T2: our own snippets of what users send. T2-dev helps us develop and runs in the gate. T2-final is read once, at the end.
 
 ### Quality gate, champion
 The gate is the CI job that tests a model before it can be published. The champion is the model the app installs today. A new model must be at least as good.
