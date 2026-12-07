@@ -8,7 +8,8 @@
 //
 //   on entry  the five plain cows walk into the village (1.5 s), each goal's name in grey
 //   click n   goal n is read: its verdict on the cow, then its lines (GoalCow.vue draws it);
-//             after the last one, a line at the foot of the slide counts the verdicts
+//             after the last one, the count of the verdicts appears at the end of the title
+//             line, as the title's answer
 //
 // Two layers move: the SVG of each cow (only the goal being read changes on a click), and one
 // canvas for the particles (goals-fx.ts), which runs only while effects fly. Print,
@@ -165,11 +166,11 @@ const colours = {
   overflow: visible;
   will-change: transform;
 }
-/* the count of the verdicts, at the foot of the slide, once every goal is read */
+/* the count of the verdicts, at the end of the title line, once every goal is read */
 .tally {
   position: absolute;
-  left: 72px;
-  top: 646px;
+  right: 72px;
+  top: 104px;
   display: flex;
   gap: 32px;
   font-size: 24px;
@@ -206,8 +207,8 @@ const colours = {
 }
 .preview {
   position: absolute;
-  right: 72px;
-  top: 104px;
+  left: 72px;
+  bottom: 26px;
   padding: 6px 12px;
   border-radius: 4px;
   background: var(--ink);

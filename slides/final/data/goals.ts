@@ -1,21 +1,19 @@
 // The goals slide (pages/11-goals.md): the five SMART goals, met or not, on 7 December 2026,
-// after the one run on T2-final (the final test set, read once at the end).
+// after the one run on T2-final (the final test set, read once at the end), the paired O2
+// utility run and the last O5 scenario.
 //   'met'      the cow earns her crown, her bell and the feast
 //   'missed'   the storm: rain, a red bolt under the cloud, she hangs her head
 //   'pending'  she waits, a thought bubble with three dots: the verdict needs something we do
 //              not have yet
-// Sources: docs/smart-goals.md (the frozen rules) and docs/final-results.md (the T2-final
-// section, commit 6f0e37f on branch 78-t2final); the T2-final report
-// results/t2-final/final-evaluation.json (same commit, line numbers below are in that file);
-// results/o4.md (merged with #157); the demonstration evidence, the public comment on issue
-// #67 (issuecomment-7461271732).
+// Sources: docs/smart-goals.md (the frozen rules) and docs/final-results.md (its T2-final and O2
+// utility sections, on main); the T2-final report results/t2-final/final-evaluation.json (line
+// numbers in data/t2final.ts and below); results/o2/ (#162); results/o4.md (#157);
+// results/o5/README.md (#163); the demonstration evidence, the public comments on issue #67
+// (issuecomment-7461271732, scenarios 1 to 4, and issuecomment-7479503077, all five).
 //
 // On the slide, `done` lines get a tick, `missed` lines a red cross and `todo` lines an empty
 // box: keep each one short and give its number. The reader appendix prints `note` and `done`.
-//
-// Not on the slide: the O2 paired app run with the student (20 prompts) has no committed result
-// yet (results/o2/ holds only the baseline). Add it here once its file is committed.
-import { pct } from './util'
+import { pct, type Count } from './util'
 // T2-final counts, models alone, same run, each with its line in the report:
 // student 905/1,121 hidden and 11,723/12,898 precision, published 951/1,121 and 12,051/13,120
 import { T2F } from './t2final'
@@ -33,6 +31,12 @@ export type Goal = {
   todo?: string | string[] // parts still to measure, one line each
 }
 
+// O2 paired utility, test prompts: results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json
+// :574-579 "total": 20, "solved_without": 20, "solved_with": 17, "solved_in_both": 17,
+// "utility": 0.85 (docs/final-results.md, O2 utility: FAIL, below the frozen 90 %)
+const O2_UTILITY = { n: 17, of: 20 } as Count
+const O2_FLOOR = { n: 90, of: 100 } as Count
+
 export const GOALS: Goal[] = [
   {
     // docs/smart-goals.md, O1: judged on T1 and T2-final, models alone, plus the Swiss line with
@@ -48,15 +52,15 @@ export const GOALS: Goal[] = [
     missed: `${pct(T2F.student.hidden)} hidden, below the public model's ${pct(T2F.published.hidden)}`,
   },
   {
-    // docs/smart-goals.md, O2: character precision on T2-final at least GLiNER2-PII's, and the
-    // 20-prompt paired run. The report, :1227-1232: 11723/12898 against 12051/13120, FAIL
-    // (docs/final-results.md:40). One failed rule is enough for a miss.
+    // docs/smart-goals.md, O2: the 20-prompt paired run (utility at least 90 %) and character
+    // precision on T2-final at least GLiNER2-PII's. Both failed: utility 17 of 20 = 85 % (above,
+    // O2_UTILITY), precision 11723/12898 against 12051/13120 (the T2-final report :1227-1232).
     id: 'O2',
     name: 'Utility',
     rule: "At least 90 % of answers still right, precision at least the published model's",
     status: 'missed',
-    note: 'T2-final character precision: 11,723 of 12,898, below the published model (12,051 of 13,120).',
-    missed: `Precision ${pct(T2F.student.precision)}, below the public model's ${pct(T2F.published.precision)}`,
+    note: 'Paired run: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T2-final character precision: 11,723 of 12,898, below the published model (12,051 of 13,120).',
+    missed: [`${pct(O2_UTILITY, 0)} of answers still right, below ${pct(O2_FLOOR, 0)}`, `Precision ${pct(T2F.student.precision)}, below the public model's ${pct(T2F.published.precision)}`],
   },
   {
     // docs/smart-goals.md, O3: at least 8 times smaller AND 1.5 times faster on the reference
@@ -89,15 +93,15 @@ export const GOALS: Goal[] = [
   },
   {
     // docs/smart-goals.md, O5: 0 installs without a passing gate, five scenarios by 7 December.
-    // Issue #67 comment: scenarios 1 to 4 passed, 0 of 2 installs without a pass (so both
-    // installs had a passing gate); scenario 5 (the Sentry alert, #65) not done on 7 December,
-    // so the verdict waits.
+    // Issue #67, issuecomment-7479503077 (7 December): all five scenarios done, 0 of 2 installs
+    // without a passing gate. results/o5/README.md (#163): scenario 5, the Sentry monitor on the
+    // p95 of pseudonymization_time over 10 minutes, critical above 10,000 ms, opened issue
+    // PYTHON-3 at 11:27 CET with an evaluated p95 of 12,201.227 ms; the e-mail alert arrived.
     id: 'O5',
     name: 'MLOps pipeline',
     rule: 'Only gated models installed, five demo scenarios',
-    status: 'pending',
-    note: 'Scenarios 1 to 4 passed. The alert scenario is not done yet.',
-    done: 'Each installed model passed the gate',
-    todo: 'Alert test not done yet',
+    status: 'met',
+    note: 'All five demonstration scenarios passed. The slowdown alert fired at 11:27 with a p95 of 12,201 ms, over the 10,000 ms limit.',
+    done: ['5 of 5 scenarios passed', 'Each installed model passed the gate', 'Slowdown alert fired'],
   },
 ]

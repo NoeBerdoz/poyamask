@@ -29,11 +29,13 @@ const goals = GOALS.map((g) => {
   ]
   return { id: g.id, name: g.name, status: preview ? PREVIEW[g.id] : g.status, lines }
 })
+// the lede names the pending cow only when a goal is pending
+const lede = `One cow per goal. A feast if met, a storm if missed.${goals.some((g) => g.status === 'pending') ? ' If pending, the cow waits.' : ''}`
 </script>
 
 # Our five goals, met or not
 
-One cow per goal. A feast if met, a storm if missed. If pending, the cow waits.
+{{ lede }}
 
 <GoalsFeast :goals="goals" :preview="preview" />
 
@@ -42,15 +44,16 @@ Target time 0:40. [speaker] Block 4 continues.
 
 Our five goals. One cow per goal.
 [click] Protection: missed. On T2-final, our student hid 80.7 percent, the public model 84.8.
-[click] Utility: missed. Of what our student masked, 90.9 percent was personal data. For the public model, 91.9.
+[click] Utility: missed. 17 of 20 answers stayed right, below our 90 percent. And our precision was below the public model's.
 [click] Compression: met. 8 times smaller and 1.7 times faster than the teacher.
 [click] No app leak: met. Our app leaked nothing, and it put every value back.
-[click] MLOps: pending. Each installed model passed the gate, but the alert test is not done yet. So two goals met, two missed, one still open.
+[click] MLOps: met. All five demo scenarios passed, and the slowdown alert fired in Sentry. So three goals met, two missed.
 
-Counts, T2-final, 1,121 values: our student hid 905, the public model 951. Character precision: our student 11,723 of 12,898, the public model 12,051 of 13,120. T1: our student 7,158 of 7,275, teacher v1 7,211, the public model 5,867. Swiss IDs with the regex: 266 of 266.
+Counts, T2-final, 1,121 values: our student hid 905, the public model 951. Character precision: our student 11,723 of 12,898 (90.9 percent), the public model 12,051 of 13,120 (91.9 percent). Paired utility: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T1: our student 7,158 of 7,275, teacher v1 7,211, the public model 5,867. Swiss IDs with the regex: 266 of 266.
 If asked, O1: T1 passed, the teacher ratio passed on both test sets, and so did the Swiss check. Only the public-model floor on T2-final failed.
 If asked, O3 speed: on the reference laptop, an Intel Core i5-1130G7, the student takes 304 ms at p95, the teacher 519 ms. The limit is two thirds, 346 ms.
 If asked, O4: four generated requests with 100 planted values, and everything that left the laptop captured: the backend request, the LLM payload and Sentry. With our student, 0 app leaks and 111 of 111 values put back. With the public model, 112 of 112.
-If asked, O5: scenarios 1 to 4 passed, and no install went through without a passing gate (0 of 2). The alert scenario is not done yet.
-Sources: results/t2-final/final-evaluation.json, docs/final-results.md, docs/smart-goals.md, results/o3/o3-reference-timing.json, results/o4.md, the demonstration comment on NoeBerdoz/tsm-machledata-anonymizer#67.
+If asked, O2: each test prompt ran three times in each condition and counts as solved with two passes. Three prompts solved without placeholders failed with them.
+If asked, O5: no model was installed without a passing gate (0 of 2). For scenario 5 we slowed the app by 12 seconds: the Sentry monitor on the p95 of the pseudonymization time over 10 minutes, critical above 10 seconds, fired at 11:27 with a p95 of 12.2 seconds.
+Sources: results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, docs/final-results.md, docs/smart-goals.md, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md, the demonstration comments on NoeBerdoz/tsm-machledata-anonymizer#67.
 -->
