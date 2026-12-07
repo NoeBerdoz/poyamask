@@ -1060,9 +1060,17 @@ delivery support, add the configuration with the following command.
 
 ```bash
 gc run services update "$SERVICE" --project="$P" --region="$R" \
-  --update-env-vars="PII_MODEL_CHANNEL=$CHANNEL,PII_DELIVERY_BUCKET=$BUCKET,MLFLOW_TRACKING_URI=$MLFLOW_URI,MLFLOW_TRACKING_USERNAME=$LOGIN,MLFLOW_ALLOW_HTTP_REDIRECTS=false,MLFLOW_HTTP_REQUEST_TIMEOUT=10,MLFLOW_HTTP_REQUEST_MAX_RETRIES=0" \
+  --update-env-vars="PII_MODEL_CHANNEL=$CHANNEL,PII_DELIVERY_BUCKET=$BUCKET,MLFLOW_TRACKING_URI=$MLFLOW_URI,MLFLOW_TRACKING_USERNAME=$LOGIN,MLFLOW_ALLOW_HTTP_REDIRECTS=false,MLFLOW_HTTP_REQUEST_TIMEOUT=20,MLFLOW_HTTP_REQUEST_MAX_RETRIES=0" \
   --update-secrets="MLFLOW_TRACKING_PASSWORD=$SECRET:latest"
 ```
+
+The backend remembers the last version MLflow confirmed, per instance, and
+offers it without asking MLflow again for 60 seconds. When MLflow is slower
+than 3 seconds or fails, it offers that remembered version for up to 24 hours,
+reads its archive again, signs a new URL and logs that it did so. A new
+instance with no remembered version still waits for MLflow and answers 503 if
+MLflow fails. `PII_OFFER_FRESH_SECONDS`, `PII_OFFER_BUDGET_SECONDS` and
+`PII_OFFER_STALE_SECONDS` change these limits.
 
 The runtime uses Cloud Run's service account credentials and the IAM
 Credentials API to sign the exact generation. [Cloud Storage signing permissions](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers)

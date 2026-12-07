@@ -68,6 +68,11 @@ def delivery(monkeypatch):
     monkeypatch.setenv("PII_BACKEND_TOKEN", "delivery-test")
     monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
     monkeypatch.delenv("PII_DELIVERY_BUCKET", raising=False)
+    # Every request asks MLflow unless a test turns the offer memory on.
+    monkeypatch.setenv("PII_OFFER_FRESH_SECONDS", "0")
+    monkeypatch.delenv("PII_OFFER_STALE_SECONDS", raising=False)
+    monkeypatch.delenv("PII_OFFER_BUDGET_SECONDS", raising=False)
+    delivery_service.forget_offers()
     mlflow = Mock(spec=MlflowClient)
     bucket = Mock()
     credentials = Mock(token="cloud-run-access-token", service_account_email="backend@example.com")
@@ -380,6 +385,95 @@ def test_route_keeps_offering_the_earlier_version_until_the_new_archive_is_reada
     reply = delivery.api.get(path, headers=AUTH)
     assert reply.status_code == 503
     assert reply.json() == {"detail": "Model delivery is unavailable."}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(delivery_service, "_clock", lambda: now[0])
+    return now
+
+
+def offered(delivery, path="/models/release/latest"):
+    reply = delivery.api.get(path, headers=AUTH)
+    return reply.status_code, reply.json().get("version", reply.json().get("detail"))
+
+
+def test_fresh_offer_is_served_from_memory_and_a_new_version_appears_after_it(
+    delivery, clock, monkeypatch
+):
+    monkeypatch.setenv("PII_OFFER_FRESH_SECONDS", "60")
+    first = delivery.publish("release", 1)
+    assert offered(delivery) == (200, 1)
+    delivery.publish("release", 2)
+    clock[0] += 59
+    searches = delivery.mlflow.search_model_versions.call_count
+    assert offered(delivery) == (200, 1)
+    assert delivery.mlflow.search_model_versions.call_count == searches
+    # The remembered offer still reads the archive and signs a new URL.
+    assert first.blob.generate_signed_url.call_count == 2
+    clock[0] += 2
+    assert offered(delivery) == (200, 2)
+
+
+@pytest.mark.parametrize("problem", ["slow", "failing"])
+def test_slow_or_failing_mlflow_serves_the_remembered_offer(
+    delivery, clock, monkeypatch, caplog, problem
+):
+    monkeypatch.setenv("PII_OFFER_BUDGET_SECONDS", "0.05")
+    first = delivery.publish("release", 1)
+    assert offered(delivery) == (200, 1)
+    delivery.publish("release", 2)
+    clock[0] += 3600
+    search = delivery.mlflow.search_model_versions.side_effect
+    released = threading.Event()
+
+    def busy(*args, **kwargs):
+        if problem == "failing":
+            raise ConnectionError("https://user:secret@tracking.example.invalid")
+        released.wait(10)
+        return search(*args, **kwargs)
+
+    delivery.mlflow.search_model_versions.side_effect = busy
+    with caplog.at_level("WARNING", logger=delivery_service.__name__):
+        assert offered(delivery) == (200, 1)
+    assert first.blob.generate_signed_url.call_count == 2
+    assert "remembered offer of pii-student version 1 confirmed 3600 s ago" in caplog.text
+    assert "secret" not in caplog.text
+    if problem == "slow":
+        # A second request joins the running lookup instead of starting another one.
+        assert offered(delivery) == (200, 1)
+        assert delivery.mlflow.search_model_versions.call_count == 2
+        running = delivery_service._lookups["release"]
+        released.set()
+        assert running.result(5)[0].version == 2  # the late answer refreshes the memory
+    delivery.mlflow.search_model_versions.side_effect = search
+    assert offered(delivery) == (200, 2)
+
+
+@pytest.mark.parametrize("remembered", ["nothing", "too old"])
+def test_failing_mlflow_without_a_usable_memory_is_unavailable(
+    delivery, clock, monkeypatch, remembered
+):
+    monkeypatch.setenv("PII_OFFER_STALE_SECONDS", "86400")
+    delivery.publish("release", 1)
+    if remembered == "too old":
+        assert offered(delivery) == (200, 1)
+        clock[0] += 86401
+    delivery.mlflow.search_model_versions.side_effect = TimeoutError("read timed out")
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+
+
+def test_memory_is_dropped_when_mlflow_has_no_approved_version(delivery, clock):
+    offer = delivery.publish("release", 1)
+    assert offered(delivery) == (200, 1)
+    offer.gate.data.params["gate_status"] = "FAIL"
+    assert offered(delivery) == (404, "No approved model is available.")
+    offer.gate.data.params["gate_status"] = "PASS"
+    search = delivery.mlflow.search_model_versions.side_effect
+    delivery.mlflow.search_model_versions.side_effect = ConnectionError("down")
+    assert offered(delivery) == (503, "Model delivery is unavailable.")
+    delivery.mlflow.search_model_versions.side_effect = search
 
 
 def test_app_rejects_an_unencrypted_remote_backend(delivery, monkeypatch, tmp_path):
