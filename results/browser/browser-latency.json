@@ -1,0 +1,34 @@
+{
+  "machine": "Darwin arm64 (Apple silicon), not the reference laptop",
+  "browser": "Chrome 158 headless",
+  "protocol": "30 latency texts, 5 warm-up calls, 10 timed calls per text, whole detection (words, tokens, graph, decoding)",
+  "runs": {
+    "int8": {
+      "sha256": "cf2c7bcb03e154d1ec9214359f0bee2f29e2174770bd96da691ac5add4c8c152",
+      "threads": 4,
+      "crossOriginIsolated": true,
+      "ort": "1.31.1",
+      "sessionMs": 120.62999999523163,
+      "calls": 300,
+      "p50_ms": 199.26249998807907,
+      "p95_ms": 267.4319999754429,
+      "memory": {
+        "measured": 476548185
+      }
+    },
+    "fp32": {
+      "sha256": "faf215a2b5ba92eaf759dc41b78213d9748de705596f6f3b2bdf839dddae74d4",
+      "threads": 4,
+      "crossOriginIsolated": true,
+      "ort": "1.31.1",
+      "sessionMs": 363.8400000333786,
+      "calls": 300,
+      "p50_ms": 176.55500000715256,
+      "p95_ms": 246.31124999523163,
+      "memory": {
+        "measured": 1376673548
+      }
+    }
+  },
+  "load_average_note": "int8 started at a 1-minute load average of 4.6, fp32 at 4.5"
+}

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hide personal data in your browser</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<main class="page">
+  <header class="intro">
+    <p class="eyebrow"><span class="tag">Prototype</span> Use invented examples only</p>
+    <h1>Hide personal data before your text leaves this computer</h1>
+    <p class="lede">This page finds names, addresses, phone numbers and other personal data in a text and replaces them with placeholders such as <span class="chip">&lt;PERSON_1&gt;</span>. The detection model runs in your browser. Your text is not sent anywhere.</p>
+    <p class="note small">This is a student prototype. It can miss some personal data, so do not use it on real documents yet.</p>
+  </header>
+
+  <section class="step" id="model-step" aria-labelledby="model-title">
+    <p class="eyebrow">Step 1</p>
+    <h2 id="model-title">Get the model</h2>
+    <p id="model-status" class="status" role="status" aria-live="polite">The model is not on this computer yet. It is a one-time download of 145 MB. After that, the page works offline.</p>
+    <div id="progress" class="progress" hidden>
+      <div class="bar"><span id="progress-fill"></span></div>
+      <p id="progress-text" class="mono small"></p>
+    </div>
+    <div id="refusal" class="refusal" role="alert" hidden>
+      <p><strong>Do not use this page for now.</strong> The downloaded model is not the approved file. The page did not run it and did not keep it. No text was processed.</p>
+      <p class="small">Try the download once more. If it is refused again, the file on the server was changed: please tell the project team at the end of the talk.</p>
+      <details>
+        <summary class="small">Show the file and its fingerprints (SHA-256)</summary>
+        <dl class="mono small">
+          <dt>File</dt><dd id="refused-file"></dd>
+          <dt>Expected</dt><dd id="refused-expected"></dd>
+          <dt>Received</dt><dd id="refused-found"></dd>
+        </dl>
+      </details>
+    </div>
+    <div class="actions">
+      <button id="load" class="primary" type="button">Download the model (145 MB)</button>
+      <button id="forget" class="quiet" type="button" hidden>Remove the stored model</button>
+    </div>
+  </section>
+
+  <section class="step waiting" id="text-step" aria-labelledby="text-title">
+    <p class="eyebrow">Step 2</p>
+    <h2 id="text-title">Paste or pick a text</h2>
+    <div class="examples" role="group" aria-label="Invented examples">
+      <span class="small muted">Invented examples:</span>
+      <button type="button" class="example" aria-pressed="false" data-example="call">A phone call</button>
+      <button type="button" class="example" aria-pressed="false" data-example="letter">A letter in French</button>
+      <button type="button" class="example" aria-pressed="false" data-example="mixed">Three languages</button>
+    </div>
+    <label for="input" class="label">Text</label>
+    <textarea id="input" rows="7" spellcheck="false" placeholder="Paste your own invented text here, or pick an example above."></textarea>
+    <div class="actions">
+      <button id="find" class="primary" type="button" disabled>Find personal data</button>
+      <span id="find-hint" class="small muted">Get the model first (step 1).</span>
+    </div>
+  </section>
+
+  <section class="step" id="result-step" aria-labelledby="result-title" hidden>
+    <p class="eyebrow">Step 3</p>
+    <h2 id="result-title">The masked text</h2>
+    <p class="small muted">Each value found is replaced by a placeholder. In our app, only this masked text goes to the chatbot, and the real values are put back in its answer. This page sends nothing.</p>
+    <pre id="masked" class="masked" tabindex="0"></pre>
+    <p class="check"><strong>Read the masked text yourself.</strong> Anything still readable was not found. If you see a name or a number that is not hidden, edit it by hand before you send the text anywhere.</p>
+    <div class="actions"><button id="copy" class="quiet" type="button">Copy the masked text</button><span id="copy-status" class="small muted" role="status" aria-live="polite"></span></div>
+    <p id="timing" class="mono small"></p>
+    <table class="found">
+      <caption class="sr">Values found and their placeholders</caption>
+      <thead><tr><th scope="col">Placeholder</th><th scope="col">Value in your text</th><th scope="col">How it was found</th></tr></thead>
+      <tbody id="found"></tbody>
+    </table>
+    <p class="small muted">Fixed pattern: AVS numbers, IBANs, Swiss phone numbers and e-mail addresses, checked with their check digits. Detection model: everything else. This table shows the real values: it stays on this computer.</p>
+  </section>
+
+  <section class="step" id="bench-step" hidden aria-labelledby="bench-title">
+    <p class="eyebrow">Timing</p>
+    <h2 id="bench-title">Browser speed on the 30 latency texts</h2>
+    <p id="bench-status" class="status" role="status" aria-live="polite"></p>
+    <pre id="bench-result" class="masked"></pre>
+  </section>
+
+  <footer class="facts">
+    <details>
+      <summary>Technical details (model, file fingerprint, threads)</summary>
+      <dl id="facts" class="mono small"></dl>
+    </details>
+  </footer>
+</main>
+</body>
+</html>

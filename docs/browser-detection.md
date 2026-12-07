@@ -115,6 +115,65 @@ An Apple silicon laptop, macOS 27.2.1, 4 intra-op threads, 1 inter-op thread, th
 
 The ONNX int8 file is not faster than fp32 on this ARM CPU. In the browser, WebAssembly is slower than native code: we must measure it, on the reference laptop too.
 
+## Results of phase 2
+
+The page lives in [`web/browser/`](../web/browser/). It has its own `package.json`, with two packages at exact versions: `onnxruntime-web` 1.31.1 and `@huggingface/transformers` 4.3.2. The page uses the tokenizer that transformers.js 4.3.2 runs inside, `@huggingface/tokenizers` 0.2.0 (36 KB), so it does not load the whole library. The Node test checks that both give the same ids. ORT Web 1.31.1 runs the opset-18 graph of both files.
+
+### Step 1: reference fixtures
+
+`scripts/onnx/browser_fixtures.py` writes what `onnx_shell.py` computes with native ONNX Runtime on one thread, for the fp32 and the int8 file: the chunks, token ids, gather positions, word offsets, spans with their scores, and the result of `engine.mask()`. Two runs give the same SHA-256.
+
+- The invented texts of `parity.py` are in [`web/browser/fixtures/reference-invented.json`](../web/browser/fixtures/reference-invented.json).
+- The 100 T2-dev texts stay out of git, like T2-dev itself: their token ids would give the texts back. That file is written to `.pipeline/browser/`, and its SHA-256 is in [`reference-manifest.json`](../web/browser/fixtures/reference-manifest.json), so a rebuild can be compared byte for byte.
+
+`scripts/onnx/engine_cases.py` runs `tests/test_engine.py` and records every `mask()`, `detect()` and `restore_parts()` call with the answers of the tests' fake model, plus a corpus of unusual characters ([`engine-cases.json`](../web/browser/fixtures/engine-cases.json)).
+
+### Steps 2 and 3: parity in Node
+
+`web/browser/test/parity.mjs` runs the same files with ORT Web (WebAssembly, 4 threads) and compares exactly. Offsets are compared in code points. Full numbers: [js-parity.json](../results/browser/js-parity.json).
+
+| Check | fp32 | int8 |
+|---|---|---|
+| Chunks, token ids, gather positions, word offsets | 105/105 texts | 105/105 texts |
+| Labelled spans | **105/105** (1,392 spans) | 72/105 |
+| Masked text, mapping, masked spans | **105/105** | 87/105 |
+| Largest score difference on common spans | 3.9e-6 | 0.156 |
+| Python's spans replayed through the JavaScript masking | 105/105 | 105/105 |
+
+The 105 texts are the 5 invented texts and the 100 T2-dev texts, which hold the 20 T2-dev texts of the 25 parity texts (25/25 equal with fp32). The engine cases are all equal: 65 `mask()`, 4 `detect()` and 86 `restore_parts()` calls, and the 27 corpus checks of rules, word patterns and placeholders. Four test calls are skipped because the test replaces `engine._detect` or the call raises.
+
+How the port matches Python:
+
+- `scripts/onnx/unicode_classes.py` writes Python's own `\w`, `\s`, `\d` and combining marks as JavaScript classes ([`unicode.js`](../web/browser/src/unicode.js)), and the classes of each `re.IGNORECASE` pattern as Python computes them: Python matches `i` with `İ` and `ı`, JavaScript's `i` flag does not. The page uses no `i` flag except inside `engine._pattern`'s value, where the regular expression modifier `(?i:…)` keeps the word boundaries case-sensitive, as in Python.
+- The page counts offsets in UTF-16 units; the tests convert them to code points.
+- A digit of any script reads as its value, as in Python's `int()`.
+
+**A bug found in `rules.py`.** `find_iban` raises `ValueError` on a text such as `lİ21 0881 0000 2324 013A A`: `re.IGNORECASE` lets `İ` match the `I` of `LI`, then `int("İ", 36)` fails. The page raises the same error, so the parity holds. The fix belongs to `rules.py`.
+
+**Why int8 differs.** The token ids are identical and fp32 agrees to 4e-6, so the shell is not the cause. The dynamic int8 kernels round differently: native ONNX Runtime 1.32.0 on this ARM laptop gives span logits up to 15.6 apart between its fused graph (`all`) and its unfused graph (`basic`), and ORT Web differs from both by a similar amount. Each int8 path is about as far from fp32 (mean 0.2 to 0.4 on logits between -10 and 10). The gate will run native x86, another kernel again. Of the 45 span differences on T2-dev, 21 have a probability within 0.05 of the threshold; the others are overlapping spans that swap their order, such as two e-mail spans at 0.985 and 0.983. Each difference with its probability is in `js-parity.json`.
+
+So step 3 of the int8 plan ("the page gives the same spans as the Python ONNX detector") cannot hold exactly with dynamic int8. Two ways out: score the browser's own output in the gate (the browser path becomes the scored path), or use an int8 file with float activations (int8 weights expanded by `DequantizeLinear`), whose results should agree like fp32. The second needs a variant and its own validation run.
+
+### Step 4: the page
+
+`web/browser/serve.mjs` serves the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and logs every request. Checked in Chrome:
+
+- `crossOriginIsolated` is true, ORT Web runs 4 threads in a Web Worker.
+- Each file is checked with WebCrypto SHA-256 against the value in [`src/model.js`](../web/browser/src/model.js), after a download and every time it comes from the browser's cache. A file served with one byte changed (`serve.mjs --corrupt`) is refused, not run and not stored; a stored file changed in the cache is refused and removed.
+- With the server stopped, the page reloads from its service worker, checks the stored model, and masks a text.
+- The server log of a whole session holds only `GET` requests with empty bodies: no text leaves the page.
+
+### Step 5: browser speed
+
+Chrome 158 (headless) on an Apple silicon laptop, 4 threads, the 30 latency texts, 5 warm-up calls and 10 timed calls per text, the whole detection. Full numbers: [browser-latency.json](../results/browser/browser-latency.json).
+
+| File | p50 (ms) | p95 (ms) | Memory of the page |
+|---|---:|---:|---:|
+| int8 | 199.3 | 267.4 | 477 MB |
+| fp32 | 176.6 | 246.3 | 1,377 MB |
+
+Memory is `performance.measureUserAgentSpecificMemory()`. The browser is 6 to 7 times slower than native ONNX Runtime on this laptop (27 to 31 ms at p50). Firefox and the reference laptop are not measured yet: headless Firefox did not start in our test environment. The command is below.
+
 ## The int8 plan
 
 1. **Choose on validation, then freeze.** Before T2-dev is read with an ONNX file, compare at most two int8 variants on T2-val and the public validation set: this one, and the same with per-channel weights if it loses recall. Lock one file and write its SHA-256 here.
@@ -338,6 +397,26 @@ $P scripts/onnx/latency.py results/browser/onnx-latency.json \
 ```
 
 The fp32 archive is the delivered student's training checkpoint in the MLflow artifacts ([model-registry.md](model-registry.md)).
+
+## Reproduce phase 2
+
+From the repository root, with the exports of phase 1 in `$O` and T2-dev pulled with DVC:
+
+```sh
+P=.venv-onnx/bin/python
+PYTHONPATH=src $P scripts/onnx/unicode_classes.py web/browser/src/unicode.js
+PYTHONPATH=src $P scripts/onnx/browser_fixtures.py $O/student-fp32.onnx $O/student-int8.onnx \
+  --invented-out web/browser/fixtures/reference-invented.json \
+  --t2-dev-out .pipeline/browser/reference-t2-dev.json \
+  --manifest web/browser/fixtures/reference-manifest.json
+PYTHONPATH=src uv run python scripts/onnx/engine_cases.py web/browser/fixtures/engine-cases.json
+cd web/browser && npm ci
+node test/parity.mjs --models ../../$O --t2-dev ../../data/test/t2-dev.jsonl \
+  --t2-dev-fixtures ../../.pipeline/browser/reference-t2-dev.json --out ../../.pipeline/browser/js-parity.json
+node serve.mjs --models ../../$O --latency-texts <JSON list of the 30 latency texts>
+```
+
+`npm ci` installs the exact versions of `package-lock.json`. Open `http://localhost:8731/` for the page, and `http://localhost:8731/?bench=int8` (or `fp32`) to time the 30 texts: the page posts its timings, never a text, to `serve.mjs --bench-out <file>`. For Firefox, open the same address with a fresh profile.
 
 ## Reproduce phase 3
 
