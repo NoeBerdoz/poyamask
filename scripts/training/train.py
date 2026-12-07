@@ -27,6 +27,7 @@ import mlflow
 import torch
 import yaml
 from gliner2 import AutoExtractor, InputExample
+from gliner2.training import data as gliner2_data
 from gliner2.training.lora_targets import _resolve_targets
 from gliner2.training.trainer import ExtractorTrainer, TrainingConfig
 from huggingface_hub import snapshot_download
@@ -207,6 +208,19 @@ class Trainer(ExtractorTrainer):
             eps=self.config.adam_epsilon,
             **optimizer_kwargs,
         )
+
+    def _prepare_data(self, data, is_train=True):
+        # GLiNER2 seeds the global random module and then shuffles the rows with it.
+        # A draw from another thread in between (Sentry metric flushers, MLflow
+        # telemetry) changes the row order. Shuffle with a private generator, then
+        # leave the global state where the undisturbed shuffle leaves it.
+        private = random.Random()
+        before = private.getstate()
+        with patch.object(gliner2_data, "random", private):
+            dataset = super()._prepare_data(data, is_train)
+        if private.getstate() != before:
+            random.setstate(private.getstate())
+        return dataset
 
     def _create_dataloader(self, dataset, batch_size, shuffle=True, is_training=True):
         loader = super()._create_dataloader(dataset, batch_size, shuffle, is_training)

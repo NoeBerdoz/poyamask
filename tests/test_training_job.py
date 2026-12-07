@@ -2,6 +2,8 @@ import hashlib
 import json
 import random
 import runpy
+import threading
+import time
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -21,6 +23,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("gliner2")
 
 from gliner2 import AutoExtractor, ExtractorConfig, InputExample  # noqa: E402
+from gliner2.training import data as gliner2_data  # noqa: E402
 from tokenizers import Tokenizer  # noqa: E402
 from tokenizers.models import WordLevel  # noqa: E402
 from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
@@ -93,7 +96,11 @@ def test_screen_training_order_matches_v1_full_epoch(tmp_path, monkeypatch, work
         )
 
     legacy = worker["ExtractorTrainer"](tiny_model(), config(full, "legacy"))
-    expected = row_ids(loader_for(legacy, v1_rows))
+    # Plain GLiNER2 shuffles with the global random module, which threads left by
+    # earlier tests also draw from. Give it a private one for the reference order.
+    with monkeypatch.context() as patched:
+        patched.setattr(gliner2_data, "random", random.Random())
+        expected = row_ids(loader_for(legacy, v1_rows))
     assert len(expected) == len(rows)
 
     second_epoch = None
@@ -117,6 +124,51 @@ def test_screen_training_order_matches_v1_full_epoch(tmp_path, monkeypatch, work
         if second_epoch is None:
             second_epoch = next_epoch
         assert next_epoch == second_epoch
+
+
+def test_training_rows_keep_the_seeded_order_while_other_threads_draw(
+    tmp_path, monkeypatch, worker
+):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    settings = settings_for(yaml.safe_load(Path("params.yaml").read_bytes()), "full")
+    trainer = worker["Trainer"](
+        tiny_model(),
+        worker["training_config"](
+            settings, output_dir=str(tmp_path), num_workers=0, fp16=False, pin_memory=False
+        ),
+        tmp_path,
+    )
+    examples = [InputExample(text=str(i), entities={"first_name": [str(i)]}) for i in range(50_000)]
+    expected = [example.text for example in examples]
+    undisturbed = random.Random(settings["seed"])
+    undisturbed.shuffle(expected)
+
+    def order():
+        return [record["input"] for record in trainer._prepare_data(examples).data]
+
+    # Draw from the global random module all the time, as Sentry's metric flushers do.
+    stop = threading.Event()
+
+    def draw():
+        while not stop.is_set():
+            random.random()
+            time.sleep(0.0005)
+
+    # Record the global state the trainer leaves, before another draw can move it.
+    states = []
+    set_state = random.setstate
+    monkeypatch.setattr(random, "setstate", lambda state: (states.append(state), set_state(state)))
+
+    noise = threading.Thread(target=draw, daemon=True)
+    noise.start()
+    try:
+        orders = [order() for _ in range(3)]
+    finally:
+        stop.set()
+        noise.join()
+    assert all(rows == expected for rows in orders)
+    # The collator's sampling then starts from the state the plain shuffle leaves.
+    assert states == [undisturbed.getstate()] * 3
 
 
 @pytest.mark.parametrize(("count", "holdout_count"), [(7, 0), (7, 3)])
