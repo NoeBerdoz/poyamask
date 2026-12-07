@@ -30,7 +30,7 @@ const goals = GOALS.map((g) => {
   return { id: g.id, name: g.name, status: preview ? PREVIEW[g.id] : g.status, lines }
 })
 // the lede names the pending cow only when a goal is pending
-const lede = `One cow per goal. A feast if met, a storm if missed.${goals.some((g) => g.status === 'pending') ? ' If pending, the cow waits.' : ''}`
+const lede = `One cow per goal. A bell if met, a storm if missed.${goals.some((g) => g.status === 'pending') ? ' If pending, the cow waits.' : ''}`
 </script>
 
 # Our five goals, met or not

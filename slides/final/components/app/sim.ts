@@ -1,7 +1,7 @@
-// The script of the simulated app on the live demo slide (pages/09-demo.md, <AppDemo />).
+// The script of the simulated app on the live demo slide (pages/02-demo.md, <AppDemo />).
 //
 // What the user types and what the cloud model answers are made up, with the person and the AVS
-// number of the recap slide. The app is drawn as an illustration of the real one
+// number used on the workflow slide. The app is drawn as an illustration of the real one
 // (src/pii_pseudonymizer/web/): the prompt, the answer, the values and their placeholders are what
 // the real app shows for this prompt; most other interface text is drawn as lines.
 //

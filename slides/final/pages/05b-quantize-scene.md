@@ -16,7 +16,7 @@ import { pct } from '../data/util'
 
 const teacher = SIZE_PATH[0]
 const ours = SIZE_PATH[SIZE_PATH.length - 1]
-const MB = (b: number) => Math.round(b / 1e6).toLocaleString('en-US')
+const MB = (b: number) => Math.round(b / 1e6).toLocaleString('de-CH')
 const from = { name: 'Teacher', sub: `${teacher.layers} layers, 32-bit`, mb: teacher.bytes / 1e6, was: `the teacher: ${MB(teacher.bytes)} MB` }
 const to = { name: 'Our student', sub: `${ours.layers} layers, int8`, mb: ours.bytes / 1e6 }
 // 8.07 printed as "8 times": the headline and the tag say it in words

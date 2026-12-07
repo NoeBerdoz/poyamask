@@ -13,7 +13,7 @@ import { T2_DEV } from '../data/testset'
 <div>
 
 ### What the gate counts
-- The gate counts the {{ T2_DEV.values.toLocaleString('en-US') }} values of T2-dev, {{ T2_DEV.texts }} texts ({{ T2_DEV.realistic }} realistic, {{ T2_DEV.planted }} with planted Swiss values), frozen {{ T2_DEV.frozen }}. Its SHA-256 is in `params.yaml`.
+- The gate counts the {{ T2_DEV.values.toLocaleString('de-CH') }} values of T2-dev, {{ T2_DEV.texts }} texts ({{ T2_DEV.realistic }} realistic, {{ T2_DEV.planted }} with planted Swiss values), frozen {{ T2_DEV.frozen }}. Its SHA-256 is in `params.yaml`.
 - A test value is one name or number in a test text. It counts as hidden only if every character is masked: two digits left is a leak.
 - Why our own texts: public data looks different from what users send and has almost no Swiss numbers, so we wrote T2 ourselves.
 

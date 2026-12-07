@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'NoeBerdoz/poyamask#67 (comments of 6 and 7 December), NoeBerdoz/poyamask#154, results/o5/README.md, docs/distillation.md, params.yaml.'
+source: 'NoeBerdoz/poyamask#67 (comments of December 6th and 7th), NoeBerdoz/poyamask#154, results/o5/README.md, docs/distillation.md, params.yaml.'
 ---
 
 # The gate and the champion rule, every number
@@ -30,7 +30,7 @@ import { fmtCount, pct } from '../data/util'
 <div class="cols notes">
 <div>
 
-- The demonstration floor is {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on 7 December: p95 12,201 ms, over the 10,000 ms limit.
+- The demonstration floor is {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on December 7th: p95 12’201 ms, over the 10’000 ms limit.
 - Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checks a pass at or above the floor for the exact file.
 
 </div>

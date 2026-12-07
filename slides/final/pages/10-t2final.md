@@ -26,7 +26,7 @@ const rows = [
 
 # Our small student reached *{{ pct(T2F_FRAME.studentOfPublished, 0) }} of the public model*
 
-{{ T2_FINAL.texts }} texts we never used before, {{ T2_FINAL.values.toLocaleString('en-US') }} personal values, one run on {{ T2_FINAL.date.replace(' 2026', '') }}.
+{{ T2_FINAL.texts }} texts we never used before, {{ T2_FINAL.values.toLocaleString('de-CH') }} personal values, one run on {{ T2_FINAL.date.replace(', 2026', '') }}.
 
 <div class="t2f">
   <CountRows title="Share of the values hidden, model alone" :rows="rows" :max="T2_FINAL.values" :marker="{ value: T2F.published.hidden.n, label: `public model ${pct(T2F.published.hidden)}` }" :track="260" :label-width="290" />
@@ -141,7 +141,7 @@ const rows = [
 <!--
 Target time 0:40. [speaker] Block 4 starts here: a new speaker.
 
-T2-final is 100 new texts, read once on 7 December. Our student hid 80.7 percent, the big public model 84.8. That is 95 percent of its result, from a model 8 times smaller and 1.7 times faster.
+T2-final is 100 new texts, read once on December 7th. Our student hid 80.7 percent, the big public model 84.8. That is 95 percent of its result, from a model 8 times smaller and 1.7 times faster.
 [click] The control student learned without the teacher, only from the right answers: 75.3. So the teacher added 5 points. Our first teacher: 73.1.
 [click] Every Swiss AVS, IBAN and phone number was hidden. Our rule asked for the public model's score, so goal 1 is missed.
 

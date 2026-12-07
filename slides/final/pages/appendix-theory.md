@@ -45,7 +45,7 @@ p: character probabilities. s: span scores. y: the right answers. BCE is binary 
 **Word table.** Unsigned 8 bits, its own scale and zero point per row. Biases, norms and relative-position weights stay 32-bit.
 
 ### PTQ against QAT, and the CPU
-PTQ converts the trained model once, on CPU. QAT trained one more epoch with the rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }}. It also missed the frozen floor of 959, so our rule kept PTQ. int8 counts also depend on the CPU's kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('en-US') }} on cloud CPUs, so the gate scores both models in one run.
+PTQ converts the trained model once, on CPU. QAT trained one more epoch with the rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }}. It also missed the frozen floor of 959, so our rule kept PTQ. int8 counts also depend on the CPU's kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('de-CH') }} on cloud CPUs, so the gate scores both models in one run.
 
 </div>
 </div>

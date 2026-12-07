@@ -1,9 +1,9 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/smart-goals.md (frozen 16 November 2026), docs/final-results.md, results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md (NoeBerdoz/poyamask#163), NoeBerdoz/poyamask#67, comment of 7 December 2026.'
+source: 'docs/smart-goals.md (frozen November 16th, 2026), docs/final-results.md, results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md (NoeBerdoz/poyamask#163), NoeBerdoz/poyamask#67, comment of December 7th, 2026.'
 ---
 
-# Our five goals on 7 December
+# Our five goals on December 7th
 
 <script setup>
 import { GOALS } from '../data/goals'
