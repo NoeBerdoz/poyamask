@@ -2,7 +2,7 @@
 
 Issue NoeBerdoz/tsm-machledata-anonymizer#148 asks for a web page that finds the personal data in the visitor's browser. The page downloads the approved model, checks it, and runs it on the visitor's machine. Only the masked text goes to our backend, as in the app today.
 
-**The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page and our backend, hosted on a server of the project owner, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
+**The goal for the final talk.** At the end of the talk, the class and the teacher open a link to our web page, hosted on our Google Cloud project, and try the model themselves. Until the browser model passes the release gate, the page says "prototype" and the demonstration uses invented data only.
 
 **Status, 7 December 2026.** Phase 1 is done: the delivered student runs as one ONNX file, and its fp32 version gives exactly the same spans as Python. A first int8 file fits the O3 size limit. Phase 2 runs the page on a laptop: the JavaScript shell, rules and masking give exactly Python's results with the fp32 file, the page checks and runs the model offline, and the int8 file differs from native ONNX Runtime on some texts (see [Results of phase 2](#results-of-phase-2)).
 
