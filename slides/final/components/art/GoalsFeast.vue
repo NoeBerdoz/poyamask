@@ -1,34 +1,37 @@
 <script setup lang="ts">
 // The goals slide (pages/11-goals.md): the désalpe ends in the village under the Alps, and
-// each of the five SMART goals is one cow of the herd. As in a real désalpe, a cow comes down
-// crowned only after a good summer: each part of a goal that passed puts a flower on her
-// crown, a goal met brings the feast, a goal missed brings the storm, a goal still pending
-// waits with empty places on her crown. goals-plan.ts tells the whole beat.
+// each of the five SMART goals is one cow of the herd. As in a real désalpe, a cow is crowned
+// only after a good summer: the five cows walk in plain, and each one receives on her click
+// what her goal's result earns. A goal met brings the feast (crown, gold bell, rockets), a
+// goal missed the storm (rain, a red bolt under the cloud, she hangs her head), a goal pending a
+// thought bubble with three dots: she waits. goals-plan.ts tells the whole beat.
 //
-//   on entry  the five cows walk into the village (1.5 s), each goal's name in grey under her
-//   click n   goal n is read: its parts, then its verdict (GoalCow.vue draws it)
+//   on entry  the five plain cows walk into the village (1.5 s), each goal's name in grey
+//   click n   goal n is read: its verdict on the cow, then its lines (GoalCow.vue draws it);
+//             after the last one, a line at the foot of the slide counts the verdicts
 //
 // Two layers move: the SVG of each cow (only the goal being read changes on a click), and one
 // canvas for the particles (goals-fx.ts), which runs only while effects fly. Print,
 // thumbnails, a jump or going back show the end state of the click, without particles.
 //
 // <GoalsFeast :goals="goals" /> with goals = [{ id, name, status, lines: [{ text, kind }] }],
-// status 'met' | 'missed' | 'pending', kind 'pass' | 'miss' | 'todo'. preview prints a chip
-// that says the statuses are a preview, for a design review of every state.
+// status 'met' | 'missed' | 'pending', kind 'pass' | 'miss' | 'todo' (a tick, a red cross or
+// an empty box in the label). preview prints a chip that says the statuses are a preview, for
+// a design review of every state.
 import { computed, onBeforeUnmount, onMounted, ref, unref, watch } from 'vue'
 import { onSlideEnter, onSlideLeave, useIsSlideActive } from '@slidev/client'
 import GoalCow from './GoalCow.vue'
 import { BAND_SYMBOLS } from './band-data'
 import { ALPS, ALPS_FAR, ALPS_RIDGES, ALPS_SNOW, COLS, GOALS_SYMBOLS, GROUND } from './goals-art'
 import { GoalsFx, PALETTE } from './goals-fx'
-import { fxPlan, slotsOf, timeline, type Kind, type Status } from './goals-plan'
+import { DUR, fxPlan, type Kind, type Status } from './goals-plan'
 import { useBeats, linear, type Channels, type Seg } from '../lib/beats'
 
 type Line = { text: string; kind: Kind }
 const props = defineProps<{ goals: { id: string; name: string; status: Status; lines: Line[] }[]; preview?: boolean }>()
 
 // The band's cow parts this scene uses, taken from its symbols so a change of the drawing
-// reaches this slide too; then this slide's own pieces, the ground clip and the storm's shade.
+// reaches this slide too; then this slide's own pieces and the ground clip.
 const PARTS = new Set(['cL0', 'cL1', 'cL2', 'cL3', 'cL4', 'cB', 'cBt', 'cP0', 'cP1', 'cP2', 'cHcw', 'cHck', 'cHcb', 'cKq', 'bB'])
 // (split by hand: UnoCSS reads a regex like p, b, dash, bracket as a utility class and breaks)
 const cowParts = BAND_SYMBOLS.split('</symbol>')
@@ -42,23 +45,23 @@ const cowParts = BAND_SYMBOLS.split('</symbol>')
 const DEFS =
   cowParts +
   GOALS_SYMBOLS +
-  '<clipPath id="pg-ground" clipPathUnits="userSpaceOnUse"><rect x="-60" y="-260" width="260" height="260.6"/></clipPath>' +
-  // the storm's shade: dark under the cloud, gone at every edge of its box (focus high, circle inside the box)
-  '<radialGradient id="pg-dim" cx="0.5" cy="0.5" r="0.5" fx="0.5" fy="0.3"><stop offset="0" stop-color="#77766f" stop-opacity="0.5"/><stop offset="0.55" stop-color="#77766f" stop-opacity="0.26"/><stop offset="1" stop-color="#77766f" stop-opacity="0"/></radialGradient>' +
-  // the lightning's flash: paper light, strongest round the bolt, gone at the edges
-  '<radialGradient id="pg-flash" cx="0.5" cy="0.5" r="0.5" fx="0.42" fy="0.42"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0.6"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>'
+  '<clipPath id="pg-ground" clipPathUnits="userSpaceOnUse"><rect x="-60" y="-260" width="260" height="260.6"/></clipPath>'
 
-const slots = props.goals.map((g) => slotsOf(g.status, g.lines.map((l) => l.kind)))
-const durs = props.goals.map((g, i) => timeline(g.status, slots[i]).dur)
+const durs = props.goals.map((g) => DUR[g.status])
 
 const WALK_MS = 1500
+const last = props.goals.length
 function target(n: number): Channels {
-  const c: Channels = { walk: 1 }
+  const c: Channels = { walk: 1, tally: n >= last ? 1 : 0 }
   props.goals.forEach((_, i) => (c['v' + i] = i < n ? 1 : 0))
   return c
 }
 const beats: Record<number, Seg[]> = {}
 props.goals.forEach((_, i) => (beats[i + 1] = [{ k: 'v' + i, to: 1, at: 0, dur: durs[i], ease: linear }]))
+// the count of the verdicts comes as the last goal settles
+beats[last].push({ k: 'tally', to: 1, at: Math.max(0, durs[last - 1] - 150), dur: 420 })
+const counts = computed(() => (['met', 'missed', 'pending'] as Status[]).map((s) => ({ s, n: props.goals.filter((g) => g.status === s).length })).filter((c) => c.n > 0))
+const tally = computed(() => ch.tally ?? 0)
 const entry = { from: { walk: 0 }, segs: [{ k: 'walk', to: 1, at: 0, dur: WALK_MS, ease: linear }] as Seg[] }
 const { ch, fade, clicks, live, reduced } = useBeats({ target, beats, entry })
 const active = useIsSlideActive()
@@ -85,7 +88,7 @@ onSlideLeave(() => fx?.clear())
 watch(clicks, (n, o) => {
   if (!fx) return
   const i = n - 1
-  if (live.value && unref(active) && !reduced && n === o + 1 && i >= 0 && i < props.goals.length) fx.play(fxPlan(COLS[i], i, props.goals[i].status, slots[i]))
+  if (live.value && unref(active) && !reduced && n === o + 1 && i >= 0 && i < props.goals.length) fx.play(fxPlan(COLS[i], i, props.goals[i].status))
   else fx.clear()
 })
 
@@ -97,7 +100,7 @@ const colours = {
   '--pg-red': 'var(--red)',
   '--pg-rain': PALETTE.rain,
   '--pg-storm': '#2b2b2a',
-  '--pg-grey': '#a3a29c',
+  '--pg-cloud': '#ffffff',
   '--pg-mtn': '#dcdad3',
   '--pg-mtn-2': '#e9e8e2',
   '--pa-ink': 'var(--ink)',
@@ -106,7 +109,7 @@ const colours = {
 </script>
 
 <template>
-  <div class="goals-feast" :style="{ ...colours, opacity: shown }" role="img" aria-label="Five cows of the désalpe in a village under the Alps, one per goal. A part that passed puts a flower on a cow's crown; a goal met brings a feast, a goal missed a storm; a goal still pending waits with empty places on the crown.">
+  <div class="goals-feast" :style="{ ...colours, opacity: shown }" role="img" aria-label="Five cows of the désalpe in a village under the Alps, one per goal. A goal met brings a feast: a crown, a gold bell and fireworks. A goal missed brings a storm: rain and lightning, and the cow hangs her head. For a goal pending, the cow waits with a thought bubble of three dots.">
     <svg class="defs" width="0" height="0" aria-hidden="true"><defs v-html="DEFS" /></svg>
     <svg class="backdrop" viewBox="0 0 1280 720" width="1280" height="720" :style="{ transform: `translateX(${drift.toFixed(1)}px)` }" aria-hidden="true">
       <path :d="ALPS_FAR" fill="var(--pg-mtn-2)" />
@@ -115,8 +118,20 @@ const colours = {
       <path :d="ALPS_RIDGES" fill="var(--paper)" />
     </svg>
     <svg class="ground" viewBox="0 0 1280 720" width="1280" height="720" aria-hidden="true"><path :d="GROUND" fill="var(--ink)" /></svg>
-    <GoalCow v-for="(g, i) in goals" :key="g.id" :i="i" :cx="COLS[i]" :goal="g" :slots="slots[i]" :v="ch['v' + i] ?? 0" :walk="ch.walk" />
+    <GoalCow v-for="(g, i) in goals" :key="g.id" :i="i" :cx="COLS[i]" :goal="g" :v="ch['v' + i] ?? 0" :walk="ch.walk" :idle="live" />
     <canvas ref="canvas" class="fx" width="1280" height="720" aria-hidden="true" />
+    <div class="tally" :style="{ opacity: tally, transform: `translateY(${((1 - tally) * 6).toFixed(1)}px)` }" :aria-hidden="tally < 1">
+      <span v-for="c in counts" :key="c.s" class="t" :class="c.s">
+        <svg v-if="c.s === 'pending'" class="ico" viewBox="0 0 20 20" aria-hidden="true">
+          <circle v-for="k in 3" :key="k" :cx="4 + (k - 1) * 6" cy="10.5" r="2.1" class="dot" />
+        </svg>
+        <svg v-else class="ico" viewBox="0 0 16 16" aria-hidden="true">
+          <path v-if="c.s === 'met'" d="M3.4 8.4 6.6 11.4 12.8 4.6" class="mark" />
+          <path v-else d="M4 4 12 12M12 4 4 12" class="mark" />
+        </svg>
+        <b>{{ c.n }}</b> {{ c.s }}
+      </span>
+    </div>
     <div v-if="preview" class="preview">Preview of every state, not our results</div>
   </div>
 </template>
@@ -149,6 +164,45 @@ const colours = {
 .backdrop {
   overflow: visible;
   will-change: transform;
+}
+/* the count of the verdicts, at the foot of the slide, once every goal is read */
+.tally {
+  position: absolute;
+  left: 72px;
+  top: 646px;
+  display: flex;
+  gap: 32px;
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.tally b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tally .missed {
+  color: var(--red);
+}
+.tally .pending {
+  color: var(--muted);
+}
+.tally .ico {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  vertical-align: -3px;
+  overflow: visible;
+}
+.tally .mark {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tally .dot {
+  fill: currentColor;
 }
 .preview {
   position: absolute;

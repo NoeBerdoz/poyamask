@@ -1,6 +1,6 @@
-// The moving particles of the goals slide (GoalsFeast.vue): sparkles when a part passes,
-// rockets, confetti and paper sparks when a goal is met, rain and falling petals when a goal
-// or a part is missed. They are drawn on one canvas over the scene, outside Vue, so a frame
+// The moving particles of the goals slide (GoalsFeast.vue): sparkles as a met cow's flowers
+// open, rockets, confetti and paper sparks for her feast; rain for a goal missed. A goal
+// pending waits without particles. They are drawn on one canvas over the scene, outside Vue, so a frame
 // costs a few hundred flat shapes and never re-renders the slide.
 //
 // Everything is cut flat like the paper cut around it: short strokes, stars, slips of paper,
@@ -11,11 +11,9 @@
 
 export type FxEvent =
   | { at: number; kind: 'sparkle'; x: number; y: number; n?: number }
-  | { at: number; kind: 'drops'; x: number; y: number; w: number; h: number; n?: number }
   | { at: number; kind: 'rain'; x: number; y0: number; y1: number; w: number; dur: number }
   | { at: number; kind: 'rocket'; x: number; y0: number; y1: number; colours: string[]; size?: number }
   | { at: number; kind: 'confetti'; x: number; y: number; n?: number; floor?: number }
-  | { at: number; kind: 'petals'; x: number; y: number; n?: number; floor?: number }
   | { at: number; kind: 'ring'; x: number; y: number; r: number }
 
 // The colours of the slide, shared with the scene's CSS variables (GoalsFeast.vue).
@@ -30,7 +28,7 @@ export const PALETTE = {
   paper: '#F6F5F1',
 }
 
-type Kind = 'spark' | 'star' | 'slip' | 'rain' | 'petal' | 'rocket' | 'ring'
+type Kind = 'spark' | 'star' | 'slip' | 'rain' | 'rocket' | 'ring'
 type P = {
   kind: Kind
   x: number
@@ -99,7 +97,7 @@ export class GoalsFx {
     const ctx = this.ctx
     if (!ctx) return
     const saved = this.ps
-    this.ps = (['spark', 'star', 'slip', 'rain', 'petal'] as Kind[]).map((kind) => ({ ...this.p(kind, -50, -50, 1, 1, 0, 1, 1, PALETTE.gold, 3), age: 0.1 }))
+    this.ps = (['spark', 'star', 'slip', 'rain'] as Kind[]).map((kind) => ({ ...this.p(kind, -50, -50, 1, 1, 0, 1, 1, PALETTE.gold, 3), age: 0.1 }))
     ctx.setTransform(this.k, 0, 0, this.k, 0, 0)
     this.drawAll(ctx)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -146,17 +144,6 @@ export class GoalsFx {
         }
         break
       }
-      case 'drops': {
-        // a few drops from a small cloud
-        const n = e.n ?? 7
-        for (let i = 0; i < n; i++) {
-          const p = this.p('rain', e.x + rand(-e.w / 2, e.w / 2), e.y + rand(-4, 4), -18, rand(260, 340), 400, 1, 2, PALETTE.rain, 1.5)
-          p.floor = e.y + e.h + rand(-6, 6)
-          p.age = -rand(0, 0.45) // staggered: a drop waits before it falls
-          ps.push(p)
-        }
-        break
-      }
       case 'rain': {
         // a storm's rain: streaks across the column for dur ms, spawned at a steady rate
         const n = Math.round((e.dur / 1000) * 110)
@@ -198,20 +185,6 @@ export class GoalsFx {
         // the pop round a flower that opens: a gold ring that spreads and fades
         const p = this.p('ring', e.x, e.y, 0, 0, 0, 1, 0.5, PALETTE.gold, e.r)
         ps.push(p)
-        break
-      }
-      case 'petals': {
-        const n = e.n ?? 5
-        for (let i = 0; i < n; i++) {
-          const p = this.p('petal', e.x + rand(-10, 10), e.y + rand(-4, 4), rand(-30, 30), rand(-20, 10), 160, 0.25, rand(1.3, 1.8), PALETTE.red, rand(3.6, 4.8))
-          p.rot = rand(0, Math.PI)
-          p.vrot = rand(-4, 4)
-          p.flip = rand(0, 6)
-          p.vflip = rand(4, 8)
-          p.age = -i * 0.07
-          p.floor = (e.floor ?? Infinity) + rand(-2, 2)
-          ps.push(p)
-        }
         break
       }
     }
@@ -256,7 +229,7 @@ export class GoalsFx {
       p.y += p.vy * dt
       p.rot += p.vrot * dt
       p.flip += p.vflip * dt
-      if (p.kind === 'slip' || p.kind === 'petal') p.x += Math.sin(p.flip * 0.5) * 18 * dt // the flutter
+      if (p.kind === 'slip') p.x += Math.sin(p.flip * 0.5) * 18 * dt // the flutter
       if (p.kind === 'rocket') {
         p.trail!.push(p.x, p.y)
         if (p.trail!.length > 16) p.trail!.splice(0, 2)
@@ -342,10 +315,6 @@ export class GoalsFx {
           ctx.lineTo(p.x - c * hw + sn * hh, p.y - sn * hw - c * hh)
           ctx.lineTo(p.x + c * hw + sn * hh, p.y + sn * hw - c * hh)
           ctx.closePath()
-        } else if (kind === 'petal') {
-          const ry = p.size * 0.55 * (0.35 + 0.65 * Math.abs(Math.cos(p.flip)))
-          ctx.moveTo(p.x + p.size * Math.cos(p.rot), p.y + p.size * Math.sin(p.rot))
-          ctx.ellipse(p.x, p.y, p.size, ry, p.rot, 0, Math.PI * 2)
         }
       }
       ctx.fill()
@@ -366,8 +335,6 @@ export class GoalsFx {
         return u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3
       case 'slip':
         return u < 0.82 ? 1 : 1 - (u - 0.82) / 0.18
-      case 'petal':
-        return u < 0.75 ? 1 : 1 - (u - 0.75) / 0.25
       case 'rain':
         return 0.85
       default:
