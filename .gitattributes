@@ -1,0 +1,2 @@
+# The delivery lock hashes these reports byte for byte: keep LF on every platform.
+models/**/*.json text eol=lf
