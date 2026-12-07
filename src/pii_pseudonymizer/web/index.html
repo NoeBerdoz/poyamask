@@ -72,7 +72,7 @@
     <form class="composer" id="composer">
       <div class="att" id="att" aria-label="Attached files"></div>
       <label class="sr" for="ta">Message</label>
-      <textarea id="ta" rows="4" placeholder="Write a message"></textarea>
+      <textarea id="ta" rows="4" spellcheck="false" placeholder="Write a message"></textarea>
       <div class="row">
         <input type="file" id="fileInput" class="sr" multiple accept=".pdf,.txt,.docx,.csv" tabindex="-1" aria-hidden="true">
         <button class="attach" id="attach" type="button"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Attach a file</button>
@@ -157,7 +157,7 @@
           <form class="fb-card" aria-label="What went wrong">
             <p class="q">What went wrong? <span>Tick all that apply</span></p>
             <div class="reasons"></div>
-            <div><label class="fb-label">Anything to add? Optional.</label><textarea class="fb-text" maxlength="2000" placeholder="For example: the letter forgets my address."></textarea></div>
+            <div><label class="fb-label">Anything to add? Optional.</label><textarea class="fb-text" maxlength="2000" spellcheck="false" placeholder="For example: the letter forgets my address."></textarea></div>
             <p class="priv"><span><span class="check"></span>Your comment is pseudonymized here, then saved in the app's feedback file on this laptop, as:</span><span class="prev">-</span></p>
             <div class="fb-row"><button class="btn primary fb-send" type="submit" disabled>Save feedback</button><button class="btn ghost fb-cancel" type="button">Cancel</button></div>
           </form>
