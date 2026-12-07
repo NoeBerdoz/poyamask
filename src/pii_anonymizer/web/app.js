@@ -304,7 +304,7 @@
     const busy = s.state === 'loading' || s.installing
     const mark = el('span', busy ? 'tick' : 'ok-dot')
     let label = s.installing ? 'Installing the approved model' : STATE_TEXT[s.state] || s.state
-    if (s.state === 'ready' && s.tone === 'warning') label = 'Ready, with an earlier version'
+    if (s.state === 'ready' && !s.installing) label = s.tone === 'warning' ? 'Ready, with an earlier version' : `Ready: ${s.version}`
     $('#modelSt').replaceChildren(mark, el('span', '', label))
     $('.pilot-h .pulse').hidden = s.state !== 'ready'
     $('.pilot-h .live').hidden = s.state !== 'ready'
