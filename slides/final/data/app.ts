@@ -1,5 +1,5 @@
 // The live demo slide (pages/09-demo.md): the numbers the simulated app shows.
-// The simulation replays what our client app does (src/pii_anonymizer/web/). The values with a
+// The simulation replays what our client app does (src/pii_pseudonymizer/web/). The values with a
 // source below are real, including the memory figures. The CPU curve, and the memory curve
 // between the measured points, are an illustration: components/app/sim.ts draws them, and the
 // speaker notes say so.
@@ -8,7 +8,7 @@
 // Exact gzip bytes: models/student/student-distilled-int8.tar.gz.dvc:3 "size: 126190785", the same
 // object as models/champion/champion-int8.tar.gz.dvc:3 (both md5 f73ec434dd20888c7c3923830f0b9f4d),
 // whose SHA-256 is pinned in params.yaml:172. The app prints it as "126 MB"
-// (src/pii_anonymizer/web/app.js, downloadSize: Math.round(bytes / 1e6) + ' MB').
+// (src/pii_pseudonymizer/web/app.js, downloadSize: Math.round(bytes / 1e6) + ' MB').
 export const ARCHIVE_BYTES = 126_190_785
 
 // Unpacked, the student's files are 154,172,538 bytes (params.yaml:153 delivery.artifact_bytes),

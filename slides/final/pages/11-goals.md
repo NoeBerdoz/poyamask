@@ -55,5 +55,5 @@ If asked, O3 speed: on the reference laptop, an Intel Core i5-1130G7, the studen
 If asked, O4: four generated requests with 100 planted values, and everything that left the laptop captured: the backend request, the LLM payload and Sentry. With our student, 0 app leaks and 111 of 111 values put back. With the public model, 112 of 112.
 If asked, O2: each test prompt ran three times in each condition and counts as solved with two passes. Three prompts solved without placeholders failed with them.
 If asked, O5: no model was installed without a passing gate (0 of 2). For scenario 5 we slowed the app by 12 seconds: the Sentry monitor on the p95 of the pseudonymization time over 10 minutes, critical above 10 seconds, fired at 11:27 with a p95 of 12.2 seconds.
-Sources: results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, docs/final-results.md, docs/smart-goals.md, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md, the demonstration comments on NoeBerdoz/tsm-machledata-anonymizer#67.
+Sources: results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, docs/final-results.md, docs/smart-goals.md, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md, the demonstration comments on NoeBerdoz/poyamask#67.
 -->

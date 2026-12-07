@@ -7,10 +7,10 @@ from pathlib import Path
 from test_student_evaluation import locked_runs as locked_runs
 from test_student_evaluation import write_delivery_lock, write_json
 
-from pii_anonymizer import backend, baselines, delivery, engine, o4
-from pii_anonymizer.baselines import GLINER2_LABELS
-from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer import backend, baselines, delivery, engine, o4
+from pii_pseudonymizer.baselines import GLINER2_LABELS
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.teacher_labels import POLICY31
 
 GENERATOR = Path(__file__).resolve().parents[1] / "scripts" / "generate_o4_requests.py"
 
@@ -297,7 +297,7 @@ def test_a_monitoring_run_scans_the_real_sentry_envelopes(monkeypatch, tmp_path)
 
 
 def test_a_value_in_a_sentry_envelope_counts_as_a_leak(monkeypatch, tmp_path):
-    from pii_anonymizer import client
+    from pii_pseudonymizer import client
 
     request = single_value_request("err", "Write to Ada Green.", "Ada Green")
     manifest = write_manifest(tmp_path / "requests.jsonl", request)

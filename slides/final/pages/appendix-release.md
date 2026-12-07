@@ -1,6 +1,6 @@
 ---
 eyebrow: Appendix for readers
-source: 'NoeBerdoz/tsm-machledata-anonymizer#67 (comments of 6 and 7 December), NoeBerdoz/tsm-machledata-anonymizer#154, results/o5/README.md, docs/distillation.md, params.yaml.'
+source: 'NoeBerdoz/poyamask#67 (comments of 6 and 7 December), NoeBerdoz/poyamask#154, results/o5/README.md, docs/distillation.md, params.yaml.'
 ---
 
 # The gate and the champion rule, every number

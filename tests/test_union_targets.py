@@ -5,9 +5,9 @@ from contextlib import closing
 
 import pytest
 
-from pii_anonymizer import union_targets
-from pii_anonymizer.spans import Span
-from pii_anonymizer.union_targets import load_character_targets, open_cache
+from pii_pseudonymizer import union_targets
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.union_targets import load_character_targets, open_cache
 
 
 class FixedSpans:

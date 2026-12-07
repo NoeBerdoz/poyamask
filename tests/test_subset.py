@@ -2,7 +2,7 @@ from collections import Counter
 
 import pytest
 
-from pii_anonymizer.subset import main, read_jsonl, stratified
+from pii_pseudonymizer.subset import main, read_jsonl, stratified
 
 
 def records(per_language):

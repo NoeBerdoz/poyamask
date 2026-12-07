@@ -1,6 +1,6 @@
 # Cloud training: first run on Google Cloud
 
-For NoeBerdoz/tsm-machledata-anonymizer#7, we checked whether we could fine-tune
+For NoeBerdoz/poyamask#7, we checked whether we could fine-tune
 GLiNER2-PII on Google Cloud and how much a short run cost. The smoke job ran
 before the [MLflow setup](gcp-setup.md#mlflow-tracking-and-model-registry).
 
@@ -221,7 +221,7 @@ The teacher took 2 h 39 of training for 50,000 rows and 2 epochs, 5,499 characte
 
 ## Run a teacher screen
 
-From a clean, pushed checkout with the training subset and its DVC pointer, set up the Google login and MLflow URL as described in [the teacher guide](teacher.md#the-training-job). Start a named profile with `uv run python -m pii_anonymizer.cloud_training --screen --run <profile> --id <name>`. The default screen trains on all 50,000 rows of the frozen v1 subset for one epoch. Use `--full --run <profile> --id <name>` for the two-epoch run.
+From a clean, pushed checkout with the training subset and its DVC pointer, set up the Google login and MLflow URL as described in [the teacher guide](teacher.md#the-training-job). Start a named profile with `uv run python -m pii_pseudonymizer.cloud_training --screen --run <profile> --id <name>`. The default screen trains on all 50,000 rows of the frozen v1 subset for one epoch. Use `--full --run <profile> --id <name>` for the two-epoch run.
 
 On 2026-11-30, a screen waited 36 minutes and failed because T4 capacity was exhausted in `europe-west4`. Use `--machine l4` to select one L4 on `g2-standard-8`, or keep the default T4. Add `--flex-start` on L4 to queue for capacity through Dynamic Workload Scheduler. The queue limit is 24 hours by default and can be set with `--max-wait-seconds` (0 waits indefinitely). The five-hour screen cap begins when the job runs. In `europe-west4`, Flex Start uses the Vertex training quota `custom_model_training_preemptible_nvidia_l4_gpus`. On-demand L4 uses `custom_model_training_nvidia_l4_gpus`.
 
@@ -231,7 +231,7 @@ Re-run the same command to re-attach to the job. The submission includes the mod
 
 ## Build the promoted teacher target cache
 
-The full NoeBerdoz/tsm-machledata-anonymizer#68 cache uses one L4 on
+The full NoeBerdoz/poyamask#68 cache uses one L4 on
 `g2-standard-8`, under the same training service account and five-hour job
 cap as the teacher screens. Set up Google login and the MLflow HTTPS URL as
 for a teacher screen. From a clean committed checkout, recover the DVC inputs
@@ -239,7 +239,7 @@ and submit the job when approved.
 
 ```sh
 uv run dvc pull data/train/teacher-v2-aug.jsonl.dvc models/teacher-v2/model.tar.gz.dvc
-uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full
+uv run python -m pii_pseudonymizer.cloud_targets --id teacher-v2-targets-full
 ```
 
 Add `--dry-run` to print the job without contacting cloud services. The job
@@ -260,8 +260,8 @@ recover the verified cache. With an MLflow login that can write to
 the existing Cloud Storage output and skip job submission.
 
 ```sh
-uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --recover
-uv run python -m pii_anonymizer.cloud_targets --id teacher-v2-targets-full --retry-tracking
+uv run python -m pii_pseudonymizer.cloud_targets --id teacher-v2-targets-full --recover
+uv run python -m pii_pseudonymizer.cloud_targets --id teacher-v2-targets-full --retry-tracking
 ```
 
 Use the submission ID to look up actual charges in the billing export after
@@ -299,7 +299,7 @@ directory and start the builder with the frozen training file in `data/train/`.
 ```sh
 mkdir -p .pipeline/teacher-v2-targets-model
 tar -xzf models/teacher-v2/model.tar.gz -C .pipeline/teacher-v2-targets-model
-HF_HUB_OFFLINE=1 uv run --offline python -m pii_anonymizer.teacher_targets \
+HF_HUB_OFFLINE=1 uv run --offline python -m pii_pseudonymizer.teacher_targets \
   --teacher-dir .pipeline/teacher-v2-targets-model
 ```
 
@@ -324,10 +324,10 @@ for retries.
 
 ```sh
 uv sync --locked --group gliner2-tests
-uv run --no-sync python -m pii_anonymizer.training_pipeline prepare --proof
+uv run --no-sync python -m pii_pseudonymizer.training_pipeline prepare --proof
 uv run --no-sync dvc repro --pull
-uv run --no-sync python -m pii_anonymizer.training_pipeline summary --proof
-uv run --no-sync python -m pii_anonymizer.training_pipeline verdict
+uv run --no-sync python -m pii_pseudonymizer.training_pipeline summary --proof
+uv run --no-sync python -m pii_pseudonymizer.training_pipeline verdict
 ```
 
 Omit `--proof` from both commands for the normal run. The `train` stage trains the teacher on

@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
 
-from pii_anonymizer import baselines
-from pii_anonymizer.benchmark import THREADS, set_thread_variables
-from pii_anonymizer.candidate_report import (
+from pii_pseudonymizer import baselines
+from pii_pseudonymizer.benchmark import THREADS, set_thread_variables
+from pii_pseudonymizer.candidate_report import (
     DEFAULT_DATASET,
     FROZEN_FLOORS,
     PUBLIC_DATASET,
@@ -22,7 +22,7 @@ from pii_anonymizer.candidate_report import (
     verdict_lines,
     write_report,
 )
-from pii_anonymizer.teacher_labels import TARGETS
+from pii_pseudonymizer.teacher_labels import TARGETS
 
 FRACTIONS = (0.7, 0.8, 0.9)
 THRESHOLDS = (0.40, 0.50)

@@ -16,10 +16,10 @@ from google.api_core.exceptions import NotFound
 from mlflow import MlflowClient
 from mlflow.store.artifact.gcs_artifact_repo import GCSArtifactRepository
 
-from pii_anonymizer import cloud_targets, target_tracking
-from pii_anonymizer.cloud_training import BUCKET, SERVICE_ACCOUNT
-from pii_anonymizer.results import sha256_file
-from pii_anonymizer.union_targets import open_cache
+from pii_pseudonymizer import cloud_targets, target_tracking
+from pii_pseudonymizer.cloud_training import BUCKET, SERVICE_ACCOUNT
+from pii_pseudonymizer.results import sha256_file
+from pii_pseudonymizer.union_targets import open_cache
 
 
 def test_dry_run_builds_full_l4_job_without_cloud_credentials(monkeypatch, capsys):

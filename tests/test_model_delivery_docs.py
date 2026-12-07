@@ -99,7 +99,7 @@ def test_documented_bucket_grant_is_limited_to_one_archive(channel):
 def test_demo_grant_and_removal_use_the_locked_archive_and_dvc_objects():
     import yaml
 
-    from pii_anonymizer.demo_students import CONTROL, DELIVERED
+    from pii_pseudonymizer.demo_students import CONTROL, DELIVERED
 
     block = next(
         block

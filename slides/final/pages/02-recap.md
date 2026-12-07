@@ -15,5 +15,5 @@ A quick reminder. Someone types a prompt with a name, an AVS number, the Swiss s
 [click] The answer comes back, and the app puts the real values back.
 
 If asked: the rules check AVS numbers and IBANs with their checksum, and find phone numbers and e-mail addresses by their pattern. The model finds names, addresses and the rest.
-Sources: src/pii_anonymizer/rules.py (find_avs, find_iban, find_phone, find_email).
+Sources: src/pii_pseudonymizer/rules.py (find_avs, find_iban, find_phone, find_email).
 -->

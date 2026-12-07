@@ -10,4 +10,4 @@ RUN uv sync --locked --no-default-groups --group model-delivery --no-cache
 
 # Cloud Run sends requests to every interface of the container, on the port it gives in PORT.
 ENV PII_BACKEND_HOST=0.0.0.0
-CMD ["/app/.venv/bin/python", "-m", "pii_anonymizer.backend"]
+CMD ["/app/.venv/bin/python", "-m", "pii_pseudonymizer.backend"]

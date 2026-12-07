@@ -88,7 +88,7 @@ export const MLOPS_LESSONS: Lesson[] = [
     alert: true,
   },
   {
-    // NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December: installed versions without a
+    // NoeBerdoz/poyamask#67, comment of 6 December: installed versions without a
     // passing gate 0 of 2; every gate run and approval is a public GitHub Actions run. The install
     // history itself is local (SQLite), linked to the public run by its gate run ID and archive
     // hash (docs/model-registry.md:144-148, 161-164; docs/demonstration.md:181).
@@ -97,7 +97,7 @@ export const MLOPS_LESSONS: Lesson[] = [
     ref: 'installs without a passing gate',
     text: 'The gate and approval have public Actions records. Both observed installs matched a passing gate.',
     pic: 'two',
-    source: 'NoeBerdoz/tsm-machledata-anonymizer#67',
+    source: 'NoeBerdoz/poyamask#67',
   },
 ]
 

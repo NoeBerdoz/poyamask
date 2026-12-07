@@ -1,5 +1,5 @@
-from pii_anonymizer import operating_points as points
-from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_pseudonymizer import operating_points as points
+from pii_pseudonymizer.teacher_labels import POLICY31, TARGETS
 
 
 def test_mapping_matches_teacher_records():

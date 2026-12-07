@@ -1,7 +1,7 @@
 # GCP setup for cloud training
 
 This note records the state of the GCP project for the first fine-tuning run
-(NoeBerdoz/tsm-machledata-anonymizer#7) and the steps to deploy MLflow.
+(NoeBerdoz/poyamask#7) and the steps to deploy MLflow.
 
 Checked on **2026-11-02** in the Google Cloud console. Updated on **2026-11-09**
 after the first training run (API, training quota and actions). The steps of that
@@ -106,12 +106,12 @@ the billing admins.
 ## After the first training run
 
 - The first training run is done (2026-11-09), see [cloud-training.md](cloud-training.md).
-- Its real cost goes in cloud-training.md once the billing report shows it (NoeBerdoz/tsm-machledata-anonymizer#27).
+- Its real cost goes in cloud-training.md once the billing report shows it (NoeBerdoz/poyamask#27).
 - Run the MLflow proof below before teacher fine-tuning.
 
 ## MLflow tracking and model registry
 
-Deploy NoeBerdoz/tsm-machledata-anonymizer#62 from the clean pull request head in Bash. Work through the numbered steps in order. Repeat the definitions whenever you open a new shell. Verify IAM, CPU quota, TLS issuance and the three client writes during deployment.
+Deploy NoeBerdoz/poyamask#62 from the clean pull request head in Bash. Work through the numbered steps in order. Repeat the definitions whenever you open a new shell. Verify IAM, CPU quota, TLS issuance and the three client writes during deployment.
 
 Every command uses a gcloud configuration named `tsm-machledata`, so your active configuration never changes. If you do not have it yet, create it once:
 
@@ -381,7 +381,7 @@ Check T4 quota in `europe-west4` and the existing training and DVC buckets first
 gc() { gcloud --configuration=tsm-machledata "$@"; }
 P=tsmmachledata-projet
 PN=517094606847
-REPO=NoeBerdoz/tsm-machledata-anonymizer
+REPO=NoeBerdoz/poyamask
 POOL=github-training
 PROVIDER=github
 CI="github-training@$P.iam.gserviceaccount.com"
@@ -586,7 +586,7 @@ set -euo pipefail
 set +x
 gc() { gcloud --configuration=tsm-machledata "$@"; }
 P=tsmmachledata-projet PN=517094606847 R=europe-west4
-REPO=NoeBerdoz/tsm-machledata-anonymizer POOL=github-demo PROVIDER=github
+REPO=NoeBerdoz/poyamask POOL=github-demo PROVIDER=github
 GATE="github-demo-gate@$P.iam.gserviceaccount.com"
 PUBLISH="github-demo-publisher@$P.iam.gserviceaccount.com"
 RID=$(gh api "repos/$REPO" --jq .id)
@@ -776,7 +776,7 @@ The existing demo service keeps its runtime settings and token.
 gc run deploy pii-backend-demo --project="$P" --region="$R" --source . \
   --service-account="$BACKEND" \
   --build-service-account="projects/$P/serviceAccounts/pii-backend-build@$P.iam.gserviceaccount.com"
-gh variable set DEMO_REV --repo NoeBerdoz/tsm-machledata-anonymizer \
+gh variable set DEMO_REV --repo NoeBerdoz/poyamask \
   --env training-gate --body "$DEMO_REV"
 ```
 
@@ -878,7 +878,7 @@ variables in `training-gate`. Keep the shared gate environment and credentials.
 
 ## Backend on Cloud Run
 
-The backend of NoeBerdoz/tsm-machledata-anonymizer#64 runs as the Cloud Run service `pii-backend` in europe-west4, the region of our training jobs. Cloud Run builds the image from the `Dockerfile` with Cloud Build, so no local Docker is needed. `.gcloudignore` uploads only the files that the image needs.
+The backend of NoeBerdoz/poyamask#64 runs as the Cloud Run service `pii-backend` in europe-west4, the region of our training jobs. Cloud Run builds the image from the `Dockerfile` with Cloud Build, so no local Docker is needed. `.gcloudignore` uploads only the files that the image needs.
 
 The service is open to the Internet, because the app on a laptop calls it without a Google account. The backend still refuses every request without `PII_BACKEND_TOKEN`. At most one instance runs, and none when nobody uses it, so the cost stays small.
 

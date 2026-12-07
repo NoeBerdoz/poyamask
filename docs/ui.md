@@ -40,7 +40,7 @@ Animations move only `transform` and `opacity`, except two: the file preview fol
 
 ## How the page talks to the app
 
-The app is FastAPI on `127.0.0.1`; the page is plain HTML, CSS and JavaScript in `src/pii_anonymizer/web/`, with no build step and nothing loaded from another site.
+The app is FastAPI on `127.0.0.1`; the page is plain HTML, CSS and JavaScript in `src/pii_pseudonymizer/web/`, with no build step and nothing loaded from another site.
 
 - `POST /api/messages` takes the prompt and the files as a multipart form, read in memory. It answers with one JSON line per stage: `read`, `detected` (the values, cut out of each text by the server), `masked` (the text that will leave), `sent`, `answer` (the restored answer, as text parts), or `error`. The page writes every text with `textContent`: an answer is never read as HTML or Markdown.
 - `GET /api/status` and `POST /api/model/install` give the model card. During installation, the page polls `GET /api/model/install/progress` every 500 ms for the current phase, bytes received, approved archive size, smoothed download speed and estimated download time left.
@@ -50,5 +50,5 @@ The app is FastAPI on `127.0.0.1`; the page is plain HTML, CSS and JavaScript in
 ## How it is checked
 
 - `tests/test_app.py`, `tests/test_chat.py`, `tests/test_app_security.py` and the delivery tests drive the API with FastAPI's `TestClient`.
-- `src/pii_anonymizer/o4.py` runs the O4 requests through the same route ([evaluation.md](evaluation.md#leak-and-restoration-checks)).
+- `src/pii_pseudonymizer/o4.py` runs the O4 requests through the same route ([evaluation.md](evaluation.md#leak-and-restoration-checks)).
 - `scripts/check_ui.py check` drives Chrome through the scenarios a user meets (a message with a file, damaged placeholders, an image in an answer, a failed backend, unreadable files, a model that fails, install and fallback) and checks what is on screen. Add `--media dark` or `--media light reduced-motion` for the other modes.

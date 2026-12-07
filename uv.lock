@@ -3010,7 +3010,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pii-anonymizer"
+name = "pii-pseudonymizer"
 version = "0.1.0"
 source = { editable = "." }
 default-groups = ["dev", "engine", "tracking"]

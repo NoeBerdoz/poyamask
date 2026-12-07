@@ -13,10 +13,10 @@ from tokenizers.models import WordLevel  # noqa: E402
 from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer import o3_curve, operating_points, prune_gliner2  # noqa: E402
-from pii_anonymizer.model_identity import ModelArchiveError  # noqa: E402
-from pii_anonymizer.quantize_gliner2 import MANIFEST_FILE, Int8SpanExtractor  # noqa: E402
-from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
+from pii_pseudonymizer import o3_curve, operating_points, prune_gliner2  # noqa: E402
+from pii_pseudonymizer.model_identity import ModelArchiveError  # noqa: E402
+from pii_pseudonymizer.quantize_gliner2 import MANIFEST_FILE, Int8SpanExtractor  # noqa: E402
+from pii_pseudonymizer.teacher_labels import POLICY31  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("isolate_quantized_engine")
 
@@ -157,7 +157,7 @@ def test_each_point_is_scored_alone_with_exact_sizes(points, tmp_path, monkeypat
     )
     latency_ids = tmp_path / "latency_ids.txt"
     latency_ids.write_text("a\n")
-    monkeypatch.setattr("pii_anonymizer.evaluate.cpu_name", lambda: "Test CPU")
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.cpu_name", lambda: "Test CPU")
     out = tmp_path / "results"
 
     o3_curve.score(points, [dataset], out, latency_ids=latency_ids)
@@ -183,7 +183,7 @@ def test_each_point_is_scored_alone_with_exact_sizes(points, tmp_path, monkeypat
     assert "| `tiny-pruned-int8` |" in table
     assert "100.00 % (1 / 1)" in table
 
-    from pii_anonymizer import evaluate
+    from pii_pseudonymizer import evaluate
 
     original_evaluate = evaluate.evaluate
     original_scorer = Int8SpanExtractor._compute_span_scores_core
@@ -234,7 +234,7 @@ def test_t2_final_is_refused_before_anything_is_read(tmp_path, monkeypatch):
         raise AssertionError("nothing may be loaded")
 
     monkeypatch.setattr(o3_curve, "read_manifest", no_reading)
-    monkeypatch.setattr("pii_anonymizer.evaluate.load_dataset", no_reading)
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.load_dataset", no_reading)
     for name in ("t2-final.jsonl", "t2-final-holdout.json"):
         with pytest.raises(o3_curve.O3Error, match="T2-final"):
             o3_curve.score(tmp_path, [tmp_path / "t2-dev.jsonl", tmp_path / name], tmp_path)

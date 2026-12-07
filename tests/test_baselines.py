@@ -2,17 +2,17 @@ import json
 
 import pytest
 
-import pii_anonymizer.baselines
-import pii_anonymizer.evaluate
-from pii_anonymizer import engine
-from pii_anonymizer.baselines import (
+import pii_pseudonymizer.baselines
+import pii_pseudonymizer.evaluate
+from pii_pseudonymizer import engine
+from pii_pseudonymizer.baselines import (
     GLINER2_LABELS,
     EngineDetector,
     privacy_filter_spans,
 )
-from pii_anonymizer.evaluate import DETECTORS, evaluate
-from pii_anonymizer.public_data import LANGUAGES, convert_row, sample_rows
-from pii_anonymizer.spans import Span, load_dataset
+from pii_pseudonymizer.evaluate import DETECTORS, evaluate
+from pii_pseudonymizer.public_data import LANGUAGES, convert_row, sample_rows
+from pii_pseudonymizer.spans import Span, load_dataset
 
 # Two rows in the ai4privacy format, written by hand. The second has one entity whose
 # offsets do not point to its value.
@@ -164,7 +164,7 @@ class RecordsLanguage:
 
 
 def test_evaluation_passes_the_language(tmp_path, monkeypatch):
-    monkeypatch.setattr(pii_anonymizer.evaluate, "cpu_name", lambda: "Test CPU")
+    monkeypatch.setattr(pii_pseudonymizer.evaluate, "cpu_name", lambda: "Test CPU")
     records = [
         {"id": "a", "text": "Bonjour Anna", "entities": [], "lang": "fr"},
         {"id": "b", "text": "Hello Anna", "entities": []},
@@ -192,7 +192,7 @@ def test_presidio_finds_an_email_in_french():
 def test_gliner2_offsets_point_to_the_entity():
     pytest.importorskip("gliner2")
     hub = pytest.importorskip("huggingface_hub")
-    from pii_anonymizer.baselines import GLINER2_MODEL
+    from pii_pseudonymizer.baselines import GLINER2_MODEL
 
     if not isinstance(hub.try_to_load_from_cache(GLINER2_MODEL, "model.safetensors"), str):
         pytest.skip("GLiNER2-PII is not downloaded")
@@ -205,7 +205,7 @@ def test_gliner2_offsets_point_to_the_entity():
 def test_privacy_filter_offsets_point_to_the_entity():
     pytest.importorskip("transformers")
     hub = pytest.importorskip("huggingface_hub")
-    from pii_anonymizer.baselines import PRIVACY_FILTER_MODEL
+    from pii_pseudonymizer.baselines import PRIVACY_FILTER_MODEL
 
     if not isinstance(hub.try_to_load_from_cache(PRIVACY_FILTER_MODEL, "model.safetensors"), str):
         pytest.skip("OpenAI Privacy Filter is not downloaded")
@@ -221,11 +221,11 @@ def test_registry_has_the_teacher_and_its_first_epoch():
 
 
 def test_the_teacher_loads_its_folder_with_its_labels(tmp_path, monkeypatch):
-    from pii_anonymizer.teacher_labels import TARGETS
+    from pii_pseudonymizer.teacher_labels import TARGETS
 
     loaded = []
     monkeypatch.setattr(
-        pii_anonymizer.baselines,
+        pii_pseudonymizer.baselines,
         "Gliner2Detector",
         lambda **kwargs: loaded.append(kwargs) or kwargs,
     )

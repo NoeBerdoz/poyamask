@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from pii_anonymizer import feedback
-from pii_anonymizer.feedback import FEEDBACK_FILE, REASONS, save_feedback
+from pii_pseudonymizer import feedback
+from pii_pseudonymizer.feedback import FEEDBACK_FILE, REASONS, save_feedback
 
 
 @pytest.fixture(autouse=True)

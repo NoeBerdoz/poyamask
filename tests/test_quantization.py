@@ -7,8 +7,8 @@ torch = pytest.importorskip("torch")
 
 from torch import nn  # noqa: E402
 
-from pii_anonymizer import quantization  # noqa: E402
-from pii_anonymizer.quantization import load_quantized_weights, quantize_weights  # noqa: E402
+from pii_pseudonymizer import quantization  # noqa: E402
+from pii_pseudonymizer.quantization import load_quantized_weights, quantize_weights  # noqa: E402
 
 PROJECTION = "encoder.encoder.layer.0.output.dense"
 ENGINES = [engine for engine in torch.backends.quantized.supported_engines if engine != "none"]

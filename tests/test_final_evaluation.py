@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from pii_anonymizer import delivery, quantize_gliner2
-from pii_anonymizer import final_evaluation as final
-from pii_anonymizer.model_identity import folder_digest
-from pii_anonymizer.spans import Span
-from pii_anonymizer.t2_holdout import Holdout
+from pii_pseudonymizer import delivery, quantize_gliner2
+from pii_pseudonymizer import final_evaluation as final
+from pii_pseudonymizer.model_identity import folder_digest
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.t2_holdout import Holdout
 
 
 @pytest.fixture
@@ -264,7 +264,7 @@ def test_report_preserves_counts_and_failed_verdicts(sealed, monkeypatch):
     assert report["runtime"]["architecture"] == "arm64"
     assert report["release_settings_provenance"] == final.RELEASE
     assert report["smart_rules"] == {
-        "source": "constants in pii_anonymizer.final_evaluation",
+        "source": "constants in pii_pseudonymizer.final_evaluation",
         "o1_teacher_v1_retention": "95/100",
         "o1_published_recall": {
             final.T1.stem: "5867/7275",
