@@ -64,6 +64,8 @@ The runner reads the LLM settings from `o2` in `params.yaml`. The default is loc
 - **R.** O1 alone can be met by masking everything, so O2 checks that the answers stay useful. The precision floor limits how much is masked by mistake. O1 and O2 pull in opposite directions, and the central result of the talk is where each compressed model sits between them.
 - **T.** The prompts are frozen with T2, by v1 (30 November). We evaluate it at the final talk, in week 14 of the course plan (mid-December 2026).
 
+**Final result (7 December 2026).** FAIL. The delivered student solved 17/20 test prompts with pseudonymization and the baseline solved 20/20 without it. Paired utility was 17/20 (85 %), below 90 %. The stress prompts had 3/5 solved with pseudonymization and 5/5 without it. [Final results](final-results.md#o2-utility)
+
 ### O3 Compression
 
 [See the student export sizes and development CPU timings](distillation.md#results-23-december-2026).
