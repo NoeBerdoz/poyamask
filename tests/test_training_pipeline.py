@@ -17,9 +17,9 @@ import yaml
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from requests import Response, Timeout
 
-from pii_anonymizer import baselines, cloud_training, student_screens, training_pipeline
-from pii_anonymizer.results import sha256_file
-from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_pseudonymizer import baselines, cloud_training, student_screens, training_pipeline
+from pii_pseudonymizer.results import sha256_file
+from pii_pseudonymizer.teacher_labels import POLICY31, TARGETS
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40

@@ -1,6 +1,6 @@
 # Evaluation
 
-How we measure every model, from the first baseline to the quantized student, so that all our numbers can be compared. The code is in `src/pii_anonymizer/`: `spans.py` (the format and the interface), `metrics.py`, `benchmark.py` (size and latency), `results.py` and `evaluate.py`. Size and latency follow [benchmark-protocol.md](benchmark-protocol.md).
+How we measure every model, from the first baseline to the quantized student, so that all our numbers can be compared. The code is in `src/pii_pseudonymizer/`: `spans.py` (the format and the interface), `metrics.py`, `benchmark.py` (size and latency), `results.py` and `evaluate.py`. Size and latency follow [benchmark-protocol.md](benchmark-protocol.md).
 
 ## Test set format
 
@@ -28,7 +28,7 @@ The O4 fixtures live in `data/test/o4_requests/`, versioned together in DVC. Its
 
 - `files` lists the attachments in upload order, as paths relative to the manifest. The app uses their filenames.
 - `values` holds 100 distinct planted values across the manifest. Each has a globally unique `id`, an entity type (`label`), and the exact `value`. All repetitions of that value in the request share its ID.
-- Each occurrence identifies its source as `prompt` or the attachment's filename. Offsets are zero-based Python string indices with an exclusive `end`. Use the manifest prompt verbatim and extract each attachment with `pii_anonymizer.files.read_text(filename, bytes)`. Every `text[start:end]` slice must equal `value`.
+- Each occurrence identifies its source as `prompt` or the attachment's filename. Offsets are zero-based Python string indices with an exclusive `end`. Use the manifest prompt verbatim and extract each attachment with `pii_pseudonymizer.files.read_text(filename, bytes)`. Every `text[start:end]` slice must equal `value`.
 - The French request repeats a name and IBAN across the prompt and two files. Its notes contain the literal `<PERSON_1>` as fixture text outside the planted values.
 
 Generate the files locally with `uv run python scripts/generate_o4_requests.py`. The test in `tests/test_o4_requests.py` generates its own copy in a temporary directory, so it runs without a DVC download.
@@ -39,13 +39,13 @@ With the `gliner2-tests` dependencies and the published GLiNER2-PII checkpoint a
 
 ```sh
 uv run --no-sync python scripts/generate_o4_requests.py
-HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 gliner2 data/test/o4_requests/requests.jsonl
+HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_pseudonymizer.o4 gliner2 data/test/o4_requests/requests.jsonl
 ```
 
 For the delivered student, materialize `models/student/student-distilled-int8.dvc` and run:
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_anonymizer.o4 delivered-student data/test/o4_requests/requests.jsonl
+HF_HUB_OFFLINE=1 uv run --no-sync python -m pii_pseudonymizer.o4 delivered-student data/test/o4_requests/requests.jsonl
 ```
 
 This command verifies the export and selection report in `params.yaml` and uses ordered `POLICY31` at 0.40. Set `PII_MODEL_DIR` if the export has been relocated.
@@ -69,7 +69,7 @@ The prompts of O2 ([smart-goals.md](smart-goals.md#o2-utility)) live in `data/te
 - `id` is unique. `lang` is `fr`, `de`, `it` or `en`.
 - `stress` is `true` for the 5 prompts that need to link two forms of one person, such as `Marie Dupont` in the prompt and `Marie` and `Dupont` in two cells. The app does not link them, so they are counted apart, outside the 90 %.
 - `task` is `summary`, `extraction` or `table`.
-- `prompt` is sent as the user typed it. `files` lists the attachments in upload order, as paths relative to the manifest. The runner reads each one with `pii_anonymizer.files.read_text(filename, bytes)`, as the app does. Ten or more test prompts have at least one file.
+- `prompt` is sent as the user typed it. `files` lists the attachments in upload order, as paths relative to the manifest. The runner reads each one with `pii_pseudonymizer.files.read_text(filename, bytes)`, as the app does. Ten or more test prompts have at least one file.
 - `repeated` lists values that appear verbatim in two or more sources of the prompt (the prompt text or a file), so the app gives them one placeholder. It is documentation for the reader; the runner ignores it.
 - `check` is the answer check, fixed in advance. It is applied to the answer the user sees, so after `restore()`.
 
@@ -90,17 +90,17 @@ Generate the files locally with `uv run python scripts/generate_o2_prompts.py`. 
 Start Ollama with the settings in [O2 Utility](smart-goals.md#o2-utility), then run the baseline from the repository root.
 
 ```sh
-uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/ --baseline
+uv run python -m pii_pseudonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/ --baseline
 ```
 
 The runner calls the app's backend LLM code in the same process. Each run saves a new JSON report with the prompt file SHA-256, the LLM configuration, and the answer and check result for each of the three attempts per prompt. It saves the report after each attempt. A request failure is recorded and makes the run unscored. After each Ollama request, the runner reads the loaded model's context length from `/api/ps` and records it with that attempt. The LLM metadata contains the latest observed context. If the context differs from the pinned value, or if it cannot be verified for a response, the runner preserves the attempts so far and stops with an unscored report. Test and stress counts are reported separately.
 
-For NoeBerdoz/tsm-machledata-anonymizer#61, review the full baseline candidate and, once approved, save it as `results/o2/baseline-<prompts-sha256>.json` and commit it with the manifest hash. Subsequent detector runs require that frozen file and check that its prompt hash, extracted input texts and LLM settings match.
+For NoeBerdoz/poyamask#61, review the full baseline candidate and, once approved, save it as `results/o2/baseline-<prompts-sha256>.json` and commit it with the manifest hash. Subsequent detector runs require that frozen file and check that its prompt hash, extracted input texts and LLM settings match.
 
 The frozen `prompts.jsonl` has SHA-256 `5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2`. Its baseline, [`results/o2/baseline-5725dc50….json`](../results/o2/baseline-5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2.json), solves 20 of the 20 test prompts and 5 of the 5 stress prompts with `qwen3:4b` and the settings in `params.yaml`. A first run with a maximum of 4,096 generated tokens solved 17 of 20: on 8 of its 60 answers the model returned an empty answer, most likely because its reasoning used up the limit, and `o2-it-03` returned the budget with its currency. So we raised the limit to 8,192 tokens and asked for the budget as a number only.
 
 ```sh
-uv run python -m pii_anonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/
+uv run python -m pii_pseudonymizer.utility data/test/o2_prompts/prompts.jsonl results/o2/
 ```
 
 The paired run verifies the delivered student before contacting Ollama. Supply a model directory to use a relocated copy of the same export. For a comparison with a different checkpoint, supply its model directory and `--checkpoint`. Reports record the model mode.
@@ -136,16 +136,16 @@ To make a detector available to the command line, add a function that loads it t
 ## Run it
 
 ```sh
-uv run python -m pii_anonymizer.evaluate <detector> <test-set.jsonl> results/
+uv run python -m pii_pseudonymizer.evaluate <detector> <test-set.jsonl> results/
 ```
 
-The same command works on Linux, macOS and Windows, in bash, zsh, fish or PowerShell. The dataset name in the results is the file name without `.jsonl`, for example `t2-dev`. `--latency-ids` gives another list of snippet IDs for the latency sample. The default is `src/pii_anonymizer/latency_ids.txt`.
+The same command works on Linux, macOS and Windows, in bash, zsh, fish or PowerShell. The dataset name in the results is the file name without `.jsonl`, for example `t2-dev`. `--latency-ids` gives another list of snippet IDs for the latency sample. The default is `src/pii_pseudonymizer/latency_ids.txt`.
 
 ## Output files
 
 The script writes three files into the output folder. A rerun replaces rows for the same detector, dataset and CPU. For `gliner2-int8`, the runtime record also has to match, so each checkpoint and activation policy keeps its own rows.
 
-`results.csv` has one row per detector, dataset and CPU, with separate runtime records for `gliner2-int8`. Latency numbers only compare within one machine. The official numbers for the goals come from the reference laptop named in [benchmark-protocol.md](benchmark-protocol.md). The quality gate of the CI (NoeBerdoz/tsm-machledata-anonymizer#14) compares the student with the teacher in the same job. It checks the size (at least 8 times smaller, O3) and the latency ratio (student p95 at most two thirds of the teacher's, O3). So it needs no reference machine.
+`results.csv` has one row per detector, dataset and CPU, with separate runtime records for `gliner2-int8`. Latency numbers only compare within one machine. The official numbers for the goals come from the reference laptop named in [benchmark-protocol.md](benchmark-protocol.md). The quality gate of the CI (NoeBerdoz/poyamask#14) compares the student with the teacher in the same job. It checks the size (at least 8 times smaller, O3) and the latency ratio (student p95 at most two thirds of the teacher's, O3). So it needs no reference machine.
 
 | Column | Meaning |
 |---|---|
@@ -178,7 +178,7 @@ Use a fresh results directory for each evaluation job. Evaluate the candidate an
 Load the candidate from the packaged checkpoint and keep its files and archive unchanged throughout the job. The supplied `.tar.gz` must contain exactly the regular files listed by the detector, with matching paths relative to their common model root and matching bytes. Package the contents of that root, for example `tar -czf model.tar.gz -C checkpoint .`. The evaluator verifies these files before recording the archive SHA-256. Size is measured over the detector's runtime files.
 
 ```sh
-uv run python -m pii_anonymizer.gate student --model-file model.tar.gz \
+uv run python -m pii_pseudonymizer.gate student --model-file model.tar.gz \
   --thresholds release --benchmark-job "$BENCHMARK_JOB" --git-sha "$(git rev-parse HEAD)" \
   --results-dir "$RESULTS_DIR"
 ```
@@ -284,6 +284,6 @@ Inject each example into a mocked backend response. The response on screen must 
 | Spaces inside brackets | `< PERSON_1 >` | Restoration |
 | Changed case and separator on another label | `<email-1>` | Restoration |
 
-The examples come from the restoration tests in NoeBerdoz/tsm-machledata-anonymizer#85 (`tests/test_engine.py`). The app test for the unknown number already used a mocked backend as of NoeBerdoz/tsm-machledata-anonymizer#84. The cases now run through the app in `tests/test_app.py`. For square brackets, the warning identifies the inner `PERSON_2` while the response keeps `[PERSON_2]`.
+The examples come from the restoration tests in NoeBerdoz/poyamask#85 (`tests/test_engine.py`). The app test for the unknown number already used a mocked backend as of NoeBerdoz/poyamask#84. The cases now run through the app in `tests/test_app.py`. For square brackets, the warning identifies the inner `PERSON_2` while the response keeps `[PERSON_2]`.
 
 Swapping two valid placeholders from the same request is outside the guarantee. For example, the app has no way to tell that `<PERSON_2>` should have been `<PERSON_1>` when both were sent.

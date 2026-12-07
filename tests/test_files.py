@@ -4,9 +4,9 @@ from io import BytesIO
 import pytest
 from docx import Document
 
-from pii_anonymizer import swiss, t2_files, t2_marking
-from pii_anonymizer.files import read_text
-from pii_anonymizer.spans import load_dataset
+from pii_pseudonymizer import swiss, t2_files, t2_marking
+from pii_pseudonymizer.files import read_text
+from pii_pseudonymizer.spans import load_dataset
 
 # The smallest PDF that pypdf can read: one page with one line of text.
 PDF = b"""%PDF-1.4

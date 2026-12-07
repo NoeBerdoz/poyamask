@@ -7,6 +7,7 @@ source: 'Screenshot of our app from docs/ui/restored-light.png, taken with the p
 
 <div class="still">
   <img src="/app-restored.png" alt="The app after an answer: the prompt with red personal values, the answer with the values put back, and the masking panel listing each value and its placeholder." />
+  <p>Captured before the rename on 7 December 2026.</p>
 </div>
 
 <style>

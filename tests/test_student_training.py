@@ -7,12 +7,12 @@ import pytest
 import torch
 import yaml
 
-from pii_anonymizer.candidate_report import Counts
-from pii_anonymizer.student import student_configuration
-from pii_anonymizer.student_loss import character_logits, training_examples
-from pii_anonymizer.student_selection import PRECISION, PUBLIC_RECALL, Point, choose, guard
-from pii_anonymizer.teacher_labels import POLICY31
-from pii_anonymizer.training_settings import settings_for
+from pii_pseudonymizer.candidate_report import Counts
+from pii_pseudonymizer.student import student_configuration
+from pii_pseudonymizer.student_loss import character_logits, training_examples
+from pii_pseudonymizer.student_selection import PRECISION, PUBLIC_RECALL, Point, choose, guard
+from pii_pseudonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer.training_settings import settings_for
 
 
 def test_profiles_preserve_the_frozen_teacher_budget():
@@ -137,12 +137,14 @@ def test_scorer_guards_development_aliases(tmp_path, monkeypatch):
 
 
 def test_worker_copies_training_inputs_and_optional_cache(tmp_path):
-    worker = runpy.run_path("scripts/training/train.py", run_name="pii_anonymizer._training_worker")
+    worker = runpy.run_path(
+        "scripts/training/train.py", run_name="pii_pseudonymizer._training_worker"
+    )
 
     staged = tmp_path / "staged"
     work = tmp_path / "work"
     work.mkdir()
-    (staged / "pii_anonymizer").mkdir(parents=True)
+    (staged / "pii_pseudonymizer").mkdir(parents=True)
     (staged / "student-init" / "encoder_config").mkdir(parents=True)
     (staged / "student-init" / "encoder_config" / "config.json").write_text("{}")
     (staged / "student-selection.json").write_text("{}")
@@ -159,15 +161,15 @@ def test_worker_copies_training_inputs_and_optional_cache(tmp_path):
     )
 
     assert (work / "student-init/encoder_config/config.json").is_file()
-    assert (work / "pii_anonymizer").is_dir()
+    assert (work / "pii_pseudonymizer").is_dir()
     assert (work / "student-selection.json").is_file()
     assert pointer.is_file() and pointer.with_suffix("").is_file()
     assert (pointer.parent / cache).read_bytes() == b"sqlite fixture"
 
 
 def test_infrastructure_attempt_requires_failed_prior_job_and_unchanged_inputs(tmp_path):
-    from pii_anonymizer.cloud_training import TrainingError, save_attempt, student_attempt
-    from pii_anonymizer.student import student_submission_id
+    from pii_pseudonymizer.cloud_training import TrainingError, save_attempt, student_attempt
+    from pii_pseudonymizer.student import student_submission_id
 
     experiment = "1" * 32
     cell = tmp_path / experiment / "screen"
@@ -190,7 +192,7 @@ def test_upload_can_resume_but_a_lost_create_response_only_reconciles(tmp_path, 
     from google.api_core.exceptions import NotFound, PreconditionFailed
     from requests import ConnectionError
 
-    from pii_anonymizer import cloud_training as cloud
+    from pii_pseudonymizer import cloud_training as cloud
 
     objects = {}
     requests = []
@@ -260,7 +262,7 @@ def test_upload_can_resume_but_a_lost_create_response_only_reconciles(tmp_path, 
 
 
 def test_student_launcher_uses_same_cell_and_submission_across_ids(tmp_path, monkeypatch):
-    from pii_anonymizer import cloud_training as cloud
+    from pii_pseudonymizer import cloud_training as cloud
 
     profile = "student-every-other-full-a5"
     inputs = tmp_path / "input"
@@ -291,8 +293,8 @@ def test_student_launcher_uses_same_cell_and_submission_across_ids(tmp_path, mon
 def test_pending_cells_block_selection_and_keep_the_complete_history(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from pii_anonymizer import student_selection as scorer
-    from pii_anonymizer.student import experiment_id, student_submission_id
+    from pii_pseudonymizer import student_selection as scorer
+    from pii_pseudonymizer.student import experiment_id, student_submission_id
 
     experiment = experiment_id("trainer", "config")
     root = tmp_path / experiment
@@ -380,7 +382,7 @@ def test_pending_cells_block_selection_and_keep_the_complete_history(tmp_path, m
 def test_full_launcher_refuses_a_changed_trainer_or_config(tmp_path, role, revision, params_digest):
     from types import SimpleNamespace
 
-    from pii_anonymizer.cloud_training import stage_student
+    from pii_pseudonymizer.cloud_training import stage_student
 
     selection = tmp_path / "screen.json"
     selection.write_text(

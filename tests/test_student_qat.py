@@ -11,10 +11,10 @@ from torch import nn  # noqa: E402
 from torch.ao.quantization import default_dynamic_qconfig, float_qparams_weight_only_qconfig  # noqa: E402
 from torch.nn.utils import parametrize  # noqa: E402
 
-from pii_anonymizer.quantization import _supports_full_range, use_quantized_engine  # noqa: E402
-from pii_anonymizer.quantize_gliner2 import load_int8_model, write_int8_model  # noqa: E402
-from pii_anonymizer.student_qat import StudentQAT, fake_activation, fake_embedding, fake_weight  # noqa: E402
-from pii_anonymizer.teacher_labels import POLICY31  # noqa: E402
+from pii_pseudonymizer.quantization import _supports_full_range, use_quantized_engine  # noqa: E402
+from pii_pseudonymizer.quantize_gliner2 import load_int8_model, write_int8_model  # noqa: E402
+from pii_pseudonymizer.student_qat import StudentQAT, fake_activation, fake_embedding, fake_weight  # noqa: E402
+from pii_pseudonymizer.teacher_labels import POLICY31  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("isolate_quantized_engine")
 
@@ -132,7 +132,7 @@ def test_zero_update_export(tmp_path):
 
 
 def test_zero_update_entity_extraction(tmp_path, monkeypatch):
-    from pii_anonymizer import student_qat
+    from pii_pseudonymizer import student_qat
 
     torch.manual_seed(1)
     model = tiny_model("span", counting_layer="count_lstm_v2", max_width=1)

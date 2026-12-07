@@ -4,7 +4,7 @@ A prompt to a cloud LLM often carries personal data, such as a name, an AVS numb
 
 The detector is a small model that we trained ourselves. We fine-tuned a large public model, [GLiNER2-PII](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi), into our teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
 
-We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. The repository and the Python package keep their first names, `tsm-machledata-anonymizer` and `pii_anonymizer`.
+We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. The scripts in `results/` run at the tag `pre-pseudonymizer-rename`.
 
 ## How it works
 
@@ -22,7 +22,7 @@ sequenceDiagram
         participant Cloud
     end
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
-    Note over App: Model finds 2 values to anonymize<br/>with placeholders
+    Note over App: Model finds 2 values to pseudonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
     Note over Cloud: The LLM sees placeholders<br/>for the detected values
     Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
@@ -91,15 +91,15 @@ We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/sm
 | SMART obj. 4, no app leak | The app adds no leak, restores placeholders exactly and never fails silently | Met, 0 app leaks on 100 planted values |
 | SMART obj. 5, MLOps | No installed model without a passing gate, and an alert when masking gets slow | Met, all five demonstration scenarios passed, 0 installed versions without a passing gate, and the slowdown alert fired in Sentry on 7 December ([evidence](results/o5/README.md)) |
 
-Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/tsm-machledata-anonymizer#159 and the utility run in NoeBerdoz/tsm-machledata-anonymizer#162.
+Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/poyamask#159 and the utility run in NoeBerdoz/poyamask#162.
 
 ## Quick start
 
 You need git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
 
 ```sh
-git clone https://github.com/NoeBerdoz/tsm-machledata-anonymizer.git
-cd tsm-machledata-anonymizer
+git clone https://github.com/NoeBerdoz/poyamask.git
+cd poyamask
 uv sync                     # dev, tracking and engine groups, with PyTorch and GLiNER2
 uv run pytest               # the tests, none should fail
 uv run ruff check           # lint, as in CI
@@ -133,18 +133,18 @@ The app sends the masked text to our backend on Cloud Run, which asks Gemini. As
 export PII_BACKEND_URL=https://...                         # our backend on Cloud Run
 export PII_BACKEND_TOKEN=...                               # its token
 export PII_MODEL_DIR=models/gliner2-pii                    # or models/student/student-distilled-int8
-uv run python -m pii_anonymizer                            # opens the app in your browser
+uv run python -m pii_pseudonymizer                            # opens the app in your browser
 ```
 
 The backend uses the free tier of Gemini, and Google may use what it receives to improve its products. The detector can miss a value, so use fake data only ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
 
-A local [Ollama](https://ollama.com) works for testing. Run it with `OLLAMA_CONTEXT_LENGTH=16384` and the model `qwen3:4b`, start `uv run python -m pii_anonymizer.backend` with the same `PII_BACKEND_TOKEN`, and leave `PII_BACKEND_URL` unset.
+A local [Ollama](https://ollama.com) works for testing. Run it with `OLLAMA_CONTEXT_LENGTH=16384` and the model `qwen3:4b`, start `uv run python -m pii_pseudonymizer.backend` with the same `PII_BACKEND_TOKEN`, and leave `PII_BACKEND_URL` unset.
 
 The app runs on http://127.0.0.1:8501, which only your laptop can open, and loads the model in the background. It works when the model card at the bottom left says **Model ready** and your message comes back with your own values, as below. Without a model, the app starts but sends nothing, and the model card says what to set.
 
 <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 
-The screenshot comes from a test run with the public model and a local backend.
+The screenshot comes from a test run with the public model and a local backend. It was taken before the rename on 7 December 2026, so the app's title still reads "PII anonymizer".
 
 ### Install an approved model
 
@@ -154,7 +154,7 @@ You need this only to test model delivery. A model folder is enough to use the a
 export PII_MODEL_CHANNEL=release
 export PII_BACKEND_URL=https://...                         # the backend of that channel
 export PII_BACKEND_TOKEN=...                               # its token
-uv run python -m pii_anonymizer
+uv run python -m pii_pseudonymizer
 ```
 
 Click **Install latest approved detection model** on the model card at the bottom left. The Pilot panel on the right shows the active version. A failed update keeps the previous one. See [model delivery](docs/model-registry.md#delivery).
@@ -167,7 +167,7 @@ The app and the backend read these environment variables.
 | --- | --- | --- | --- |
 | `PII_MODEL_DIR` | app | none | Model folder, when `PII_MODEL_CHANNEL` is not set |
 | `PII_MODEL_CHANNEL` | app, backend | not set in the app, `release` in the backend | `release` or `demo`. The app installs the approved models of this channel, and the backend offers them |
-| `PII_MODEL_STORE` | app | `~/.pii-anonymizer/models` | Where installed models and their history live |
+| `PII_MODEL_STORE` | app | `~/.pii-anonymizer/models` (name kept from before the rename, so installed models stay) | Where installed models and their history live |
 | `PII_BACKEND_URL` | app | `http://127.0.0.1:8000` | The backend the app calls |
 | `PII_BACKEND_TOKEN` | app, backend | none | Shared token, the same on both sides |
 | `PII_APP_PORT` | app | `8501` | Port of the app |
@@ -178,7 +178,7 @@ The app and the backend read these environment variables.
 ## Repository map
 
 ```text
-src/pii_anonymizer/        the Python package
+src/pii_pseudonymizer/        the Python package
   __main__.py, app.py, chat.py, web/       the local app and its page
   engine.py, rules.py, spans.py            detection, placeholders, restoration
   backend.py, delivery_service.py          the FastAPI backend and its model offers
@@ -219,7 +219,7 @@ Some files are frozen on purpose. Please leave them alone.
 | [ui.md](docs/ui.md) | The chat interface, with screenshots |
 | [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
-The report is in `report/` and builds with `typst compile report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/tsm-machledata-anonymizer/seminar/) is online.
+The report is in `report/` and builds with `typst compile report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/poyamask/seminar/) is online.
 
 ## Authors
 

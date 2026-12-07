@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-import pii_anonymizer.evaluate
-from pii_anonymizer.evaluate import evaluate
-from pii_anonymizer.results import summary_table
-from pii_anonymizer.spans import Span, load_dataset
+import pii_pseudonymizer.evaluate
+from pii_pseudonymizer.evaluate import evaluate
+from pii_pseudonymizer.results import summary_table
+from pii_pseudonymizer.spans import Span, load_dataset
 
 RECORDS = [
     {
@@ -25,7 +25,7 @@ RECORDS = [
 @pytest.fixture(autouse=True)
 def fixed_cpu(monkeypatch):
     """Avoid asking the OS for the CPU in every test."""
-    monkeypatch.setattr(pii_anonymizer.evaluate, "cpu_name", lambda: "Test CPU")
+    monkeypatch.setattr(pii_pseudonymizer.evaluate, "cpu_name", lambda: "Test CPU")
 
 
 class IbanOnly:
@@ -148,9 +148,9 @@ def test_each_cpu_keeps_its_own_row(tmp_path, monkeypatch):
     no_ids = tmp_path / "no-ids.txt"
     reference = "11th Gen Intel(R) Core(TM) i5-1130G7 @ 1.10GHz"
 
-    monkeypatch.setattr(pii_anonymizer.evaluate, "cpu_name", lambda: "Other CPU")
+    monkeypatch.setattr(pii_pseudonymizer.evaluate, "cpu_name", lambda: "Other CPU")
     evaluate("regex", IbanOnly(), dataset, out, no_ids)
-    monkeypatch.setattr(pii_anonymizer.evaluate, "cpu_name", lambda: reference)
+    monkeypatch.setattr(pii_pseudonymizer.evaluate, "cpu_name", lambda: reference)
     evaluate("regex", IbanOnly(), dataset, out, no_ids)
     rows = read_csv(out / "results.csv")
     assert {r["cpu"] for r in rows} == {"Other CPU", reference}

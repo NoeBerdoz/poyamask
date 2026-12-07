@@ -14,8 +14,8 @@ from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 from urllib3.response import HTTPResponse
 
-from pii_anonymizer import demo_publish as demo
-from pii_anonymizer import operating_points, training_pipeline
+from pii_pseudonymizer import demo_publish as demo
+from pii_pseudonymizer import operating_points, training_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ID = "1" * 32
@@ -93,7 +93,9 @@ def test_record_uses_the_expected_gate_and_sanitizes_evidence(name, tmp_path, mo
     monkeypatch.setattr(demo.subprocess, "run", run)
     demo.record(scenario)
     expected_module = (
-        "pii_anonymizer.gate" if scenario.protected is None else "pii_anonymizer.training_pipeline"
+        "pii_pseudonymizer.gate"
+        if scenario.protected is None
+        else "pii_pseudonymizer.training_pipeline"
     )
     assert commands[0][2] == expected_module
     assert commands[1][-1] == "verdict"

@@ -1,6 +1,6 @@
 # Swiss identifiers
 
-How we measure the Swiss part of goal O1 before T2 exists, and how we get Swiss rows for training. The script `src/pii_anonymizer/swiss.py` (and its training wrapper `swiss_training.py`) takes public rows and replaces some of their values with valid fake Swiss values of the same kind. The labels stay right by construction.
+How we measure the Swiss part of goal O1 before T2 exists, and how we get Swiss rows for training. The script `src/pii_pseudonymizer/swiss.py` (and its training wrapper `swiss_training.py`) takes public rows and replaces some of their values with valid fake Swiss values of the same kind. The labels stay right by construction.
 
 ## Why
 
@@ -61,8 +61,8 @@ The AVS number with dashes, the lowercase IBAN and the phone number with a slash
 ## How to run
 
 ```sh
-uv run python -m pii_anonymizer.public_data data/test/
-uv run python -m pii_anonymizer.swiss data/test/t1-openpii-1m.jsonl data/test/gretel-test-iban.jsonl data/test/t1-swiss.jsonl --seed 0
+uv run python -m pii_pseudonymizer.public_data data/test/
+uv run python -m pii_pseudonymizer.swiss data/test/t1-openpii-1m.jsonl data/test/gretel-test-iban.jsonl data/test/t1-swiss.jsonl --seed 0
 ```
 
 The first command writes the two T1 samples and `gretel-test-iban.jsonl`: up to 100 documents per language (FR, DE, IT, EN) of the Gretel **test** split that hold an `iban` or `bban` entity, drawn with a fixed seed (42). It needs the `baselines` dependency group. The second command uses the standard library only. It writes only the rows that received at least one Swiss value, and adds `-ch` to their id.
@@ -77,10 +77,10 @@ Each row gets its own random generator, seeded from `--seed` and the row id. So 
 
 ## The training rows
 
-`src/pii_anonymizer/swiss_training.py` wraps the same injection for the v1 Teacher training subset (NoeBerdoz/tsm-machledata-anonymizer#46). Use the manifest exported during the [T2 freeze](test-set-decision.md#how-we-split-t2):
+`src/pii_pseudonymizer/swiss_training.py` wraps the same injection for the v1 Teacher training subset (NoeBerdoz/poyamask#46). Use the manifest exported during the [T2 freeze](test-set-decision.md#how-we-split-t2):
 
 ```sh
-uv run python -m pii_anonymizer.swiss_training <train.jsonl> <out.jsonl> \
+uv run python -m pii_pseudonymizer.swiss_training <train.jsonl> <out.jsonl> \
     --exclude data/test/t1-openpii-1m.jsonl --exclude data/test/t1-open-pii-500k.jsonl \
     --exclude data/test/gretel-test-iban.jsonl --exclude data/test/t1-swiss.jsonl \
     --exclude data/test/t2-dev.jsonl --exclude-manifest data/test/t2-final-holdout.json
@@ -112,7 +112,7 @@ The Gretel sample has 176 documents: 16 FR, 34 DE, 26 IT and 100 EN. One English
 
 ## Results
 
-We ran the detectors with `uv run python -m pii_anonymizer.evaluate <detector> data/test/t1-swiss.jsonl results/`, on the same development machine as [baselines.md](baselines.md). `regex+gliner2` and `regex+privacy-filter` mask every span that either of the two finds, because O1 measures the regex and the model together.
+We ran the detectors with `uv run python -m pii_pseudonymizer.evaluate <detector> data/test/t1-swiss.jsonl results/`, on the same development machine as [baselines.md](baselines.md). `regex+gliner2` and `regex+privacy-filter` mask every span that either of the two finds, because O1 measures the regex and the model together.
 
 Recall on the three Swiss types:
 

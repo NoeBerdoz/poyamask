@@ -19,9 +19,9 @@ from tokenizers.pre_tokenizers import Whitespace  # noqa: E402
 from torch import nn  # noqa: E402
 from transformers import DebertaV2Config, PreTrainedTokenizerFast  # noqa: E402
 
-from pii_anonymizer import o3_curve, prune_gliner2, tracking, training_pipeline  # noqa: E402
-from pii_anonymizer.evaluate import DETECTORS, evaluate  # noqa: E402
-from pii_anonymizer.quantize_gliner2 import (  # noqa: E402
+from pii_pseudonymizer import o3_curve, prune_gliner2, tracking, training_pipeline  # noqa: E402
+from pii_pseudonymizer.evaluate import DETECTORS, evaluate  # noqa: E402
+from pii_pseudonymizer.quantize_gliner2 import (  # noqa: E402
     MANIFEST_FILE,
     WEIGHTS_FILE,
     load_int8_model,
@@ -108,7 +108,7 @@ def test_local_checkpoint_runs_through_evaluation_and_gate(tmp_path, monkeypatch
 def test_forced_reduced_range_reaches_the_int8_loader(tmp_path, monkeypatch):
     import platform
 
-    from pii_anonymizer import baselines, quantization, quantize_gliner2
+    from pii_pseudonymizer import baselines, quantization, quantize_gliner2
 
     source = tmp_path / "fp32"
     destination = tmp_path / "int8"
@@ -220,7 +220,7 @@ def test_int8_tokenizer_variants_keep_separate_evaluation_rows(tmp_path, monkeyp
         '{"id":"1","text":"Alice writes","entities":[{"start":0,"end":5,"label":"PERSON"}]}\n'
     )
     out = tmp_path / "results"
-    monkeypatch.setattr("pii_anonymizer.evaluate.cpu_name", lambda: "Test CPU")
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.cpu_name", lambda: "Test CPU")
     for folder in (first, second):
         monkeypatch.setenv("GLINER2_INT8_DIR", str(folder))
         evaluate("gliner2-int8", DETECTORS["gliner2-int8"](), dataset, out)
@@ -261,7 +261,7 @@ def test_o3_boundary_records_its_scorer_and_refuses_shared_mode(
     def unexpected_evaluation(*args, **kwargs):
         pytest.fail("shared mode must reject boundary checkpoints before evaluation")
 
-    monkeypatch.setattr("pii_anonymizer.evaluate.evaluate", unexpected_evaluation)
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.evaluate", unexpected_evaluation)
     shared_out = tmp_path / "shared"
     with pytest.raises(o3_curve.O3Error, match=r"--shared-scorer requires.*span.*boundary"):
         o3_curve.score(points, [dataset], shared_out, shared_scorer=True)

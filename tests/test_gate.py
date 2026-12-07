@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from pii_anonymizer import baselines, evaluate, gate, operating_points, tracking
-from pii_anonymizer.benchmark import Latency
-from pii_anonymizer.model_identity import folder_digest, verify_archive
-from pii_anonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
-from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import POLICY31
+from pii_pseudonymizer import baselines, evaluate, gate, operating_points, tracking
+from pii_pseudonymizer.benchmark import Latency
+from pii_pseudonymizer.model_identity import folder_digest, verify_archive
+from pii_pseudonymizer.results import PER_TYPE_COLUMNS, RESULT_COLUMNS, replace_rows
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.teacher_labels import POLICY31
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "a" * 40

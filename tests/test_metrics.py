@@ -1,7 +1,7 @@
 import pytest
 
-from pii_anonymizer.metrics import score
-from pii_anonymizer.spans import Example, Span
+from pii_pseudonymizer.metrics import score
+from pii_pseudonymizer.spans import Example, Span
 
 IBAN = "CH93 0076 2011 6238 5295 7"
 TEXT = f"Pay to {IBAN} today."

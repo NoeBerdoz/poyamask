@@ -1,6 +1,6 @@
 import pytest
 
-from pii_anonymizer.rules import RegexDetector, ean13_ok, find_all, iban_ok
+from pii_pseudonymizer.rules import RegexDetector, ean13_ok, find_all, iban_ok
 
 
 def found(text):

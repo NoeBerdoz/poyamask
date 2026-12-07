@@ -8,12 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 from test_app import post_message
 
-from pii_anonymizer import __main__ as start
-from pii_anonymizer import app as app_module
-from pii_anonymizer import client, engine
-from pii_anonymizer.app import WEB, create_app
-from pii_anonymizer.local_model import LocalModel
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer import __main__ as start
+from pii_pseudonymizer import app as app_module
+from pii_pseudonymizer import client, engine
+from pii_pseudonymizer.app import WEB, create_app
+from pii_pseudonymizer.local_model import LocalModel
+from pii_pseudonymizer.spans import Span
 
 MARKER = "Zorbaweg-4711"
 

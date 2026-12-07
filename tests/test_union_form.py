@@ -4,9 +4,9 @@ from fractions import Fraction
 
 import pytest
 
-from pii_anonymizer import union_form
-from pii_anonymizer.baselines import GLINER2_LABELS
-from pii_anonymizer.candidate_report import (
+from pii_pseudonymizer import union_form
+from pii_pseudonymizer.baselines import GLINER2_LABELS
+from pii_pseudonymizer.candidate_report import (
     FORMATS,
     PUBLISHED,
     TEACHER,
@@ -16,9 +16,9 @@ from pii_anonymizer.candidate_report import (
     Result,
     T2Scores,
 )
-from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import TARGETS
-from pii_anonymizer.union_form import (
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.teacher_labels import TARGETS
+from pii_pseudonymizer.union_form import (
     FLOORS,
     RECALL_BAND,
     SWEEP,
@@ -28,7 +28,7 @@ from pii_anonymizer.union_form import (
     main,
     write_report,
 )
-from pii_anonymizer.union_scores import (
+from pii_pseudonymizer.union_scores import (
     CARD_GROUPS,
     CandidateWindow,
     ScoredSpan,
@@ -249,7 +249,7 @@ def test_evaluate_forms_withholds_then_scores_both_forms_on_synthetic_rows(tmp_p
     torch = pytest.importorskip("torch")
     from gliner2.inference.chunking import TextChunk
 
-    from pii_anonymizer.candidate_report import ValidationSets
+    from pii_pseudonymizer.candidate_report import ValidationSets
 
     text = "Ab Cd"
     chunk = TextChunk(text, 0, len(text), 0, 2)

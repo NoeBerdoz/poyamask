@@ -2,7 +2,7 @@
 
 We freeze this protocol at the seminar talk on 2026-11-16. If we change it after that, we must measure every model again.
 
-This protocol says how we measure size and latency for goal O3. With the same rules for every model, all points of the compression curve can be compared. The code that applies it is `src/pii_anonymizer/benchmark.py`, and the quality metrics are defined in [evaluation.md](evaluation.md).
+This protocol says how we measure size and latency for goal O3. With the same rules for every model, all points of the compression curve can be compared. The code that applies it is `src/pii_pseudonymizer/benchmark.py`, and the quality metrics are defined in [evaluation.md](evaluation.md).
 
 ## Reference machine
 
@@ -21,7 +21,7 @@ The quality gate of the CI (#14) runs the student and the teacher in the same jo
 
 ## Inputs
 
-- The texts: a fixed sample of 30 T2-dev snippets, listed by snippet ID in `src/pii_anonymizer/latency_ids.txt`, one ID per line. They are drawn from T2-dev with seed 0 before any timing, each source getting its share of the 30 (largest remainder), by `python -m pii_anonymizer.latency_sample` (issue #56).
+- The texts: a fixed sample of 30 T2-dev snippets, listed by snippet ID in `src/pii_pseudonymizer/latency_ids.txt`, one ID per line. They are drawn from T2-dev with seed 0 before any timing, each source getting its share of the 30 (largest remainder), by `python -m pii_pseudonymizer.latency_sample` (issue #56).
 - We measure latency only on a test set that holds this sample. On the other test sets, the latency cells stay empty.
 - We count the length of an input in words, split on whitespace. We report latency per input and per 100 words.
 

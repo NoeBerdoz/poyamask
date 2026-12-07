@@ -4,12 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from pii_anonymizer import baselines, engine
-from pii_anonymizer.baselines import GLINER2_LABELS
-from pii_anonymizer.engine import CHUNK_WORDS, detect, pseudonymize, restore
-from pii_anonymizer.model_identity import ModelArchiveError
-from pii_anonymizer.spans import Span
-from pii_anonymizer.teacher_labels import POLICY31, TARGETS
+from pii_pseudonymizer import baselines, engine
+from pii_pseudonymizer.baselines import GLINER2_LABELS
+from pii_pseudonymizer.engine import CHUNK_WORDS, detect, pseudonymize, restore
+from pii_pseudonymizer.model_identity import ModelArchiveError
+from pii_pseudonymizer.spans import Span
+from pii_pseudonymizer.teacher_labels import POLICY31, TARGETS
 
 
 @pytest.fixture

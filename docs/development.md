@@ -11,7 +11,7 @@ How the code is organised, and the commands we use every day. The README has the
 ├── .python-version         the Python version (3.13)
 ├── params.yaml             the tracking experiment names and future pipeline parameters
 ├── dvc.yaml                the pipeline stages (comes with the first stage)
-├── src/pii_anonymizer/     our code, as a Python package
+├── src/pii_pseudonymizer/     our code, as a Python package
 ├── tests/                  the tests, run by pytest
 ├── notebooks/              explorations, not used by the pipeline
 ├── data/                   the data, versioned with DVC, not with git
@@ -20,9 +20,9 @@ How the code is organised, and the commands we use every day. The README has the
 
 ## Why a package and not plain scripts
 
-In the MLOps guide of homework 1, the code was a few scripts called directly: `python src/train.py data/prepared model`. Here the code is a package, `src/pii_anonymizer/`, and a stage runs it as a module: `uv run python -m pii_anonymizer.train data/prepared model`.
+In the MLOps guide of homework 1, the code was a few scripts called directly: `python src/train.py data/prepared model`. Here the code is a package, `src/pii_pseudonymizer/`, and a stage runs it as a module: `uv run python -m pii_pseudonymizer.train data/prepared model`.
 
-The reason is that our code is shared. The same pieces (the list of PII labels, the placeholders such as `<PERSON_1>`, the code that puts the real values back) are used by several pipeline stages, by the tests, by the notebooks and by the app. With a package, all of them write `from pii_anonymizer.labels import LABELS` and it works from any folder. With plain scripts, Python only finds the other files if you start it from the right folder, so the tests and the notebooks need path tricks.
+The reason is that our code is shared. The same pieces (the list of PII labels, the placeholders such as `<PERSON_1>`, the code that puts the real values back) are used by several pipeline stages, by the tests, by the notebooks and by the app. With a package, all of them write `from pii_pseudonymizer.labels import LABELS` and it works from any folder. With plain scripts, Python only finds the other files if you start it from the right folder, so the tests and the notebooks need path tricks.
 
 What stays the same as in the guide: one file per stage (`prepare.py`, `train.py`, `evaluate.py`, ...), and each stage takes its input and output folders as arguments.
 
@@ -44,10 +44,10 @@ In `dvc.yaml`, each stage lists the sections it uses:
 ```yaml
 stages:
   train:
-    cmd: uv run python -m pii_anonymizer.train data/prepared model
+    cmd: uv run python -m pii_pseudonymizer.train data/prepared model
     deps:
       - data/prepared
-      - src/pii_anonymizer/train.py
+      - src/pii_pseudonymizer/train.py
     params:
       - train
     outs:

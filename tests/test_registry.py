@@ -15,9 +15,9 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from pii_anonymizer import gate, operating_points, registry, tracking
-from pii_anonymizer.model_identity import verify_archive
-from pii_anonymizer.results import RESULT_COLUMNS, replace_rows
+from pii_pseudonymizer import gate, operating_points, registry, tracking
+from pii_pseudonymizer.model_identity import verify_archive
+from pii_pseudonymizer.results import RESULT_COLUMNS, replace_rows
 
 
 def _fixture_archive():
@@ -630,7 +630,7 @@ def test_unmapped_publication_retains_explicit_overrides(publication):
 
 
 def test_int8_publication_binds_archive_gate_selection_and_parent_run(publication, monkeypatch):
-    from pii_anonymizer.demo_students import CONTROL
+    from pii_pseudonymizer.demo_students import CONTROL
 
     p = publication
     parent = p.client.create_run(p.training.info.experiment_id, tags=TRAINING_TAGS)

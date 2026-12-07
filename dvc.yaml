@@ -1,14 +1,14 @@
 stages:
   train:
-    cmd: python -m pii_anonymizer.cloud_training
+    cmd: python -m pii_pseudonymizer.cloud_training
     deps:
       - data/train/teacher-v1.jsonl
       - scripts/training/job.yaml
       - scripts/training/train.py
-      - src/pii_anonymizer/cloud_training.py
-      - src/pii_anonymizer/teacher_labels.py
-      - src/pii_anonymizer/tracking.py
-      - src/pii_anonymizer/training_settings.py
+      - src/pii_pseudonymizer/cloud_training.py
+      - src/pii_pseudonymizer/teacher_labels.py
+      - src/pii_pseudonymizer/tracking.py
+      - src/pii_pseudonymizer/training_settings.py
     params:
       # Only the shared and CI settings are parameters of this stage.
       - training.seed
@@ -25,37 +25,37 @@ stages:
       - .pipeline/model.tar.gz
       - .pipeline/training.json
   evaluate:
-    cmd: python -m pii_anonymizer.training_pipeline evaluate
+    cmd: python -m pii_pseudonymizer.training_pipeline evaluate
     deps:
       # New checkpoints carry labels.json in the archive. Older teacher archives use teacher_labels.py.
       - .pipeline/model.tar.gz
       - data/test/t2-dev.jsonl
-      - src/pii_anonymizer/training_pipeline.py
-      - src/pii_anonymizer/evaluate.py
-      - src/pii_anonymizer/baselines.py
-      - src/pii_anonymizer/benchmark.py
-      - src/pii_anonymizer/metrics.py
-      - src/pii_anonymizer/model_identity.py
-      - src/pii_anonymizer/operating_points.py
-      - src/pii_anonymizer/results.py
-      - src/pii_anonymizer/spans.py
-      - src/pii_anonymizer/teacher_labels.py
+      - src/pii_pseudonymizer/training_pipeline.py
+      - src/pii_pseudonymizer/evaluate.py
+      - src/pii_pseudonymizer/baselines.py
+      - src/pii_pseudonymizer/benchmark.py
+      - src/pii_pseudonymizer/metrics.py
+      - src/pii_pseudonymizer/model_identity.py
+      - src/pii_pseudonymizer/operating_points.py
+      - src/pii_pseudonymizer/results.py
+      - src/pii_pseudonymizer/spans.py
+      - src/pii_pseudonymizer/teacher_labels.py
       - uv.lock
     outs:
       - .pipeline/evaluation
   gate:
-    cmd: python -m pii_anonymizer.training_pipeline gate
+    cmd: python -m pii_pseudonymizer.training_pipeline gate
     deps:
       - .pipeline/model.tar.gz
       - .pipeline/training.json
       - .pipeline/evaluation
       - data/test/t2-dev.jsonl
       - params.yaml
-      - src/pii_anonymizer/training_pipeline.py
-      - src/pii_anonymizer/gate.py
-      - src/pii_anonymizer/model_identity.py
-      - src/pii_anonymizer/operating_points.py
-      - src/pii_anonymizer/teacher_labels.py
-      - src/pii_anonymizer/tracking.py
+      - src/pii_pseudonymizer/training_pipeline.py
+      - src/pii_pseudonymizer/gate.py
+      - src/pii_pseudonymizer/model_identity.py
+      - src/pii_pseudonymizer/operating_points.py
+      - src/pii_pseudonymizer/teacher_labels.py
+      - src/pii_pseudonymizer/tracking.py
     outs:
       - .pipeline/gate.json

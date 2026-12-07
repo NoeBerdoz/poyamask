@@ -29,11 +29,11 @@ from unittest.mock import patch
 
 import uvicorn
 
-from pii_anonymizer import client, engine, model_delivery
-from pii_anonymizer.app import create_app
-from pii_anonymizer.local_model import LocalModel
-from pii_anonymizer.model_delivery import ModelStore
-from pii_anonymizer.spans import Span
+from pii_pseudonymizer import client, engine, model_delivery
+from pii_pseudonymizer.app import create_app
+from pii_pseudonymizer.local_model import LocalModel
+from pii_pseudonymizer.model_delivery import ModelStore
+from pii_pseudonymizer.spans import Span
 
 # What the fake model finds, with the placeholder types that engine.ask_model() returns.
 NAMES = {

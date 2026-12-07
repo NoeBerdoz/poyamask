@@ -34,9 +34,13 @@ from torch.optim import AdamW
 from torch.utils.data import RandomSampler
 
 if __package__:
-    from pii_anonymizer.teacher_labels import POLICY31, TARGETS, to_example
-    from pii_anonymizer.tracking import tracked_run
-    from pii_anonymizer.training_settings import DEFAULT_MACHINE, STANDARD_SCHEDULING, settings_for
+    from pii_pseudonymizer.teacher_labels import POLICY31, TARGETS, to_example
+    from pii_pseudonymizer.tracking import tracked_run
+    from pii_pseudonymizer.training_settings import (
+        DEFAULT_MACHINE,
+        STANDARD_SCHEDULING,
+        settings_for,
+    )
 else:
     from teacher_labels import POLICY31, TARGETS, to_example
     from tracking import tracked_run
@@ -338,9 +342,9 @@ def training_config(settings: dict, **overrides) -> TrainingConfig:
 def prepare_student_files(work: Path, pointer: Path, binding: dict) -> None:
     """Copy the additional inputs from the staged cloud directory onto worker disk."""
     staged = Path(binding["staged_directory"])
-    shutil.copytree(staged / "pii_anonymizer", work / "pii_anonymizer")
+    shutil.copytree(staged / "pii_pseudonymizer", work / "pii_pseudonymizer")
     if binding.get("source_checkpoint_sha256"):
-        from pii_anonymizer.student import QAT_SOURCE_NAME
+        from pii_pseudonymizer.student import QAT_SOURCE_NAME
 
         shutil.copyfile(staged / QAT_SOURCE_NAME, work / QAT_SOURCE_NAME)
     else:
@@ -398,7 +402,7 @@ def main(
         }
         cache = None
         if student:
-            from pii_anonymizer.student import (
+            from pii_pseudonymizer.student import (
                 INITIAL_MANIFEST,
                 QAT_CACHE_SHA256,
                 QAT_SOURCE_NAME,
@@ -410,8 +414,8 @@ def main(
                 verify_initial_checkpoint,
                 verify_screen_identity,
             )
-            from pii_anonymizer.student_loss import student_forward, training_examples
-            from pii_anonymizer.teacher_targets import CACHE, SUBSET_MD5, open_training_cache
+            from pii_pseudonymizer.student_loss import student_forward, training_examples
+            from pii_pseudonymizer.teacher_targets import CACHE, SUBSET_MD5, open_training_cache
 
             if data_md5 != SUBSET_MD5 or effective["machine"] != "l4" or len(train) != 50_000:
                 raise ValueError("Student jobs require the frozen v2 subset and L4")
@@ -427,7 +431,7 @@ def main(
                 verify_screen_identity(selection, revision, params_sha256)
             model_path = params_path.with_name("student-init")
             if qat:
-                from pii_anonymizer.student_qat import SCHEME
+                from pii_pseudonymizer.student_qat import SCHEME
 
                 source = params_path.with_name(QAT_SOURCE_NAME)
                 if inputs["source_checkpoint_sha256"] != QAT_SOURCE_SHA256:
@@ -509,8 +513,8 @@ def main(
         model = AutoExtractor.from_pretrained(str(model_path), **model_options).to("cuda")
         qat_modules = None
         if qat:
-            from pii_anonymizer.student import VOCAB_SIZES
-            from pii_anonymizer.student_qat import StudentQAT
+            from pii_pseudonymizer.student import VOCAB_SIZES
+            from pii_pseudonymizer.student_qat import StudentQAT
 
             if (
                 model.encoder.config.num_hidden_layers != 6

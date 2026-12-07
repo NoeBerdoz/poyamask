@@ -16,7 +16,7 @@ npm run export:seminar # PDF export, needs playwright-chromium
 
 Replace `seminar` with `final` for the final talk.
 
-The seminar deck is also online at https://noeberdoz.github.io/tsm-machledata-anonymizer/seminar/. The workflow `.github/workflows/slides.yml` publishes it again on every push to `main` that changes the slides.
+The seminar deck is also online at https://noeberdoz.github.io/poyamask/seminar/. The workflow `.github/workflows/slides.yml` publishes it again on every push to `main` that changes the slides.
 
 ## Seminar deck design
 

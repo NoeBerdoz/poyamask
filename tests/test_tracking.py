@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import mlflow
 import pytest
 
-from pii_anonymizer import tracking
+from pii_pseudonymizer import tracking
 
 SHA = "a" * 40
 DIGEST = "46fafb36a9b05bee9d58a075e206c3cb"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from generate_o4_requests import write_docx, write_pdf
 
-from pii_anonymizer.swiss import fake_value, format_iban, iban_number
+from pii_pseudonymizer.swiss import fake_value, format_iban, iban_number
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "test" / "o2_prompts"
 

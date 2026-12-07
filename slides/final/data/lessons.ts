@@ -66,4 +66,4 @@ export const LESSONS: Lesson[] = [
 // Cut on 7 December to keep the talk under 8 minutes: "Distillation paid off on new texts"
 // (80.7 vs 75.3, said on the T2-final slide), "Simple rounding won" (88.3 vs 86.7, said on the
 // quantization slide) and "Automation leaves a record" (0 of 2 installs without a passing gate,
-// NoeBerdoz/tsm-machledata-anonymizer#67, covered by goal O5).
+// NoeBerdoz/poyamask#67, covered by goal O5).
