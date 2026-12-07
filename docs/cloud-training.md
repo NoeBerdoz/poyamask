@@ -355,7 +355,7 @@ same-job recall and character precision. PASS is expected while the
 delivered student is the champion, because it ties itself. The founding
 static floors were 951/1,080 and 12,032/12,683 from Actions run 47450043902.
 That run applied the old release policy and failed it by eight entities
-against the published floor of 959/1,080. In W5 on the Apple M5 Max the
+against the published floor of 959/1,080. In W5 on an Apple silicon laptop the
 student scored 954/1,080, five entities short, and the shortfall triggered
 QAT. Only a fresh passing gate under the amended policy confirms release.
 The job measures the counts and times both models on the same CPU using the

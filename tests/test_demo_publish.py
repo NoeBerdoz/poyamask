@@ -258,7 +258,7 @@ def test_student_record_writes_measured_count_and_engine(runtime, engine, tmp_pa
     summary = Path("summary").read_text()
     assert "Measured recall on this runner: `889/1080`" in summary
     assert "floor `837/1080`" in summary
-    assert "Apple M5 Max reference `895/1080`" in summary
+    assert "Apple silicon reference `895/1080`" in summary
     assert f"int8 quantized engine: `{engine}`" in summary
     evidence = json.loads((demo.EVIDENCE / "gate.json").read_text())
     assert evidence["measured_recall"] == "889/1080"
