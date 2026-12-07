@@ -1,7 +1,7 @@
 // The first baselines: off-the-shelf detectors, before any training, on the two T1 candidate
 // samples and on our Swiss set. T2 is in progress, so nothing here is on T2-dev yet.
 // Sources on main: docs/baselines.md, docs/swiss-identifiers.md and results/summary.md
-// (PRs #28 and #34). Everything was measured on a development machine (Apple M5 Max), not on
+// (PRs #28 and #34). Everything was measured on a development machine (an Apple silicon laptop), not on
 // the reference laptop. Percentages are strict recall and character precision.
 
 export interface Detector {
@@ -96,7 +96,7 @@ export const subset200: Row200[] = [
   { name: 'App engine, qwen3:4b + rules', openpii: [62.4, 87.4], openpii500k: [63.5, 92.3], swiss251: 100.0, size: '2,497 MB' },
 ]
 
-// Latency on an Apple M5 Max, CPU, 4 threads: a temporary sample of 30 texts of the OpenPII-1M
+// Latency on an Apple silicon laptop, CPU, 4 threads: a temporary sample of 30 texts of the OpenPII-1M
 // 200-text subset, 5 warm-up calls, then 10 runs per text (300 timed calls). The official O3
 // numbers come from the reference laptop.
 export interface Latency {

@@ -16,7 +16,7 @@ To build our small model, we start from a bigger one: GLiNER2-PII. It finds pers
 [click] Why this one? We tested four tools before our training. It found the most: 81 percent.
 [click] But as published, it has two gaps. It misses 1 entity in 5, such as titles and ages. And it is heavy for a normal laptop: 1,244 megabytes. The next slide shows how we close both.
 
-If asked: how fast is it? On our development Mac (Apple M5 Max, CPU, 4 threads), GLiNER2-PII takes 138 ms at p95 per call, on texts of 12 to 177 words. The official numbers will come from the reference laptop.
+If asked: how fast is it? On our development Mac (an Apple silicon laptop, CPU, 4 threads), GLiNER2-PII takes 138 ms at p95 per call, on texts of 12 to 177 words. The official numbers will come from the reference laptop.
 
 If asked why not OpenAI's Privacy Filter: in our test setup, Privacy Filter finds fewer names and places. We did not use OpenAI's own decoder. GLiNER2-PII is also less than half the size.
 

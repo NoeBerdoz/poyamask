@@ -93,7 +93,7 @@ const mb = (v: number | null) => (v == null ? 'rules only' : v.toLocaleString('e
         <table class="tbl lat">
           <thead>
             <tr class="grp">
-              <th colspan="4">Apple M5 Max, 30 texts, CPU with 4 threads unless stated</th>
+              <th colspan="4">Apple silicon laptop, 30 texts, CPU with 4 threads unless stated</th>
             </tr>
             <tr>
               <th>Detector</th>

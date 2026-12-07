@@ -171,7 +171,7 @@ This rule covers NoeBerdoz/poyamask#70.
   compares every candidate with the current champion on frozen T2-dev in the
   CI job that applies the gate. We adopted this clarification after the
   old-policy evidence run. The locked founding champion protected 954/1,080
-  entities with character precision 12,052/12,724 on the Apple M5 Max with
+  entities with character precision 12,052/12,724 on an Apple silicon laptop with
   QNNPACK in W5. On hosted x86_64 CI it protected 951/1,080 with precision
   12,032/12,683. Against the published recall floor of 959/1,080, the
   shortfalls were five and eight entities respectively. The CI gate recorded
@@ -488,7 +488,7 @@ cover its later app release eligibility.
 
 ### O3 development timings
 
-Apple M5 Max timings are labelled “local CPU, not the reference laptop.”
+Apple silicon laptop timings are labelled “local CPU, not the reference laptop.”
 The int8 backend was QNNPACK. Distilled PTQ int8 was slower than the fp32
 teacher at p50 and p95 on this CPU. The Intel Core i7-1355U used oneDNN for
 int8. Each run timed 300 calls per point on the same 30 T2-dev texts.
