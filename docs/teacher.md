@@ -210,7 +210,7 @@ The sampler draws from the pinned public training splits with seed 4, using 80% 
 
 ## The run
 
-The teacher v1 was trained on 2026-11-28 by `cloud_training --full` at commit `8c76c9c` (MLflow run `dae301b6953445f3b756dccfa1995ba6`): 50,000 rows, 2 epochs, 12,359 updates in 2 h 39 (5,499 characters per second), 15.4 GB of GPU memory at most. The first full run had stopped at update 4,012: a batch of long documents ran out of GPU memory inside DeBERTa's TorchScript code, which raises a plain `RuntimeError` that GLiNER2 does not skip. The trainer now skips such a batch and counts it (`skipped_batches`), and stops on any other error. The teacher skipped 173 batches of 4 rows out of about 25,000, 0.7 % of the batches.
+The teacher v1 was trained on 2026-11-28 by `cloud_training --full` at commit `8c76c9c` (MLflow run `dae301b6953445f3b756dccfa1995ba6`): 50,000 rows, 2 epochs, 12,359 updates in 2 h 39 (5,499 characters per second), 15.4 GB of GPU memory at most. The first full run had stopped at update 4,012: a batch of long documents ran out of GPU memory inside DeBERTa's TorchScript code, which raises a plain `RuntimeError` that GLiNER2 does not skip. The trainer now skips such a batch and counts it (`skipped_batches`), and stops on any other error. The teacher skipped 173 batches of 4 rows (`skipped_batches` in `models/teacher-v1/training.json`). The run did not record how many batches it attempted, so the share of skipped batches is not given.
 
 `models/teacher-v1/` holds both archives, versioned with DVC (remote `data`), and the `training.json` of the run:
 
