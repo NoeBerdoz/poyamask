@@ -1,0 +1,37 @@
+{
+  "machine": "Darwin arm64, not the reference laptop",
+  "threads": 4,
+  "texts": 30,
+  "runs": {
+    "onnxruntime fp32": {
+      "calls": 300,
+      "p50_ms": 27.10297907469794,
+      "p95_ms": 40.11496669263579,
+      "p50_ms_per_100_words": 45.79089232371885,
+      "p95_ms_per_100_words": 383.671871968545
+    },
+    "onnxruntime int8": {
+      "calls": 300,
+      "p50_ms": 30.97962448373437,
+      "p95_ms": 45.79998503322713,
+      "p50_ms_per_100_words": 50.798271695384756,
+      "p95_ms_per_100_words": 433.76069852254454
+    },
+    "pytorch fp32": {
+      "calls": 300,
+      "p50_ms": 44.64772902429104,
+      "p95_ms": 59.41505000228062,
+      "p50_ms_per_100_words": 71.53159669426728,
+      "p95_ms_per_100_words": 585.6108985608444,
+      "runtime": "torch 2.15.0 local checkpoint"
+    },
+    "pytorch int8": {
+      "calls": 300,
+      "p50_ms": 106.36518796673045,
+      "p95_ms": 146.47607709048316,
+      "p50_ms_per_100_words": 171.66809386481532,
+      "p95_ms_per_100_words": 1351.6998781900234,
+      "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560"
+    }
+  }
+}

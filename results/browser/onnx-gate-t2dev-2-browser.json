@@ -1,0 +1,100 @@
+{
+  "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
+  "step": "8, browser-port amendment: equivalence of the frozen ONNX archive with the champion on T2-dev, scored with native basic after verifying browser parity",
+  "rule": "browser-equivalence",
+  "rule_text": "Browser-port amendment, 7 December 2026. The archive is scored with native ONNX Runtime at graph optimization level basic, with committed parity evidence for the archive and native runtime version against ORT Web 1.31.1 WASM at all, in the same run as the locked champion. It passes if its exact model-only strict recall minus the champion's same-run recall lies in [-3/1080, +4/1080], and separately its exact character precision minus the champion's same-run character precision lies in [12082/12818 - 12052/12724, 12083/12735 - 12052/12724], edges included. The band is the recorded spread of the champion file itself across CPUs, measured from this machine's counts (954/1080, 12052/12724). The champion must reproduce those counts in the run, the run must be on the Apple M5 Max, the unpacked files must fit 155,555,553 bytes, and an exclusive reservation permits one attempt under the rule per archive.",
+  "graph_optimization": "basic",
+  "verdict": "PASS",
+  "checks": {
+    "champion recall": {
+      "passed": true,
+      "detail": "candidate 952/1080 vs champion 954/1080",
+      "band": [
+        "-1/360",
+        "1/270"
+      ]
+    },
+    "champion character precision": {
+      "passed": true,
+      "detail": "candidate 12019/12688 vs champion 12052/12724",
+      "band": [
+        "-93896/20387029",
+        "65468/40510035"
+      ]
+    },
+    "model size": {
+      "passed": true,
+      "detail": "154729299 bytes <= 155555553 bytes"
+    },
+    "champion reproduces the band's reference": {
+      "passed": true,
+      "detail": "champion {'recall': '954/1080', 'char_precision': '12052/12724'} vs reference {'recall': '954/1080', 'char_precision': '12052/12724'}"
+    }
+  },
+  "not_checked_here": [
+    "teacher recall",
+    "Swiss recall",
+    "p95 latency"
+  ],
+  "candidate": {
+    "archive": "student-int8-weight-only-per-channel.tar.gz",
+    "archive_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "archive_bytes": 135583266,
+    "variant": "weight-only-per-channel",
+    "counts": {
+      "n_protected": 952,
+      "n_entities": 1080,
+      "correct_chars": 12019,
+      "predicted_chars": 12688
+    },
+    "recall": "952/1080",
+    "char_precision": "12019/12688",
+    "model_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "dataset_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+    "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 graph_optimization=basic onnx@154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+    "cpu": "Apple M5 Max",
+    "size_bytes": 154729299
+  },
+  "champion": {
+    "archive_sha256": "a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11",
+    "artifact_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "runtime_settings": {
+      "quantized_engine": "qnnpack",
+      "activation_range": "full",
+      "float_activation_layers": "6",
+      "torch_version": "2.15.0",
+      "machine": "arm64",
+      "cpu_model": "arm",
+      "cpu_vnni": "none",
+      "runner_os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+      "runner_image_version": "unknown"
+    },
+    "counts": {
+      "n_protected": 954,
+      "n_entities": 1080,
+      "correct_chars": 12052,
+      "predicted_chars": 12724
+    },
+    "recall": "954/1080",
+    "char_precision": "12052/12724",
+    "model_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "dataset_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+    "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "cpu": "Apple M5 Max",
+    "size_bytes": 154172538
+  },
+  "dataset": {
+    "name": "t2-dev.jsonl",
+    "sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a"
+  },
+  "choice_file": "results/browser/onnx-variant-choice-2.json",
+  "choice_commit": "928a27c55f0c3a442bdd9d9f75feda01fae50d4a",
+  "benchmark_job": "onnx-release-13c4f545-1ef3-418c-9ceb-9ee61be9e653",
+  "git_sha": "bcaf97fb39028454e6908494bb047ecadaf37661",
+  "machine": "arm64",
+  "python": "3.13.14",
+  "browser_parity": {
+    "file": "results/browser/onnx-runtime-parity-2.json",
+    "git_sha": "bcaf97fb39028454e6908494bb047ecadaf37661"
+  }
+}

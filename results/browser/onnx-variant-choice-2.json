@@ -1,0 +1,183 @@
+{
+  "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
+  "step": "7, second candidate: int8 weights with float compute, variant choice on validation",
+  "candidate": "weight-only",
+  "rule": "Second candidate, int8 weights expanded to float by DequantizeLinear, float compute. Pool the counts of T2-val and the public validation set. A variant meets the champion when its pooled model-only strict recall and, separately, its pooled character precision are each at least the champion's pooled fraction from the same run (exact fractions, equality passes). A variant whose unpacked archive files exceed 155,555,553 bytes is set aside first. If exactly one variant meets the champion, choose it. If both or neither do, choose the higher pooled recall, then the smaller size of the unpacked archive files, then weight-only-per-tensor.",
+  "datasets_sha256": {
+    "t2-val": "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+    "teacher-public-val": "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd"
+  },
+  "benchmark_job": "onnx-choice-87da02ec-2b22-4419-8a2a-b6cfd480e948",
+  "git_sha": "cae26f1cfb0d3d397ab45f82909329cb1e6e06e9",
+  "cpu": "Apple M5 Max",
+  "machine": "arm64",
+  "champion": {
+    "archive_sha256": "a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11",
+    "artifact_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+    "runtime": {
+      "quantized_engine": "qnnpack",
+      "activation_range": "full",
+      "float_activation_layers": "6",
+      "torch_version": "2.15.0",
+      "machine": "arm64",
+      "cpu_model": "arm",
+      "cpu_vnni": "none",
+      "runner_os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+      "runner_image_version": "unknown"
+    }
+  },
+  "pooled": {
+    "champion": {
+      "counts": {
+        "n_protected": 7474,
+        "n_entities": 8303,
+        "correct_chars": 86445,
+        "predicted_chars": 91471
+      },
+      "recall": "7474/8303",
+      "char_precision": "86445/91471"
+    },
+    "weight-only-per-tensor": {
+      "counts": {
+        "n_protected": 7470,
+        "n_entities": 8303,
+        "correct_chars": 86418,
+        "predicted_chars": 91510
+      },
+      "recall": "7470/8303",
+      "char_precision": "86418/91510"
+    },
+    "weight-only-per-channel": {
+      "counts": {
+        "n_protected": 7482,
+        "n_entities": 8303,
+        "correct_chars": 86475,
+        "predicted_chars": 91575
+      },
+      "recall": "7482/8303",
+      "char_precision": "86475/91575"
+    }
+  },
+  "meets_champion": {
+    "weight-only-per-tensor": {
+      "recall": false,
+      "char_precision": false
+    },
+    "weight-only-per-channel": {
+      "recall": true,
+      "char_precision": false
+    }
+  },
+  "per_dataset": {
+    "champion": {
+      "t2-val": {
+        "counts": {
+          "n_protected": 1299,
+          "n_entities": 1433,
+          "correct_chars": 19851,
+          "predicted_chars": 22009
+        },
+        "recall": "1299/1433",
+        "char_precision": "19851/22009",
+        "model_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+        "dataset_sha256": "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+        "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154172538
+      },
+      "teacher-public-val": {
+        "counts": {
+          "n_protected": 6175,
+          "n_entities": 6870,
+          "correct_chars": 66594,
+          "predicted_chars": 69462
+        },
+        "recall": "6175/6870",
+        "char_precision": "66594/69462",
+        "model_sha256": "442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+        "dataset_sha256": "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
+        "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154172538
+      }
+    },
+    "weight-only-per-tensor": {
+      "t2-val": {
+        "counts": {
+          "n_protected": 1305,
+          "n_entities": 1433,
+          "correct_chars": 19926,
+          "predicted_chars": 22141
+        },
+        "recall": "1305/1433",
+        "char_precision": "19926/22141",
+        "model_sha256": "b940537a218f4f8f2762cf40365d6c2b9b0ec736f4a334d27e5c93ce0176835a",
+        "dataset_sha256": "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+        "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 onnx@b940537a218f4f8f2762cf40365d6c2b9b0ec736f4a334d27e5c93ce0176835a",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154374967
+      },
+      "teacher-public-val": {
+        "counts": {
+          "n_protected": 6165,
+          "n_entities": 6870,
+          "correct_chars": 66492,
+          "predicted_chars": 69369
+        },
+        "recall": "6165/6870",
+        "char_precision": "66492/69369",
+        "model_sha256": "b940537a218f4f8f2762cf40365d6c2b9b0ec736f4a334d27e5c93ce0176835a",
+        "dataset_sha256": "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
+        "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 onnx@b940537a218f4f8f2762cf40365d6c2b9b0ec736f4a334d27e5c93ce0176835a",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154374967
+      }
+    },
+    "weight-only-per-channel": {
+      "t2-val": {
+        "counts": {
+          "n_protected": 1306,
+          "n_entities": 1433,
+          "correct_chars": 19934,
+          "predicted_chars": 22127
+        },
+        "recall": "1306/1433",
+        "char_precision": "19934/22127",
+        "model_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+        "dataset_sha256": "b670643cabc208a7d26634fbce15096c8c3daf43dfcfcfd5cb033937e769e8ca",
+        "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 onnx@154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154729299
+      },
+      "teacher-public-val": {
+        "counts": {
+          "n_protected": 6176,
+          "n_entities": 6870,
+          "correct_chars": 66541,
+          "predicted_chars": 69448
+        },
+        "recall": "6176/6870",
+        "char_precision": "66541/69448",
+        "model_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+        "dataset_sha256": "6c9cb1393281a8ed8fc54b0bcaeab394f7338de181946288d170507a914a22bd",
+        "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 onnx@154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+        "cpu": "Apple M5 Max",
+        "size_bytes": 154729299
+      }
+    }
+  },
+  "archives": {
+    "weight-only-per-tensor": {
+      "sha256": "b940537a218f4f8f2762cf40365d6c2b9b0ec736f4a334d27e5c93ce0176835a",
+      "bytes": 123772218
+    },
+    "weight-only-per-channel": {
+      "sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9",
+      "bytes": 135583266
+    }
+  },
+  "chosen": {
+    "variant": "weight-only-per-channel",
+    "archive_sha256": "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9"
+  }
+}

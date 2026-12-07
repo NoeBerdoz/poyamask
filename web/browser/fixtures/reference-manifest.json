@@ -1,0 +1,25 @@
+{
+  "invented": {
+    "file": "reference-invented.json",
+    "sha256": "f415cfdef1772c55bb810f7547fa29a9601978649fa0431282994c106429a168",
+    "texts": 5
+  },
+  "t2_dev": {
+    "file": "reference-t2-dev.json",
+    "sha256": "9b7b834d11730e6ea6eecaef10b4fa928ef95a0062fa4deed8afe1a2a730c53f",
+    "texts": 100,
+    "in_parity25": 20,
+    "source_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a"
+  },
+  "models": {
+    "fp32": {
+      "file": "student-fp32.onnx",
+      "sha256": "faf215a2b5ba92eaf759dc41b78213d9748de705596f6f3b2bdf839dddae74d4"
+    },
+    "int8": {
+      "file": "student-int8.onnx",
+      "sha256": "cf2c7bcb03e154d1ec9214359f0bee2f29e2174770bd96da691ac5add4c8c152"
+    }
+  },
+  "tokenizer_sha256": "718909348cb46b92c96a16b891ae827c6cbe7f16fec04c280ca82910f48e735f"
+}

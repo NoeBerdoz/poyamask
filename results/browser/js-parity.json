@@ -1,0 +1,508 @@
+{
+ "onnxruntime_web": "1.31.1",
+ "runtime": "Node 26, WebAssembly, 4 threads",
+ "offsets": "code points",
+ "engine": {
+  "cases": {
+   "mask": 65,
+   "detect": 4,
+   "restore": 86,
+   "skipped": 4,
+   "failed": 0
+  },
+  "corpus": {
+   "texts": 27,
+   "failed": 0
+  }
+ },
+ "invented": {
+  "fp32": {
+   "chunks": 8,
+   "spans": 188,
+   "score_max_abs_common_spans": 1.9073486328125e-06,
+   "span_differences": 0,
+   "differences_within_0_05_of_threshold": 0,
+   "chunks_equal": "5/5",
+   "ids_equal": "5/5",
+   "positions_equal": "5/5",
+   "words_equal": "5/5",
+   "chunk_spans_equal": "5/5",
+   "spans_equal": "5/5",
+   "masked_text_equal": "5/5",
+   "mask_equal": "5/5",
+   "replayed_mask_equal": "5/5",
+   "differences": []
+  },
+  "int8": {
+   "chunks": 8,
+   "spans": 188,
+   "score_max_abs_common_spans": 0.08216607570648193,
+   "span_differences": 11,
+   "differences_within_0_05_of_threshold": 1,
+   "chunks_equal": "5/5",
+   "ids_equal": "5/5",
+   "positions_equal": "5/5",
+   "words_equal": "5/5",
+   "chunk_spans_equal": "3/5",
+   "spans_equal": "3/5",
+   "masked_text_equal": "5/5",
+   "mask_equal": "5/5",
+   "replayed_mask_equal": "5/5",
+   "differences": [
+    {
+     "text": "multilingual",
+     "chunk": 0,
+     "span": "198:216:email",
+     "side": "python",
+     "p": 0.9851
+    },
+    {
+     "text": "multilingual",
+     "chunk": 0,
+     "span": "192:216:email",
+     "side": "js",
+     "p": 0.9827
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "160:170:date",
+     "side": "python",
+     "p": 0.5409
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "752:762:date",
+     "side": "python",
+     "p": 0.5895
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "909:924:date",
+     "side": "python",
+     "p": 0.5817
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "1343:1353:date",
+     "side": "python",
+     "p": 0.589
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "160:175:date",
+     "side": "js",
+     "p": 0.5427
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "752:767:date",
+     "side": "js",
+     "p": 0.5855
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "909:919:date",
+     "side": "js",
+     "p": 0.5956
+    },
+    {
+     "text": "long",
+     "chunk": 1,
+     "span": "1343:1358:date",
+     "side": "js",
+     "p": 0.6093
+    },
+    {
+     "text": "long",
+     "chunk": 3,
+     "span": "170:180:date",
+     "side": "python",
+     "p": 0.4058
+    }
+   ]
+  },
+  "transformers_tokenizer_agrees": "140/140"
+ },
+ "t2_dev": {
+  "fp32": {
+   "chunks": 100,
+   "spans": 1204,
+   "score_max_abs_common_spans": 3.874301910400391e-06,
+   "span_differences": 0,
+   "differences_within_0_05_of_threshold": 0,
+   "chunks_equal": "100/100",
+   "ids_equal": "100/100",
+   "positions_equal": "100/100",
+   "words_equal": "100/100",
+   "chunk_spans_equal": "100/100",
+   "spans_equal": "100/100",
+   "masked_text_equal": "100/100",
+   "mask_equal": "100/100",
+   "replayed_mask_equal": "100/100",
+   "parity25_subset": {
+    "chunks_equal": "20/20",
+    "ids_equal": "20/20",
+    "positions_equal": "20/20",
+    "words_equal": "20/20",
+    "chunk_spans_equal": "20/20",
+    "spans_equal": "20/20",
+    "masked_text_equal": "20/20",
+    "mask_equal": "20/20",
+    "replayed_mask_equal": "20/20"
+   },
+   "differences": []
+  },
+  "int8": {
+   "chunks": 100,
+   "spans": 1195,
+   "score_max_abs_common_spans": 0.15612637996673584,
+   "span_differences": 45,
+   "differences_within_0_05_of_threshold": 21,
+   "chunks_equal": "100/100",
+   "ids_equal": "100/100",
+   "positions_equal": "100/100",
+   "words_equal": "100/100",
+   "chunk_spans_equal": "69/100",
+   "spans_equal": "69/100",
+   "masked_text_equal": "82/100",
+   "mask_equal": "82/100",
+   "replayed_mask_equal": "100/100",
+   "parity25_subset": {
+    "chunks_equal": "20/20",
+    "ids_equal": "20/20",
+    "positions_equal": "20/20",
+    "words_equal": "20/20",
+    "chunk_spans_equal": "13/20",
+    "spans_equal": "13/20",
+    "masked_text_equal": "17/20",
+    "mask_equal": "17/20",
+    "replayed_mask_equal": "20/20"
+   },
+   "differences": [
+    {
+     "text": "t2-0003",
+     "chunk": 0,
+     "span": "90:99:first_name",
+     "side": "js",
+     "p": 0.4049
+    },
+    {
+     "text": "t2-0008",
+     "chunk": 0,
+     "span": "100:110:full_name",
+     "side": "python",
+     "p": 0.6688
+    },
+    {
+     "text": "t2-0008",
+     "chunk": 0,
+     "span": "100:105:full_name",
+     "side": "js",
+     "p": 0.6612
+    },
+    {
+     "text": "t2-0008",
+     "chunk": 0,
+     "span": "106:117:full_name",
+     "side": "js",
+     "p": 0.5562
+    },
+    {
+     "text": "t2-0020",
+     "chunk": 0,
+     "span": "230:233:street_address",
+     "side": "python",
+     "p": 0.4102
+    },
+    {
+     "text": "t2-0021-s0-ch",
+     "chunk": 0,
+     "span": "120:124:date",
+     "side": "js",
+     "p": 0.4188
+    },
+    {
+     "text": "t2-0022-s1-ch",
+     "chunk": 0,
+     "span": "555:579:iban",
+     "side": "python",
+     "p": 0.8703
+    },
+    {
+     "text": "t2-0022-s1-ch",
+     "chunk": 0,
+     "span": "555:581:iban",
+     "side": "js",
+     "p": 0.8138
+    },
+    {
+     "text": "t2-0025-s0-ch",
+     "chunk": 0,
+     "span": "359:375:ip_address",
+     "side": "python",
+     "p": 0.4356
+    },
+    {
+     "text": "t2-0025-s1-ch",
+     "chunk": 0,
+     "span": "359:375:ip_address",
+     "side": "js",
+     "p": 0.4639
+    },
+    {
+     "text": "t2-0030-s0-ch",
+     "chunk": 0,
+     "span": "123:135:last_name",
+     "side": "js",
+     "p": 0.4259
+    },
+    {
+     "text": "t2-0037-s0-ch",
+     "chunk": 0,
+     "span": "732:736:title",
+     "side": "python",
+     "p": 0.4564
+    },
+    {
+     "text": "t2-0037-s1-ch",
+     "chunk": 0,
+     "span": "390:408:street_address",
+     "side": "python",
+     "p": 0.4255
+    },
+    {
+     "text": "t2-0045-s0-ch",
+     "chunk": 0,
+     "span": "261:268:account_id",
+     "side": "js",
+     "p": 0.4204
+    },
+    {
+     "text": "t2-0045-s1-ch",
+     "chunk": 0,
+     "span": "261:268:account_id",
+     "side": "js",
+     "p": 0.461
+    },
+    {
+     "text": "t2-0047-s2-ch",
+     "chunk": 0,
+     "span": "58:66:date",
+     "side": "js",
+     "p": 0.4405
+    },
+    {
+     "text": "t2-0053-s0-ch",
+     "chunk": 0,
+     "span": "217:229:first_name",
+     "side": "python",
+     "p": 0.4034
+    },
+    {
+     "text": "t2-0053-s0-ch",
+     "chunk": 0,
+     "span": "508:515:last_name",
+     "side": "python",
+     "p": 0.4155
+    },
+    {
+     "text": "t2-0053-s1-ch",
+     "chunk": 0,
+     "span": "217:229:first_name",
+     "side": "js",
+     "p": 0.4243
+    },
+    {
+     "text": "t2-0053-s1-ch",
+     "chunk": 0,
+     "span": "508:515:last_name",
+     "side": "js",
+     "p": 0.4169
+    },
+    {
+     "text": "t2-0053-s2-ch",
+     "chunk": 0,
+     "span": "508:515:last_name",
+     "side": "js",
+     "p": 0.4299
+    },
+    {
+     "text": "t2-0054-s0-ch",
+     "chunk": 0,
+     "span": "161:169:account_id",
+     "side": "python",
+     "p": 0.4233
+    },
+    {
+     "text": "t2-0056-s2-ch",
+     "chunk": 0,
+     "span": "130:146:tax_number",
+     "side": "js",
+     "p": 0.478
+    },
+    {
+     "text": "t2-0058-s2-ch",
+     "chunk": 0,
+     "span": "157:170:national_id_number",
+     "side": "python",
+     "p": 0.4348
+    },
+    {
+     "text": "t2-0060-s1-ch",
+     "chunk": 0,
+     "span": "188:200:phone_number",
+     "side": "python",
+     "p": 0.9964
+    },
+    {
+     "text": "t2-0060-s1-ch",
+     "chunk": 0,
+     "span": "188:217:phone_number",
+     "side": "js",
+     "p": 0.9959
+    },
+    {
+     "text": "t2-0071",
+     "chunk": 0,
+     "span": "137:146:street_address",
+     "side": "js",
+     "p": 0.4252
+    },
+    {
+     "text": "t2-0080",
+     "chunk": 0,
+     "span": "195:205:date",
+     "side": "python",
+     "p": 0.5865
+    },
+    {
+     "text": "t2-0088",
+     "chunk": 0,
+     "span": "180:185:first_name",
+     "side": "python",
+     "p": 0.4249
+    },
+    {
+     "text": "t2-0091",
+     "chunk": 0,
+     "span": "82:97:full_name",
+     "side": "python",
+     "p": 0.8595
+    },
+    {
+     "text": "t2-0091",
+     "chunk": 0,
+     "span": "82:90:full_name",
+     "side": "js",
+     "p": 0.8622
+    },
+    {
+     "text": "t2-0091",
+     "chunk": 0,
+     "span": "91:97:full_name",
+     "side": "js",
+     "p": 0.8479
+    },
+    {
+     "text": "t2-0092",
+     "chunk": 0,
+     "span": "58:64:government_id",
+     "side": "python",
+     "p": 0.4005
+    },
+    {
+     "text": "t2-0094",
+     "chunk": 0,
+     "span": "58:64:account_id",
+     "side": "js",
+     "p": 0.4332
+    },
+    {
+     "text": "t2-0094",
+     "chunk": 0,
+     "span": "87:110:full_name",
+     "side": "js",
+     "p": 0.4795
+    },
+    {
+     "text": "t2-0096",
+     "chunk": 0,
+     "span": "139:149:full_name",
+     "side": "python",
+     "p": 0.8411
+    },
+    {
+     "text": "t2-0096",
+     "chunk": 0,
+     "span": "152:193:full_name",
+     "side": "python",
+     "p": 0.7599
+    },
+    {
+     "text": "t2-0096",
+     "chunk": 0,
+     "span": "139:157:full_name",
+     "side": "js",
+     "p": 0.8527
+    },
+    {
+     "text": "t2-0096",
+     "chunk": 0,
+     "span": "189:193:full_name",
+     "side": "js",
+     "p": 0.729
+    },
+    {
+     "text": "t2-0102",
+     "chunk": 0,
+     "span": "55:59:first_name",
+     "side": "python",
+     "p": 0.4204
+    },
+    {
+     "text": "t2-0102",
+     "chunk": 0,
+     "span": "116:120:postal_code",
+     "side": "python",
+     "p": 0.4939
+    },
+    {
+     "text": "t2-0107",
+     "chunk": 0,
+     "span": "37:43:full_name",
+     "side": "python",
+     "p": 0.4829
+    },
+    {
+     "text": "t2-0107",
+     "chunk": 0,
+     "span": "37:43:last_name",
+     "side": "python",
+     "p": 0.5307
+    },
+    {
+     "text": "t2-0116",
+     "chunk": 0,
+     "span": "352:363:full_name",
+     "side": "python",
+     "p": 0.404
+    },
+    {
+     "text": "t2-0118",
+     "chunk": 0,
+     "span": "304:312:title",
+     "side": "js",
+     "p": 0.5852
+    }
+   ]
+  },
+  "transformers_tokenizer_agrees": "4127/4127"
+ }
+}
