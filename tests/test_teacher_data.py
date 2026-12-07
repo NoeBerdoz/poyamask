@@ -84,6 +84,44 @@ def test_the_raw_t2_final_is_refused(tmp_path):
         teacher_data.main([str(tmp_path / "out.jsonl"), "--exclude", str(final)])
 
 
+@pytest.fixture
+def no_reads(tmp_path, monkeypatch):
+    """Run the CLI in an empty folder where reading any row fails the test."""
+    monkeypatch.chdir(tmp_path)
+
+    def read(*args, **kwargs):
+        raise AssertionError("a row was read before the guard")
+
+    monkeypatch.setattr(teacher_data, "read_jsonl", read)
+    monkeypatch.setattr(teacher_data.Holdout, "read", read)
+    monkeypatch.setattr(teacher_data, "load_train", read)
+    exclusion = tmp_path / "t1.jsonl"
+    exclusion.write_text("")
+    return exclusion
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["named", "symlink"])
+def test_a_t2_final_output_is_refused(no_reads, tmp_path, capsys, link):
+    final = tmp_path / "t2-final.jsonl"
+    final.write_text("")
+    out = final
+    if link:
+        out = tmp_path / "out.jsonl"
+        out.symlink_to(final)
+    with pytest.raises(SystemExit):
+        teacher_data.main([str(out), "--exclude", str(no_reads)])
+    assert "freeze side" in capsys.readouterr().err
+
+
+def test_a_raw_t2_final_as_manifest_is_refused(no_reads, tmp_path, capsys):
+    final = tmp_path / "t2-final.jsonl"
+    final.write_text("")
+    argv = [str(tmp_path / "out.jsonl"), "--exclude", str(no_reads)]
+    with pytest.raises(SystemExit):
+        teacher_data.main([*argv, "--exclude-manifest", str(final)])
+    assert "freeze side" in capsys.readouterr().err
+
+
 def test_an_unknown_label_stops_the_build():
     with pytest.raises(ValueError, match="FAVOURITECOLOUR"):
         check_labels([{"entities": [{"start": 0, "end": 1, "label": "FAVOURITECOLOUR"}]}])
