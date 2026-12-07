@@ -34,6 +34,8 @@ defineProps<{ v: ChatView }>()
 function cellIndex(parts: Part[], i: number) {
   return parts.slice(0, i).filter((p) => p.v).length
 }
+// the height of the line under the bubble once the values are replaced (two lines of text)
+const AS_SENT_H = 38
 const vis = (o: number) => ({ opacity: o, visibility: o > 0.001 ? ('visible' as const) : ('hidden' as const) })
 const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - o) * d).toFixed(1)}px)` })
 </script>
@@ -54,7 +56,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
       <article class="ad-turn" :style="rise(v.turn, 12)">
         <div class="ad-me">
           <div class="ad-bubble">
-            <span class="ad-scan" :style="{ opacity: Math.sin(Math.PI * v.scan).toFixed(3), transform: `translateX(${(v.scan * 470 - 70).toFixed(1)}px)` }" />
+            <span class="ad-scan" :style="{ opacity: Math.sin(Math.PI * v.scan).toFixed(3), transform: `translateX(${(v.scan * 400 - 70).toFixed(1)}px)` }" />
             <span class="ad-tx">
               <template v-for="(p, i) in v.prompt" :key="i">
                 <AppVal v-if="p.v" :val="p.v" v-bind="v.bubbleCells[cellIndex(v.prompt, i)]" tag />
@@ -62,7 +64,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
               </template>
             </span>
           </div>
-          <div class="ad-as-sent" :style="{ height: `${(22 * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
+          <div class="ad-as-sent" :style="{ height: `${(AS_SENT_H * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
             <p>Shown as the LLM will see it. Your values come back with the answer.</p>
           </div>
           <div class="ad-trail">
@@ -126,13 +128,14 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 }
 .ad-head {
   flex: none;
-  padding: 9px 20px 8px;
+  padding: 8px 14px 7px;
   border-bottom: 1px solid rgba(22, 22, 22, 0.08);
 }
 .ad-head .eyebrow {
   display: block;
   font-size: 12px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
 }
 .ad-scroll {
   position: relative;
@@ -149,12 +152,13 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 0 44px;
+  gap: 9px;
+  padding: 0 18px;
   text-align: center;
 }
 .ad-poya {
-  width: 410px;
+  width: 300px;
+  max-width: 100%;
   margin-bottom: 4px;
   --pa-ink: var(--ink);
   --pa-hole: var(--paper);
@@ -189,8 +193,8 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   inset: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 11px 20px 0;
+  gap: 10px;
+  padding: 10px 14px 0;
 }
 .ad-me {
   display: flex;
@@ -200,11 +204,11 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 .ad-bubble {
   position: relative;
   overflow: hidden;
-  max-width: 452px;
+  max-width: 100%;
   background: var(--ui);
   border-radius: 14px 14px 4px 14px;
-  padding: 8px 15px;
-  font-size: 18px;
+  padding: 7px 12px;
+  font-size: 18.5px;
   line-height: 1.7;
 }
 .ad-tx {
@@ -228,7 +232,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   font-size: 14px;
   line-height: 16px;
   color: var(--muted);
-  white-space: nowrap;
+  text-align: right;
 }
 .ad-trail {
   display: flex;
@@ -267,20 +271,20 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 
 .ad-bot {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
   align-items: start;
 }
 .ad-avatar {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
   background: var(--charcoal);
   color: var(--on-dark);
   display: grid;
   place-items: center;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 9.5px;
 }
 .ad-who {
   font-family: var(--mono);
@@ -314,8 +318,8 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   background: rgba(22, 22, 22, 0.07);
 }
 .ad-text {
-  font-size: 18px;
-  line-height: 1.62;
+  font-size: 18.5px;
+  line-height: 1.55;
 }
 .ad-note {
   display: flex;
@@ -339,10 +343,10 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 /* the composer */
 .ad-composer {
   flex: none;
-  margin: 0 18px 12px;
+  margin: 0 12px 10px;
   display: grid;
-  gap: 8px;
-  padding: 9px 9px 9px 14px;
+  gap: 6px;
+  padding: 8px 8px 8px 12px;
   border: 1px solid var(--hair);
   border-radius: 14px;
   background: var(--card);
@@ -352,7 +356,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 }
 .ad-ta {
   min-height: 27px;
-  font-size: 17px;
+  font-size: 17.5px;
   line-height: 1.55;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -393,8 +397,8 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   justify-content: center;
   gap: 9px;
   height: 34px;
-  min-width: 150px;
-  padding: 0 16px;
+  min-width: 96px;
+  padding: 0 14px;
   border-radius: 8px;
   background: var(--ink);
   color: var(--paper);

@@ -1,209 +1,226 @@
 <script setup lang="ts">
-// A laptop seen from the front and a little above: a dark screen bezel with its camera, the
-// screen, the hinge, the keyboard deck in perspective and the front edge, on a soft shadow.
-// The slot is laid out at its own size (w x h, in slide pixels) and scaled into the screen,
-// so the app inside keeps its layout and its clicks; only its size on the slide changes.
-// Use: <AppLaptop :w="1136" :h="432" :scale="0.9"> ...the app window... </AppLaptop>
-// Palette: ink and charcoal for the bezel, neutral greys for the aluminium (slides/seminar/THEME.md).
+// A laptop seen from the front and a little above, drawn to a real laptop's proportions: a 16:10
+// screen in a black glass bezel with its camera, a thin aluminium rim, the dark hinge, the
+// keyboard deck in perspective with its keys and trackpad, the front edge with its notch, and a
+// soft shadow on the table.
+// The slot is laid out at its own size (w x h, in slide pixels) and scaled into the screen, so
+// the app inside keeps its layout and its clicks; only its size on the slide changes. Give w and
+// h at 16:10 (w = 1.6 h) and the screen keeps a laptop's shape.
+// Use: <AppLaptop :w="800" :h="500" :scale="0.88"> ...the app window... </AppLaptop>
+// Palette: ink for the glass, the keys and the hinge, neutral greys for the aluminium
+// (slides/seminar/THEME.md). Only gradients, no filters, so the PDF export stays crisp.
 import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{ w: number; h: number; scale?: number }>(), { scale: 0.9 })
 
-const BEZEL_X = 12 // left and right bezel
+// the lid
+const RIM = 3 // the aluminium edge of the lid, seen around the glass
+const BEZEL_X = 11 // left and right bezel
 const BEZEL_TOP = 14 // the camera sits in it
-const BEZEL_BOTTOM = 12
-const SPREAD = 46 // how much wider the front edge of the base is than the screen, each side
-const DECK_H = 22 // the keyboard deck, foreshortened
-const EDGE_H = 8 // the front edge of the base
+const BEZEL_BOTTOM = 13
+const LID_R = 16 // outer corner radius of the lid
+// the base, seen from a little above: the deck is foreshortened and its front edge is nearer,
+// so it is drawn wider than the lid (perspective)
+const DECK_H = 62 // the keyboard deck from the hinge to the front, foreshortened
+const EDGE_H = 11 // the front face of the base
+const NEAR = 1.05 // how much wider the front of the base looks than its back
+const SHADOW = 12 // room under the base for the shadow on the table
 
-const screen = computed(() => ({ w: Math.round(props.w * props.scale), h: Math.round(props.h * props.scale) }))
-const lidW = computed(() => screen.value.w + 2 * BEZEL_X)
-const baseW = computed(() => lidW.value + 2 * SPREAD)
+const sw = computed(() => Math.round(props.w * props.scale))
+const sh = computed(() => Math.round(props.h * props.scale))
+const lidW = computed(() => sw.value + 2 * (BEZEL_X + RIM))
+const lidH = computed(() => sh.value + BEZEL_TOP + BEZEL_BOTTOM + 2 * RIM)
+const baseW = computed(() => Math.round(lidW.value * NEAR))
+const W = computed(() => baseW.value)
+const H = computed(() => lidH.value + DECK_H + EDGE_H + SHADOW)
+const lidX = computed(() => (W.value - lidW.value) / 2)
+const deckY = computed(() => lidH.value)
+const frontY = computed(() => lidH.value + DECK_H)
 
-// the keyboard: rows of keys drawn as quads, narrower at the back (top) than at the front
+// A point on the deck, from its real place: a across the width (0 left, 1 right) and u in depth
+// (0 at the hinge, 1 at the front edge). Nearer points are drawn lower and further apart.
+function deckPt(a: number, u: number): [number, number] {
+  const z = 1 - u * (1 - 1 / NEAR) // distance to the eye, 1 at the hinge
+  const k = 1 / z // 1 at the hinge, NEAR at the front
+  const x = W.value / 2 + (a - 0.5) * lidW.value * k
+  const y = deckY.value + (DECK_H * (k - 1)) / (NEAR - 1)
+  return [x, y]
+}
+const quad = (a0: number, a1: number, u0: number, u1: number) =>
+  [deckPt(a0, u0), deckPt(a1, u0), deckPt(a1, u1), deckPt(a0, u1)].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+
+// The keyboard of a 13-inch laptop: a short function row and five rows of keys, in key units
+// (each row is 14.5 units wide), drawn between 14 % and 60 % of the deck's depth.
+const KB = { a0: 0.075, a1: 0.925, u0: 0.14, u1: 0.6 }
+const ROWS: { h: number; keys: number[] }[] = [
+  { h: 0.55, keys: [1.5, ...Array(12).fill(1), 1] },
+  { h: 1, keys: [...Array(13).fill(1), 1.5] },
+  { h: 1, keys: [1.5, ...Array(13).fill(1)] },
+  { h: 1, keys: [1.75, ...Array(11).fill(1), 1.75] },
+  { h: 1, keys: [2.25, ...Array(10).fill(1), 2.25] },
+  { h: 1, keys: [1, 1, 1, 1.25, 5, 1.25, 1, 1, 1, 1] },
+]
 const keys = computed(() => {
-  const W = baseW.value
-  const xAt = (y: number, u: number) => {
-    // u in 0..1 across the deck at depth y (0 = back at the hinge, DECK_H = front)
-    const inset = SPREAD * (1 - y / DECK_H)
-    const left = inset + 34 * (1 - y / DECK_H) + 26 * (y / DECK_H)
-    const right = W - left
-    return left + (right - left) * u
-  }
-  const rows = [
-    { y0: 2.2, y1: 5.0, n: 15 },
-    { y0: 6.0, y1: 9.2, n: 14 },
-    { y0: 10.2, y1: 13.8, n: 13 },
-  ]
   const out: string[] = []
-  const gap = 0.16 // share of a key cell left empty
-  for (const r of rows) {
-    for (let i = 0; i < r.n; i++) {
-      const a = (i + gap / 2) / r.n
-      const b = (i + 1 - gap / 2) / r.n
-      out.push(
-        [
-          [xAt(r.y0, a), r.y0],
-          [xAt(r.y0, b), r.y0],
-          [xAt(r.y1, b), r.y1],
-          [xAt(r.y1, a), r.y1],
-        ]
-          .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
-          .join(' '),
-      )
+  const total = ROWS.reduce((s, r) => s + r.h, 0)
+  // the gaps stay wide enough to show each row and each key from the back of a room
+  const gapU = 0.34 // share of a row's depth between two rows
+  const gapA = 0.2 // gap between two keys, in key units
+  let depth = 0
+  for (const row of ROWS) {
+    const u0 = KB.u0 + ((KB.u1 - KB.u0) * depth) / total
+    const u1 = KB.u0 + ((KB.u1 - KB.u0) * (depth + row.h * (1 - gapU))) / total
+    depth += row.h
+    let at = 0
+    for (const k of row.keys) {
+      const a0 = KB.a0 + ((KB.a1 - KB.a0) * (at + gapA / 2)) / 14.5
+      const a1 = KB.a0 + ((KB.a1 - KB.a0) * (at + k - gapA / 2)) / 14.5
+      at += k
+      out.push(quad(a0, a1, u0, u1))
     }
-  }
-  // the space bar row: a long bar in the middle and short keys at the ends
-  const y0 = 14.8
-  const y1 = 18.6
-  for (const [a, b] of [
-    [0.005, 0.07],
-    [0.08, 0.145],
-    [0.155, 0.22],
-    [0.23, 0.77],
-    [0.78, 0.845],
-    [0.855, 0.92],
-    [0.93, 0.995],
-  ]) {
-    out.push(
-      [
-        [xAt(y0, a), y0],
-        [xAt(y0, b), y0],
-        [xAt(y1, b), y1],
-        [xAt(y1, a), y1],
-      ]
-        .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
-        .join(' '),
-    )
   }
   return out
 })
-
-const deck = computed(() => {
-  const W = baseW.value
-  return `${SPREAD},0 ${W - SPREAD},0 ${W},${DECK_H} 0,${DECK_H}`
+const pad = computed(() => quad(0.3, 0.7, 0.645, 0.955))
+// the front lip of the trackpad's glass, where it catches the light
+const padLip = computed(() => {
+  const [x0, y0] = deckPt(0.302, 0.947)
+  const [x1] = deckPt(0.698, 0.947)
+  return { x0, x1, y: y0 }
 })
+
+// the outline of the deck, and the front edge with its rounded bottom corners
+const deck = computed(() => {
+  const [x0, y0] = deckPt(0, 0)
+  const [x1] = deckPt(1, 0)
+  const [x2, y2] = deckPt(1, 1)
+  const [x3] = deckPt(0, 1)
+  return `M${x0.toFixed(1)} ${y0} L${x1.toFixed(1)} ${y0} L${x2.toFixed(1)} ${y2.toFixed(1)} L${x3.toFixed(1)} ${y2.toFixed(1)} Z`
+})
+const edge = computed(() => {
+  const y0 = frontY.value
+  const y1 = y0 + EDGE_H
+  const r = 7
+  return `M0 ${y0} H${W.value} V${y1 - r} Q${W.value} ${y1} ${W.value - r * 2} ${y1} H${r * 2} Q0 ${y1} 0 ${y1 - r} Z`
+})
+// the notch in the front edge where a thumb opens the lid
+const notch = computed(() => {
+  const c = W.value / 2
+  const y = frontY.value
+  return `M${c - 62} ${y} C${c - 46} ${y} ${c - 44} ${y + 3.4} ${c - 30} ${y + 3.4} H${c + 30} C${c + 44} ${y + 3.4} ${c + 46} ${y} ${c + 62} ${y} Z`
+})
+// the lid, its glass and the hinge under it
+const lid = computed(() => ({ x: lidX.value, w: lidW.value, h: lidH.value }))
+const glass = computed(() => ({ x: lidX.value + RIM, y: RIM, w: lidW.value - 2 * RIM, h: lidH.value - 2 * RIM }))
+const screen = computed(() => ({ x: lidX.value + RIM + BEZEL_X, y: RIM + BEZEL_TOP, w: sw.value, h: sh.value }))
+const hinge = computed(() => ({ x: lidX.value + 26, w: lidW.value - 52, y: lidH.value - 1 }))
 </script>
 
 <template>
-  <div class="lt" :style="{ width: `${baseW}px`, marginLeft: `calc(50% - ${baseW / 2}px)` }">
-    <div
-      class="lt-lid"
-      :style="{ width: `${lidW}px`, padding: `${BEZEL_TOP}px ${BEZEL_X}px ${BEZEL_BOTTOM}px` }"
-    >
-      <i class="lt-cam" aria-hidden="true" />
-      <div class="lt-screen" :style="{ width: `${screen.w}px`, height: `${screen.h}px` }">
-        <div class="lt-content" :style="{ width: `${w}px`, height: `${h}px`, transform: `scale(${scale})` }">
-          <slot />
-        </div>
-        <i class="lt-glass" aria-hidden="true" />
-      </div>
-    </div>
-    <svg
-      class="lt-base"
-      :width="baseW"
-      :height="DECK_H + EDGE_H"
-      :viewBox="`0 0 ${baseW} ${DECK_H + EDGE_H}`"
-      aria-hidden="true"
-    >
+  <div class="lt" :style="{ width: `${W}px`, height: `${H}px` }">
+    <svg class="lt-body" :width="W" :height="H" :viewBox="`0 0 ${W} ${H}`" aria-hidden="true">
       <defs>
+        <linearGradient id="lt-alu-lid" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#d9d8d3" />
+          <stop offset="1" stop-color="#b9b8b3" />
+        </linearGradient>
+        <linearGradient id="lt-glass" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#262625" />
+          <stop offset="0.45" stop-color="#141414" />
+          <stop offset="1" stop-color="#0e0e0e" />
+        </linearGradient>
         <linearGradient id="lt-deck" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#cfcec9" />
-          <stop offset="1" stop-color="#e6e5e0" />
+          <stop offset="0" stop-color="#c9c8c3" />
+          <stop offset="0.18" stop-color="#d9d8d3" />
+          <stop offset="1" stop-color="#e7e6e1" />
         </linearGradient>
         <linearGradient id="lt-edge" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#f3f2ee" />
-          <stop offset="0.45" stop-color="#c9c8c3" />
-          <stop offset="1" stop-color="#9c9b96" />
+          <stop offset="0" stop-color="#f4f3ef" />
+          <stop offset="0.3" stop-color="#cfcec9" />
+          <stop offset="1" stop-color="#9f9e99" />
+        </linearGradient>
+        <linearGradient id="lt-hinge" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#1a1a19" />
+          <stop offset="0.4" stop-color="#4b4a47" />
+          <stop offset="0.58" stop-color="#76746f" />
+          <stop offset="0.8" stop-color="#3b3a37" />
+          <stop offset="1" stop-color="#1f1f1e" />
+        </linearGradient>
+        <linearGradient id="lt-pad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#d3d2cd" />
+          <stop offset="1" stop-color="#dfded9" />
+        </linearGradient>
+        <radialGradient id="lt-shadow" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stop-color="#161616" stop-opacity="0.5" />
+          <stop offset="0.55" stop-color="#161616" stop-opacity="0.2" />
+          <stop offset="1" stop-color="#161616" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="lt-sides" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#161616" stop-opacity="0.09" />
+          <stop offset="0.16" stop-color="#161616" stop-opacity="0" />
+          <stop offset="0.84" stop-color="#161616" stop-opacity="0" />
+          <stop offset="1" stop-color="#161616" stop-opacity="0.09" />
+        </linearGradient>
+        <linearGradient id="lt-sheen" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#ffffff" stop-opacity="0.09" />
+          <stop offset="0.35" stop-color="#ffffff" stop-opacity="0" />
         </linearGradient>
       </defs>
-      <!-- the hinge shadow at the back of the deck -->
-      <polygon :points="deck" fill="url(#lt-deck)" />
-      <rect :x="SPREAD - 2" y="0" :width="baseW - 2 * SPREAD + 4" height="2.2" fill="#8f8e89" />
-      <polygon v-for="(p, i) in keys" :key="i" :points="p" class="lt-key" />
-      <!-- the trackpad -->
-      <polygon
-        :points="`${baseW / 2 - 92},19.4 ${baseW / 2 + 92},19.4 ${baseW / 2 + 96},${DECK_H} ${baseW / 2 - 96},${DECK_H}`"
-        fill="rgba(22,22,22,0.07)"
-      />
-      <!-- the front edge, with the notch to open the lid -->
-      <path
-        :d="`M0 ${DECK_H} H${baseW} V${DECK_H + EDGE_H - 5} Q${baseW} ${DECK_H + EDGE_H} ${baseW - 14} ${DECK_H + EDGE_H} H14 Q0 ${DECK_H + EDGE_H} 0 ${DECK_H + EDGE_H - 5} Z`"
-        fill="url(#lt-edge)"
-      />
-      <path
-        :d="`M${baseW / 2 - 64} ${DECK_H} h128 v1.6 q0 2.6 -4 2.6 h-120 q-4 0 -4 -2.6 Z`"
-        fill="#a9a8a3"
-      />
+
+      <!-- the shadow on the table: a wide soft one and a dark one where the base touches it -->
+      <ellipse :cx="W / 2" :cy="frontY + EDGE_H" :rx="W / 2 + 16" :ry="12" fill="url(#lt-shadow)" opacity="0.75" />
+      <ellipse :cx="W / 2" :cy="frontY + EDGE_H - 1" :rx="W / 2 - 4" :ry="5" fill="url(#lt-shadow)" />
+
+      <!-- the base: the deck, the keys, the trackpad, the front edge -->
+      <path :d="deck" fill="url(#lt-deck)" />
+      <path :d="deck" fill="url(#lt-sides)" />
+      <polygon v-for="(p, i) in keys" :key="i" :points="p" fill="#262625" />
+      <polygon :points="pad" fill="url(#lt-pad)" stroke="#b9b8b3" stroke-width="0.8" stroke-linejoin="round" />
+      <line :x1="padLip.x0" :x2="padLip.x1" :y1="padLip.y" :y2="padLip.y" stroke="#f6f5f1" stroke-width="0.8" stroke-opacity="0.9" />
+      <path :d="edge" fill="url(#lt-edge)" />
+      <line x1="7" :x2="W - 7" :y1="frontY + 0.4" :y2="frontY + 0.4" stroke="#ffffff" stroke-width="0.8" stroke-opacity="0.75" />
+      <path :d="notch" fill="#a9a8a3" />
+
+      <!-- the hinge between the lid and the deck: a dark metal bar with a lit middle -->
+      <rect :x="hinge.x" :y="hinge.y" :width="hinge.w" height="8" rx="4" fill="url(#lt-hinge)" />
+
+      <!-- the lid: aluminium rim, black glass, the camera -->
+      <rect :x="lid.x" y="0" :width="lid.w" :height="lid.h" :rx="LID_R" fill="url(#lt-alu-lid)" stroke="#161616" stroke-opacity="0.22" stroke-width="0.8" />
+      <rect :x="glass.x" :y="glass.y" :width="glass.w" :height="glass.h" :rx="LID_R - RIM" fill="url(#lt-glass)" />
+      <circle :cx="W / 2" :cy="RIM + BEZEL_TOP / 2" r="2.6" fill="#2c2c2b" />
+      <circle :cx="W / 2" :cy="RIM + BEZEL_TOP / 2" r="1.1" fill="#4a4a4f" />
+      <rect :x="screen.x - 1" :y="screen.y - 1" :width="screen.w + 2" :height="screen.h + 2" rx="3" fill="#050505" />
+      <!-- a faint reflection on the glass of the bezel, never over the app -->
+      <rect :x="glass.x" :y="glass.y" :width="glass.w" :height="glass.h" :rx="LID_R - RIM" fill="url(#lt-sheen)" />
     </svg>
-    <i class="lt-floor" aria-hidden="true" />
+
+    <div class="lt-screen" :style="{ left: `${screen.x}px`, top: `${screen.y}px`, width: `${screen.w}px`, height: `${screen.h}px` }">
+      <div class="lt-content" :style="{ width: `${w}px`, height: `${h}px`, transform: `scale(${scale})` }">
+        <slot />
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .lt {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  margin: 0 auto;
 }
-/* the lid: a dark bezel with a thin aluminium rim, like a real screen */
-.lt-lid {
-  position: relative;
-  box-sizing: content-box;
-  border-radius: 18px 18px 4px 4px;
-  background: linear-gradient(180deg, #2b2b2a 0%, #1a1a1a 100%);
-  box-shadow:
-    0 0 0 1.5px #b8b7b2,
-    0 0 0 2.5px rgba(22, 22, 22, 0.18),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    0 26px 40px -30px rgba(22, 22, 22, 0.55);
-}
-.lt-cam {
+.lt-body {
   position: absolute;
-  top: 5px;
-  left: 50%;
-  width: 5px;
-  height: 5px;
-  margin-left: -2.5px;
-  border-radius: 50%;
-  background: #3d3d3b;
-  box-shadow: 0 0 0 1.5px #232323;
+  left: 0;
+  top: 0;
+  display: block;
+  overflow: visible;
 }
 .lt-screen {
-  position: relative;
+  position: absolute;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 3px 3px 2px 2px;
   background: var(--card);
 }
 .lt-content {
   transform-origin: 0 0;
-}
-/* a faint reflection on the glass, never strong enough to dim the text */
-.lt-glass {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(118deg, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.07) 55.2%, rgba(255, 255, 255, 0) 80%);
-}
-.lt-base {
-  position: relative;
-  display: block;
-  margin-top: -1px;
-  overflow: visible;
-}
-.lt-key {
-  fill: rgba(22, 22, 22, 0.27);
-}
-/* the soft shadow the laptop casts on the table */
-.lt-floor {
-  position: absolute;
-  left: 4%;
-  right: 4%;
-  bottom: -9px;
-  height: 14px;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(22, 22, 22, 0.28), rgba(22, 22, 22, 0));
-  z-index: -1;
 }
 </style>

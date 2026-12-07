@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The right column of the simulated app, as in the real app's panel (web/index.html, Masking
-// and Pilot): each value found, its type and the placeholder sent in its place; then the model
-// in use, the masking time, and the CPU and memory of the app with their last 30 seconds.
+// and Pilot): each value found and the placeholder sent in its place (in this narrow panel the
+// placeholder names the type); then the model in use, the masking time, and the CPU and memory
+// of the app with their last 30 seconds.
 // Pure display: AppDemo.vue passes the state.
 import type { Val } from './sim'
 
@@ -35,7 +36,7 @@ const flap = (p: number) => ({
     <section class="ad-sec">
       <div class="ad-sec-h">
         <h3>Masking</h3>
-        <span class="ad-aux">{{ v.aux }}</span>
+        <span class="ad-aux ad-under">{{ v.aux }}</span>
       </div>
       <div class="ad-legend">
         <span class="ad-said"><span class="red">Red</span>: stays on this laptop</span>
@@ -44,7 +45,7 @@ const flap = (p: number) => ({
       <p v-if="v.empty" class="ad-empty">{{ v.empty }}</p>
       <ul v-else class="ad-ledger">
         <li v-for="r in v.rows" :key="r.val.ph" :style="{ ...vis(r.show), transform: `translateY(${((1 - r.show) * 5).toFixed(1)}px)` }">
-          <span class="ad-t"><span class="ad-src" :class="'ad-src-' + r.val.by" />{{ r.val.type }}</span>
+          <span class="ad-t"><span class="ad-src" :class="'ad-src-' + r.val.by" /><span class="ad-sr">{{ r.val.type }}</span></span>
           <span class="ad-v">{{ r.val.text }}</span>
           <span class="ad-slot">
             <span class="ad-skel" :style="{ opacity: 1 - r.chip }" />
@@ -61,10 +62,8 @@ const flap = (p: number) => ({
     <section class="ad-sec ad-pilot">
       <div class="ad-sec-h">
         <h3>Pilot</h3>
-        <span class="ad-aux">
-          <span class="ad-ver">{{ v.version }}</span>
-          <template v-if="v.live"><span class="ad-pulse" />live</template>
-        </span>
+        <span v-if="v.live" class="ad-aux"><span class="ad-pulse" />live</span>
+        <span class="ad-aux ad-under ad-ver">{{ v.version }}</span>
       </div>
       <div class="ad-chart-h">
         <span class="ad-ct">Masking time per message</span>
@@ -96,20 +95,22 @@ const flap = (p: number) => ({
   border-left: 1px solid var(--hair);
 }
 .ad-sec {
-  padding: 11px 16px 10px;
+  padding: 10px 12px 9px;
 }
 .ad-sec + .ad-sec {
   border-top: 1px solid var(--hair);
 }
 .ad-sec-h {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
+  gap: 2px 10px;
   margin-bottom: 6px;
 }
 .ad-sec-h h3 {
   margin: 0;
   font-size: 17px;
+  line-height: 1.25;
   font-weight: 500;
   letter-spacing: -0.005em;
 }
@@ -120,8 +121,14 @@ const flap = (p: number) => ({
   gap: 6px;
   font-family: var(--mono);
   font-size: 12px;
+  line-height: 1.4;
   color: var(--muted-2);
   white-space: nowrap;
+}
+/* in the narrow panel the figure under a title takes its own line */
+.ad-aux.ad-under {
+  flex-basis: 100%;
+  margin-left: 0;
 }
 .ad-legend {
   display: flex;
@@ -167,12 +174,22 @@ const flap = (p: number) => ({
 }
 .ad-ledger li {
   display: grid;
-  grid-template-columns: 70px minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   height: 32px;
   margin: 0;
+  line-height: 1.3;
   border-top: 1px solid rgba(22, 22, 22, 0.08);
+}
+/* in the narrow panel the placeholder names the type; the type stays for screen readers */
+.ad-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .ad-t {
   display: inline-flex;
@@ -196,7 +213,7 @@ const flap = (p: number) => ({
   background: var(--ink);
 }
 .ad-v {
-  font-size: 17px;
+  font-size: 17.5px;
   color: var(--red);
   white-space: nowrap;
   overflow: hidden;
@@ -211,7 +228,8 @@ const flap = (p: number) => ({
   grid-area: 1 / 1;
 }
 .ad-skel {
-  width: 70px;
+  justify-self: stretch;
+  min-width: 56px;
   height: 20px;
   border-radius: 4px;
   background: rgba(22, 22, 22, 0.07);
@@ -238,6 +256,7 @@ const flap = (p: number) => ({
   gap: 2px;
 }
 .ad-ver {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -250,8 +269,16 @@ const flap = (p: number) => ({
 .ad-chart-h {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: flex-end;
   gap: 8px;
+}
+.ad-chart-h .ad-ct {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+.ad-chart-h .ad-big {
+  flex: none;
 }
 .ad-ct {
   font-size: 14px;
@@ -278,8 +305,8 @@ const flap = (p: number) => ({
 }
 .ad-proc {
   display: grid;
-  grid-template-columns: 1.24fr 1fr;
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 8px;
 }
 .ad-spark {
   display: block;
@@ -300,7 +327,6 @@ const flap = (p: number) => ({
 }
 .ad-cap {
   margin-top: 3px;
-  white-space: nowrap;
   font-size: 12.5px;
   line-height: 1.3;
   color: var(--muted-2);

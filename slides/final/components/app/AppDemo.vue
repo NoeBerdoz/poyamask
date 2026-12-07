@@ -9,8 +9,9 @@
 //   4  the answer comes back with placeholders; the app puts the real values back
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show click 4.
-// The window sits in a laptop (./AppLaptop.vue), scaled to 0.9 so the prompt and the answer
-// stay above 16 px on the slide.
+// The window sits in a laptop with a 16:10 screen (./AppLaptop.vue): it is laid out at 800 x 500
+// and scaled to 0.88, and the prompt and the answer are set at 18.5 px so they stay above 16 px
+// on the slide.
 // Use: <AppDemo /> in a page with clicks: 4. Texts and curves: ./sim.ts. Numbers: data/app.ts.
 import { computed } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
@@ -215,7 +216,7 @@ const panel = computed(() => {
 
 <template>
   <div class="ad-demo" :style="{ opacity: fade }">
-    <AppLaptop :w="1136" :h="432" :scale="0.9">
+    <AppLaptop :w="800" :h="500" :scale="0.88">
       <Window class="ad-win" title="127.0.0.1:8501" tag="simulation">
         <template #bar><span class="todo-chip ad-illus">Speed, CPU, memory: illustration</span></template>
         <div class="ad-app">
@@ -230,12 +231,12 @@ const panel = computed(() => {
 
 <style scoped>
 .ad-demo {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 /* the browser window fills the laptop screen: no corners, border or shadow of its own */
 .ad-win {
-  --win-bar: 32px;
-  height: 432px;
+  --win-bar: 30px;
+  height: 500px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -249,7 +250,7 @@ const panel = computed(() => {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr) 344px;
+  grid-template-columns: 186px minmax(0, 1fr) 244px;
   font-family: var(--sans);
   font-size: 16px;
   line-height: 1.4;

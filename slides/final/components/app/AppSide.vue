@@ -66,8 +66,8 @@ defineProps<{ v: SideView }>()
 .ad-side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 12px 12px;
+  gap: 10px;
+  padding: 13px 8px 8px;
   min-height: 0;
   background: var(--paper);
   border-right: 1px solid var(--hair);
@@ -75,17 +75,19 @@ defineProps<{ v: SideView }>()
 .ad-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 4px;
+  gap: 7px;
+  padding: 0 3px;
 }
 .ad-brand strong {
   font-weight: 500;
-  font-size: 18px;
+  font-size: 17px;
+  white-space: nowrap;
   letter-spacing: -0.01em;
 }
 .ad-cow {
+  flex: none;
   display: inline-block;
-  width: 30px;
+  width: 27px;
   --pa-ink: var(--ink);
   --pa-hole: var(--paper);
   --pa-red: var(--ink);
@@ -102,7 +104,7 @@ defineProps<{ v: SideView }>()
   margin-top: auto;
   display: grid;
   gap: 8px;
-  padding: 10px 11px 11px;
+  padding: 10px 9px;
   border: 1px solid var(--hair);
   border-radius: 10px;
   background: var(--card);
@@ -159,8 +161,9 @@ defineProps<{ v: SideView }>()
   border-top: 1px solid var(--hair);
 }
 .ad-size {
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.3;
+  white-space: nowrap;
 }
 .ad-track {
   height: 7px;
@@ -188,10 +191,11 @@ defineProps<{ v: SideView }>()
 .ad-stats div {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 6px;
 }
 .ad-stats dt {
-  white-space: nowrap;
+  min-width: 0;
 }
 .ad-stats dd {
   margin: 0;
