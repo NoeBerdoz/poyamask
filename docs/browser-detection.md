@@ -184,7 +184,7 @@ The release job of `training.yml` would get a third dispatch choice, `evaluate: 
 4. **The rest of the gate.** The job adds the rows the gate already needs: `regex+onnx-int8` for Swiss recall, teacher v1 for the retention ratio and the 30-text p95 of both. `gate.py`'s `runtime_match` compares PyTorch int8 settings, so the browser file needs its own runtime record (`onnxruntime` version, execution provider, threads) beside the champion's; the champion and recall checks themselves are unchanged.
 5. **The record.** A PASS logs the archive's SHA-256, both rows and the runtime to MLflow. A FAIL publishes nothing and the step summary shows the counts.
 
-## The VPS demonstration
+## The live demonstration
 
 The page, the model files and the backend will run on a server of the project owner. The details of the server come later. Nothing is deployed before the owner says so.
 
