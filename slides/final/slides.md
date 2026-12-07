@@ -29,12 +29,13 @@ talk. The real app is shown only in the questions.
 Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran", "The
 recipe", "The theory" and "Facts" lines, the lines that start with a dash, and the demo's stage
 direction; whitespace-separated words, click markers excluded): 21, 46, 76 / 78, 96, 74 /
-120, 64 / 88, 88, 48, 55, 13, so 867 words (841 before revision 6, which moved the teacher's
-v1 to v2 story from the big picture to the fine-tuning slide and gave T2-final its frame;
+120, 69 / 88, 88, 48, 55, 13, so 872 words (841 before revision 6, which moved the teacher's
+v1 to v2 story from the big picture to the fine-tuning slide, gave T2-final its frame and
+said on the demo slide that its memory figures are measured;
 839 before the December 7 fix round; its
 qualifiers, such as "on T2-dev", "it detects" and "at p95 on our reference laptop", were paid
 for with shorter sentences on the same slides, not with faster speech). At 120 to 130 words a
-minute that is 6:40 to 7:13, which leaves about 12 to 45 seconds for the animations within
+minute that is 6:42 to 7:16, which leaves about 9 to 43 seconds for the animations within
 7:25. The targets sum to 7:25, so the buffer before the 7:30 limit is 5 seconds. Time one real read-through aloud, with the clicks, and write
 it here:
 measured read-through: [to measure].
