@@ -23,11 +23,8 @@ export const DISTILL_EXAMPLE: SceneWord[] = [
   { w: '4', right: 'ADDRESS', teacher: 0.62, first: 0.1, learned: 0.57 },
 ]
 
-// The quantization scene: what one weight takes before and after int8. A 32-bit float takes
-// 4 bytes and an int8 value 1 byte (that is what the names mean). "Most weights": the linear
-// weights and the word embedding go to int8, while biases, norms and the relative-position
-// weights stay in floating point (docs/distillation.md:890-895).
-export const WEIGHT_BYTES = { fp32: 4, int8: 1 }
+// The quantization scene's four weights and their scale: data/build.ts INT8_EXAMPLE, next to
+// the comment on how our int8 files are built.
 
 // Labels the pictures must show, so the drawn parts never read as measurements.
 //   scores    next to the distillation bars, visible on every click (the bars are drawn by hand);

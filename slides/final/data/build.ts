@@ -86,6 +86,55 @@ export const DISTILL = {
   screens: 8,
 }
 
+// The distillation recipe we used, for the theory on the distillation slide and the appendix.
+// Delivered student: params.yaml:142-149 (delivery: init first, vocabulary full, alpha 0.5,
+// ptq-int8, threshold 0.40), locked as student-first-full-a5 (docs/distillation.md:394).
+export const DISTILL_RECIPE = {
+  // docs/distillation.md:84-88, the loss:
+  //   L = alpha * BCE(student character probabilities, teacher character probabilities)
+  //     + (1 - alpha) * BCE(student span probabilities, gold span labels)
+  // BCE, binary cross-entropy: each label is its own yes-or-no score. No temperature and no KL
+  // divergence: the teacher's targets are already probabilities (docs/distillation.md:46-48).
+  loss: 'BCE',
+  // docs/distillation.md:46-48: a float32 probability per character and per label, the
+  // maximum sigmoid score over the teacher's spans of that label covering the character
+  soft: 'a probability for every character and every label',
+  // docs/distillation.md:93-94: gold targets of zero or one
+  gold: '0 or 1',
+  // params.yaml:148 (delivery alpha 0.5); docs/distillation.md:96-98: alpha 0 for the control
+  alpha: 0.5,
+  controlAlpha: 0,
+  // docs/distillation.md:125-126: the teacher is v2 run 2 (POLICY31 at 0.40)
+  teacher: 'teacher v2',
+  // docs/distillation.md:18 and 128, params.yaml:146: init "first" copies the teacher's layers
+  // 0 to 5 as the student's starting weights
+  init: "the teacher's layers 0 to 5",
+  // docs/distillation.md:22 and 129, params.yaml:147: the full kept-token list, 82,857 of the
+  // teacher's 250,112 tokens
+  vocabulary: '82,857',
+  vocabularyFull: '250,112',
+}
+
+// How int8 works in our files (PTQ, dynamic): src/pii_anonymizer/quantization.py:182-185
+// (quantize_dynamic with default_dynamic_qconfig for nn.Linear and
+// float_qparams_weight_only_qconfig for the word embedding), the same scheme as the QAT run
+// simulated (docs/distillation.md:889-895):
+//   - linear weights: signed int8, symmetric, one scale per matrix (per tensor), zero point 0,
+//     so weight = scale x integer, the integer from -128 to 127;
+//   - the inputs of those layers: unsigned int8, scaled on the fly for each input while the
+//     model runs (dynamic), so no calibration set;
+//   - the word table: unsigned int8 with a scale and a zero point for each row;
+//   - the six feed-forward output projections keep float activations (their weights stay int8):
+//     one outlier would set the scale of the whole input (docs/baselines.md:151,
+//     src/pii_anonymizer/quantize_gliner2.py:30, docs/distillation.md:891-892);
+//   - biases, norms and relative-position weights stay in floating point (docs/distillation.md:894).
+// The illustration on the quantization slide: four made-up weights of one matrix, not ours. The
+// largest, 1.27, sets the scale: 1.27 / 127 = 0.01. Each weight becomes round(weight / scale).
+export const INT8_EXAMPLE = {
+  weights: [0.823, -0.314, 0.052, -1.27],
+  scale: 0.01,
+}
+
 // Step 3, quantization. int8 after training (PTQ): most weights in 1 byte instead of 4, with
 // the int8 CPU loader (docs/distillation.md:895-899). Sizes: data/size.ts. Counts:
 // data/distillation.ts (DISTILLED.int8 954, CONTROL.int8 895, QAT_INT8 936).

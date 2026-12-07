@@ -66,14 +66,14 @@ Each step leaves a record, from the data to the app.
 <WorkflowScene :steps="steps" :intro="intro" :testset="testset" :example="example" :captions="captions" :rule="rule" :weaker="weaker" :student="student" champion="Champion" :next="next" :bar="bar" :approval="approval" :ship="ship" />
 
 <!--
-Target time 1:20. [speaker] Block 3 starts here: a new speaker.
+Target time 1:10. [speaker] Block 3 starts here: a new speaker.
 
-Our MLOps workflow, one step at a time. First the data: DVC keeps one exact version of each data set and model.
+Our MLOps workflow. First the data: DVC keeps one exact version of each data set and model.
 [click] Training runs as a Vertex AI job on one cloud GPU.
 [click] MLflow records every run: its settings, its scores and its model file.
-[click] Then the gate. A GitHub Actions job tests each model on our 1,080 test values. A value counts only when it is fully hidden. This weaker model hides 806. The demo pass mark is 837, so the gate refuses it.
-[click] Our student hides 954, that is 88.3 percent. It passes.
-[click] A test cannot see everything. Someone checks the result and the file, and GitHub logs who approved.
+[click] Then the gate. A GitHub Actions job tests each model on our 1,080 test values. This weaker model hides 806. The demo pass mark is 837, so the gate refuses it.
+[click] Our student hides 954. It passes.
+[click] Someone checks the result and the file, and GitHub logs who approved.
 [click] The registry gives the model a version.
 [click] The app checks the file's SHA-256 and installs only the exact file that passed.
 [click] Our student is now the champion. The next model must match it, in the same run.

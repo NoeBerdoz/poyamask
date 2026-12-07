@@ -1,17 +1,21 @@
 <script setup lang="ts">
 // Quantization as a paper cut: the big cow (the teacher, 32-bit weights) becomes our small,
-// slightly thin int8 student, while the size on disk runs down and one weight drops from 4 bytes
-// to 1. One idea per click:
-//   0  the teacher stands on the meadow; the size on disk and one weight of 4 bytes beside it
-//   1  three of the four bytes fall away, leaving their outlines, and "4 bytes each" is struck
-//      through beside "1 byte each", so the comparison stays in the printed final state; the
-//      cow shrinks and grows thin (its belly tucks up, its
-//      ribs and hip bones show), the size runs down to the student's and "8 times smaller"
-//      comes in with the teacher's size under it; a pale cut of the teacher stays behind, with
-//      its label dimmed, and our student's label comes in over the small cow
-//      as it shrinks, a few slivers of paper peel off its outline and fall, as if trimmed
-//   2  the result: a check rises over the small cow, its bell rings, and the share of test
-//      values it still hides comes in, with the teacher's beside it
+// slightly thin int8 student, while the size on disk runs down and four weights of one matrix
+// become whole numbers times one scale (the theory of int8). One idea per click:
+//   0  the teacher stands on the meadow; the size on disk, and four made-up weights of one
+//      matrix as 32-bit numbers beside it
+//   1  each weight turns into a whole number, one after the other (the decimal rolls up and out,
+//      the integer rolls in), the shared scale comes in after them, and the line under them
+//      says how a weight comes back (scale times the whole number) and what stays 32-bit; the
+//      cow shrinks and grows thin (its belly tucks up, its ribs and hip bones show), the size
+//      runs down to the student's and "8 times smaller" comes in with the teacher's size under
+//      it; a pale cut of the teacher stays behind, with its label dimmed, and our student's
+//      label comes in over the small cow; as it shrinks, a few slivers of paper peel off its
+//      outline and fall, as if trimmed
+//   2  the result: a check rises over the small cow, its bell rings, the share of test values
+//      it still hides comes in (rounded once after training, PTQ), with the teacher's beside it
+//      and the QAT result under it; a quiet line under the meadow says why the gate compares
+//      int8 models on one machine
 // The small cow is drawn so that its outline covers one eighth of the teacher's (linear scale
 // 0.3775 with the thin body, which covers 0.869 of the full one: 0.3775 x 0.3775 x 0.869 =
 // 1/8.07), as its file is 8.07 times smaller. Words and numbers come in as props from the page.
@@ -26,8 +30,11 @@ const props = defineProps<{
   to: { name: string; sub: string; mb: number } // our student
   smaller: string // such as 8 times smaller
   size: string // the label of the size, such as Size on disk
-  weight: { title: string; before: string; after: string; bytes: [number, number] } // one weight: 4 bytes, then 1
-  result: { title: string; value: string; note: string } // the share still hidden, and the teacher's
+  // four weights of one matrix (made up), the shared scale, and two lines: how a weight comes
+  // back from its whole number, and which parts become int8
+  int8: { title: string; weights: number[]; scale: number; back: string; scope: string }
+  result: { title: string; value: string; note: string; more?: string } // the share still hidden, the teacher's, and one line under it
+  foot?: string // one quiet line under the meadow on click 2
 }>()
 
 // ---------- the stage ----------
@@ -52,7 +59,7 @@ function target(n: number): Channels {
 }
 const beats: Record<number, Seg[]> = {
   1: [
-    { k: 'drop', to: 1, at: 0, dur: 900, ease: linear },
+    { k: 'drop', to: 1, at: 0, dur: 1500, ease: linear },
     { k: 's', to: 1, at: 120, dur: 1700, ease: inOutCubic },
     { k: 'run', to: 1, at: 120, dur: 1700, ease: inOutCubic },
     { k: 'fat', to: 0, at: 380, dur: 1500, ease: inOutCubic },
@@ -119,18 +126,25 @@ const slivers = computed(() =>
 
 // ---------- the numbers ----------
 const mbNow = computed(() => Math.round(props.from.mb + (props.to.mb - props.from.mb) * ch.run).toLocaleString('en-US'))
-// the bytes of one weight: the last three fall away, each turning as it drops, and leave their
-// outline behind, so the four places stay visible next to the one byte that is kept
-const bytes = computed(() =>
-  Array.from({ length: props.weight.bytes[0] }, (_, i) => {
-    if (i < props.weight.bytes[1]) return { o: 1, t: '', ghost: 0 }
-    const v = part(ch.drop, (i - 1) * 0.12, (i - 1) * 0.12 + 0.62)
-    const y = 70 * v * v, r = (i % 2 ? 1 : -1) * 34 * v
-    return { o: 1 - part(v, 0.5, 1), t: `translate(${(i - 1) * 6 * v}px, ${y.toFixed(1)}px) rotate(${r.toFixed(1)}deg)`, ghost: part(v, 0.25, 0.8) }
+// the weights: each 32-bit number rolls up and out while its whole number rolls in, one after
+// the other; the whole number is round(weight / scale), as the int8 converter does
+const minus = (v: number, digits: number) => (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits)
+const cells = computed(() =>
+  props.int8.weights.map((w, i) => {
+    const v = outCubic(part(ch.drop, 0.08 + i * 0.12, 0.08 + i * 0.12 + 0.4))
+    return {
+      f: minus(w, 3),
+      q: minus(Math.round(w / props.int8.scale), 0),
+      fo: { opacity: 1 - v, transform: `translateY(${(-14 * v).toFixed(1)}px)` },
+      qo: { ...vis(v), transform: `translateY(${(14 * (1 - v)).toFixed(1)}px)` },
+    }
   }),
 )
-// "4 bytes each" is struck through, then "1 byte each" comes in beside it
-const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
+const scaleIn = computed(() => {
+  const v = outCubic(part(ch.drop, 0.55, 0.85))
+  return { ...vis(v), transform: `translateX(${((1 - v) * -8).toFixed(1)}px)` }
+})
+const backIn = computed(() => vis(part(ch.drop, 0.7, 1)))
 </script>
 
 <template>
@@ -167,22 +181,23 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
         <div class="eyebrow">{{ size }}</div>
         <div class="mb">
           <span class="figure-num n">{{ mbNow }}</span><span class="u">MB</span>
-          <span class="tag" :style="{ ...vis(part(ch.tag, 0, 0.6)), transform: `scale(${(1.12 - 0.12 * outBack(part(ch.tag, 0, 1))).toFixed(3)})` }">{{ smaller }}</span>
+          <span class="side">
+            <span class="tag" :style="{ ...vis(part(ch.tag, 0, 0.6)), transform: `scale(${(1.12 - 0.12 * outBack(part(ch.tag, 0, 1))).toFixed(3)})` }">{{ smaller }}</span>
+            <span class="was" :style="vis(part(ch.tag, 0.2, 0.9))">{{ from.was }}</span>
+          </span>
         </div>
-        <div class="was" :style="vis(part(ch.tag, 0.2, 0.9))">{{ from.was }}</div>
       </div>
       <div class="block">
-        <div class="eyebrow">{{ weight.title }}</div>
-        <div class="bytes">
-          <span v-for="(b, i) in bytes" :key="i" class="slot">
-            <span class="byte-ghost" :style="{ opacity: b.ghost }" />
-            <span class="byte" :style="{ opacity: b.o, transform: b.t }" />
+        <div class="eyebrow">{{ int8.title }}</div>
+        <div class="weights">
+          <span v-for="(c, i) in cells" :key="i" class="cell figure-num">
+            <span class="cf" :style="c.fo">{{ c.f }}</span>
+            <span class="cq" :style="c.qo">{{ c.q }}</span>
           </span>
-          <span class="blabel">
-            <span class="bl before" :style="{ color: `color-mix(in srgb, var(--muted-2) ${Math.round(100 * strike)}%, var(--ink))` }">{{ weight.before }}<span class="strike" :style="{ transform: `scaleX(${strike.toFixed(3)})` }" /></span>
-            <span class="bl after" :style="vis(part(ch.drop, 0.55, 0.85))">{{ weight.after }}</span>
-          </span>
+          <span class="scale" :style="scaleIn"><span class="times">×</span><span class="figure-num">{{ int8.scale }}</span><span class="slabel">one shared scale</span></span>
         </div>
+        <div class="back" :style="backIn">{{ int8.back }}</div>
+        <div class="scope" :style="backIn">{{ int8.scope }}</div>
       </div>
       <div class="block res" :style="{ ...vis(ch.res), transform: `translateY(${((1 - ch.res) * 8).toFixed(1)}px)` }">
         <div class="eyebrow ink">{{ result.title }}</div>
@@ -190,8 +205,10 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
           <span class="figure-num rv">{{ result.value }}</span>
           <span class="rnote">{{ result.note }}</span>
         </div>
+        <div v-if="result.more" class="rmore">{{ result.more }}</div>
       </div>
     </div>
+    <div v-if="foot" class="foot" :style="vis(ch.res)">{{ foot }}</div>
   </div>
 </template>
 
@@ -248,12 +265,12 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
 
 .panel {
   position: absolute;
-  left: 748px;
-  top: 250px;
-  width: 460px;
+  left: 704px;
+  top: 206px;
+  width: 504px;
 }
 .block {
-  padding: 12px 0 14px;
+  padding: 10px 0 12px;
   border-top: 1px solid var(--hair);
 }
 .block:first-child {
@@ -269,7 +286,7 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
   margin-top: 4px;
 }
 .mb .n {
-  font-size: 84px;
+  font-size: 72px;
   line-height: 0.95;
 }
 .mb .u {
@@ -277,10 +294,17 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
   font-weight: 500;
   color: var(--muted);
 }
+/* the tag and the teacher's size, stacked beside the number */
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  align-self: center;
+  margin-left: 14px;
+}
 .tag {
   display: inline-block;
-  align-self: center;
-  margin-left: 10px;
   padding: 3px 10px 4px;
   white-space: nowrap;
   border: 1.5px solid var(--ink);
@@ -290,59 +314,66 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
   transform-origin: 0 50%;
 }
 .was {
-  margin-top: 6px;
   font-size: 20px;
   line-height: 1.3;
   color: var(--muted);
 }
-.bytes {
-  position: relative;
+.weights {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 44px;
-  margin-top: 8px;
+  gap: 8px;
+  height: 42px;
+  margin-top: 6px;
 }
-.slot {
+/* one weight: a paper tile; the 32-bit number and its whole number share it */
+.cell {
   position: relative;
   display: block;
-  width: 36px;
-  height: 36px;
+  width: 78px;
+  height: 40px;
+  overflow: hidden;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  background: var(--card);
+  font-size: 21px;
 }
-.byte,
-.byte-ghost {
+.cf,
+.cq {
   position: absolute;
   inset: 0;
-  border-radius: 3px;
-}
-.byte {
-  background: var(--ink);
-}
-.byte-ghost {
-  border: 1.5px dashed color-mix(in srgb, var(--ink) 45%, var(--paper));
-}
-.blabel {
   display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cf {
+  color: var(--muted);
+}
+.scale {
+  display: inline-flex;
   align-items: baseline;
-  gap: 12px;
-  margin-left: 14px;
+  gap: 6px;
+  margin-left: 4px;
   white-space: nowrap;
-}
-.bl {
   font-size: 22px;
-  line-height: 28px;
 }
-.bl.before {
-  position: relative;
+.times {
+  font-size: 22px;
 }
-.strike {
-  position: absolute;
-  left: -2px;
-  right: -2px;
-  top: 52%;
-  height: 2px;
-  background: currentColor;
-  transform-origin: 0 50%;
+.slabel {
+  font-size: 18px;
+  color: var(--muted);
+}
+.back {
+  margin-top: 6px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.scope {
+  margin-top: 0;
+  white-space: nowrap;
+  font-size: 18px;
+  line-height: 1.3;
+  color: var(--muted);
 }
 .rrow {
   display: flex;
@@ -356,6 +387,21 @@ const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
 }
 .rnote {
   font-size: 20px;
+  color: var(--muted);
+}
+.rmore {
+  margin-top: 6px;
+  font-size: 18px;
+  line-height: 1.3;
+}
+/* under the meadow, left of the page number: quiet, for the curious */
+.foot {
+  position: absolute;
+  left: 72px;
+  top: 652px;
+  white-space: nowrap;
+  font-size: 18px;
+  line-height: 1.3;
   color: var(--muted);
 }
 </style>

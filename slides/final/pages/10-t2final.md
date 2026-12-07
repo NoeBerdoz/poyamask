@@ -113,11 +113,11 @@ const rows = [
 </style>
 
 <!--
-Target time 0:35. [speaker] Block 4 starts here: a new speaker.
+Target time 0:30. [speaker] Block 4 starts here: a new speaker.
 
 T2-final is 100 new texts, never used for training or for our choices. We ran it once, on 7 December.
 Our student hid 80.7 percent, the public model 84.8. On new texts, we are below.
-[click] Distillation still helped: the control, trained on labels only, hid 75.3.
+[click] The control, without the teacher, hid 75.3.
 [click] With our regex, every Swiss AVS, IBAN and phone number was hidden. The final verdict is FAIL, and we report it.
 
 If asked why: we do not know yet. On T2-dev, our development texts, the gap was 0.5 points. Here it is 4.1. We changed no rule after we saw the result.

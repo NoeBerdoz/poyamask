@@ -28,5 +28,5 @@ Facts behind the slide, not to read aloud:
 - Illustration, not a measurement: the download speed and time left, and the CPU and memory curves. The real app, shown in the questions, measures its own values.
 - If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 14 today). In the presenter view, press G, type its number, press Enter.
 
-Sources: A simulation of our app. Real: archive size (DVC pointer), version, masking time (results/o3/o3-reference-timing.json). Illustration: speed, CPU, memory.
+Sources: A simulation of our app (the window bar says "Simulated replay"; the cloud AI line matches what we say on click 3). Real: archive size (DVC pointer), version, masking time (results/o3/o3-reference-timing.json). Illustration: speed, CPU, memory.
 -->

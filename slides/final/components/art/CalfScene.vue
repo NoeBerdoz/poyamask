@@ -18,8 +18,13 @@
 //      runs through the 50,000 training examples twice, and with each step the calf walks
 //      toward the cow; it ends close to the teacher (and nose to nose with the cow), not on it
 //   6  the result after int8, as two bars, on the side the calf has left: our student and the
-//      same student trained on the right answers alone; the calf gives a little hop and its
-//      bell rings, the cow nods
+//      same student trained on the right answers alone, and one line under them for the same
+//      pair on texts never used before; the calf gives a little hop and its bell rings, the cow
+//      nods
+// The theory rides on the same clicks, on the empty sky left of the card (the `loss` prop):
+//   4  the student's loss, written with the card's own keys: an ink bar for the teacher's
+//      scores, the bracket for the right answers, each with its weight
+//   5  why it helps, in one line
 // Words and numbers come in as props from the page; the slide's one red idea is the personal
 // values of the example, red from the moment the right answers show them, as on the recap slide.
 import { computed } from 'vue'
@@ -32,6 +37,9 @@ import { SCENE_TEXT } from '../../data/scenes'
 
 type Word = { w: string; right?: string; teacher: number; first: number; learned: number }
 type Row = { label: string; value: number; display: string; soft?: boolean }
+// One term of the loss: its weight, which of the card's keys it uses, and what it compares
+type Term = { w: string; key: 'ink' | 'bracket'; text: string } // key: the teacher's ink bar or the right answers' bracket
+type Loss = { title: string; terms: Term[]; note: string; whyTitle: string; why: string }
 const props = defineProps<{
   words: Word[] // the example sentence, word by word, with the drawn bar heights (0 to 1)
   teacher: { name: string; sub: string } // such as Teacher / 12 layers
@@ -40,7 +48,8 @@ const props = defineProps<{
   rightLabel: string // the name of the right answers row
   sure?: string // no longer drawn: the label next to the bars is SCENE_TEXT.scores, whole
   training: { rows: number; passes: number } // the training sentences and how many passes
-  result: { title: string; rows: Row[] } // the two bars of the last click
+  result: { title: string; rows: Row[]; more?: string } // the two bars of the last click, and a line under them
+  loss?: Loss // the theory of clicks 4 and 5, left of the card
 }>()
 
 // ---------- the stage ----------
@@ -66,12 +75,12 @@ const FIRS = [
 // ---------- states ----------
 const N = 6
 function target(n: number): Channels {
-  const c: Channels = { slip: 0, giveT: 0, giveS: 0, tb: 0, sb: 0, ra: 0, gap: 0, learn: 0, res: 0, nodT: 0, nodS: 0, hop: 0, ring: 0, nodT2: 0 }
+  const c: Channels = { slip: 0, giveT: 0, giveS: 0, tb: 0, sb: 0, ra: 0, gap: 0, learn: 0, res: 0, nodT: 0, nodS: 0, hop: 0, ring: 0, nodT2: 0, lo: 0, wy: 0 }
   if (n >= 1) c.slip = 1
   if (n >= 2) Object.assign(c, { tb: 1, giveT: 1 })
   if (n >= 3) Object.assign(c, { sb: 1, giveS: 1 })
-  if (n >= 4) Object.assign(c, { ra: 1, gap: 1 })
-  if (n >= 5) c.learn = 1
+  if (n >= 4) Object.assign(c, { ra: 1, gap: 1, lo: 1 })
+  if (n >= 5) Object.assign(c, { learn: 1, wy: 1 })
   if (n >= 6) c.res = 1
   for (let i = 0; i <= N; i++) c['c' + i] = i === Math.min(n, N) ? 1 : 0
   return c
@@ -85,8 +94,8 @@ const beats: Record<number, Seg[]> = {
   1: [...swap(1), { k: 'slip', to: 1, at: 0, dur: 1100, ease: linear }],
   2: [...swap(2), { k: 'giveT', to: 1, at: 0, dur: 620, ease: linear }, { k: 'tb', to: 1, at: 380, dur: 1100, ease: linear }, { k: 'nodT', to: 1, at: 0, dur: 800, ease: linear }],
   3: [...swap(3), { k: 'giveS', to: 1, at: 0, dur: 620, ease: linear }, { k: 'sb', to: 1, at: 380, dur: 1100, ease: linear }, { k: 'nodS', to: 1, at: 0, dur: 800, ease: linear }],
-  4: [...swap(4), { k: 'ra', to: 1, at: 0, dur: 700, ease: outCubic }, { k: 'gap', to: 1, at: 380, dur: 420, ease: outCubic }],
-  5: [...swap(5), { k: 'learn', to: 1, at: 0, dur: 2300, ease: linear }],
+  4: [...swap(4), { k: 'ra', to: 1, at: 0, dur: 700, ease: outCubic }, { k: 'gap', to: 1, at: 380, dur: 420, ease: outCubic }, { k: 'lo', to: 1, at: 0, dur: 900, ease: linear }],
+  5: [...swap(5), { k: 'learn', to: 1, at: 0, dur: 2300, ease: linear }, { k: 'wy', to: 1, at: 0, dur: 600, ease: linear }],
   6: [...swap(6), { k: 'res', to: 1, at: 0, dur: 900, ease: linear }, { k: 'hop', to: 1, at: 250, dur: 650, ease: linear }, { k: 'ring', to: 1, at: 300, dur: 1300, ease: linear }, { k: 'nodT2', to: 1, at: 150, dur: 900, ease: linear }],
 }
 const { ch, fade } = useBeats({ target, beats })
@@ -215,6 +224,15 @@ const resRow = (i: number) => {
   const v = part(ch.res, 0.12 + i * 0.16, 0.6 + i * 0.16)
   return { ...vis(ease(v * 1.6)), transform: `translateY(${((1 - ease(v)) * 6).toFixed(1)}px)` }
 }
+// the theory: the title, then each term slides in after the other, then the note
+const lossPart = (i: number) => {
+  const v = ease(part(ch.lo, i * 0.18, i * 0.18 + 0.5))
+  return { ...vis(v), transform: `translateX(${((1 - v) * -10).toFixed(1)}px)` }
+}
+const whyPart = computed(() => {
+  const v = ease(ch.wy)
+  return { ...vis(v), transform: `translateY(${((1 - v) * 6).toFixed(1)}px)` }
+})
 const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0.2 + i * 0.16, 0.85 + i * 0.16))
 </script>
 
@@ -300,6 +318,24 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
       </g>
     </svg>
 
+    <!-- 4 and 5: the theory, on the sky left of the card -->
+    <div v-if="loss" class="theory">
+      <div class="eyebrow ink" :style="lossPart(0)">{{ loss.title }}</div>
+      <div class="terms">
+        <div v-for="(t, i) in loss.terms" :key="i" class="term" :style="lossPart(i + 1)">
+          <span class="op mono">{{ i === 0 ? '' : '+' }}</span>
+          <span class="tw figure-num">{{ t.w }} ×</span>
+          <span class="key" :class="'k-' + t.key" aria-hidden="true"><i /></span>
+          <span class="tt">{{ t.text }}</span>
+        </div>
+      </div>
+      <div class="tnote mono" :style="lossPart(loss.terms.length + 1)">{{ loss.note }}</div>
+      <div class="why" :style="whyPart">
+        <div class="eyebrow ink">{{ loss.whyTitle }}</div>
+        <p>{{ loss.why }}</p>
+      </div>
+    </div>
+
     <!-- 6: the result after int8 -->
     <div class="result">
       <div class="eyebrow ink" :style="resRow(0)">{{ result.title }}</div>
@@ -308,6 +344,7 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
         <span class="rtrack"><span class="rfill" :style="{ transform: `scaleX(${resBar(i, r.value).toFixed(4)})` }" /></span>
         <span class="rv figure-num">{{ r.display }}</span>
       </div>
+      <div v-if="result.more" class="rmore" :style="resRow(result.rows.length + 1)">{{ result.more }}</div>
     </div>
   </div>
 </template>
@@ -549,6 +586,76 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
   color: var(--ink);
 }
 
+/* the theory, left of the card */
+.theory {
+  position: absolute;
+  left: 72px;
+  top: 180px;
+  width: 334px;
+}
+.terms {
+  margin-top: 10px;
+}
+.term {
+  display: grid;
+  grid-template-columns: 12px 46px 24px 1fr;
+  align-items: center;
+  column-gap: 5px;
+  min-height: 30px;
+}
+.op {
+  font-size: 20px;
+  color: var(--ink);
+}
+.tw {
+  font-size: 20px;
+  white-space: nowrap;
+}
+.tt {
+  font-size: 18px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+/* the card's own keys: the teacher's ink bar and the bracket of the right answers */
+.key {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 20px;
+}
+.key.k-ink i {
+  display: block;
+  width: 7px;
+  height: 18px;
+  background: var(--ink);
+}
+.key.k-bracket i {
+  display: block;
+  width: 22px;
+  height: 7px;
+  margin-bottom: 6px;
+  border: 1.5px solid var(--ink);
+  border-top: none;
+  border-radius: 0 0 2px 2px;
+}
+.tnote {
+  margin-top: 6px;
+  padding-left: 20px;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.why {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.why p {
+  margin: 4px 0 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
 /* the result */
 .result {
   position: absolute;
@@ -584,6 +691,12 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
 .soft .rl,
 .soft .rv {
   color: var(--muted);
+}
+.rmore {
+  margin-top: 12px;
+  font-size: 18px;
+  line-height: 1.3;
+  color: var(--ink);
 }
 .rv {
   font-size: 26px;

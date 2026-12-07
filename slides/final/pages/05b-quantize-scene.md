@@ -6,11 +6,12 @@ clicks: 2
 
 <script setup lang="ts">
 // Numbers: data/size.ts (SIZE_PATH: the teacher's and the student's exact bytes and layers,
-// STUDENT_TIMES_SMALLER), data/distillation.ts (DISTILLED.int8: T2-dev recall after int8),
-// data/scenes.ts (the bytes of one weight before and after int8).
+// STUDENT_TIMES_SMALLER), data/distillation.ts (DISTILLED.int8 after PTQ and QAT_INT8: T2-dev
+// recall), data/build.ts (INT8_EXAMPLE: four made-up weights and their scale, and the comment
+// above it: how our int8 files are built, with its sources).
 import { SIZE_PATH, STUDENT_TIMES_SMALLER } from '../data/size'
-import { DISTILLED } from '../data/distillation'
-import { WEIGHT_BYTES } from '../data/scenes'
+import { DISTILLED, QAT_INT8 } from '../data/distillation'
+import { INT8_EXAMPLE } from '../data/build'
 import { pct } from '../data/util'
 
 const teacher = SIZE_PATH[0]
@@ -20,26 +21,46 @@ const from = { name: 'Teacher', sub: `${teacher.layers} layers, 32-bit`, mb: tea
 const to = { name: 'Our student', sub: `${ours.layers} layers, int8`, mb: ours.bytes / 1e6 }
 // 8.07 printed as "8 times": the headline and the tag say it in words
 const smaller = `${Math.floor(Number(STUDENT_TIMES_SMALLER))} times smaller`
-const weight = { title: 'Most weights', before: `${WEIGHT_BYTES.fp32} bytes each`, after: `${WEIGHT_BYTES.int8} byte each`, bytes: [WEIGHT_BYTES.fp32, WEIGHT_BYTES.int8] as [number, number] }
-const result = { title: 'Test values still hidden', value: pct(DISTILLED.int8.recall), note: `the teacher: ${pct(teacher.t2dev)}` }
+// int8 in one matrix: the weights are made up (data/build.ts INT8_EXAMPLE), the rule is ours:
+// one scale per matrix for the linear layers, one per row for the word table; biases and norms
+// stay 32-bit (src/pii_anonymizer/quantization.py:182-185, docs/distillation.md:889-895)
+const int8 = {
+  title: 'Four weights of one matrix, illustrative',
+  weights: INT8_EXAMPLE.weights,
+  scale: INT8_EXAMPLE.scale,
+  back: 'weight ≈ scale × whole number (−128 to 127)',
+  scope: 'Linear layers and word table. Biases and norms stay 32-bit.',
+}
+const result = {
+  title: 'Rounded after training (PTQ), still hidden',
+  value: pct(DISTILLED.int8.recall),
+  note: `the teacher: ${pct(teacher.t2dev)}`,
+  more: `Rounding while training (QAT): ${pct(QAT_INT8.recall)}. We kept PTQ.`,
+}
+// docs/distillation.md:218-234, data/champion.ts CLOUD_RANGE: int8 counts move with the CPU
+const foot = 'int8 math differs a little between CPUs: our release check compares models on one machine.'
 </script>
 
 # Our int8 student is *8 times smaller* than the teacher
 
-Most weights take 1 byte instead of 4, with half the layers and a smaller dictionary.
+Half the layers, a smaller dictionary, and whole numbers for most weights.
 
-<ShrinkScene :from="from" :to="to" :smaller="smaller" size="Size on disk" :weight="weight" :result="result" />
+<ShrinkScene :from="from" :to="to" :smaller="smaller" size="Size on disk" :int8="int8" :result="result" :foot="foot" />
 
 <!--
-Target time 0:35. [speaker] Block 2 continues.
+Target time 0:45. [speaker] Block 2 continues.
 
-Step 3, quantization. Our teacher weighs 1,244 megabytes. Each weight takes 4 bytes.
-[click] After training, we round most weights to 1 byte. With half the layers and a smaller dictionary, the model gets small and thin: 154 megabytes, 8 times smaller.
-[click] And it still hides 88.3 percent of the test values.
+Step 3, quantization. Our teacher weighs 1,244 megabytes.
+[click] Int8 turns each weight into a whole number, times one scale for the matrix. Biases and norms stay 32-bit. With half the layers and a smaller dictionary: 154 megabytes, 8 times smaller.
+[click] We round once, after training: it still hides 88.3 percent. Rounding during training gave 86.7, so we kept the first. Int8 math differs between CPUs, so our release check compares on one machine.
 
-How it ran (MLOps): we round after training (PTQ), on CPU, with no new training job. Training with the rounding (QAT) kept 86.7 percent (936 values), so we dropped it. The teacher hides 91.8 percent.
-If asked, the CPU surprise: int8 counts depend on the CPU. The same file found 951 to 958 values on different cloud CPUs. So our gate scores the new model and the champion in the same run, on one machine (pull request 154).
-If asked: the size path is 1,244 MB for the teacher, 720 MB with the smaller dictionary, 197 MB in int8, and 154 MB with 6 layers.
-If asked: PTQ means post-training quantization, QAT quantization-aware training. Biases and norms stay 32-bit, so "most weights".
-Sources: docs/distillation.md (sizes in exact bytes, PTQ, QAT, the int8 loader), NoeBerdoz/tsm-machledata-anonymizer#154, data/size.ts, data/distillation.ts, data/champion.ts.
+The theory, if asked (appendix "Distillation and quantization, the theory we used"):
+- Linear layers: signed int8, symmetric, one scale per weight matrix (per tensor), zero point 0. The largest weight sets the scale: scale = largest absolute weight / 127, and weight = scale x integer. The four weights on the slide are made up to show it.
+- Their inputs are rounded to 8 bits too, on the fly for each text (dynamic quantization), so we need no calibration set. Exception: the six feed-forward output projections keep 32-bit inputs, because one outlier would set the scale for the whole input and erase small values.
+- The word table: 8 bits with its own scale and zero point for each row. Biases, norms and the relative-position weights stay 32-bit.
+- PTQ is post-training quantization: we convert the trained model once, on CPU, with no new training job. QAT, quantization-aware training, simulates the int8 rounding during one more epoch: it kept 936 values against 954 for PTQ.
+If asked, the CPU surprise: int8 counts depend on the CPU's int8 kernels. The same file found 951 to 958 values on different cloud CPUs. So our gate scores the new model and the champion in the same run, on one machine (pull request 154).
+If asked: the size path is 1,244 MB for the teacher, 720 MB with the smaller dictionary, 197 MB in int8, and 154 MB with 6 layers. A 32-bit weight takes 4 bytes, an int8 one 1 byte.
+If asked: the teacher hides 91.8 percent.
+Sources: src/pii_anonymizer/quantization.py (quantize_weights, lines 182 to 185), src/pii_anonymizer/quantize_gliner2.py (line 30), docs/distillation.md (lines 889 to 895, sizes in exact bytes, PTQ, QAT), docs/baselines.md (line 151), NoeBerdoz/tsm-machledata-anonymizer#154, data/size.ts, data/distillation.ts, data/build.ts, data/champion.ts.
 -->

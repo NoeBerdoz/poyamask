@@ -160,7 +160,7 @@ const chat = computed(() => {
     asSent: ch.asSent,
     trail: steps.map((text, i) => ({ text, on: i < trail - 1 || trail >= 4, cur: trail < 4 && i === trail - 1 })),
     bot: ch.bot,
-    via: "The LLM answers through the project's backend server. Both see only placeholders.",
+    via: 'The cloud AI writes the answer. It sees only placeholders.',
     waiting: 1 - clamp01(ch.answer / 0.4),
     answer: clamp01((ch.answer - 0.3) / 0.7),
     answerParts: ANSWER,
@@ -217,8 +217,8 @@ const panel = computed(() => {
 <template>
   <div class="ad-demo" :style="{ opacity: fade }">
     <AppLaptop :w="800" :h="500" :scale="0.88">
-      <Window class="ad-win" title="127.0.0.1:8501" tag="simulation">
-        <template #bar><span class="todo-chip ad-illus">Speed, CPU, memory: illustration</span></template>
+      <Window class="ad-win" title="127.0.0.1:8501">
+        <template #bar><span class="ad-sim">Simulated replay</span></template>
         <div class="ad-app">
           <AppSide :v="side" />
           <AppChat :v="chat" />
@@ -241,10 +241,12 @@ const panel = computed(() => {
   border-radius: 0;
   box-shadow: none;
 }
-/* the honesty label, in the deck's dashed chip for what is not measured */
-.ad-illus {
+/* the one honesty marker: quiet, in the bar's own grey, so it is read but does not alarm;
+   the notes say what is illustrative (speed, CPU and memory) */
+.ad-sim {
   font-size: 14px;
-  padding: 2px 9px 3px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .ad-app {
   position: absolute;

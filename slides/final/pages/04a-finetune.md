@@ -33,9 +33,9 @@ Each version was one Vertex AI job on versioned data, tracked in MLflow.
 </div>
 
 <!--
-Target time 0:40. [speaker] Block 2 starts here: a new speaker.
+Target time 0:35. [speaker] Block 2 starts here: a new speaker.
 
-Step 1, the teacher. Why fine-tune? The public model misses values we must protect. It found 14.5 percent of titles and 5 percent of ages: it has no label for them. On our Swiss set it hid 78.3 percent. A better teacher also gives the student better targets. Each version was one Vertex AI job, tracked in MLflow.
+Step 1, the teacher. Why fine-tune? The public model misses values we must protect. It found 14.5 percent of titles and 5 percent of ages: it has no label for them. A better teacher also gives the student better targets. Each version was one Vertex AI job, tracked in MLflow.
 [click] Version 1 hid 80.1 percent, less than the public model.
 [click] Version 2 added tables and document extracts: 91.8 percent.
 

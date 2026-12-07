@@ -9,10 +9,10 @@ clicks: 4
 <ModelChain />
 
 <!--
-Target time 0:45. [speaker] Block 1 continues.
+Target time 0:40. [speaker] Block 1 continues.
 
 Here is the whole path. We started from GLiNER2-PII, a public model. It hides 88.8 percent of our test values.
-[click] Step 1, we fine-tuned it on our data, to find what it missed. Version 1 had no tables in training and hid less. Version 2 added tables: 91.8 percent.
+[click] Step 1, we fine-tuned it on our data. Version 1 had no tables in training and hid less. Version 2 added tables: 91.8 percent.
 [click] Step 2, the teacher taught a student with half the layers: 88.3 percent.
 [click] Step 3, smaller numbers for the weights: 8 times lighter, still 88.3 percent.
 [click] The whole project cost 37 dollars 45 on Google Cloud, paid by education credits.

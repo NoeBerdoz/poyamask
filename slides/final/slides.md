@@ -17,18 +17,23 @@ src: ./pages/01-cover.md
 
 <!--
 The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
-  block 1  cover, recap, the big picture                                about 1:25
+  block 1  cover, recap, the big picture                                about 1:10
   block 2  how we built the model: fine-tune, the calf learns from the
-           cow (distillation), the big cow becomes small (quantization)  about 2:00
-  block 3  the MLOps workflow one step per click, our app (the demo)    about 1:50
-  block 4  T2-final, goals, the two lesson slides, questions            about 2:10
-Targets: 0:10, 0:30, 0:45 / 0:40, 0:45, 0:35 / 1:20, 0:30 / 0:35, 0:40, 0:25, 0:25, 0:05.
-Total 7:25, the demo slide included. The simulation on the demo slide is the demo inside the
+           cow (distillation, with its loss), the big cow becomes small
+           (quantization, with how int8 works, PTQ against QAT)          about 2:20
+  block 3  the MLOps workflow one step per click, our app (the demo)    about 1:40
+  block 4  T2-final, goals, the two lesson slides, questions            about 2:05
+Targets: 0:10, 0:20, 0:40 / 0:35, 1:00, 0:45 / 1:10, 0:30 / 0:30, 0:40, 0:25, 0:25, 0:05.
+Total 7:15, the demo slide included. The simulation on the demo slide is the demo inside the
 talk. The real app is shown only in the questions.
-Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran" and
-"Facts" lines): 21, 65, 89 / 77, 84, 51 / 149, 64 / 67, 88, 47, 51, 13, so 866 words. At 120 to
-130 words a minute that is 6:40 to 7:13, which leaves about 10 to 45 seconds for the
-animations. Time one real read-through aloud, with the clicks, and write it here:
+Spoken words in the notes (without the "If asked", "Counts", "Sources", "How it ran", "The
+recipe", "The theory" and "Facts" lines, the lines that start with a dash, and the demo's stage
+direction): 21, 46, 84 / 69, 96, 72 / 126, 64 / 63, 88, 47, 51, 13, so 840 words (866 before the
+theory was added). At 120 to 130 words a minute that is 6:28 to 7:00, which leaves about 15 to
+47 seconds for the animations within 7:15, and 30 seconds more before the 7:30 limit. The theory on the distillation and quantization slides (December 7 revision) was
+paid for with shorter notes on the recap, the big picture, fine-tuning, the workflow and
+T2-final, not with faster speech. Time one real read-through aloud, with the clicks, and write
+it here:
 measured read-through: [to measure].
 The order tells one story: what we built, the big picture, how we built the model step by step
 (each step as MLOps: versioned data, a cloud job, MLflow, a check), how a model reaches the
@@ -103,6 +108,10 @@ src: ./pages/appendix-size-latency.md
 
 ---
 src: ./pages/appendix-distillation.md
+---
+
+---
+src: ./pages/appendix-theory.md
 ---
 
 ---
