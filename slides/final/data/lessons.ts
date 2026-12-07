@@ -1,12 +1,14 @@
 // The two lesson slides: what we learned about building the model, and about running it.
 // Every number comes from the public files named in each comment. Shares hidden are
-// percentages of the 1,080 T2-dev values, computed from the counts (one decimal); the counts
-// stay in the comments, the speaker notes and the appendix.
+// percentages of the 1,080 T2-dev values or of the 1,121 T2-final values (the ref says which),
+// computed from the counts (one decimal); the counts stay in the comments, the speaker notes
+// and the appendix.
 // Each lesson: the number that carries it (main) against what it is compared with (versus),
 // a reference that says what both numbers are (ref), a short lead, one plain sentence and a
 // small picture (pic, components/LessonPicture.vue).
-import { DISTILLED, CONTROL, QAT_INT8 } from './distillation'
-import { PUBLISHED, TEACHER_V1, TEACHER_V2 } from './build'
+import { DISTILLED, QAT_INT8 } from './distillation'
+import { TEACHER_V1, TEACHER_V2 } from './build'
+import { T2F } from './t2final'
 import { GPU_TIME } from './cloud'
 import { pct } from './util'
 
@@ -25,29 +27,31 @@ export const MODEL_LESSONS: Lesson[] = [
     lead: 'Teacher v2 hid more in one epoch',
     main: pct(TEACHER_V2.t2dev), // 991/1,080 = 91.8 %
     versus: pct(TEACHER_V1.t2dev), // 865/1,080 = 80.1 %
-    ref: 'values hidden, teacher v2 vs v1',
+    ref: 'values hidden on T2-dev, teacher v2 vs v1',
     text: 'The one-epoch v2 recipe, with tables and document extracts, hid more than the two-epoch v1 recipe.',
     pic: 'teacher',
     source: 'docs/teacher.md',
   },
   {
-    // docs/distillation.md:430-433: fp32 control 992 vs distilled 954, but the control's precision
-    // fails the floor (docs/distillation.md:447-449); after int8 the distilled student keeps 954,
-    // the control falls to 895.
-    lead: 'The teacher helped most after int8',
-    main: pct(DISTILLED.int8.recall), // 954/1,080 = 88.3 %
-    versus: pct(CONTROL.int8.recall), // 895/1,080 = 82.9 %
-    ref: 'values hidden after int8, student vs control',
-    text: 'Rounded to int8, our student lost nothing. The control, trained without the teacher, lost much more.',
+    // T2-final, read once on 7 December 2026 (data/t2final.ts, results/t2-final/final-evaluation.json
+    // :204 and :1057): distilled student int8 905/1,121, control student int8 (same size and data,
+    // gold labels only) 844/1,121. On T2-dev the same pair after int8 was 954 vs 895/1,080
+    // (docs/distillation.md:430-433), and in fp32 the control led on recall but failed the
+    // precision floor (docs/distillation.md:447-449): the distillation scene tells that part.
+    lead: 'Distillation paid off on new texts',
+    main: pct(T2F.student.hidden), // 905/1,121 = 80.7 %
+    versus: pct(T2F.control.hidden), // 844/1,121 = 75.3 %
+    ref: 'values hidden on T2-final, student vs control',
+    text: 'On texts never used before, our int8 student hid more than the control trained without the teacher.',
     pic: 'pair',
-    source: 'docs/distillation.md',
+    source: 'results/t2-final/final-evaluation.json',
   },
   {
     // docs/distillation.md:431 and 434: PTQ int8 954/1,080, QAT int8 936/1,080 on T2-dev.
     lead: 'Simple rounding won',
     main: pct(DISTILLED.int8.recall), // 954/1,080 = 88.3 %
     versus: pct(QAT_INT8.recall), // 936/1,080 = 86.7 %
-    ref: 'values hidden, rounding after vs during training',
+    ref: 'on T2-dev, rounding after vs during training',
     text: 'Rounding once after training kept more than training with the rounding.',
     pic: 'student',
     source: 'docs/distillation.md',
@@ -69,14 +73,16 @@ export const MLOPS_LESSONS: Lesson[] = [
     source: 'docs/distillation.md',
   },
   {
-    // docs/smart-goals.md:97-114, docs/distillation.md:147-154: 954 hidden, target 959 (the
-    // published model); O1 stays frozen and reports the miss; the release rule changed by a
-    // dated amendment.
+    // T2-final (data/t2final.ts, results/t2-final/final-evaluation.json:1199-1204): student
+    // 905/1,121 against the published model's 951/1,121 in the same run, verdict FAIL. The SMART
+    // rules were frozen at the seminar talk with dated amendments before the run
+    // (docs/smart-goals.md:97-114) and nothing changed after it. The release rule (champion)
+    // changed by a dated amendment; O1 kept the frozen rule (docs/distillation.md:147-154).
     lead: 'A miss stays a miss',
-    main: pct(DISTILLED.int8.recall), // 954/1,080 = 88.3 %
-    versus: pct(PUBLISHED.t2dev), // 959/1,080 = 88.8 %, the frozen O1 floor
-    ref: 'student vs published model, our frozen target',
-    text: 'We changed the release rule, but the miss stays in our report.',
+    main: pct(T2F.student.hidden), // 905/1,121 = 80.7 %
+    versus: pct(T2F.published.hidden), // 951/1,121 = 84.8 %, the frozen O1 floor on T2-final
+    ref: 'on T2-final, student vs public model',
+    text: 'We froze our goals before T2-final and changed nothing after. The miss stays in our report.',
     pic: 'gate',
     source: 'docs/smart-goals.md',
     alert: true,

@@ -1,9 +1,9 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/smart-goals.md (frozen at the seminar talk, 16 November 2026). docs/final-results.md. results/o4.md. NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December 2026. O3 speed, 7 December: results/o3/o3-reference-timing.json.'
+source: 'docs/smart-goals.md (frozen at the seminar talk, 16 November 2026). docs/final-results.md. T2-final, 7 December: results/t2-final/final-evaluation.json. results/o4.md. NoeBerdoz/tsm-machledata-anonymizer#67, comment of 6 December 2026. O3 speed, 7 December: results/o3/o3-reference-timing.json.'
 ---
 
-# Our five goals on 6 December
+# Our five goals on 7 December
 
 <script setup>
 import { GOALS } from '../data/goals'
@@ -21,7 +21,7 @@ import { GOALS } from '../data/goals'
   </template>
 </div>
 
-<p class="notes">Every pass or fail uses the exact counts, never rounded percentages. A goal that needs T2-final, the test set we read once at the end, stays pending until that run.</p>
+<p class="notes">Every pass or fail uses the exact counts, never rounded percentages. T2-final, the test set we read once at the end, ran on 7 December: its rules and verdicts are on the T2-final page.</p>
 
 </div>
 
