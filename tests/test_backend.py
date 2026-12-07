@@ -1,7 +1,7 @@
 import io
 import json
 import logging
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -95,7 +95,7 @@ def test_public_answer_retries_only_busy_upstream_responses(
 ):
     calls = []
 
-    def llm(text, *, timeout):
+    def llm(text, *, model, timeout, system_prompt):
         calls.append((text, timeout))
         code = upstream[len(calls) - 1]
         if code != 200:
@@ -132,6 +132,64 @@ def test_public_answer_rejects_invalid_input_and_has_no_private_routes(fake_llm)
             == 413
         )
     assert fake_llm == []
+
+
+@pytest.mark.parametrize(
+    ("codes", "expected_status", "expected_models"),
+    [
+        ([200], 200, ["primary"]),
+        ([429, 429, 200], 200, ["primary"] * 3),
+        ([429, 429, 429, 200], 200, ["primary"] * 3 + ["fallback"]),
+        ([429, 429, 429, 429, 429, 429], 429, ["primary"] * 3 + ["fallback"] * 3),
+        ([503, 503, 503, 200], 200, ["primary"] * 3 + ["fallback"]),
+        ([403], 502, ["primary"]),
+    ],
+)
+def test_public_answer_uses_models_in_order(monkeypatch, codes, expected_status, expected_models):
+    calls = []
+
+    def llm(text, *, model=None, timeout, system_prompt=None):
+        calls.append((model, system_prompt))
+        code = codes[len(calls) - 1]
+        if code != 200:
+            raise HTTPError("https://llm.example", code, "private upstream detail", None, None)
+        return "<PERSON_1> replied."
+
+    monkeypatch.setenv("LLM_MODELS", "primary, fallback")
+    monkeypatch.setattr(backend, "ask_llm", llm)
+    monkeypatch.setattr(backend.time, "sleep", lambda _: None)
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/answer", json={"text": "Hello <PERSON_1>."})
+    assert calls == [
+        (model, backend.ANSWER_PROMPT if model == "primary" else backend.FALLBACK_ANSWER_PROMPT)
+        for model in expected_models
+    ]
+    assert reply.status_code == expected_status
+    if expected_status == 429:
+        assert reply.json() == {"detail": backend.BUSY_MESSAGE}
+        assert reply.headers["Retry-After"] == "3"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_public_answer_recovers_from_upstream_timeout(monkeypatch, caplog, wrapped):
+    monkeypatch.setattr(backend, "ask_llm", ASK_LLM)
+    calls = []
+
+    def open_(request, timeout):
+        calls.append(timeout)
+        if len(calls) == 1:
+            error = TimeoutError("upstream diagnostic must stay private")
+            raise URLError(error) if wrapped else error
+        return io.BytesIO(b'{"choices": [{"message": {"content": "<PERSON_1> replied."}}]}')
+
+    monkeypatch.setattr(backend._opener, "open", open_)
+    monkeypatch.setattr(backend.time, "sleep", lambda _: None)
+    with TestClient(backend.public_app) as api, caplog.at_level(logging.DEBUG):
+        reply = api.post("/api/answer", json={"text": "Private marker <PERSON_1>"})
+    assert reply.status_code == 200
+    assert len(calls) == 2
+    assert "upstream diagnostic must stay private" not in caplog.text + reply.text
+    assert "Private marker" not in caplog.text + reply.text
 
 
 def test_client_sends_the_text_with_the_token(monkeypatch):

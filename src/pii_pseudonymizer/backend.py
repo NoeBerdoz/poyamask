@@ -3,13 +3,14 @@
 Start it with: PII_BACKEND_TOKEN=... uv run python -m pii_pseudonymizer.backend
 
 The LLM is any endpoint that speaks the OpenAI-compatible Chat Completions API. LLM_BASE_URL,
-LLM_MODEL and LLM_API_KEY choose it. By default it is the local Ollama, so nothing leaves the
-machine and nothing is paid.
+LLM_MODEL and LLM_API_KEY choose it. Public mode also accepts LLM_MODELS, a comma-separated
+list in retry order. The default endpoint is local Ollama.
 
-It never logs a prompt or a response: only uvicorn's access line (method, path, status).
+Logs contain access lines and public upstream diagnostics without prompts or responses.
 """
 
 import json
+import logging
 import os
 import random
 import secrets
@@ -39,6 +40,11 @@ MAX_ANSWER_CHARS = 14000
 ANSWER_PROMPT = """Answer the request of the user. Placeholders such as <PERSON_1> hide personal \
 data: keep them exactly as they are in your answer, and never invent a value for them. Answer in \
 the language of the user."""
+FALLBACK_ANSWER_PROMPT = (
+    ANSWER_PROMPT
+    + " Do not introduce placeholders that are absent from the request. Use each placeholder"
+    " at most as many times as it appears in the request. Use ordinary words elsewhere."
+)
 
 # urllib follows the proxy of the system, and the content must not go through a proxy.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -53,6 +59,9 @@ BUSY_MESSAGE = "Busy, please retry in a few seconds"
 MAX_PUBLIC_BODY_BYTES = 12 * MAX_ANSWER_CHARS + 1024
 PUBLIC_BACKOFF_SECONDS = (0.5, 1.0)
 PUBLIC_LLM_TIMEOUT_SECONDS = 6
+PUBLIC_REQUEST_BUDGET_SECONDS = 20
+PUBLIC_BUSY_STATUSES = (429, 503)
+_public_log = logging.getLogger("uvicorn.error")
 
 
 class ContentTooLong(Exception):
@@ -83,6 +92,7 @@ def ask_llm(
     model: str | None = None,
     settings: dict | None = None,
     timeout: float = 300,
+    system_prompt: str = ANSWER_PROMPT,
 ) -> str:
     """Return the LLM's response to pseudonymized content.
 
@@ -96,7 +106,7 @@ def ask_llm(
         **(settings or {}),
         "model": LLM_MODEL if model is None else model,
         "messages": [
-            {"role": "system", "content": ANSWER_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
         ],
     }
@@ -138,29 +148,62 @@ async def _public_text(request: Request) -> str:
     return text
 
 
+def _try_public_model(text: str, model: str, system_prompt: str, deadline: float) -> str | None:
+    """Return an answer, or None when this model is still busy after retries."""
+    waits = (*PUBLIC_BACKOFF_SECONDS, None)
+    for attempt, wait in enumerate(waits, start=1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            return ask_llm(
+                text,
+                model=model,
+                system_prompt=system_prompt,
+                timeout=min(PUBLIC_LLM_TIMEOUT_SECONDS, remaining),
+            )
+        except urllib.error.HTTPError as error:
+            failure = error.code
+            error.close()
+        except urllib.error.URLError as error:
+            failure = "timeout" if isinstance(error.reason, TimeoutError) else "transport error"
+        except TimeoutError:
+            failure = "timeout"
+        except Exception as error:
+            failure = type(error).__name__
+        if failure not in PUBLIC_BUSY_STATUSES:
+            _public_log.warning(
+                "Public Gemini attempt failed: model=%s attempt=%d reason=%s",
+                model,
+                attempt,
+                failure,
+            )
+        if wait is None and failure in PUBLIC_BUSY_STATUSES:
+            return None
+        if wait is None or failure not in (*PUBLIC_BUSY_STATUSES, "timeout"):
+            break
+        remaining = max(0, deadline - time.monotonic())
+        time.sleep(min(random.uniform(wait / 2, wait), remaining))
+    raise HTTPException(502, "The LLM could not answer.")
+
+
 @public_app.post("/api/answer")
 def public_answer(text: Annotated[str, Depends(_public_text)], response: Response) -> Answer:
-    """Send masked text to the LLM with a short retry budget for 429 and 503."""
-    waits = (*PUBLIC_BACKOFF_SECONDS, None)
-    for wait in waits:
-        try:
-            answer_text = ask_llm(text, timeout=PUBLIC_LLM_TIMEOUT_SECONDS)
-        except urllib.error.HTTPError as error:
-            code = error.code
-            error.close()
-            if code not in (429, 503):
-                break
-            if wait is None:
-                raise HTTPException(
-                    429, BUSY_MESSAGE, headers={"Cache-Control": "no-store", "Retry-After": "3"}
-                ) from None
-            time.sleep(random.uniform(wait / 2, wait))
-        except Exception:
-            break
-        else:
+    """Try configured models in order, with one time budget for the entire request."""
+    configured = (value.strip() for value in os.environ.get("LLM_MODELS", "").split(","))
+    models = list(dict.fromkeys(value for value in configured if value)) or [LLM_MODEL]
+    deadline = time.monotonic() + PUBLIC_REQUEST_BUDGET_SECONDS
+    for index, model in enumerate(models):
+        system_prompt = FALLBACK_ANSWER_PROMPT if index else ANSWER_PROMPT
+        answer_text = _try_public_model(text, model, system_prompt, deadline)
+        if answer_text is not None:
+            if index:
+                _public_log.info("Public Gemini fallback answered: model=%s", model)
             response.headers["Cache-Control"] = "no-store"
             return Answer(response=answer_text)
-    raise HTTPException(502, "The LLM could not answer.") from None
+    raise HTTPException(
+        429, BUSY_MESSAGE, headers={"Cache-Control": "no-store", "Retry-After": "3"}
+    )
 
 
 @app.post("/answer")
