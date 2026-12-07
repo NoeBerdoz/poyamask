@@ -64,6 +64,8 @@ The runner reads the LLM settings from `o2` in `params.yaml`. The default is loc
 
 [See the student export sizes and development CPU timings](distillation.md#results-23-december-2026).
 
+**Result (7 December 2026).** Size passed: the delivered student is 154,172,538 bytes, 8.07 times smaller than 1,244,444,426 bytes. Speed passed on the reference laptop, the Intel Core i5-1130G7: the student's p95 is 303.84 ms against 518.62 ms for the fp32 teacher, so 1.71 times faster, under the limit of 345.75 ms. [Reference timing](../results/o3/o3-reference-timing.json) · [Delivered curve](final-results.md#delivered-curve)
+
 The delivered student is at least 8 times smaller and at least 1.5 times faster than the fp32 teacher on a laptop CPU.
 
 - **S.** Size counts all files needed to run the model, weights and tokenizer. We measure the p95 latency of every model on the reference laptop CPU, an Intel Core i5-1130G7, with the frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): 30 texts, 10 runs each, so 300 calls per model. We measure the teacher on the same laptop. The 30 latency texts are drawn from T2-dev with a fixed seed, across its sources, before any timing. We record each model's runtime and its version. When the student's runtime can also run the teacher, we time both in it. Otherwise the ratio is the speedup of the deployed system, and we name both runtimes.
