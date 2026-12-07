@@ -52,7 +52,7 @@ The reference laptop timed the same four models on 7 December 2026. It is Michae
 
 **O3 verdict.** Size passes. The student is 154,172,538 bytes, 1,383,015 bytes under the limit, so 8.07 times smaller than 1,244,444,426 bytes. Speed passes on the reference laptop. The student's p95 is 303.84 ms, and the limit is two thirds of the teacher's 518.62 ms, so 345.75 ms. The student is 1.71 times faster than the teacher at p95 and 1.85 times faster at p50. The JSON's verdict line reads PASS.
 
-**Limitation.** The laptop timed the models in order (fp32, pruned, pruned int8, student), and the pruned point came out slower than fp32 although it does the same compute with a smaller vocabulary, which suggests the laptop slowed down during the run. A slowdown like this only works against the later points, so the student's speed verdict is conservative.
+**Limitation.** The laptop timed the fp32 teacher, the pruned teacher, the pruned int8 teacher and the student in that order, each once. The pruned teacher was slower than the fp32 teacher, although it does the same compute with a smaller vocabulary. The effect of run order on the student-to-teacher comparison is unknown.
 
 Recall on T2-dev is the O1 question. The student protects 954 / 1,080, five entities below the published floor of 959 / 1,080 ([Delivered artifact](#delivered-artifact)).
 
