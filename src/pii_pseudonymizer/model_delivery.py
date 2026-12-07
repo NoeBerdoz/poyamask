@@ -197,7 +197,7 @@ def _download(offer: ApprovedModel, archive: Path, progress: InstallTracker) -> 
     # The hash is computed as bytes arrive and checked before extraction can begin.
     progress.record(phase="verify", seconds_left=None)
     if count != offer.size_bytes or digest.hexdigest() != offer.sha256:
-        raise InstallError("The download does not match the approved archive")
+        raise InstallError("Download failed its check. It does not match the approved archive")
 
 
 class ModelStore:

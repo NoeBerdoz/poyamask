@@ -126,7 +126,7 @@ def test_progress_during_a_slow_install(installation, monkeypatch):
     [
         ("offer", "The backend could not offer a model"),
         ("download", "The download for v1 was interrupted"),
-        ("verify", "The download does not match the approved archive"),
+        ("verify", "Download failed its check. It does not match the approved archive"),
         ("extract", "The model archive could not be extracted"),
         ("load", "The downloaded model could not be loaded"),
     ],

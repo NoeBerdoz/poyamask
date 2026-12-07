@@ -1,0 +1,497 @@
+# Detection in the browser (bonus)
+
+Issue NoeBerdoz/poyamask#148 asks for a web page that finds the personal data in the visitor's browser. The page downloads the approved model, checks it, and runs it on the visitor's machine. Only the masked text goes to our backend, as in the app today.
+
+**The goal for the final talk.** The class and the teacher can try the browser demo with invented examples. The browser detects and masks personal data, sends only the masked prompt to Gemini through the backend, and restores values in the answer locally.
+
+**Status, 7 December 2026.** The browser uses the weight-only int8 per-channel student that passed the [browser-port equivalence check](#the-browser-port-amendment-7-december-2026). The earlier ONNX candidates and the phase 2 prototype remain documented below.
+
+## The decision: ONNX Runtime Web
+
+On 7 December 2026 we chose [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html) (ORT Web) and set aside the Rust plan of the first study. Two independent reviews reached the same conclusion for these reasons:
+
+1. **One graph holds all the neural network.** A GLiNER2 exporter for the same encoder family (mDeBERTa-v3) already puts the encoder, the span head, the count head and one step of the count GRU into a single ONNX graph ([`onnx-community/gliner2-multi-v1-agent-ONNX`](https://huggingface.co/onnx-community/gliner2-multi-v1-agent-ONNX), `conversion/export_onnx.py`). Entity extraction only reads the first instance of the GRU, so one step is enough. We adapted this idea to our student (below).
+2. **The JavaScript stays thin.** It computes no layer. It splits words, builds the prompt, reads the scores above 0.40 and masks the text, in about 300 lines. JavaScript regular expressions support lookbehind, so the rules of `rules.py` port as they are.
+3. **The gate scores the same file.** Python runs the same `.onnx` file with ONNX Runtime in CI. One file, one SHA-256, one verdict.
+4. **The other options cost more.** candle has no quantized DeBERTa (see the last section). tract cannot run int8 on WebGPU and needs an ONNX export anyway.
+
+What we accept: dynamic int8 runs on the CPU (WebAssembly with SIMD and threads), not on WebGPU. Threads need the COOP and COEP headers on the page. A WebGPU file (for example `MatMulNBits`) would be another artifact with its own gate.
+
+## The single-graph export
+
+`scripts/onnx/export_student.py` exports the delivered fp32 student: checkpoint SHA-256 `a551e7b5…3bfd3a`, training run `68b15592…`, 6 layers, 82,857-token vocabulary, ordered `POLICY31` prompts. The script checks the archive hash before it reads anything.
+
+| Inputs | Shape | Meaning |
+|---|---|---|
+| `input_ids`, `attention_mask` | `[1, tokens]` | the GLiNER2 prompt, then the words of the text |
+| `word_positions` | `[1, words]` | the first token of each word |
+| `schema_positions` | `[1, 32]` | the `[P]` token, then the 31 `[E]` tokens |
+
+| Outputs | Shape | Meaning |
+|---|---|---|
+| `count_logits` | `[1, 20]` | if the largest is at index 0, the text has no entity |
+| `span_logits` | `[1, 31, words, 8]` | a score for each (label, first word, width of 1 to 8 words), before the sigmoid; `-inf` past the last word |
+
+What we changed from the upstream exporter:
+
+- **No classifier.** Entities do not use it.
+- **GLiNER2 2.1.0's own span scorer.** The graph uses the same factorized scorer (`score_queries`) as the Python detector, so both compute the same operations.
+- **One file with the weights inside.** `student-fp32.onnx` is 541,166,056 bytes, opset 18, standard operators only.
+- **A check of the GRU step on our weights.** The first instance is identical after 1, 2, 4 or 20 steps (difference 0.0).
+
+Two exports from the same checkpoint and the same versions give the same SHA-256: `faf215a2…ddae74d4`. The versions are torch 2.15.0, onnx 1.23.2, onnxscript 0.7.2 and onnxruntime 1.32.0. The upstream exporter is under the Apache License 2.0. The script credits it in its header.
+
+## The thin JavaScript shell
+
+`scripts/onnx/onnx_shell.py` is the shell in Python. It does not import GLiNER2, so the parity check below proves that its rules are complete. The browser will do the same steps in JavaScript:
+
+1. Cut the text into the engine's chunks of 384 words with 64 words of overlap (`engine.py`).
+2. In each chunk, keep the text from the first to the last GLiNER2 word. Add a `.` if it does not end with `.`, `!` or `?`.
+3. Split the words with GLiNER2's word pattern (URLs, e-mails, `@names`, words joined by `-` or `_`, any other visible character). Lowercase them and keep the first 384.
+4. Build `( [P] entities ( [E] account_id … [E] username ) ) [SEP_TEXT]` and the words. Tokenize each piece on its own with `tokenizer.json`, without `[CLS]` or `[SEP]`.
+5. Run the graph. If the count's largest logit is at index 0, there is nothing.
+6. For each label, keep the spans with sigmoid ≥ 0.40 that end inside the text. Sort them by score (a stable sort) and keep a span only if it overlaps no span already kept.
+7. Move the offsets back to the whole text, then apply the rules and the masking of `engine.py`.
+
+Points that need care in JavaScript:
+
+- Python's `\w` is not JavaScript's `\w`. The port needs `\p{L}\p{N}_` plus the Unicode marks, with the `u` flag.
+- Python counts offsets in code points, JavaScript in UTF-16 units. Emoji and other characters outside the basic plane shift the offsets.
+- The tokenizer must give the same ids as Python for every word (Unigram, Metaspace, NFC). We test it before anything else.
+- For the threshold, `float32 ≥ 0.4` and the double comparison give the same result, as long as the sigmoid is computed the same way.
+
+## Results of phase 1
+
+### fp32 parity with Python
+
+`scripts/onnx/parity.py` runs each text through the PyTorch student in GLiNER2 2.1.0, as the app and the gate run it, and through the shell with ONNX Runtime on the CPU. Hooks record what Python computes. The 25 texts are 5 invented fixtures and 20 T2-dev texts, the first five of each language. The fixtures are short, multilingual, no entity, unusual characters, and a long text of four engine chunks. T2-dev is used for parity only: no score is computed. Full numbers: [onnx-parity.json](../results/browser/onnx-parity.json).
+
+| Check | Result |
+|---|---|
+| Token ids and gather positions | identical on 25/25 texts (28 chunks) |
+| Count logits | largest difference 2.1e-5; the predicted count is the same everywhere (smallest gap between the top two counts: 0.19) |
+| Span scores after the sigmoid | largest difference 8.2e-6 |
+| Span logits | largest difference 1.15e-3, at logits around -100 (relative difference 3.9e-5); 5.8e-5 where \|logit\| ≤ 10, the range where the threshold can be crossed |
+| Labelled spans at 0.40 with `POLICY31` | **identical on 25/25 texts, 449 spans**, including 14 candidates within 0.01 of the threshold |
+| Masked text of `engine.mask()` | identical on 25/25 texts |
+
+The aim of 1e-5 holds for the scores, not for every raw logit. The rest is float32 rounding from different matrix kernels, not a code difference: ONNX Runtime with all its graph optimizations off still differs from PyTorch by about 2e-4 on the largest logits.
+
+### Int8 first look (no gate, no score)
+
+`scripts/onnx/quantize_student.py` builds the int8 file from the fp32 graph. It follows our Python policy ([baselines.md](baselines.md#why-we-changed-the-int8-policy-2026-11-18)):
+
+- 55 linear layers with a constant weight use ONNX Runtime's dynamic int8: int8 weights per tensor, uint8 activations quantized at run time.
+- The six feed-forward output projections keep float activations. Their weights stay in int8 (per tensor, symmetric, as in PyTorch) and a `DequantizeLinear` node expands them.
+- The word table uses uint8 with one scale and one float zero point per row, as PyTorch's quantized embedding. These weights equal the delivered PyTorch int8 student's weights, apart from about 80 of 63.6 million table values that round one step apart.
+
+| File | Bytes |
+|---|---:|
+| `student-int8.onnx` (SHA-256 `cf2c7bcb…4c8c152`) | 140,263,386 |
+| plus `tokenizer.json` and `labels.json` | 5,196,663 |
+| Total to download | 145,460,049 |
+| O3 limit | 155,555,553 |
+
+Span agreement on the same 25 texts:
+
+| Comparison | Result |
+|---|---|
+| ONNX int8 and the delivered PyTorch int8 student | 427 and 427 spans, 421 in both; identical on 16/25 texts |
+| ONNX int8 and PyTorch fp32 | identical on 16/25 texts |
+| PyTorch int8 and PyTorch fp32 (for scale) | identical on 17/25 texts |
+
+PyTorch int8 ran with QNNPACK on this ARM laptop, not with the oneDNN settings of the x86 gate. The two int8 versions differ about as much from each other as each differs from fp32. Only the gate can say whether the ONNX file protects as much as the champion.
+
+### Speed of native ONNX Runtime on this laptop
+
+An Apple silicon laptop, macOS 27.2.1, 4 intra-op threads, 1 inter-op thread, the 30 latency texts, 5 warm-up calls and 10 timed calls per text, so 300 calls. The load average was about 2.3. These are not reference-laptop numbers. Full numbers: [onnx-latency.json](../results/browser/onnx-latency.json).
+
+| Runtime and file | p50 (ms) | p95 (ms) |
+|---|---:|---:|
+| ONNX Runtime 1.32.0, fp32 | 27.10 | 40.11 |
+| ONNX Runtime 1.32.0, int8 | 30.98 | 45.80 |
+| PyTorch 2.15.0, fp32 student | 44.65 | 59.42 |
+| PyTorch 2.15.0, int8 student (QNNPACK) | 106.37 | 146.48 |
+
+The ONNX int8 file is not faster than fp32 on this ARM CPU. In the browser, WebAssembly is slower than native code: we must measure it, on the reference laptop too.
+
+## Results of phase 2
+
+The page lives in [`web/browser/`](../web/browser/). It has its own `package.json`, with two packages at exact versions: `onnxruntime-web` 1.31.1 and `@huggingface/transformers` 4.3.2. The page uses the tokenizer that transformers.js 4.3.2 runs inside, `@huggingface/tokenizers` 0.2.0 (36 KB), so it does not load the whole library. The Node test checks that both give the same ids. ORT Web 1.31.1 runs the opset-18 graph of both files.
+
+### Step 1: reference fixtures
+
+`scripts/onnx/browser_fixtures.py` writes what `onnx_shell.py` computes with native ONNX Runtime on one thread, for the fp32 and the int8 file: the chunks, token ids, gather positions, word offsets, spans with their scores, and the result of `engine.mask()`. Two runs give the same SHA-256.
+
+- The invented texts of `parity.py` are in [`web/browser/fixtures/reference-invented.json`](../web/browser/fixtures/reference-invented.json).
+- The 100 T2-dev texts stay out of git, like T2-dev itself: their token ids would give the texts back. That file is written to `.pipeline/browser/`, and its SHA-256 is in [`reference-manifest.json`](../web/browser/fixtures/reference-manifest.json), so a rebuild can be compared byte for byte.
+
+`scripts/onnx/engine_cases.py` runs `tests/test_engine.py` and records every `mask()`, `detect()` and `restore_parts()` call with the answers of the tests' fake model, plus a corpus of unusual characters ([`engine-cases.json`](../web/browser/fixtures/engine-cases.json)).
+
+### Steps 2 and 3: parity in Node
+
+`web/browser/test/parity.mjs` runs the same files with ORT Web (WebAssembly, 4 threads) and compares exactly. Offsets are compared in code points. Full numbers: [js-parity.json](../results/browser/js-parity.json).
+
+| Check | fp32 | int8 |
+|---|---|---|
+| Chunks, token ids, gather positions, word offsets | 105/105 texts | 105/105 texts |
+| Labelled spans | **105/105** (1,392 spans) | 72/105 |
+| Masked text, mapping, masked spans | **105/105** | 87/105 |
+| Largest score difference on common spans | 3.9e-6 | 0.156 |
+| Python's spans replayed through the JavaScript masking | 105/105 | 105/105 |
+
+The 105 texts are the 5 invented texts and the 100 T2-dev texts, which hold the 20 T2-dev texts of the 25 parity texts (25/25 equal with fp32). The engine cases are all equal: 65 `mask()`, 4 `detect()` and 86 `restore_parts()` calls, and the 27 corpus checks of rules, word patterns and placeholders. Four test calls are skipped because the test replaces `engine._detect` or the call raises.
+
+How the port matches Python:
+
+- `scripts/onnx/unicode_classes.py` writes Python's own `\w`, `\s`, `\d` and combining marks as JavaScript classes ([`unicode.js`](../web/browser/src/unicode.js)), and the classes of each `re.IGNORECASE` pattern as Python computes them: Python matches `i` with `İ` and `ı`, JavaScript's `i` flag does not. The page uses no `i` flag except inside `engine._pattern`'s value, where the regular expression modifier `(?i:…)` keeps the word boundaries case-sensitive, as in Python.
+- The page counts offsets in UTF-16 units; the tests convert them to code points.
+- A digit of any script reads as its value, as in Python's `int()`.
+
+**A bug found in `rules.py`.** `find_iban` raises `ValueError` on a text such as `lİ21 0881 0000 2324 013A A`: `re.IGNORECASE` lets `İ` match the `I` of `LI`, then `int("İ", 36)` fails. The page raises the same error, so the parity holds. The fix belongs to `rules.py`.
+
+**Why int8 differs.** The token ids are identical and fp32 agrees to 4e-6, so the shell is not the cause. The dynamic int8 kernels round differently: native ONNX Runtime 1.32.0 on this ARM laptop gives span logits up to 15.6 apart between its fused graph (`all`) and its unfused graph (`basic`), and ORT Web differs from both by a similar amount. Each int8 path is about as far from fp32 (mean 0.2 to 0.4 on logits between -10 and 10). The gate will run native x86, another kernel again. Of the 45 span differences on T2-dev, 21 have a probability within 0.05 of the threshold; the others are overlapping spans that swap their order, such as two e-mail spans at 0.985 and 0.983. Each difference with its probability is in `js-parity.json`.
+
+So step 3 of the int8 plan ("the page gives the same spans as the Python ONNX detector") cannot hold exactly with dynamic int8. Two ways out: score the browser's own output in the gate (the browser path becomes the scored path), or use an int8 file with float activations (int8 weights expanded by `DequantizeLinear`), whose results should agree like fp32. The second needs a variant and its own validation run.
+
+### Step 4: the page
+
+`web/browser/serve.mjs` serves the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and logs every request. Checked in Chrome:
+
+- `crossOriginIsolated` is true, ORT Web runs 4 threads in a Web Worker.
+- Each file is checked with WebCrypto SHA-256 against the value in [`src/model.js`](../web/browser/src/model.js), after a download and every time it comes from the browser's cache. A file served with one byte changed (`serve.mjs --corrupt`) is refused, not run and not stored; a stored file changed in the cache is refused and removed.
+- With the server stopped, the page reloads from its service worker, checks the stored model, and masks a text.
+- The server log of a whole session holds only `GET` requests with empty bodies: no text leaves the page.
+
+### Step 5: browser speed
+
+Chrome 158 (headless) on an Apple silicon laptop, 4 threads, the 30 latency texts, 5 warm-up calls and 10 timed calls per text, the whole detection. Full numbers: [browser-latency.json](../results/browser/browser-latency.json).
+
+| File | p50 (ms) | p95 (ms) | Memory of the page |
+|---|---:|---:|---:|
+| int8 | 199.3 | 267.4 | 477 MB |
+| fp32 | 176.6 | 246.3 | 1,377 MB |
+
+Memory is `performance.measureUserAgentSpecificMemory()`. The browser is 6 to 7 times slower than native ONNX Runtime on this laptop (27 to 31 ms at p50). Firefox and the reference laptop are not measured yet: headless Firefox did not start in our test environment. The command is below.
+
+## The int8 plan
+
+1. **Choose on validation, then freeze.** Before T2-dev is read with an ONNX file, compare at most two int8 variants on T2-val and the public validation set: this one, and the same with per-channel weights if it loses recall. Lock one file and write its SHA-256 here.
+2. **Score it in the gate.** The browser file is a new artifact. It gets one SHA-256 over the `.onnx` file, `tokenizer.json` and `labels.json`. It is scored on T2-dev and paired against the champion in the same release job, on the same runner, with the same five checks as the app. It gets an MLflow record only if it passes.
+3. **Prove that the browser runs the scored path.** The page must give the same spans as the Python ONNX detector on the 100 T2-dev texts, or list each difference with its probabilities.
+
+Phase 2 used invented text. The live demo also asks visitors to use invented examples because detection can miss personal data.
+
+## Results of phase 3
+
+### Step 6: the ONNX detector
+
+`pii_pseudonymizer.onnx_student` holds the shell (moved from `scripts/onnx/onnx_shell.py`, which now only imports it) and `OnnxDetector`. The detector scores a whole text like `Gliner2Detector.detect`, the path the gate scores for the PyTorch student: GLiNER2's long-text windows of 384 words with 64 shared, one graph call per window, and for a text of several windows GLiNER2's own merge function. The browser cuts texts into the engine's chunks first, and each chunk is one window.
+
+The model ships as one archive: `model.onnx`, `tokenizer.json`, `labels.json` and a manifest `onnx-student.json` (variant, threshold, ordered `POLICY31`, source checkpoint, fp32 graph and the SHA-256 of each file). `python -m pii_pseudonymizer.onnx_gate package` writes it reproducibly: two builds give the same SHA-256. The loader checks the archive's SHA-256, then every file against the manifest. `python -m pii_pseudonymizer.evaluate onnx-student <set> <out> --model-file <archive>` writes the counts, the runtime (`onnxruntime 1.32.0 …`) and the archive's SHA-256.
+
+Check before any score: on 61 public validation texts, including all 21 texts longer than one window, the fp32 ONNX detector gives exactly the spans of the PyTorch fp32 detector.
+
+### Step 7: the variant, chosen on validation and frozen
+
+The two variants differ only in the 55 dynamic int8 linear layers: one scale per weight tensor (`per-tensor`, the file of phase 1), or one scale per output channel (`per-channel`). In both, the six `output.dense` projections keep float activations with per-tensor int8 weights, and the stacked `[12, 64, 512]` attention weights stay per tensor, because ONNX Runtime's `MatMulInteger` refuses per-channel zero points on them. A first per-channel file did not have this exception and stopped on its first validation text, before any count was written. We fixed the quantizer (commit `5f5aa08`) and ran the choice once more.
+
+The rule was committed with the code (commit `64d0f2f`) before any variant was scored. It pools T2-val and the public validation set. A variant meets the champion when its pooled model-only strict recall and, separately, its pooled character precision are each at least the champion's in the same run. Per-tensor wins if it meets the champion, then per-channel; otherwise the higher recall, then the higher precision, then per-tensor.
+
+One run on an Apple silicon laptop, the champion with PyTorch 2.15.0 and QNNPACK, the ONNX files with ONNX Runtime 1.32.0 on the CPU, 4 threads. Full record: [onnx-variant-choice.json](../results/browser/onnx-variant-choice.json).
+
+| Model | T2-val recall | Public val recall | Pooled recall | Pooled character precision |
+|---|---:|---:|---:|---:|
+| Champion (PyTorch int8) | 1,299/1,433 | 6,175/6,870 | 7,474/8,303 | 86,445/91,471 (94.51 %) |
+| ONNX per-tensor | 1,305/1,433 | 6,163/6,870 | 7,468/8,303 | 86,365/91,355 (94.54 %) |
+| ONNX per-channel | 1,305/1,433 | 6,175/6,870 | 7,480/8,303 | 86,398/91,476 (94.45 %) |
+
+Neither variant meets the champion on both fractions. Per-tensor protects 6 entities fewer; per-channel protects 6 more but its character precision is 0.06 points lower. The rule's last step chooses the higher recall: **per-channel**.
+
+| Frozen archive | Value |
+|---|---|
+| Variant | `per-channel` |
+| Archive SHA-256 | `0eeb13e472b37c3a2f84802a27322132171fddda9b835d6b469edf2e133ba997` |
+| Archive (tar.gz) | 124,013,312 bytes |
+| Files after unpacking (graph, tokenizer, labels, manifest) | 145,783,501 bytes |
+| O3 limit | 155,555,553 bytes |
+| `model.onnx` SHA-256 | `c838fb3b39c84df9df9012f4b0a17e2649680aec619eb18f5a6ad62c162fc7e9` (140,585,586 bytes) |
+
+Validation already says that the precision check is at risk on T2-dev. We score it anyway, once, because the rule chose before T2-dev was read.
+
+### Step 8: the paired T2-dev score, run once
+
+`python -m pii_pseudonymizer.onnx_gate score` refuses to run unless the choice file is committed and unchanged, loads the archive only if its SHA-256 equals the frozen one, checks T2-dev against its DVC pointer and `quality_gate.t2_dev_sha256`, verifies the champion like the release job (`verify_champion`, `load_release_int8`), and scores both in one run on the same machine. It compares exact fractions as the release gate does; equality passes. It never overwrites a verdict. Full record: [onnx-gate-t2dev.json](../results/browser/onnx-gate-t2dev.json).
+
+One run on an Apple silicon laptop, choice commit `199111d`, benchmark job `onnx-release-…` in the record:
+
+| Check | ONNX per-channel int8 | Champion (PyTorch int8, QNNPACK) | Result |
+|---|---:|---:|---|
+| Model-only strict recall | 952/1,080 | 954/1,080 | **FAIL** (2 entities fewer) |
+| Character precision | 12,042/12,689 (94.90 %) | 12,052/12,724 (94.72 %) | PASS |
+| Size of the unpacked files | 145,783,501 bytes | | PASS (limit 155,555,553) |
+
+**Verdict: FAIL.** The champion's counts in this run equal its W5 counts on the same kind of laptop (954/1,080 and 12,052/12,724), so the champion side reproduces. Teacher recall, Swiss recall and the p95 latency were not scored here. The verdict stands; we do not rerun to pick another result, and per-tensor is not scored on T2-dev. A new candidate (for example a different int8 recipe, or an int8 ONNX file built from the champion's own int8 weights) would need its own choice on validation, frozen before its T2-dev score.
+
+### Second candidate: int8 weights, float compute
+
+**Why a second candidate.** The phase 2 parity check in Node showed that dynamic int8 kernels give other spans in native ONNX Runtime and in ONNX Runtime Web (72/105 texts equal), while fp32 matches to about 4e-6. The owner approved one new candidate whose purpose is behaviour that does not depend on the runtime. It is not a second try at the same file: the first verdict above stays as it is.
+
+**The file.** `scripts/onnx/quantize_student.py --weight-only` stores each of the 58 constant MatMul weights in int8, symmetric as in PyTorch (scale = max|w| / 127.5), and expands it to float with `DequantizeLinear`. The word table is the same uint8 table with one scale and zero point per row. The graph has no `DynamicQuantizeLinear` and no `MatMulInteger`. The two Gemm weights of the count head and the GRU step stay in float, as in the first candidate's design. Two variants: one scale per weight tensor (`weight-only-per-tensor`), or one per output column (`weight-only-per-channel`).
+
+**The rule, committed before any run** (commit `cae26f1`, `WEIGHT_ONLY_RULE` in `onnx_gate.py`). Pool T2-val and the public validation set. A variant meets the champion when its pooled recall and, separately, its pooled character precision are each at least the champion's in the same run. A variant over 155,555,553 bytes is set aside first. If exactly one variant meets the champion, it wins. If both or neither do, the higher pooled recall wins, then the smaller unpacked size, then per-tensor.
+
+**Validation, one run** (commit `cae26f1` checked out, record [onnx-variant-choice-2.json](../results/browser/onnx-variant-choice-2.json)):
+
+| Model | T2-val recall | Public val recall | Pooled recall | Pooled character precision | Unpacked files |
+|---|---:|---:|---:|---:|---:|
+| Champion (PyTorch int8) | 1,299/1,433 | 6,175/6,870 | 7,474/8,303 | 86,445/91,471 (94.51 %) | |
+| Weight-only per-tensor | 1,305/1,433 | 6,165/6,870 | 7,470/8,303 | 86,418/91,510 (94.43 %) | 154,374,967 bytes |
+| Weight-only per-channel | 1,306/1,433 | 6,176/6,870 | 7,482/8,303 | 86,475/91,575 (94.43 %) | 154,729,299 bytes |
+
+Neither variant meets the champion on both fractions: both lose about 0.08 points of character precision. The rule's next step takes the higher recall: **weight-only-per-channel**, archive SHA-256 `154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9` (135,583,266 bytes as tar.gz, `model.onnx` 149,531,372 bytes). The choice was committed as `928a27c` before T2-dev was read with this file.
+
+**T2-dev, one run**, paired with the locked champion on the same Apple silicon laptop (record [onnx-gate-t2dev-2.json](../results/browser/onnx-gate-t2dev-2.json)):
+
+| Check | ONNX weight-only per-channel | Champion (PyTorch int8, QNNPACK) | Result |
+|---|---:|---:|---|
+| Model-only strict recall | 952/1,080 | 954/1,080 | **FAIL** (2 entities fewer) |
+| Character precision | 12,019/12,705 (94.60 %) | 12,052/12,724 (94.72 %) | **FAIL** |
+| Size of the unpacked files | 154,729,299 bytes | | PASS (limit 155,555,553, 826,254 bytes to spare) |
+
+**Verdict: FAIL.** The champion reproduces its counts of the first run. Both verdicts side by side:
+
+| Candidate | Recall | Character precision | Size | Verdict |
+|---|---:|---:|---:|---|
+| 1. Dynamic int8, per-channel ([record](../results/browser/onnx-gate-t2dev.json)) | 952/1,080 | 12,042/12,689 (PASS) | 145,783,501 | FAIL |
+| 2. Int8 weights, float compute, per-channel ([record](../results/browser/onnx-gate-t2dev-2.json)) | 952/1,080 | 12,019/12,705 (FAIL) | 154,729,299 | FAIL |
+
+**Runtime agreement, with the frozen file.** The 105 texts of phase 2 (5 invented, 100 T2-dev; no score), spans compared exactly:
+
+| Comparison | Texts with equal spans | Largest score difference |
+|---|---:|---:|
+| Native ORT, no optimization vs `basic` | 105/105 | 0 |
+| Native ORT, `basic` vs `all` (the default) | 98/105 | 0.042 |
+| ORT Web 1.31.1 (WebAssembly, `all`) vs native `basic` | **105/105** | 3.3e-6 |
+| ORT Web vs native `all` | 98/105 | 0.042 |
+
+The file does behave the same in the browser and in Python, but only against Python's unfused graph. At its `extended` and `all` levels, native ONNX Runtime 1.32.0 fuses 46 of the `DequantizeLinear` + `MatMul` pairs into `MatMulNBits`, an 8-bit kernel that does not compute in plain float. ORT Web's results equal the unfused graph's to 3.3e-6, so it computes in float. The T2-dev score above used the native default, `all`, so it scored the fused path, not the browser's. Of the span differences between ORT Web and native `all`, all 5 on T2-dev and 1 of 5 on the invented texts have a probability within 0.05 of the threshold. A score of the path the browser runs would need the native session at `basic` (or a graph the fusion does not match); that is a change of the scored path and would be a new, separately frozen run, not done here.
+
+**Speed and memory on this laptop** (native ORT, 4 threads, the 30 latency texts, 10 calls each; not the reference laptop):
+
+| File | p50 | p95 | Resident memory after load and one text |
+|---|---:|---:|---:|
+| Weight-only per-channel, `all` (fused) | 46.9 ms | 70.1 ms | +351 MB |
+| Weight-only per-channel, `basic` (float, as the browser) | 64.1 ms | 74.7 ms | +339 MB |
+| Dynamic per-channel (candidate 1) | 34.4 ms | 49.4 ms | +303 MB |
+| fp32 | 27.1 ms (phase 1) | 40.1 ms (phase 1) | +828 MB |
+
+The weights stay int8 in memory: `DequantizeLinear` is not folded at load, so the float weights exist only while each product runs.
+
+### The browser-port amendment, 7 December 2026
+
+**What we learned.** The release gate asks one question: is a new model at least as good as the champion? A browser file is not a new model. It is the same delivered student, run by another runtime. Two honest FAILs showed that the first question is the wrong one for it. Both candidates protected 952/1,080 entities against the champion's 954/1,080 ([record 1](../results/browser/onnx-gate-t2dev.json), [record 2](../results/browser/onnx-gate-t2dev-2.json)). The same champion file itself moves more than that from one CPU to another. A port needs an **equivalence** test: does it behave like the champion, within the variation that the champion shows by itself? We also learned that the second run scored a path the browser does not run (native `all` fuses the products into `MatMulNBits`, while ORT Web computes in float like native `basic`). Both FAIL verdicts stay on record as they are. The new rule is written here, dated and committed before any new score, and it is applied once.
+
+**Rule 1.** Use native ONNX Runtime 1.32.0 at `basic` as the scoring proxy for the frozen weight-only per-channel archive. The page worker runs ORT Web 1.31.1 with WASM at `all` and leaves the `DequantizeLinear` + `MatMul` pairs unfused. The scorer requires a committed parity record matching the archive SHA-256 and the loaded native runtime version, with exact labelled-span agreement on all 105 texts. The maximum difference between matching span scores was about 3.3e-6. The result records the native optimization level and the parity record's commit. [Runtime parity record](../results/browser/onnx-runtime-parity-2.json)
+
+**Rule 2.** The equivalence claim rests on two aggregate metrics, model-only strict recall and character precision. The port and the locked champion are scored in the same run on the same machine. Each exact fraction must fall within its own inclusive band around the champion's same-run fraction. Character precision is undefined with zero predicted characters and gives a FAIL verdict. The band comes from the recorded T2-dev scores of the **same champion file** on different machines. All were recorded on 5 and 6 December, before any ONNX file was scored. [Historical measurements](distillation.md#inputs-and-failures)
+
+| Machine and runtime of the champion | Source | Recall | Character precision |
+|---|---|---:|---:|
+| An Apple silicon laptop, QNNPACK (reference) | W5, reproduced in both ONNX gate runs | 954/1,080 | 12,052/12,724 (94.719 %) |
+| Hosted x86_64, engine not logged | Actions run 47450043902 | 951/1,080 | 12,032/12,683 (94.867 %) |
+| Xeon 6975P-C, oneDNN reduced range (twice) | Actions runs 47679087504, 47682085708 | 958/1,080 | 12,083/12,735 (94.880 %) |
+| Xeon Platinum 8573C, oneDNN reduced range | Actions run 47680488755 | 957/1,080 | 12,082/12,818 (94.258 %) |
+| Unlogged CPUs, oneDNN reduced range | earlier NoeBerdoz/poyamask#153 runs | 956/1,080 | 12,063/12,754 (94.582 %) |
+
+Each edge is the lowest or the highest recorded fraction minus the fraction on this laptop:
+
+- Recall, lower edge: 951/1,080 − 954/1,080 = **−3/1,080** (3 entities fewer).
+- Recall, upper edge: 958/1,080 − 954/1,080 = **+4/1,080** (4 entities more).
+- Character precision, lower edge: 12,082/12,818 − 12,052/12,724 = −93,896/20,387,029 ≈ **−0.461 points**.
+- Character precision, upper edge: 12,083/12,735 − 12,052/12,724 = +65,468/40,510,035 ≈ **+0.162 points**.
+
+The band has an upper edge because the test asks "the same model?", not "a better model?". A port far above the champion would compute something else. A better model goes through the release gate. The band was taken from the measured spread alone. We did not look at the two ONNX scores to choose it, and it is the same for every port.
+
+**Rule 3.** The unpacked files must fit 155,555,553 bytes. The archive's SHA-256 is checked against the committed choice before it loads. The champion is verified like the release job (archive SHA-256, file inventory, ordered `POLICY31`, 0.40). T2-dev must match its DVC pointer and `quality_gate.t2_dev_sha256`. Both rows must come from the same CPU, the run must be on an Apple silicon laptop, and the champion must reproduce 954/1,080 and 12,052/12,724 in the run or the verdict is FAIL.
+
+Before evaluation, the scorer exclusively creates `onnx-gate-reservations/browser-equivalence/<archive-sha256>/reservation.json` in Git's common directory. All linked worktrees share the reservation, and it remains in place if the process is interrupted. The scoring worktree publishes a write-once verdict at `results/browser/score-attempts/browser-equivalence/<archive-sha256>/verdict.json` and copies it to the requested `--out` path if different. The champion rule requires its default native optimization level, `all`.
+
+**What it does not change.** The release gate for new app models stays as it is: a candidate must match or beat the champion's same-job fractions (paired champion scoring, 6 December). Teacher recall, Swiss recall and the p95 latency are still not scored here. The two FAIL verdicts above stay as they are. A port that passes this rule is equivalent to the champion on this laptop only. A CI verdict on another runner would be a new verdict.
+
+The rule is `EQUIVALENCE_RULE` and `EQUIVALENCE_BAND` in [onnx_gate.py](../src/pii_pseudonymizer/onnx_gate.py). The command that scores the second candidate once under it is in [Reproduce phase 3](#reproduce-phase-3).
+
+### Step 8 in CI: the design, not built yet
+
+The release job of `training.yml` would get a third dispatch choice, `evaluate: browser-onnx`, with the owner's go:
+
+1. **Dependency.** A dependency group `onnx = ["onnxruntime==1.32.0"]` in `pyproject.toml`, then `uv lock` (network) and `uv sync --locked --group gliner2-tests --group onnx`. Not done here: `uv.lock` has no `onnxruntime` yet, and a `pyproject.toml` change without a new lock would break `uv sync --locked` in CI.
+2. **The archive.** The frozen archive goes to the DVC remote under its own pointer, for example `models/browser/student-int8-onnx.tar.gz.dvc`, and its SHA-256 is pinned in `params.yaml` next to the champion lock. The job pulls T2-dev, the champion and this archive.
+3. **The score.** `python -m pii_pseudonymizer.onnx_gate score` as here, on the hosted x86_64 runner, where the champion runs with oneDNN reduced range. ONNX Runtime uses other int8 kernels on x86_64, so the CI counts can differ from the laptop's; the CI verdict is a new verdict and the laptop verdict above is kept.
+4. **The rest of the gate.** The job adds the rows the gate already needs: `regex+onnx-int8` for Swiss recall, teacher v1 for the retention ratio and the 30-text p95 of both. `gate.py`'s `runtime_match` compares PyTorch int8 settings, so the browser file needs its own runtime record (`onnxruntime` version, execution provider, threads) beside the champion's; the champion and recall checks themselves are unchanged.
+5. **The record.** A PASS logs the archive's SHA-256, both rows and the runtime to MLflow. A FAIL publishes nothing and the step summary shows the counts.
+
+## The live demonstration
+
+The [Poyamask demo](https://poyamask.web.app) is the desktop app's own page
+(`src/pii_pseudonymizer/web/`), served by Firebase Hosting with the runtime and
+model files. One extra script, `web/live/browser-api.js`, loads before the page's
+`app.js` and answers its local `/api/` calls in the browser, with the JSON and the
+NDJSON events of `app.py` and `chat.py`: model status and installation, messages,
+conversations (kept in the tab), metrics and the feedback preview. Only
+`POST /api/answer` leaves the page: Hosting forwards it to the public Cloud Run
+service on the same origin. The service calls Gemini 3.5 Flash-Lite first and
+Gemini 3.1 Flash-Lite as its free-tier fallback. The Gemini key stays on the server.
+
+The browser version differs from the desktop app in four places. It reads TXT and
+CSV attachments only and refuses PDF and DOCX files with a message. It saves no
+feedback: the thumbs answer that nothing is saved, and the comment preview still
+masks the comment in the page. The CPU figure is not available, and the memory
+figure is Chrome's estimate for the page and its worker. Conversations are gone
+when the tab is reloaded.
+
+- Anyone can open the demo without an access code. There is no per-IP limit.
+  The endpoint accepts up to 14,000 characters and does not log prompts or answers.
+- The browser sends only the masked text. The original prompt and placeholder
+  mapping stay in the browser, which restores the values in Gemini's answer.
+- On 429 or 503, the service retries twice with short backoff, then moves to the
+  next model if the current one is still busy. If all configured models remain
+  busy, the service returns 429 and the page shows “Busy, please retry in a few
+  seconds”. A temporary upstream timeout can also be retried within the same
+  request budget.
+- The model URL includes the [PASS archive's SHA-256](../results/browser/onnx-gate-t2dev-2-browser.json).
+  The worker checks the SHA-256 of every file before loading it, including files
+  from the browser's cache, and refuses a file that differs by one byte.
+
+To stage the site, install the pinned browser dependencies from
+`web/browser/package-lock.json` and run this command from the repository root:
+
+```sh
+node web/stage-hosting.mjs <PASS archive.tar.gz> <exported tokenizer_config.json>
+```
+
+The staging command verifies both inputs, copies the desktop app's page to
+`/static/`, adds the browser API script to its `index.html` and copies the worker,
+the JavaScript engine and the model files to `web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
+container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
+must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
+configured on Cloud Run. Set `LLM_MODELS` to the comma-separated public
+model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
+`LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.
+
+## Implementation plan
+
+One pull request per step, each about half a day of work. Each step ends with a check that anyone can run.
+
+**Phase 2: the page on a laptop**
+
+1. **Reference fixtures.** A Python command writes, for the 25 parity texts and the 100 T2-dev texts, the token ids, the positions and the spans of `onnx_shell.py`, for fp32 and int8.
+   *Done when:* the JSON file is in the repository and the command rebuilds it identically.
+2. **JavaScript shell.** Port `onnx_shell.py` to a module, with ORT Web and the tokenizer (`onnxruntime-web` and `@huggingface/transformers` at pinned versions, installed only with the owner's yes).
+   *Done when:* in Node, the token ids, positions and spans equal the fixtures exactly, for fp32 and int8.
+3. **Rules and masking in JavaScript.** Port `rules.py`, `mask()` and `restore()`.
+   *Done when:* the masked texts and mappings equal Python's on the cases of `tests/test_engine.py` and on the 100 T2-dev texts.
+4. **The static page.** Download, cache, SHA-256 check with WebCrypto against the value built into the page, detection in a Web Worker, the masked text and the time per text.
+   *Done when:* it works offline after the first load, it refuses a modified model file, `crossOriginIsolated` is true, and the network panel shows that no text leaves the page.
+5. **Browser speed.** The 30 latency texts in Chrome and Firefox, on the reference laptop and on an Apple silicon laptop.
+   *Done when:* p50 and p95 are in this page.
+
+**Phase 3: the gate**
+
+6. **ONNX detector in Python.** Move the shell to `src/pii_pseudonymizer/`, add the detector to `evaluate.py`, and add `onnxruntime` to the project's dependencies (owner's yes).
+   *Done when:* the evaluation of the ONNX file writes counts, the runtime and the SHA-256, and the tests pass.
+7. **Variant choice on validation.** Step 1 of the int8 plan.
+   *Done when:* the chosen SHA-256 is written here before any T2-dev score of an ONNX file.
+8. **Paired release job.** The job scores the ONNX archive and the champion together and records the verdict in MLflow.
+   *Done when:* the job writes PASS or FAIL for the archive's SHA-256, with exact counts, and a FAIL publishes nothing.
+9. **Browser against gate.** A headless browser runs the 100 T2-dev texts.
+   *Done when:* the spans equal the Python ONNX detector's, or each difference is listed.
+
+**Phase 4: the server**
+
+10. **Hosting.** HTTPS, the COOP and COEP headers, `application/wasm`, long cache for the model files.
+    *Done when:* the page loads from a phone and a laptop on another network and runs with threads.
+11. **Backend.** A public Cloud Run service with the Gemini key on the server, reached through a same-origin Hosting rewrite.
+    *Done when:* a masked prompt gets an answer and the page restores it.
+12. **Access and limits.** Public access, a maximum prompt length, and short retries on Gemini 429 or 503.
+    *Done when:* an oversized prompt is refused, exhausted retries show the busy message, and the logs contain no prompt.
+13. **Rehearsal.** A dry run with three devices, and a fallback (a local copy and a recording).
+    *Done when:* the dry run passes and the link and QR code are on the last slide.
+
+## Reproduce phase 1
+
+In a separate environment (`.venv-onnx`, not in `uv.lock`) with the locked project versions plus onnx 1.23.2, onnxscript 0.7.2 and onnxruntime 1.32.0. `.pipeline/` is ignored by git.
+
+```sh
+P=.venv-onnx/bin/python A=<delivered fp32 model.tar.gz> O=.pipeline/onnx
+export HF_HUB_OFFLINE=1
+$P scripts/onnx/export_student.py $A $O
+mkdir -p .pipeline/fp32 && tar -xzf $A -C .pipeline/fp32
+$P scripts/onnx/quantize_student.py $O/student-fp32.onnx .pipeline/fp32 $O/student-int8.onnx
+$P scripts/onnx/parity.py .pipeline/fp32 $O/student-fp32.onnx results/browser/onnx-parity.json \
+  --int8 $O/student-int8.onnx --int8-folder models/student/student-distilled-int8
+$P scripts/onnx/latency.py results/browser/onnx-latency.json \
+  --onnx fp32=$O/student-fp32.onnx --onnx int8=$O/student-int8.onnx \
+  --pytorch-fp32 .pipeline/fp32 --pytorch-int8 models/student/student-distilled-int8
+```
+
+The fp32 archive is the delivered student's training checkpoint in the MLflow artifacts ([model-registry.md](model-registry.md)).
+
+## Reproduce phase 2
+
+From the repository root, with the exports of phase 1 in `$O` and T2-dev pulled with DVC:
+
+```sh
+P=.venv-onnx/bin/python
+PYTHONPATH=src $P scripts/onnx/unicode_classes.py web/browser/src/unicode.js
+PYTHONPATH=src $P scripts/onnx/browser_fixtures.py $O/student-fp32.onnx $O/student-int8.onnx \
+  --invented-out web/browser/fixtures/reference-invented.json \
+  --t2-dev-out .pipeline/browser/reference-t2-dev.json \
+  --manifest web/browser/fixtures/reference-manifest.json
+PYTHONPATH=src uv run python scripts/onnx/engine_cases.py web/browser/fixtures/engine-cases.json
+cd web/browser && npm ci
+node test/parity.mjs --models ../../$O --t2-dev ../../data/test/t2-dev.jsonl \
+  --t2-dev-fixtures ../../.pipeline/browser/reference-t2-dev.json --out ../../.pipeline/browser/js-parity.json
+node serve.mjs --models ../../$O --latency-texts <JSON list of the 30 latency texts>
+```
+
+`npm ci` installs the exact versions of `package-lock.json`. Open `http://localhost:8731/?bench=int8` (or `fp32`) to time the 30 texts: the page posts its timings, never a text, to `serve.mjs --bench-out <file>`. For Firefox, open the same address with a fresh profile.
+
+## Reproduce phase 3
+
+Same environment, from the repository root, with T2-val, the public validation set, T2-dev and the champion archive pulled through their DVC pointers. Each command refuses to overwrite its output.
+
+```sh
+P=.venv-onnx/bin/python O=.pipeline/onnx
+CKPT=a551e7b500eb9b05346356d81f684947b70d45db2b7a7a4ab1a7b107f05bfd3a
+FP32=faf215a2b5ba92eaf759dc41b78213d9748de705596f6f3b2bdf839dddae74d4
+export HF_HUB_OFFLINE=1
+for V in per-tensor per-channel; do
+  F=$([ $V = per-channel ] && echo --per-channel)
+  $P scripts/onnx/quantize_student.py $O/student-fp32.onnx .pipeline/fp32 $O/$V.onnx $F
+  $P -m pii_pseudonymizer.onnx_gate package $O/$V.onnx .pipeline/fp32/tokenizer.json \
+    .pipeline/fp32/labels.json $O/student-int8-$V.tar.gz --variant $V \
+    --source-checkpoint-sha256 $CKPT --fp32-onnx-sha256 $FP32
+done
+$P -m pii_pseudonymizer.onnx_gate choose --variant per-tensor=$O/student-int8-per-tensor.tar.gz \
+  --variant per-channel=$O/student-int8-per-channel.tar.gz --out <new choice file>
+$P -m pii_pseudonymizer.onnx_gate score $O/student-int8-per-channel.tar.gz \
+  --choice results/browser/onnx-variant-choice.json --out <new verdict file>
+```
+
+The second candidate uses the same commands with `--weight-only` on `quantize_student.py`, the variants `weight-only-per-tensor` and `weight-only-per-channel`, and `choose --candidate weight-only`; its choice file is `results/browser/onnx-variant-choice-2.json`.
+
+Under the [browser-port amendment](#the-browser-port-amendment-7-december-2026), the second candidate is scored once, using native `basic` with committed browser parity:
+
+```sh
+$P -m pii_pseudonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.tar.gz \
+  --choice results/browser/onnx-variant-choice-2.json \
+  --out results/browser/onnx-gate-t2dev-2-browser.json \
+  --rule browser-equivalence --graph-optimization basic
+```
+
+The two archives rebuild to the SHA-256 values above. The tests (`tests/test_onnx_student.py`, `tests/test_onnx_gate.py`) use small fixtures; the ones that need `onnx` and `onnxruntime` skip in the project environment.
+
+## Considered and set aside: Rust with candle
+
+The first study planned the whole pipeline in Rust with candle, compiled to WebAssembly. A check of candle 0.11 found three problems. Its DeBERTa-v2 model ([`debertav2.rs`](https://github.com/huggingface/candle/blob/0.11.0/candle-transformers/src/models/debertav2.rs)) is float only, so the 8-bit encoder would be a port of about 1,200 lines. Its quantized embedding expands the whole table to float when it loads, about 254 MB for our vocabulary. Its 8-bit matrix product is built for one token at a time, for language models, and runs on one thread. We estimated 6 to 12 days and several seconds per text, against 2 to 4 days for ORT Web. We would reconsider it only if candle gains a quantized DeBERTa with fast kernels.

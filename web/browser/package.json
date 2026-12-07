@@ -1,0 +1,10 @@
+{
+  "name": "pii-browser-detection",
+  "private": true,
+  "type": "module",
+  "description": "Personal data detection in the browser with ONNX Runtime Web (issue #148)",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "onnxruntime-web": "1.31.1"
+  }
+}
