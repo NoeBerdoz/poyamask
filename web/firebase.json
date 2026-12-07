@@ -19,6 +19,10 @@
         ]
       },
       {
+        "source": "/",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      },
+      {
         "source": "**/*.@(html|js|mjs|css)",
         "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       },
