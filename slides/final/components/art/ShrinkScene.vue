@@ -3,7 +3,9 @@
 // slightly thin int8 student, while the size on disk runs down and one weight drops from 4 bytes
 // to 1. One idea per click:
 //   0  the teacher stands on the meadow; the size on disk and one weight of 4 bytes beside it
-//   1  three of the four bytes fall away; the cow shrinks and grows thin (its belly tucks up, its
+//   1  three of the four bytes fall away, leaving their outlines, and "4 bytes each" is struck
+//      through beside "1 byte each", so the comparison stays in the printed final state; the
+//      cow shrinks and grows thin (its belly tucks up, its
 //      ribs and hip bones show), the size runs down to the student's and "8 times smaller"
 //      comes in with the teacher's size under it; a pale cut of the teacher stays behind, with
 //      its label dimmed, and our student's label comes in over the small cow
@@ -117,15 +119,18 @@ const slivers = computed(() =>
 
 // ---------- the numbers ----------
 const mbNow = computed(() => Math.round(props.from.mb + (props.to.mb - props.from.mb) * ch.run).toLocaleString('en-US'))
-// the bytes of one weight: the last three fall away, each turning as it drops
+// the bytes of one weight: the last three fall away, each turning as it drops, and leave their
+// outline behind, so the four places stay visible next to the one byte that is kept
 const bytes = computed(() =>
   Array.from({ length: props.weight.bytes[0] }, (_, i) => {
-    if (i < props.weight.bytes[1]) return { o: 1, t: '' }
+    if (i < props.weight.bytes[1]) return { o: 1, t: '', ghost: 0 }
     const v = part(ch.drop, (i - 1) * 0.12, (i - 1) * 0.12 + 0.62)
     const y = 70 * v * v, r = (i % 2 ? 1 : -1) * 34 * v
-    return { o: 1 - part(v, 0.5, 1), t: `translate(${(i - 1) * 6 * v}px, ${y.toFixed(1)}px) rotate(${r.toFixed(1)}deg)` }
+    return { o: 1 - part(v, 0.5, 1), t: `translate(${(i - 1) * 6 * v}px, ${y.toFixed(1)}px) rotate(${r.toFixed(1)}deg)`, ghost: part(v, 0.25, 0.8) }
   }),
 )
+// "4 bytes each" is struck through, then "1 byte each" comes in beside it
+const strike = computed(() => outCubic(part(ch.drop, 0.3, 0.7)))
 </script>
 
 <template>
@@ -169,10 +174,13 @@ const bytes = computed(() =>
       <div class="block">
         <div class="eyebrow">{{ weight.title }}</div>
         <div class="bytes">
-          <span v-for="(b, i) in bytes" :key="i" class="byte" :style="{ opacity: b.o, transform: b.t }" />
-          <span class="blabel" :style="{ transform: `translateX(${(-42 * (weight.bytes[0] - weight.bytes[1]) * inOutCubic(part(ch.drop, 0.45, 0.9))).toFixed(1)}px)` }">
-            <span class="bl" :style="vis(1 - part(ch.drop, 0.2, 0.5))">{{ weight.before }}</span>
-            <span class="bl" :style="vis(part(ch.drop, 0.55, 0.85))">{{ weight.after }}</span>
+          <span v-for="(b, i) in bytes" :key="i" class="slot">
+            <span class="byte-ghost" :style="{ opacity: b.ghost }" />
+            <span class="byte" :style="{ opacity: b.o, transform: b.t }" />
+          </span>
+          <span class="blabel">
+            <span class="bl before" :style="{ color: `color-mix(in srgb, var(--muted-2) ${Math.round(100 * strike)}%, var(--ink))` }">{{ weight.before }}<span class="strike" :style="{ transform: `scaleX(${strike.toFixed(3)})` }" /></span>
+            <span class="bl after" :style="vis(part(ch.drop, 0.55, 0.85))">{{ weight.after }}</span>
           </span>
         </div>
       </div>
@@ -263,8 +271,6 @@ const bytes = computed(() =>
 .mb .n {
   font-size: 84px;
   line-height: 0.95;
-  min-width: 190px;
-  text-align: right;
 }
 .mb .u {
   font-size: 30px;
@@ -297,26 +303,46 @@ const bytes = computed(() =>
   height: 44px;
   margin-top: 8px;
 }
-.byte {
+.slot {
+  position: relative;
   display: block;
   width: 36px;
   height: 36px;
-  background: var(--ink);
+}
+.byte,
+.byte-ghost {
+  position: absolute;
+  inset: 0;
   border-radius: 3px;
 }
+.byte {
+  background: var(--ink);
+}
+.byte-ghost {
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 45%, var(--paper));
+}
 .blabel {
-  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   margin-left: 14px;
-  flex: 1;
-  height: 28px;
+  white-space: nowrap;
 }
 .bl {
-  position: absolute;
-  left: 0;
-  top: 0;
   font-size: 22px;
   line-height: 28px;
-  white-space: nowrap;
+}
+.bl.before {
+  position: relative;
+}
+.strike {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 52%;
+  height: 2px;
+  background: currentColor;
+  transform-origin: 0 50%;
 }
 .rrow {
   display: flex;

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // Distillation as a paper cut: a calf (our student, 6 layers) learns from an adult cow (the
-// teacher, 12 layers) on the alp, one idea per click. A card between them holds one example
+// teacher, 12 layers) on the alp, one idea per click. A card over them holds one example
 // sentence, with two bars over each word: how sure the teacher is that the word is personal
-// (ink) and how sure the student is (grey). No number is printed for the bars: they show the
-// idea, they are not scores from our models (see data/scenes.ts).
+// (ink) and how sure the student is (grey). The bars are labelled as illustrative on every
+// click and no number is printed for them: they show the idea, they are not scores from our
+// models (see data/scenes.ts). The names of the two animals stand under the ground line, so
+// the calf can walk under the card.
 //   0  the cow and the calf, the sentence between them, all in ink
 //   1  the same sentence goes to both: two paper slips fly from the card to their heads
 //   2  the teacher gives its scores: a chip of bars rises from the cow into the card, its bars
@@ -12,11 +14,12 @@
 //   4  it compares: the right answers come in under the sentence (which words are a person or
 //      an address; those words turn red, the deck's mark of a personal value), and an arrow on
 //      each student bar shows the way to the teacher's score
-//   5  it adjusts, sentence after sentence: its bars move toward the teacher's in steps that get
-//      smaller, while a counter runs through the 50,000 training sentences twice; it ends close
-//      to the teacher, not on it
-//   6  the result after int8, as two bars: our student and the same student trained on the
-//      right answers alone; the calf gives a little hop and its bell rings, the cow nods
+//   5  it adjusts: its bars move toward the teacher's in steps that get smaller, while a counter
+//      runs through the 50,000 training examples twice, and with each step the calf walks
+//      toward the cow; it ends close to the teacher (and nose to nose with the cow), not on it
+//   6  the result after int8, as two bars, on the side the calf has left: our student and the
+//      same student trained on the right answers alone; the calf gives a little hop and its
+//      bell rings, the cow nods
 // Words and numbers come in as props from the page; the slide's one red idea is the personal
 // values of the example, red from the moment the right answers show them, as on the recap slide.
 import { computed } from 'vue'
@@ -24,6 +27,8 @@ import PaperCow from './PaperCow.vue'
 import { meadow, pickSymbols } from './scene-bits'
 import { PATCHES } from './cow-shape'
 import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
+// the words the picture itself must show: the bars' label and what the counter counts
+import { SCENE_TEXT } from '../../data/scenes'
 
 type Word = { w: string; right?: string; teacher: number; first: number; learned: number }
 type Row = { label: string; value: number; display: string; soft?: boolean }
@@ -33,24 +38,29 @@ const props = defineProps<{
   student: { name: string; sub: string } // such as Student / 6 layers
   captions: string[] // one per click, 0 to 6 (an empty string leaves the line empty)
   rightLabel: string // the name of the right answers row
-  sure: string // the label of the top of the bars
+  sure?: string // no longer drawn: the label next to the bars is SCENE_TEXT.scores, whole
   training: { rows: number; passes: number } // the training sentences and how many passes
   result: { title: string; rows: Row[] } // the two bars of the last click
 }>()
 
 // ---------- the stage ----------
-const GY = 642 // the ground line
+const GY = 630 // the ground line; the names stand under it
 const T = { x: 250, k: 3.1 } // the cow, facing right
-const S = { x: 1040, k: 2.5 } // the calf, facing left
+// the calf, facing left: it starts on the right and ends nose to nose with the cow (its nose
+// 27 px from hers), its head under the card
+const S = { x: 1000, end: 536, k: 2.4 }
 const COW_EYE = { x: T.x + (87.1 - 52) * T.k, y: GY - 50.8 * T.k }
 const CALF_EYE = { x: S.x - (79.2 - 52) * S.k, y: GY - 53 * S.k }
-const CARD = { left: 424, top: 206, width: 512 }
-const CHART_H = 112 // the height of a full bar, in px
+const CARD = { left: 424, top: 186, width: 512 }
+const CHART_H = 96 // the height of a full bar, in px
+const SCORES = SCENE_TEXT.scores // Illustrative word scores, next to the bars on every click
+const UNIT = SCENE_TEXT.unit // examples: what the counter counts
 const SYMBOLS = pickSymbols(['firA', 'firB', 'firC', 'firE'], 'cs')
 const GROUND = meadow(0, 1280, GY, 11)
 const FIRS = [
   { n: 'firA', x: 30, k: 1.55 }, { n: 'firC', x: 74, k: 1.25 }, { n: 'firE', x: 108, k: 1.1 },
-  { n: 'firE', x: 1168, k: 1.05 }, { n: 'firB', x: 1206, k: 1.45 }, { n: 'firC', x: 1250, k: 1.3 },
+  // on the right, short and past the result's numbers, which come in on the last click
+  { n: 'firE', x: 1196, k: 0.75 }, { n: 'firB', x: 1234, k: 1.2 }, { n: 'firC', x: 1266, k: 1 },
 ]
 
 // ---------- states ----------
@@ -176,15 +186,31 @@ const counter = computed(() => {
 
 // ---------- the figures ----------
 const cowHead = computed(() => -2 + 6 * Math.sin(Math.PI * ch.nodT) * (ch.nodT < 1 ? 1 : 0) + 5 * Math.sin(Math.PI * ch.nodT2) * (ch.nodT2 < 1 ? 1 : 0))
+// The walk: the calf moves with the training steps (the same four steps that get smaller as
+// the bars'), its legs running through the four walking poses as it goes, a few poses per step
+// for the long first step and fewer for the short last ones; between steps it stands
+const WALK = [0, 1, 2, 3]
+const calfAt = computed(() => S.x + (S.end - S.x) * trained(ch.learn))
+const gait = computed(() => {
+  const v = ch.learn
+  if (v <= 0 || v >= 1) return { stance: 5, bob: 0 }
+  const i = Math.min(STEPS.length - 1, Math.floor(v * STEPS.length))
+  const f = v * STEPS.length - i
+  if (f < 0.06 || f > 0.94) return { stance: 5, bob: 0 }
+  const dist = Math.abs(S.end - S.x) * (STEPS[i] - (i === 0 ? 0 : STEPS[i - 1]))
+  const poses = Math.max(2, Math.round(dist / 40))
+  const ph = ((f - 0.06) / 0.88) * poses
+  return { stance: WALK[Math.floor(ph) % WALK.length], bob: 1.6 * Math.abs(Math.sin(Math.PI * ph)) }
+})
 const calfHead = computed(() => {
-  let a = -7 + 7 * Math.sin(Math.PI * ch.nodS) * (ch.nodS < 1 ? 1 : 0)
-  // a small nod at each training step
-  if (ch.learn > 0 && ch.learn < 1) a += 5 * Math.max(0, Math.sin(Math.PI * ch.learn * STEPS.length))
+  // it looks up at the card, then at the cow as it comes close
+  let a = -7 + 4 * trained(ch.learn)
+  a += 7 * Math.sin(Math.PI * ch.nodS) * (ch.nodS < 1 ? 1 : 0)
   return a
 })
-const calfLift = computed(() => (ch.hop > 0 && ch.hop < 1 ? 7 * Math.sin(Math.PI * ch.hop) : 0))
+const calfLift = computed(() => gait.value.bob + (ch.hop > 0 && ch.hop < 1 ? 7 * Math.sin(Math.PI * ch.hop) : 0))
 const COW_LOOK = { stance: 4, patches: PATCHES[0], bell: 1.8 }
-const CALF_LOOK = { kind: 'calf' as const, stance: 5, patches: PATCHES[1] }
+const calfLook = computed(() => ({ kind: 'calf' as const, stance: gait.value.stance, patches: PATCHES[1] }))
 const resRow = (i: number) => {
   const v = part(ch.res, 0.12 + i * 0.16, 0.6 + i * 0.16)
   return { ...vis(ease(v * 1.6)), transform: `translateY(${((1 - ease(v)) * 6).toFixed(1)}px)` }
@@ -203,36 +229,33 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
       <path :d="GROUND" class="ink" />
       <path v-for="(d, i) in TRAILS" :key="'t' + i" :d="d" class="trail" :style="{ opacity: trailO }" />
       <PaperCow :look="COW_LOOK" :x="T.x" :y="GY" :k="T.k" :head="cowHead" />
-      <PaperCow :look="CALF_LOOK" :x="S.x" :y="GY" :k="S.k" flip :head="calfHead" :lift="calfLift" :ring="ch.ring" />
+      <PaperCow :look="calfLook" :x="calfAt" :y="GY" :k="S.k" flip :head="calfHead" :lift="calfLift" :ring="ch.ring" />
       <path v-for="(g, i) in gives" :key="'gt' + i" :d="g.d" class="trail" :style="{ opacity: g.trail }" />
     </svg>
 
-    <!-- who is who -->
-    <div class="who" :style="{ left: T.x - 70 + 'px', top: GY - 63 * T.k - 62 + 'px' }">
-      <span class="swatch ink-sw" />
-      <div>
-        <div class="name">{{ teacher.name }}</div>
-        <div class="sub">{{ teacher.sub }}</div>
-      </div>
+    <!-- who is who: under the ground line, under each animal (the calf's name walks with it) -->
+    <div class="who" :style="{ left: T.x + 'px', top: GY + 10 + 'px' }">
+      <div class="name"><span class="swatch ink-sw" />{{ teacher.name }}</div>
+      <div class="sub">{{ teacher.sub }}</div>
     </div>
-    <div class="who" :style="{ left: S.x - 44 + 'px', top: GY - 67.5 * S.k - 64 + 'px' }">
-      <span class="swatch soft-sw" />
-      <div>
-        <div class="name">{{ student.name }}</div>
-        <div class="sub">{{ student.sub }}</div>
-      </div>
+    <div class="who" :style="{ left: calfAt + 'px', top: GY + 10 + 'px' }">
+      <div class="name"><span class="swatch soft-sw" />{{ student.name }}</div>
+      <div class="sub">{{ student.sub }}</div>
     </div>
 
     <!-- the card: the example sentence and the two bars over each word -->
     <div class="card" :style="{ left: CARD.left + 'px', top: CARD.top + 'px', width: CARD.width + 'px' }">
+      <!-- the sentence and the training's progress; the bars' label and the right answers' -->
       <div class="head">
-        <span v-if="!counter" class="eyebrow">Example sentence</span>
-        <span v-else class="eyebrow ink counter">pass {{ counter.pass }} of {{ training.passes }}, {{ counter.seen }} sentences</span>
+        <span class="eyebrow">Example sentence</span>
+        <span v-if="counter" class="eyebrow ink counter">pass {{ counter.pass }} of {{ training.passes }}, {{ counter.seen }} {{ UNIT }}</span>
+      </div>
+      <div class="head two">
+        <span class="eyebrow ink scores">{{ SCORES }}</span>
         <span class="eyebrow ink legend" :style="vis(ch.ra)"><span class="mini-bracket" />{{ rightLabel }}</span>
       </div>
       <div class="chart" :style="{ height: CHART_H + 'px' }">
         <span class="sure-line" />
-        <span class="eyebrow sure">{{ sure }}</span>
       </div>
       <div class="cols">
         <div v-for="(g, gi) in groups" :key="gi" class="group">
@@ -341,16 +364,17 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
 /* who is who, over each animal */
 .who {
   position: absolute;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  transform: translateX(-50%);
+  text-align: center;
   white-space: nowrap;
 }
 .swatch {
-  width: 14px;
-  height: 14px;
-  margin-top: 6px;
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 8px;
   border-radius: 2px;
+  transform: translateY(1px);
 }
 .ink-sw {
   background: var(--ink);
@@ -359,7 +383,7 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
   background: var(--soft);
 }
 .name {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 500;
   line-height: 1.2;
 }
@@ -386,6 +410,10 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
   align-items: baseline;
   height: 18px;
 }
+.head.two {
+  margin-top: 3px;
+  height: 17px;
+}
 .eyebrow.ink {
   color: var(--ink);
 }
@@ -397,7 +425,7 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
   position: absolute;
   left: 20px;
   right: 20px;
-  top: 40px;
+  top: 60px; /* the padding, the two lines of the head and the gap above the bars */
 }
 .sure-line {
   position: absolute;
@@ -405,11 +433,6 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
   right: 0;
   top: 0;
   border-top: 1.5px dashed var(--hair);
-}
-.sure {
-  position: absolute;
-  left: 0;
-  top: 5px;
 }
 .cols {
   position: relative;
@@ -514,7 +537,7 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
 .captions {
   position: relative;
   height: 26px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .captions p {
   position: absolute;
@@ -529,9 +552,9 @@ const resBar = (i: number, value: number) => (value / 100) * ease(part(ch.res, 0
 /* the result */
 .result {
   position: absolute;
-  left: 466px;
-  top: 512px;
-  width: 420px;
+  left: 776px;
+  top: 480px;
+  width: 432px;
 }
 .rrow {
   display: grid;

@@ -6,10 +6,11 @@
 // are trained), the gate under GATE, the armailli who lets a cow through under APPROVAL, the
 // road down to the village under REGISTRY and APP.
 // One step of the trail per click, so each step has its own moment:
-//   0  data: only the first step is lit; the card names what DVC keeps; the herd walks up to
-//      the shut gate
-//   1  training: the line runs on to the second step, its column comes into the card
-//   2  tracking: the line runs on to the third step, its column comes into the card
+//   0  data: only the first step is lit; the card, one column wide, names what DVC keeps; the
+//      herd walks up to the shut gate
+//   1  training: the line runs on to the second step, the card grows by one column and its
+//      column comes in
+//   2  tracking: the same for the third step
 //   3  the gate: the line runs on to GATE and the gate card comes in, with our test values,
 //      an example text and the bar. The weaker model is tested: in the example it misses a
 //      value, its patches turn red, a red cross rises and it turns back to the meadow; our
@@ -17,20 +18,25 @@
 //   4  our student is tested: it hides both values, the gate opens, it walks through, a check
 //      rises over it, the gate shuts behind it
 //   5  approval: a person reviews the gate result, ticks the environment and approves
-//   6  registry: the version gets its number; the student walks a few steps on down the road,
-//      behind the armailli
-//   7  app: the line reaches the app, which checks the file and installs it
+//   6  registry: the version gets its number, in a card as wide as the registry alone; the
+//      student walks a few steps on down the road, behind the armailli
+//   7  app: the line reaches the app, the card grows to hold it, the app checks the file and
+//      installs it
 //   8  the gate card comes back: our student takes the queen's crown, the bar rises from the
 //      demo floor to the champion, the next model (a pale cow, not trained yet) comes to the
 //      gate, and the line closes into a loop from the app back to the data
-// Words and numbers come in as props from the page. The scene's one red is a failure: the
-// refused cow, its cross and count, the value it missed; the trail's red marker shows the step
-// being told. The crown prints in ink here.
+// Words and numbers come in as props from the page; the example text is headed with
+// SCENE_TEXT.example, since the prompt and the two predictions are made up. The counts the page
+// gives (806/1,080) print as shares of the 1,080 test values (74.6 %), computed here. The
+// scene's one red is a failure: the refused cow, its cross and share, the value it missed; the
+// trail's red marker shows the step being told. The crown prints in ink here. The band is cut
+// without its ornamented border, so the slide stays as light as the other content slides.
 import { computed } from 'vue'
 import PoyaBand from './PoyaBand.vue'
 import ArtBadge from './ArtBadge.vue'
 import { BAND, type Fig } from './band-data'
 import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
+import { SCENE_TEXT } from '../../data/scenes'
 
 type Part = { t: string; ph?: string; missedByWeaker?: boolean } // a piece of the example text; ph: a test value
 type Step = { label: string; tool: string }
@@ -198,6 +204,14 @@ const cardStyle = (id: CardId) => {
   }
 }
 const stemLeft = (id: CardId, i: number) => sx(i) - CARDS[id].left + 'px'
+// The intro card is as wide as the columns it shows: one column at the first step, then it grows
+// by one column with each step (its columns keep their width and place)
+const INTRO_PAD = 40, INTRO_GAP = 22
+const INTRO_COL = (CARDS.i0.width - INTRO_PAD - 2 * INTRO_GAP) / 3
+const introW = computed(() => INTRO_PAD + INTRO_COL + (INTRO_COL + INTRO_GAP) * (ch.c1 + ch.c2))
+// The ship card holds the registry alone at its step, then grows to the app's
+const SHIP_REG = 360
+const shipW = computed(() => SHIP_REG + (CARDS.i4.width - SHIP_REG) * appIn.value)
 const on = (v: number) => ({ opacity: v, visibility: v > 0.001 ? ('visible' as const) : ('hidden' as const) })
 
 // ---------- the example test text ----------
@@ -238,6 +252,15 @@ const appIn = computed(() => part(ch.app, 0, 0.4)) // the app's half of the card
 const regCheck = computed(() => part(ch.app, 0.45, 1)) // then the file check ticks
 // the intro card: the column (and stem) of step i shows once its step is reached
 const colOn = (i: number) => (i === 0 ? 1 : i === 1 ? ch.c1 : ch.c2)
+// a column's words come in once the card has grown under them
+const colText = (i: number) => (i === 0 ? 1 : part(colOn(i), 0.45, 1))
+
+// ---------- counts as shares of the test values ----------
+// "954/1,080" prints as "88.3 %" (one decimal); the gauge still places levels by the counts
+function share(s: string) {
+  const m = s.replace(/,/g, '').match(/^(\d+)\/(\d+)$/)
+  return m ? `${((100 * Number(m[1])) / Number(m[2])).toFixed(1)} %` : s
+}
 
 // ---------- the stage ----------
 const view = computed(() => ({ x: X0 + ch.pan, w: VIEW_W }))
@@ -298,9 +321,9 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
     </div>
 
     <!-- 0 data, training, tracking -->
-    <div class="card intro" :style="cardStyle('i0')">
+    <div class="card intro" :style="{ ...cardStyle('i0'), width: introW.toFixed(1) + 'px', gridTemplateColumns: `repeat(3, ${INTRO_COL.toFixed(2)}px)` }">
       <span v-for="i in CARDS.i0.stems" :key="i" class="stem" :style="{ left: stemLeft('i0', i), ...on(colOn(i)) }" />
-      <div v-for="(c, i) in intro" :key="i" class="icol" :style="{ ...on(colOn(i)), transform: `translateY(${((1 - colOn(i)) * 8).toFixed(1)}px)` }">
+      <div v-for="(c, i) in intro" :key="i" class="icol" :style="{ ...on(colText(i)), transform: `translateY(${((1 - colText(i)) * 8).toFixed(1)}px)` }">
         <p class="iline">{{ c.line }}</p>
         <span class="mono chip">{{ c.chip }}</span>
       </div>
@@ -315,7 +338,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
       </div>
       <div class="gcol mid">
         <div class="swap" :style="on(1 - ch.sw)">
-          <div class="eyebrow">Example test text</div>
+          <div class="eyebrow">{{ SCENE_TEXT.example }}</div>
           <p class="sentence">
             <template v-for="(p, i) in example" :key="i">
               <span v-if="!p.ph">{{ p.t }}</span>
@@ -348,7 +371,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
             <div class="eyebrow">{{ bar.champNote }}</div>
           </div>
           <div class="lvl floor" :style="{ top: gy(floorN) + 'px', opacity: 1 - 0.45 * ch.bar }">
-            <div class="v">{{ bar.floor }}</div>
+            <div class="v">{{ share(bar.floor) }}</div>
             <div class="eyebrow">{{ bar.floorLabel }}</div>
           </div>
         </div>
@@ -370,7 +393,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
     </div>
 
     <!-- 4 registry and app -->
-    <div class="card ship" :style="cardStyle('i4')">
+    <div class="card ship" :style="{ ...cardStyle('i4'), width: shipW.toFixed(1) + 'px' }">
       <span v-for="i in CARDS.i4.stems" :key="i" class="stem" :style="{ left: stemLeft('i4', i), ...on(i === 6 ? appIn : 1) }" />
       <div class="srow">
         <div class="sblock">
@@ -381,7 +404,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
           </div>
         </div>
         <svg class="sarrow" :style="on(appIn)" width="34" height="16" viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="28" y2="8" /><path d="M23 3l6 5-6 5" /></svg>
-        <div class="sblock" :style="{ ...on(appIn), transform: `translateX(${((1 - appIn) * 12).toFixed(1)}px)` }">
+        <div class="sblock app" :style="{ ...on(appIn), transform: `translateX(${((1 - appIn) * 12).toFixed(1)}px)` }">
           <div class="eyebrow">{{ ship.laptop }}</div>
           <div class="sval ok">
             <span>{{ ship.check }}</span>
@@ -389,12 +412,14 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
           </div>
         </div>
       </div>
-      <p class="sline" :style="on(appIn)">{{ ship.line }}</p>
+      <div class="sline-box" :style="{ height: (appIn * 58).toFixed(1) + 'px' }">
+        <p class="sline" :style="on(appIn)">{{ ship.line }}</p>
+      </div>
     </div>
 
     <!-- the stage: the gate of the pasture -->
     <div class="stage">
-      <PoyaBand :view="view" :top="TOP" :figures="figures" :gate="ch.gate" label="The gate of the pasture: a weaker cow is refused and turns back, our student passes, walks down toward the village, takes the crown, and the next model comes to the gate">
+      <PoyaBand :view="view" :top="TOP" :figures="figures" :gate="ch.gate" :border="false" label="The gate of the pasture: a weaker cow is refused and turns back, our student passes, walks down toward the village, takes the crown, and the next model comes to the gate">
         <use v-if="ch.cr > 0" href="#pb-crQ" :transform="crownT" stroke="var(--pa-hole)" stroke-width="2" stroke-linejoin="round" />
         <use v-if="ch.cr > 0" href="#pb-crQ" :transform="crownT" />
         <ArtBadge :x="cow1.x" :y="cow1.y - HEAD_Y" kind="cross" colour="var(--red)" :v="ch.b1" :r="BADGE_R" />
@@ -402,14 +427,14 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
         <template #labels="{ px, py }">
           <div class="tag refused" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', opacity: Math.min(1, ch.b1 * 2.5) }">
             <div class="name">{{ weaker.label }}</div>
-            <div class="val">{{ weaker.value }}</div>
+            <div class="val">{{ share(weaker.value) }}</div>
           </div>
           <div class="tag" :style="{ left: px(stu.x) + 'px', top: py(labelBottom(GY)) + 'px', opacity: Math.min(1, ch.b3 * 2.5) }">
             <div class="eyebrow champ" :style="{ opacity: ch.cr }">{{ champion }}</div>
             <div class="name">{{ student.label }}</div>
-            <div class="val">{{ student.value }}</div>
+            <div class="val">{{ share(student.value) }}</div>
           </div>
-          <div class="tag" :style="{ left: px(ghost.x) + 'px', top: py(labelBottom(GY)) + 'px', ...on(ghostTag) }">
+          <div class="tag" :style="{ left: px(ghost.x) - 14 + 'px', top: py(labelBottom(GY)) + 'px', ...on(ghostTag) }">
             <div class="name">{{ next.label }}</div>
             <div class="val"><span class="need">{{ next.need }}</span></div>
           </div>
@@ -555,10 +580,9 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
   white-space: nowrap;
 }
 
-/* 0 */
+/* 0: the columns keep their width; the card grows under them (introW) */
 .intro {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
   column-gap: 22px;
 }
 .iline {
@@ -689,14 +713,23 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
   white-space: nowrap;
 }
 .lvl .v {
-  font-family: var(--mono);
-  font-size: 20px;
-  line-height: 1.2;
+  font-family: var(--sans);
+  font-weight: 500;
+  font-stretch: var(--fig-stretch);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-size: 22px;
+  line-height: 1.1;
   color: var(--ink);
 }
 .lvl .w {
   font-family: var(--sans);
+  font-weight: 400;
+  font-stretch: normal;
   font-size: 18px;
+}
+.lvl .eyebrow {
+  font-size: 16px;
+  letter-spacing: 0.08em;
 }
 
 /* 3 approval */
@@ -754,7 +787,16 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
   gap: 14px;
 }
 .sblock {
+  flex: none;
+  width: 250px;
+}
+/* the app's half takes the room the card gains when it grows */
+.sblock.app {
   flex: 1;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .sval {
   display: flex;
@@ -789,7 +831,11 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
   stroke-linejoin: round;
   stroke-dasharray: 1;
 }
+.sline-box {
+  overflow: hidden;
+}
 .sline {
+  width: 520px;
   margin-top: 10px;
   font-size: 18px;
   line-height: 1.32;
@@ -800,7 +846,7 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 .stage {
   position: absolute;
   left: 0;
-  bottom: 40px;
+  bottom: 18px; /* the band has no border now: it comes down into the room the border left */
   width: 1280px;
 }
 .tag {
@@ -829,11 +875,13 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 }
 .val {
   margin-top: 2px;
-  font-family: var(--mono);
-  font-size: 20px;
-  line-height: 1.2;
+  font-family: var(--sans);
+  font-weight: 500;
+  font-stretch: var(--fig-stretch);
+  font-variant-numeric: lining-nums tabular-nums;
+  font-size: 23px;
+  line-height: 1.15;
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
 }
 .refused .val {
   color: var(--red);
@@ -843,6 +891,9 @@ const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 }
 .need {
   display: inline-block;
+  font-family: var(--mono);
+  font-weight: 400;
+  font-stretch: normal;
   padding: 1px 8px 2px;
   border-radius: 3px;
   background: var(--ink);
