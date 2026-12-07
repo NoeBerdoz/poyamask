@@ -316,3 +316,41 @@ def test_a_value_in_a_sentry_envelope_counts_as_a_leak(monkeypatch, tmp_path):
     report = o4.run(manifest, FakeDetector(["Ada Green"]), with_monitoring=True)
     assert report["app_leaks"] == ["err-1"]
     assert report["requests"][0]["values"][0]["found_in"] == ["sentry"]
+
+
+def test_backend_events_are_captured_and_nothing_leaves_the_machine(monkeypatch, tmp_path):
+    import socket
+
+    import sentry_sdk
+
+    connect = socket.socket.connect
+
+    def local_only(sock, address):
+        # asyncio connects a local socket pair on Windows; anything else would leave the machine.
+        if address[0] not in ("127.0.0.1", "::1"):
+            raise AssertionError(f"the O4 harness connected to {address}")
+        return connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", local_only)
+
+    request = single_value_request("api", "Write to Ada Green.", "Ada Green")
+    manifest = write_manifest(tmp_path / "requests.jsonl", request)
+    original = backend.ask_llm
+    transports = []
+
+    def leaky(text, **kwargs):
+        # A backend error tagged with a value, as a careless handler could do.
+        transports.append(type(sentry_sdk.get_client().transport))
+        with sentry_sdk.new_scope() as scope:
+            scope.set_tag("planted", "Ada Green")
+            sentry_sdk.capture_exception(RuntimeError())
+        return original(text, **kwargs)
+
+    monkeypatch.setattr(backend, "ask_llm", leaky)
+    report = o4.run(manifest, FakeDetector(["Ada Green"]), with_monitoring=True)
+
+    assert transports == [o4.KeepEnvelopes]
+    assert report["app_leaks"] == ["api-1"]
+    assert report["requests"][0]["values"][0]["found_in"] == ["sentry"]
+    # The simulated provider reply still goes through the app's restoration.
+    assert report["restored"] == report["intact"] == 1
