@@ -8,7 +8,8 @@ It follows the int8 policy of our Python student (quantize_gliner2.py) where ONN
 allows it:
 
 - The linear layers with a constant weight use ONNX Runtime's dynamic int8: int8 weights,
-  per tensor, and uint8 activations quantized at run time.
+  per tensor (or per output channel with --per-channel), and uint8 activations quantized
+  at run time.
 - The six feed-forward output projections (`encoder.encoder.layer.N.output.dense`) keep
   float activations. Their weights are stored in int8, per tensor and symmetric as in
   PyTorch, and a DequantizeLinear node turns them back into float. One outlier in their
@@ -20,7 +21,7 @@ allows it:
 
 Usage:
     python scripts/onnx/quantize_student.py <student-fp32.onnx> <fp32 checkpoint folder> \
-        <student-int8.onnx>
+        <student-int8.onnx> [--per-channel]
 """
 
 import argparse
@@ -138,7 +139,7 @@ def row_quantized_embedding(model: onnx.ModelProto) -> None:
         model.graph.node.insert(index + offset, node)
 
 
-def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path) -> dict:
+def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path, *, per_channel: bool) -> dict:
     checkpoint = load_file(str(checkpoint_folder / "model.safetensors"))
     with TemporaryDirectory() as temp:
         prepared = Path(temp) / "prepared.onnx"
@@ -161,7 +162,7 @@ def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path) -> dict:
             weight_type=QuantType.QInt8,
             op_types_to_quantize=["MatMul"],
             nodes_to_exclude=exclude,
-            per_channel=False,
+            per_channel=per_channel,
             reduce_range=False,
             extra_options={"MatMulConstBOnly": True},
         )
@@ -179,6 +180,7 @@ def quantize(fp32_onnx: Path, checkpoint_folder: Path, out: Path) -> dict:
     return {
         "source": fp32_onnx.name,
         "source_sha256": file_sha256(fp32_onnx),
+        "dynamic_weights": "per-channel" if per_channel else "per-tensor",
         "model_file": out.name,
         "model_bytes": size,
         "model_sha256": file_sha256(out),
@@ -196,8 +198,13 @@ def main() -> None:
     parser.add_argument("fp32_onnx", type=Path)
     parser.add_argument("checkpoint", type=Path, help="unpacked fp32 checkpoint folder")
     parser.add_argument("out", type=Path)
+    parser.add_argument(
+        "--per-channel",
+        action="store_true",
+        help="one int8 scale per output channel for the dynamic linear layers",
+    )
     args = parser.parse_args()
-    summary = quantize(args.fp32_onnx, args.checkpoint, args.out)
+    summary = quantize(args.fp32_onnx, args.checkpoint, args.out, per_channel=args.per_channel)
     args.out.with_suffix(".json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
 

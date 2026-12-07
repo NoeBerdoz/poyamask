@@ -1,0 +1,395 @@
+"""Choose the browser's int8 ONNX file on validation, then score it against the champion.
+
+Part of NoeBerdoz/tsm-machledata-anonymizer#148 (docs/browser-detection.md, steps 6 to 8).
+
+Three commands, run in this order:
+
+    python -m pii_anonymizer.onnx_gate package <model.onnx> <tokenizer.json> <labels.json> \
+        <out.tar.gz> --variant per-tensor --source-checkpoint-sha256 <sha> --fp32-onnx-sha256 <sha>
+    python -m pii_anonymizer.onnx_gate choose --variant per-tensor=<a.tar.gz> \
+        --variant per-channel=<b.tar.gz> --out results/browser/onnx-variant-choice.json
+    python -m pii_anonymizer.onnx_gate score <chosen.tar.gz> \
+        --choice results/browser/onnx-variant-choice.json --out results/browser/<verdict>.json
+
+`choose` reads only T2-val and the public validation set. It scores the locked champion and
+every variant in one run and applies `VARIANT_RULE`, which was written before any variant
+was scored. `score` reads frozen T2-dev. It refuses to run unless the choice file is
+committed and unchanged, scores the chosen archive and the champion in one run, on the same
+machine, and compares exact fractions as the release gate does: model-only strict recall
+and, separately, character precision must each be at least the champion's. Equality passes.
+Neither command overwrites an earlier result, so every verdict is kept.
+"""
+
+import argparse
+import json
+import platform
+import subprocess
+import uuid
+from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import yaml
+
+from pii_anonymizer import gate, onnx_student
+from pii_anonymizer.benchmark import THREADS, cpu_name, set_thread_variables
+from pii_anonymizer.results import sha256_file
+from pii_anonymizer.teacher_labels import POLICY31
+from pii_anonymizer.tracking import _data_provenance
+
+PARAMS = Path("params.yaml")
+T2_DEV = Path("data/test/t2-dev.jsonl")
+# The two validation sets that may select (docs/distillation.md). T2-dev never selects.
+VALIDATION = (Path("data/val/t2-val.jsonl"), Path("data/test/teacher-public-val.jsonl"))
+VARIANTS = ("per-tensor", "per-channel")
+CANDIDATE = "onnx-int8"
+WORK = Path(".pipeline/onnx-gate")
+
+VARIANT_RULE = (
+    "Pool the counts of T2-val and the public validation set. A variant meets the champion "
+    "when its pooled model-only strict recall and, separately, its pooled character "
+    "precision are each at least the champion's pooled fraction from the same run (exact "
+    "fractions, equality passes). Choose per-tensor if it meets the champion. Otherwise "
+    "choose per-channel if it meets the champion. Otherwise choose the variant with the "
+    "higher pooled recall, then the higher pooled character precision, then per-tensor."
+)
+
+
+class OnnxGateError(ValueError):
+    """Missing or invalid input for the ONNX choice or score."""
+
+
+def counts(row: dict[str, str]) -> dict[str, int]:
+    return {
+        key: int(row[key])
+        for key in ("n_protected", "n_entities", "correct_chars", "predicted_chars")
+    }
+
+
+def pooled(rows: list[dict[str, int]]) -> dict[str, int]:
+    return {key: sum(row[key] for row in rows) for key in rows[0]}
+
+
+def meets(candidate: dict[str, int], champion: dict[str, int]) -> dict[str, bool]:
+    """The two champion checks of the release gate, on exact fractions."""
+    if candidate["n_entities"] != champion["n_entities"]:
+        raise OnnxGateError("candidate and champion differ in n_entities")
+    return {
+        "recall": Fraction(candidate["n_protected"], candidate["n_entities"])
+        >= Fraction(champion["n_protected"], champion["n_entities"]),
+        "char_precision": Fraction(candidate["correct_chars"], candidate["predicted_chars"])
+        >= Fraction(champion["correct_chars"], champion["predicted_chars"]),
+    }
+
+
+def choose_variant(variants: dict[str, dict[str, int]], champion: dict[str, int]) -> str:
+    """Apply VARIANT_RULE to pooled validation counts."""
+    if sorted(variants) != sorted(VARIANTS):
+        raise OnnxGateError(f"score exactly the variants {VARIANTS}")
+    for name in VARIANTS:
+        if all(meets(variants[name], champion).values()):
+            return name
+
+    def rank(name: str) -> tuple[Fraction, Fraction, int]:
+        row = variants[name]
+        return (
+            Fraction(row["n_protected"], row["n_entities"]),
+            Fraction(row["correct_chars"], row["predicted_chars"]),
+            -VARIANTS.index(name),
+        )
+
+    return max(VARIANTS, key=rank)
+
+
+def fraction_text(row: dict[str, int]) -> dict[str, str]:
+    return {
+        "recall": f"{row['n_protected']}/{row['n_entities']}",
+        "char_precision": f"{row['correct_chars']}/{row['predicted_chars']}",
+    }
+
+
+def _git(*args: str) -> str:
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def _new_file(path: Path) -> None:
+    if path.exists():
+        raise OnnxGateError(f"{path} exists: every result is kept, choose another name")
+
+
+def _verified_dataset(path: Path) -> str:
+    """Check a dataset against its DVC pointer and return its SHA-256."""
+    import hashlib
+
+    name = path.name
+    if name.startswith("t2-final") or "holdout" in name:
+        raise OnnxGateError("T2-final and the holdout are never read here")
+    pointer = path.with_name(name + ".dvc")
+    recorded = _data_provenance(pointer)
+    if recorded["dvc_path"] != name:
+        raise OnnxGateError(f"{pointer} names another file")
+    with path.open("rb") as handle:
+        digest = hashlib.new(recorded["dvc_hash_algorithm"], usedforsecurity=False)
+        if hashlib.file_digest(handle, lambda: digest).hexdigest() != recorded["dvc_hash"]:
+            raise OnnxGateError(f"{path} does not match its DVC pointer")
+    return sha256_file(path)
+
+
+def _load_champion(folder: Path):
+    """Verify the locked champion like the release job, then load it the same way."""
+    from pii_anonymizer import training_pipeline
+
+    params_sha256 = sha256_file(PARAMS)
+    champion_folder, lock = training_pipeline.verify_champion(folder, params_sha256)
+    detector, policy = training_pipeline.load_release_int8(
+        champion_folder, lock.threshold, training_pipeline.release_activation_range()
+    )
+    return detector, policy, lock, training_pipeline.release_platform(policy)
+
+
+def _evaluate(name: str, detector, dataset: Path, out: Path, job: str, artifact: str) -> dict:
+    from pii_anonymizer import evaluate
+
+    return evaluate.evaluate(
+        name, detector, dataset, out, latency_ids=None, benchmark_job=job, artifact_sha256=artifact
+    )
+
+
+def _row_record(row: dict[str, str]) -> dict:
+    return {
+        "counts": counts(row),
+        **fraction_text(counts(row)),
+        "model_sha256": row["model_sha256"],
+        "dataset_sha256": row["dataset_sha256"],
+        "runtime": row["runtime"],
+        "cpu": row["cpu"],
+        "size_bytes": int(row["size_bytes"]) if row["size_bytes"] else None,
+    }
+
+
+def package(args: argparse.Namespace) -> None:
+    if args.variant not in VARIANTS:
+        raise OnnxGateError(f"variant must be one of {VARIANTS}")
+    labels = json.loads(args.labels.read_bytes())
+    if labels != list(POLICY31):
+        raise OnnxGateError("labels.json must hold the ordered POLICY31 prompts")
+    _new_file(args.out)
+    manifest = onnx_student.build_archive(
+        args.model,
+        args.tokenizer,
+        args.labels,
+        args.out,
+        details={
+            "variant": args.variant,
+            "threshold": args.threshold,
+            "source_checkpoint_sha256": args.source_checkpoint_sha256,
+            "fp32_onnx_sha256": args.fp32_onnx_sha256,
+        },
+    )
+    files_bytes = sum(item["bytes"] for item in manifest["files"].values())
+    print(
+        json.dumps(
+            {
+                "archive": str(args.out),
+                "archive_sha256": sha256_file(args.out),
+                "archive_bytes": args.out.stat().st_size,
+                "files_bytes_without_manifest": files_bytes,
+                "variant": args.variant,
+            },
+            indent=2,
+        )
+    )
+
+
+def choose(args: argparse.Namespace) -> None:
+    archives = dict(item.split("=", 1) for item in args.variant)
+    if sorted(archives) != sorted(VARIANTS):
+        raise OnnxGateError(f"give one archive for each of {VARIANTS}")
+    _new_file(args.out)
+    hashes = {name: sha256_file(Path(path)) for name, path in archives.items()}
+    datasets = {path.stem: _verified_dataset(path) for path in VALIDATION}
+    job = f"onnx-choice-{uuid.uuid4()}"
+    results = WORK / job
+    results.mkdir(parents=True)
+    set_thread_variables()
+    rows: dict[str, dict[str, dict[str, int]]] = {}
+    records: dict[str, dict] = {}
+    with TemporaryDirectory() as temp:
+        champion, policy, lock, platform_params = _load_champion(Path(temp) / "champion")
+        for path in VALIDATION:
+            row = _evaluate(gate.CHAMPION, champion, path, results, job, lock.artifact_sha256)
+            rows.setdefault(gate.CHAMPION, {})[path.stem] = counts(row)
+            records.setdefault(gate.CHAMPION, {})[path.stem] = _row_record(row)
+        del champion
+        for name in VARIANTS:
+            detector = onnx_student.load_onnx_detector(
+                Path(archives[name]), Path(temp) / name, hashes[name], threads=THREADS
+            )
+            if detector.operating_point.name != name:
+                raise OnnxGateError(f"{archives[name]} is not the {name} variant")
+            for path in VALIDATION:
+                row = _evaluate(f"onnx-{name}", detector, path, results, job, hashes[name])
+                rows.setdefault(name, {})[path.stem] = counts(row)
+                records.setdefault(name, {})[path.stem] = _row_record(row)
+            del detector
+    totals = {name: pooled(list(by_set.values())) for name, by_set in rows.items()}
+    chosen = choose_variant({name: totals[name] for name in VARIANTS}, totals[gate.CHAMPION])
+    report = {
+        "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
+        "step": "7: int8 variant choice on validation",
+        "rule": VARIANT_RULE,
+        "datasets_sha256": datasets,
+        "benchmark_job": job,
+        "git_sha": _git("rev-parse", "HEAD"),
+        "cpu": cpu_name(),
+        "machine": platform.machine(),
+        "champion": {
+            "archive_sha256": lock.archive_sha256,
+            "artifact_sha256": lock.artifact_sha256,
+            "runtime": platform_params,
+        },
+        "pooled": {
+            name: {"counts": total, **fraction_text(total)} for name, total in totals.items()
+        },
+        "meets_champion": {name: meets(totals[name], totals[gate.CHAMPION]) for name in VARIANTS},
+        "per_dataset": records,
+        "archives": {
+            name: {
+                "sha256": hashes[name],
+                "bytes": Path(archives[name]).stat().st_size,
+            }
+            for name in VARIANTS
+        },
+        "chosen": {"variant": chosen, "archive_sha256": hashes[chosen]},
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"pooled": report["pooled"], "chosen": report["chosen"]}, indent=2))
+
+
+def _frozen_choice(path: Path) -> dict:
+    """The committed variant choice. A T2-dev score needs it in git, unchanged."""
+    try:
+        _git("ls-files", "--error-unmatch", str(path))
+    except subprocess.CalledProcessError:
+        raise OnnxGateError(f"commit {path} before any T2-dev score") from None
+    if _git("status", "--porcelain", "--", str(path)):
+        raise OnnxGateError(f"{path} differs from its committed version")
+    return json.loads(path.read_bytes())
+
+
+def score(args: argparse.Namespace) -> None:
+    choice = _frozen_choice(args.choice)
+    frozen = choice["chosen"]["archive_sha256"]
+    _new_file(args.out)
+    config = yaml.safe_load(PARAMS.read_bytes())["quality_gate"]
+    release = config["release"]
+    dataset_sha256 = _verified_dataset(T2_DEV)
+    if dataset_sha256 != config["t2_dev_sha256"]:
+        raise OnnxGateError("T2-dev differs from quality_gate.t2_dev_sha256")
+    job = f"onnx-release-{uuid.uuid4()}"
+    results = WORK / job
+    results.mkdir(parents=True)
+    set_thread_variables()
+    with TemporaryDirectory() as temp:
+        # The archive is checked against the frozen choice before anything reads T2-dev.
+        detector = onnx_student.load_onnx_detector(
+            args.archive, Path(temp) / "onnx", frozen, threads=THREADS
+        )
+        candidate = _evaluate(CANDIDATE, detector, T2_DEV, results, job, frozen)
+        del detector
+        champion, policy, lock, platform_params = _load_champion(Path(temp) / "champion")
+        champion_row = _evaluate(
+            gate.CHAMPION, champion, T2_DEV, results, job, lock.artifact_sha256
+        )
+        del champion
+    if candidate["cpu"] != champion_row["cpu"]:
+        raise OnnxGateError("the candidate and the champion ran on different CPUs")
+    checks = meets(counts(candidate), counts(champion_row))
+    limit = release["teacher_size_bytes"] * Fraction(release["max_size_ratio"])
+    size = int(candidate["size_bytes"])
+    checks["model_size"] = size <= limit
+    verdict = "PASS" if all(checks.values()) else "FAIL"
+    report = {
+        "issue": "NoeBerdoz/tsm-machledata-anonymizer#148",
+        "step": "8: paired T2-dev score of the frozen ONNX archive against the champion",
+        "verdict": verdict,
+        "checks": {
+            "champion recall": {
+                "passed": checks["recall"],
+                "detail": f"candidate {fraction_text(counts(candidate))['recall']} vs champion "
+                f"{fraction_text(counts(champion_row))['recall']}",
+            },
+            "champion character precision": {
+                "passed": checks["char_precision"],
+                "detail": f"candidate {fraction_text(counts(candidate))['char_precision']} vs "
+                f"champion {fraction_text(counts(champion_row))['char_precision']}",
+            },
+            "model size": {
+                "passed": checks["model_size"],
+                "detail": f"{size} bytes <= {int(limit)} bytes",
+            },
+        },
+        "not_checked_here": [
+            "teacher recall",
+            "Swiss recall",
+            "p95 latency",
+        ],
+        "candidate": {
+            "archive": args.archive.name,
+            "archive_sha256": frozen,
+            "archive_bytes": args.archive.stat().st_size,
+            "variant": choice["chosen"]["variant"],
+            **_row_record(candidate),
+        },
+        "champion": {
+            "archive_sha256": lock.archive_sha256,
+            "artifact_sha256": lock.artifact_sha256,
+            "runtime_settings": platform_params,
+            **_row_record(champion_row),
+        },
+        "dataset": {"name": T2_DEV.name, "sha256": dataset_sha256},
+        "choice_file": str(args.choice),
+        "choice_commit": _git("log", "-1", "--format=%H", "--", str(args.choice)),
+        "benchmark_job": job,
+        "git_sha": _git("rev-parse", "HEAD"),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"verdict": verdict, "checks": report["checks"]}, indent=2))
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    packing = commands.add_parser("package", help="build the reproducible ONNX archive")
+    packing.add_argument("model", type=Path)
+    packing.add_argument("tokenizer", type=Path)
+    packing.add_argument("labels", type=Path)
+    packing.add_argument("out", type=Path)
+    packing.add_argument("--variant", required=True, choices=VARIANTS)
+    packing.add_argument("--threshold", type=float, default=0.40)
+    packing.add_argument("--source-checkpoint-sha256", required=True)
+    packing.add_argument("--fp32-onnx-sha256", required=True)
+
+    choosing = commands.add_parser("choose", help="choose the int8 variant on validation")
+    choosing.add_argument("--variant", action="append", required=True, help="name=archive")
+    choosing.add_argument("--out", type=Path, required=True)
+
+    scoring = commands.add_parser("score", help="score the frozen archive on T2-dev")
+    scoring.add_argument("archive", type=Path)
+    scoring.add_argument("--choice", type=Path, required=True)
+    scoring.add_argument("--out", type=Path, required=True)
+
+    args = parser.parse_args(argv)
+    try:
+        {"package": package, "choose": choose, "score": score}[args.command](args)
+    except OnnxGateError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

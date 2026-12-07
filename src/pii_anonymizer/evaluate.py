@@ -2,6 +2,8 @@
 
 Usage:
     uv run python -m pii_anonymizer.evaluate <detector> <dataset.jsonl> <out_dir>
+    python -m pii_anonymizer.evaluate onnx-student <dataset.jsonl> <out_dir> \
+        --model-file <onnx archive.tar.gz>
 
 Writes results.csv, recall_per_type.csv and summary.md into <out_dir>.
 See docs/evaluation.md.
@@ -74,6 +76,10 @@ DETECTORS: dict[str, Callable[[], Detector]] = {
     "regex+privacy-filter": load_regex_privacy_filter,
     "engine": load_engine,
 }
+
+# The browser's ONNX student (#148). It needs --model-file, the archive of onnx_student.py,
+# and onnxruntime, which the project environment does not install yet.
+ONNX_STUDENT = "onnx-student"
 
 LATENCY_IDS = Path(__file__).with_name("latency_ids.txt")
 
@@ -221,9 +227,30 @@ def evaluate(
     return row
 
 
+def _evaluate_onnx(args: argparse.Namespace) -> dict[str, str]:
+    """Unpack and check the ONNX archive, then score it under the archive's SHA-256."""
+    from tempfile import TemporaryDirectory
+
+    from pii_anonymizer.onnx_student import load_onnx_detector
+
+    archive_sha256 = sha256_file(args.model_file)
+    with TemporaryDirectory() as temp:
+        detector = load_onnx_detector(args.model_file, Path(temp), archive_sha256, threads=THREADS)
+        return evaluate(
+            ONNX_STUDENT,
+            detector,
+            args.dataset,
+            args.out_dir,
+            args.latency_ids,
+            benchmark_job=args.benchmark_job,
+            artifact_sha256=archive_sha256,
+        )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Evaluate one detector on one test set.")
-    parser.add_argument("detector", help=f"one of: {', '.join(sorted(DETECTORS)) or 'none yet'}")
+    names = sorted([*DETECTORS, ONNX_STUDENT])
+    parser.add_argument("detector", help=f"one of: {', '.join(names)}")
     parser.add_argument("dataset", type=Path, help="test set in JSONL")
     parser.add_argument("out_dir", type=Path, help="folder for the results, usually results/")
     parser.add_argument(
@@ -235,8 +262,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--benchmark-job", default="", help="unique ID of this evaluation job")
     parser.add_argument("--model-file", type=Path, help="tar.gz of the detector's model files")
     args = parser.parse_args(argv)
-    if args.detector not in DETECTORS:
+    if args.detector not in DETECTORS and args.detector != ONNX_STUDENT:
         parser.error(f"unknown detector {args.detector!r}")
+    if args.detector == ONNX_STUDENT and not args.model_file:
+        parser.error(f"{ONNX_STUDENT} needs --model-file <onnx archive>")
     if args.detector in {"delivered-student", "regex+delivered-student"} and args.model_file:
         try:
             guard_student_paths(args.model_file)
@@ -245,16 +274,19 @@ def main(argv: list[str] | None = None) -> None:
 
     set_thread_variables()
     try:
-        detector = DETECTORS[args.detector]()
-        row = evaluate(
-            args.detector,
-            detector,
-            args.dataset,
-            args.out_dir,
-            args.latency_ids,
-            benchmark_job=args.benchmark_job,
-            model_file=args.model_file,
-        )
+        if args.detector == ONNX_STUDENT:
+            row = _evaluate_onnx(args)
+        else:
+            detector = DETECTORS[args.detector]()
+            row = evaluate(
+                args.detector,
+                detector,
+                args.dataset,
+                args.out_dir,
+                args.latency_ids,
+                benchmark_job=args.benchmark_job,
+                model_file=args.model_file,
+            )
     except ModelArchiveError as exc:
         parser.error(str(exc))
     print(
