@@ -11,6 +11,8 @@
   const compact = matchMedia('(max-width: 1199.98px)')
   const narrow = matchMedia('(max-width: 899.98px)')
   const TOKEN = $('meta[name="pii-session"]').content
+  // Where the values stay. The browser version (web/live/browser-api.js) says "this device".
+  const PLACE = document.documentElement.dataset.place || 'this laptop'
   const app = $('#app')
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const PLACEHOLDER = /<[A-Z_]+_\d+>/g
@@ -346,7 +348,7 @@
     $('#heroFailed').textContent = s.installing
       ? `You can start typing now. The model installs in the card ${where}, and Send unlocks when it is ready.`
       : s.action
-        ? `Install the detection model to find personal details on this laptop before sending. Use “${s.action}” in the model card ${where}.`
+        ? `Install the detection model to find personal details on ${PLACE} before sending. Use “${s.action}” in the model card ${where}.`
         : s.message
     setAppState()
     updateComposer()
@@ -417,7 +419,7 @@
     textarea.readOnly = locked
     $('#attach').disabled = locked
     $$('#att button').forEach((button) => { button.disabled = locked })
-    const label = state.busy ? sendStage || 'Checking on this laptop' : s && s.state === 'loading' ? 'Model loading' : 'Send'
+    const label = state.busy ? sendStage || `Checking on ${PLACE}` : s && s.state === 'loading' ? 'Model loading' : 'Send'
     if (sendButton.textContent !== label) {
       sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     }
@@ -426,7 +428,7 @@
     else if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
     else if (!s.can_send) setHint(`Sending needs a working model: see the model card ${narrow.matches ? 'above' : 'on the left'}.`)
     else if (state.busy || state.turnCount) setHint('')
-    else setHint('Checked on this laptop before anything is sent.')
+    else setHint(`Checked on ${PLACE} before anything is sent.`)
   }
 
   function draftFiles() {
@@ -567,7 +569,7 @@
     for (const file of draftFiles()) form.append('files', file, file.name)
     hintError = false
     state.busy = true
-    sendStage = 'Checking on this laptop'
+    sendStage = `Checking on ${PLACE}`
     updateComposer()
     let reply
     try {
@@ -681,7 +683,7 @@
       this.stage = 'detecting'
       $('#msgs').append(this.node)
       resetPanel('Looking…')
-      sendStage = 'Checking on this laptop'
+      sendStage = `Checking on ${PLACE}`
       updateComposer()
       scrollEnd(this.instant)
     }
@@ -775,7 +777,7 @@
         warn.prepend(`The LLM saw the last ${this.masked.history_turns} earlier messages of this conversation, not the oldest ${this.masked.history_dropped}. `)
       }
       state.lastTurn = this
-      sendStage = 'Checking the answer on this laptop'
+      sendStage = `Checking the answer on ${PLACE}`
       updateComposer()
       scrollEnd(this.instant)
     }

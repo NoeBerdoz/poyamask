@@ -678,6 +678,15 @@ const say = (selector, text) => {
   if (node) node.textContent = text;
 };
 say('#histLabel', 'Conversations in this tab');
+// The page runs on any device, a phone too: the values stay on "this device", not "this laptop".
+// app.js reads data-place for the texts it writes itself.
+document.documentElement.dataset.place = 'this device';
+for (const root of [document.body, ...[...document.querySelectorAll('template')].map((t) => t.content)]) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.data.includes('this laptop')) node.data = node.data.replaceAll('this laptop', 'this device');
+  }
+}
 say('#histEmpty', 'None yet. They stay in this tab and are gone when you reload or close it.');
 say('.models-note', 'The SHA-256 is the fingerprint of the approved ONNX archive. Each file of it is checked against its own SHA-256 in this browser, after the download and at each load.');
 const turnTemplate = document.querySelector('#tTurn')?.content;
