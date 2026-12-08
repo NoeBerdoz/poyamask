@@ -778,8 +778,37 @@ demo_model_acl grant pii-student-demo
 Restrict both GitHub environments to the `main` branch with no tag rules. Require a
 deployment approval on `demo-publish`, set the repository owner as the required
 reviewer, and turn off **Prevent self-review** so the owner can explicitly approve
-their own dispatch. Reuse the existing repository `MLFLOW_TRACKING_URI` secret
-shared with `training.yml`. Set the demo-specific entries below.
+their own dispatch. Turn off **Allow administrators to bypass configured
+protection rules** on `demo-publish`, so that no job in it, desktop or web, starts
+without the approval. The repository API calls this setting `can_admins_bypass`.
+Read the current settings first, then send them back unchanged with only the
+bypass turned off. The `PUT` replaces the environment's settings, so its body
+repeats the required reviewer (the owner, user ID `44669187`), self-review
+allowed, no wait timer, and the custom branch policy. The existing `main` branch
+rule is a separate resource and stays.
+
+```bash
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish/deployment-branch-policies \
+  --jq '[.branch_policies[] | {name, type}]'
+gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input - <<'JSON'
+{
+  "wait_timer": 0,
+  "prevent_self_review": false,
+  "reviewers": [{"type": "User", "id": 44669187}],
+  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
+  "can_admins_bypass": false
+}
+JSON
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+```
+
+The last read must show `can_admins_bypass: false`, the same reviewer with
+`prevent_self_review: false`, and the branch policy list must still be `main`.
+Reuse the existing repository `MLFLOW_TRACKING_URI` secret shared with
+`training.yml`. Set the demo-specific entries below.
 
 | Scope | Variables | Secrets |
 | --- | --- | --- |
@@ -908,24 +937,31 @@ reuse the `github-demo` pool and provider, whose condition already accepts only
 | --- | --- | --- |
 | `github-demo-gate` (`training-gate`) | GET on the delivered student's fp32 checkpoint object | `web_delivery fetch` exports the ONNX archive from it |
 | `github-demo-publisher` (`demo-publish`) | GET and CREATE under `runs/web-students/models/`, CREATE under `runs/registry-publications/pii-student-web/` | `web_delivery publish` stores the content-addressed archive once and reserves the version |
-| `pii-web-deploy` (new, `demo-publish`) | GET under `runs/web-students/models/`, `piiHostingDeployer` on the project | the deploy job reads the registered archive and releases the site |
+| `pii-web-deploy` (new, `demo-publish`) | GET under `runs/web-students/models/`, `roles/firebasehosting.admin` on the project | the deploy job reads the registered archive and releases the site |
 
 The archive SHA-256 of a CI export is only known after the gate, so the web
 grants use a prefix instead of an exact object. `piiDemoObjectCreator` holds
 only `storage.objects.create`, so the publisher can add an archive but cannot
-replace or delete one. `piiHostingDeployer` holds only
-`firebasehosting.sites.get` and `firebasehosting.sites.update`, which cover
-creating, uploading, finalizing and releasing a Hosting version. If a deploy
-is refused because of the `/api/**` Cloud Run rewrite, add `roles/run.viewer`
-to `pii-web-deploy`, or replace the custom role with `roles/firebasehosting.admin`.
+replace or delete one.
+
+Firebase Hosting does not accept custom roles, so the deploy identity gets the
+predefined **Firebase Hosting Admin** role (`roles/firebasehosting.admin`) on the
+project. That role is broader than one deploy: it can create, change and delete
+every Hosting site of the project, not only `poyamask`. It has no Cloud Storage
+or Cloud Run permission. We accept it because the identity is dedicated to this
+one job, has no key, and only workflow jobs that the `github-demo` provider
+accepts can impersonate it: `demo-publish.yml` on `main`, dispatched by hand,
+in the `demo-publish` environment, which waits for the owner's approval with
+administrator bypass turned off
+([Demo publication from GitHub Actions](#demo-publication-from-github-actions)). The `/api/**` rewrite targets the
+public Cloud Run service by name, and the deploy only calls the Hosting API.
 
 What each flag does: `--condition` limits a bucket binding to one object
 (`resource.name ==`) or one prefix (`resource.name.startsWith`);
 `--member=principalSet://…/attribute.environment/demo-publish` lets only
 workflow jobs in the `demo-publish` environment that the provider already
 accepted impersonate the account; `--role` names the predefined or custom role;
-`--stage=GA` makes the custom role usable; `--condition=None` adds a project
-binding without a condition.
+`--condition=None` adds a project binding without a condition.
 
 ```bash
 set -euo pipefail
@@ -941,7 +977,6 @@ SOURCE_OBJECT=pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz
 ARCHIVE_BUCKET=tsmmachledata-projet-mlflow
 READER="projects/$P/roles/piiModelArchiveReader"
 CREATOR="projects/$P/roles/piiDemoObjectCreator"
-DEPLOYER="projects/$P/roles/piiHostingDeployer"
 WEB_PREFIX="projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/web-students/models/"
 WEB_RESERVATIONS="projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/registry-publications/pii-student-web/"
 
@@ -963,18 +998,15 @@ web_bindings() {
     --member="serviceAccount:$DEPLOY" --role="$READER" \
     --condition="title=web-archive-deploy,expression=resource.name.startsWith('$WEB_PREFIX')"
   gc projects "${action}-iam-policy-binding" "$P" \
-    --member="serviceAccount:$DEPLOY" --role="$DEPLOYER" --condition=None
+    --member="serviceAccount:$DEPLOY" --role=roles/firebasehosting.admin --condition=None
   gc iam service-accounts "${action}-iam-policy-binding" "$DEPLOY" --project="$P" \
     --role=roles/iam.workloadIdentityUser \
     --member="principalSet://iam.googleapis.com/$POOL_PATH/attribute.environment/demo-publish"
 }
 
-# Once: the deploy identity and its Hosting role.
+# Once: the deploy identity.
 gc iam service-accounts create pii-web-deploy --project="$P" \
   --display-name="Web site deploy from demo-publish.yml"
-gc iam roles create piiHostingDeployer --project="$P" --stage=GA \
-  --title='Firebase Hosting deployer' \
-  --permissions=firebasehosting.sites.get,firebasehosting.sites.update
 web_bindings add
 gh variable set WEB_DEPLOY_SERVICE_ACCOUNT --repo NoeBerdoz/poyamask \
   --env demo-publish --body "$DEPLOY"
@@ -1053,8 +1085,7 @@ gh variable set WEB_MODEL_SHA256 --repo NoeBerdoz/poyamask --env demo-publish \
 ```
 
 **Remove access.** Run `web_bindings remove` from the same block, then delete
-`pii-web-deploy`, the `piiHostingDeployer` role, the two GitHub variables and
-the MLflow grant. Keep the registered versions, the archive objects and the
+`pii-web-deploy`, the two GitHub variables and the MLflow grant. Keep the registered versions, the archive objects and the
 reservations with the evidence.
 
 ## Backend on Cloud Run
