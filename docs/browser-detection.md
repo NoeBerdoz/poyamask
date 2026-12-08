@@ -391,6 +391,9 @@ the JavaScript engine and the model files to `web/.hosting`. Deploy that directo
 container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
 must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
 configured on Cloud Run, and `SENTRY_DSN` to send its times and errors to Sentry.
+`PII_WEB_MODEL_PREFIXES` lists the 12-character SHA-256 prefixes of the model archives
+the page may serve. Its default is the archive of `web/browser/src/model.js`, and any
+other prefix is reported as `model=unknown`.
 Set `LLM_MODELS` to the comma-separated public
 model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
 `LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.

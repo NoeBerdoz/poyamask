@@ -295,7 +295,7 @@ def test_sentry_gets_llm_errors_without_content(api, monkeypatch, sentry_sent):
         assert word not in sent
 
 
-MODEL_PREFIX = "4f1c2e9a7b30"
+MODEL_PREFIX = backend.DEFAULT_WEB_MODEL_PREFIXES  # the archive in web/browser/src/model.js
 TIMINGS = {
     "pseudonymization_time_ms": 412.5,
     "full_response_time_ms": 2310,
@@ -339,8 +339,8 @@ def test_public_timings_become_the_desktop_metrics_with_channel_web(recorded_met
         {"pseudonymization_time_ms": True},
         {"pseudonymization_time_ms": None},
         {"full_response_time_ms": 100},  # shorter than the masking it includes
-        {"model": "4F1C2E9A7B30"},
-        {"model": "4f1c2e9a7b30" * 2},
+        {"model": "154BDCF565B7"},
+        {"model": "154bdcf565b7" * 2},
         {"model": "private marker"},
         {"model": 123},
         {"text": "private marker"},
@@ -358,11 +358,11 @@ def test_public_timings_refuse_wrong_or_unknown_fields(recorded_metrics, change)
 @pytest.mark.parametrize(
     ("body", "status"),
     [
-        (b'{"pseudonymization_time_ms": NaN, "model": "4f1c2e9a7b30"}', 422),
-        (b'{"pseudonymization_time_ms": Infinity, "model": "4f1c2e9a7b30"}', 422),
-        (b'{"pseudonymization_time_ms": -Infinity, "model": "4f1c2e9a7b30"}', 422),
-        (b'{"pseudonymization_time_ms": 1e999, "model": "4f1c2e9a7b30"}', 422),
-        (b'{"model": "4f1c2e9a7b30"}', 422),
+        (b'{"pseudonymization_time_ms": NaN, "model": "154bdcf565b7"}', 422),
+        (b'{"pseudonymization_time_ms": Infinity, "model": "154bdcf565b7"}', 422),
+        (b'{"pseudonymization_time_ms": -Infinity, "model": "154bdcf565b7"}', 422),
+        (b'{"pseudonymization_time_ms": 1e999, "model": "154bdcf565b7"}', 422),
+        (b'{"model": "154bdcf565b7"}', 422),
         (b"[412.5]", 422),
         (b"private marker", 400),
         (b"", 400),
@@ -453,11 +453,12 @@ NODE = shutil.which("node")
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_browser_body_is_accepted_and_its_tests_pass(recorded_metrics):
+    # The page's own approved archive, so that the default prefix list follows model.js.
     script = (
         "import { timingsPayload } from './web/live/timings.js';\n"
-        "const sha = 'cf2c7bcb03e154d1ec9214359f0bee2f29e2174770bd96da691ac5add4c8c152';\n"
+        "import { APPROVED_ARCHIVE_SHA256 } from './web/browser/src/model.js';\n"
         "console.log(JSON.stringify(timingsPayload("
-        "{ pseudonymizationMs: 412.46, fullResponseMs: 2310.04 }, sha)));\n"
+        "{ pseudonymizationMs: 412.46, fullResponseMs: 2310.04 }, APPROVED_ARCHIVE_SHA256)));\n"
     )
     printed = subprocess.run(
         [NODE, "--input-type=module", "-e", script],
@@ -468,9 +469,9 @@ def test_the_browser_body_is_accepted_and_its_tests_pass(recorded_metrics):
     ).stdout
     with TestClient(backend.public_app) as api:
         assert api.post("/api/timings", content=printed).status_code == 204
-    assert [name for name, *_ in recorded_metrics] == [
-        "pseudonymization_time",
-        "full_response_time",
+    assert [(name, attributes) for name, _, _, attributes in recorded_metrics] == [
+        ("pseudonymization_time", {"channel": "web", "model": MODEL_PREFIX}),
+        ("full_response_time", {"channel": "web", "model": MODEL_PREFIX}),
     ]
     subprocess.run(
         [NODE, "--test", "web/browser/test/timings-payload.mjs"],
@@ -478,3 +479,172 @@ def test_the_browser_body_is_accepted_and_its_tests_pass(recorded_metrics):
         capture_output=True,
         check=True,
     )
+
+
+def test_null_full_response_time_means_no_answer(recorded_metrics):
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/timings", json=TIMINGS | {"full_response_time_ms": None})
+    assert reply.status_code == 204
+    assert [name for name, *_ in recorded_metrics] == ["pseudonymization_time"]
+
+
+@pytest.mark.parametrize(
+    ("configured", "sent", "label"),
+    [
+        (None, "0123456789ab", "unknown"),
+        ("", MODEL_PREFIX, MODEL_PREFIX),
+        ("0123456789ab, 154bdcf565b7", "0123456789ab", "0123456789ab"),
+        ("0123456789ab", MODEL_PREFIX, "unknown"),
+        ("not-a-prefix,0123456789AB", "0123456789ab", "unknown"),
+    ],
+)
+def test_the_model_label_comes_from_the_server_list(
+    monkeypatch, recorded_metrics, configured, sent, label
+):
+    if configured is None:
+        monkeypatch.delenv("PII_WEB_MODEL_PREFIXES", raising=False)
+    else:
+        monkeypatch.setenv("PII_WEB_MODEL_PREFIXES", configured)
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/timings", json=TIMINGS | {"model": sent})
+    assert reply.status_code == 204  # an unknown model keeps its times
+    assert {attributes["model"] for *_, attributes in recorded_metrics} == {label}
+
+
+def call_asgi(asgi_app, receive):
+    """One POST /api/timings straight through ASGI, with the given receive. Returns the status."""
+    import asyncio
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/timings",
+        "raw_path": b"/api/timings",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+        "client": ("203.0.113.77", 5000),
+        "server": ("testserver", 80),
+    }
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(asgi_app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+def test_a_body_that_never_ends_stops_at_the_deadline(monkeypatch, recorded_metrics, sentry_sent):
+    import asyncio
+
+    monkeypatch.setattr(backend, "TIMINGS_READ_SECONDS", 0.05)
+    first = True
+
+    async def receive():
+        nonlocal first
+        if first:
+            first = False
+            return {"type": "http.request", "body": b'{"pseudo', "more_body": True}
+        await asyncio.sleep(30)
+
+    assert call_asgi(backend.served_public_app, receive) == 408
+    assert recorded_metrics == []
+    assert '"type":"event"' not in sentry_sent()
+
+
+def test_a_visitor_who_leaves_ends_the_request_quietly(recorded_metrics, sentry_sent):
+    messages = iter(
+        [
+            {"type": "http.request", "body": b'{"pseudo', "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+
+    async def receive():
+        return next(messages)
+
+    assert call_asgi(backend.served_public_app, receive) == 400
+    assert recorded_metrics == []
+    sent = sentry_sent()
+    assert '"type":"event"' not in sent
+    assert "ClientDisconnect" not in sent
+
+
+ATTACKER_TRACE = "a77ac4e2a77ac4e2a77ac4e2a77ac4e2"
+ATTACKER_HEADERS = {
+    "sentry-trace": f"{ATTACKER_TRACE}-b0b0b0b0b0b0b0b0-1",
+    "baggage": (
+        f"sentry-trace_id={ATTACKER_TRACE},sentry-release=attacker-release,"
+        "sentry-environment=attacker-env,sentry-transaction=attacker-transaction,"
+        "sentry-public_key=attacker-key,sentry-sample_rate=1,sentry-sampled=true,"
+        "thirdparty=attacker-third"
+    ),
+    "traceparent": f"00-{ATTACKER_TRACE}-c0c0c0c0c0c0c0c0-01",
+    "tracestate": "vendor=attacker-state",
+}
+ATTACKER_MARKERS = [
+    ATTACKER_TRACE,
+    "b0b0b0b0b0b0b0b0",
+    "c0c0c0c0c0c0c0c0",
+    "attacker-",
+]
+
+
+@pytest.mark.parametrize("served", [True, False], ids=["served", "hooks-only"])
+def test_visitor_trace_headers_reach_no_envelope(monkeypatch, sentry_sent, served):
+    """The served app drops the headers, and without that layer the hooks still drop the trace
+    context: the whole serialized envelopes, headers and items, hold none of the values."""
+
+    def crash(text, model, system_prompt, deadline):
+        raise RuntimeError("crashed")
+
+    monkeypatch.setattr(backend, "_try_public_model", crash)
+    asgi_app = backend.served_public_app if served else backend.public_app
+    with TestClient(asgi_app, raise_server_exceptions=False) as api:
+        assert api.post("/api/timings", json=TIMINGS, headers=ATTACKER_HEADERS).status_code == 204
+        failed = api.post("/api/answer", json={"text": "x"}, headers=ATTACKER_HEADERS)
+        assert failed.status_code == 500
+    sent = sentry_sent()
+    assert "pseudonymization_time" in sent and "RuntimeError" in sent
+    for marker in ATTACKER_MARKERS:
+        assert marker not in sent
+
+
+def test_the_served_apps_drop_only_the_trace_headers():
+    import asyncio
+
+    from pii_pseudonymizer.monitoring import without_trace_headers
+
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append(scope.get("headers"))
+
+    headers = [(name.encode(), b"x") for name in ATTACKER_HEADERS] + [(b"Baggage", b"x")]
+    headers += [(b"content-type", b"application/json")]
+    asyncio.run(without_trace_headers(inner)({"type": "http", "headers": headers}, None, None))
+    asyncio.run(without_trace_headers(inner)({"type": "lifespan"}, None, None))
+    assert seen == [[(b"content-type", b"application/json")], None]
+
+
+def test_the_shared_hooks_drop_a_continued_trace(sentry_sent):
+    """Even when the SDK continues a visitor's trace, in the backend or in the desktop app,
+    neither the metric nor the error envelope carries its IDs or its baggage."""
+    import sentry_sdk
+
+    with sentry_sdk.isolation_scope():
+        sentry_sdk.continue_trace(ATTACKER_HEADERS)
+        assert sentry_sdk.get_traceparent().startswith(ATTACKER_TRACE)  # the SDK did continue
+        sentry_sdk.metrics.distribution("pseudonymization_time", 1.0, "millisecond")
+        try:
+            raise RuntimeError("crashed")
+        except RuntimeError:
+            sentry_sdk.capture_exception()
+    sent = sentry_sent()
+    assert "pseudonymization_time" in sent and "RuntimeError" in sent
+    for marker in ATTACKER_MARKERS:
+        assert marker not in sent
