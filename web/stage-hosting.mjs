@@ -2,8 +2,9 @@
 //
 // The hosted page is the desktop app's own page, src/pii_pseudonymizer/web/, copied as it is
 // to /static/. index.html gets one more script before app.js: web/live/browser-api.js, which
-// answers app.js's /api/ calls in the browser. The worker, the JavaScript engine and the
-// model files come from web/browser/ and the PASS archive.
+// answers app.js's /api/ calls in the browser, and web/live/read-files.js, which reads the
+// attached files. The worker, the JavaScript engine, pdf.js (/pdfjs/, imported only when a PDF
+// is attached) and the model files come from web/browser/ and the PASS archive.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -41,6 +42,8 @@ const assets = [
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
 ];
+// pdf.js and its worker, served as /pdfjs/: read-files.js imports them from there.
+const PDFJS = ['pdf.min.mjs', 'pdf.worker.min.mjs', '../LICENSE'];
 const appWeb = join(web, '..', 'src', 'pii_pseudonymizer', 'web');
 const APP_SCRIPT = '<script src="/static/app.js" defer></script>';
 // A module script runs before a later deferred script: the shim is in place before app.js.
@@ -71,7 +74,13 @@ try {
     page.replace(APP_SCRIPT, `${SHIM}\n${APP_SCRIPT}`).replace('__SESSION_TOKEN__', 'browser'),
   );
   await mkdir(join(staged, 'live'));
-  await copyFile(join(web, 'live', 'browser-api.js'), join(staged, 'live', 'browser-api.js'));
+  for (const file of ['browser-api.js', 'read-files.js']) {
+    await copyFile(join(web, 'live', file), join(staged, 'live', file));
+  }
+  await mkdir(join(staged, 'pdfjs'));
+  for (const file of PDFJS) {
+    await copyFile(join(browser, 'node_modules/pdfjs-dist/build', file), join(staged, 'pdfjs', basename(file)));
+  }
   // Removes the service worker of the earlier prototype page from the browsers that have it.
   await copyFile(join(web, 'live', 'sw.js'), join(staged, 'sw.js'));
   const output = join(web, '.hosting');

@@ -1,0 +1,7 @@
+{
+  "salary-certificate.pdf": "Certificat de salaire 2026\nEmployeur : Atelier Exemple SA, Rue des Essais 4, 1003 Lausanne\nNom Élise Exemple\nNuméro AVS 756.1234.5678.97\nAdresse Chemin des Fictions 12, 1007 Lausanne\nDate de naissance 14.03.1988\nIBAN CH93 0076 2011 6238 5295 7\nSalaire brut annuel : 84 500 CHF. Indemnités de repas : 1 200 CHF.\nRemarques\nLe certificat a été établi le 31.12.2026 par Marc Modèle, téléphone +41 21 555 01 23, courriel \nmarc.modele@example.ch.",
+  "plain-helvetica.pdf": "Locataire : Paul Fictif\nVille : Genève NPA : 1204\nTéléphone : 079 555 12 34",
+  "letter-with-table.docx": "Lausanne, le 2 décembre 2026\nMadame Élise Exemple\nChemin des Fictions 12\nRéférence :\tBX-2026-17\nÉcrivez à elise.exemple@example.ch avant le 15 janvier.\nPoste\tMontant\tPayé\nLoyer\t1 850 CHF\toui\nnon\nCharges\t220 CHF\toui\nnon\nTotal pour Paul Fictif\tTotal pour Paul Fictif\t2 070 CHF\nau 1er février\nFin de la page\nSignature : Marc Modèle",
+  "lease.docx": "Contrat de bail\nLocataire\tPaul Fictif\nAVS\t756.9876.5432.10\n\nFin",
+  "letter-with-table.pdf": "Lausanne, le 2 décembre 2026\nMadame Élise Exemple\nChemin des Fictions 12\nRéférence : BX-2026-17\nÉcrivez à elise.exemple@example.ch avant le 15 janvier.\nPoste Montant Payé\nLoyer 1 850 CHF oui\nnonCharges 220 CHF\nTotal pour Paul Fictif 2 070 CHF\nau 1er février\nFin de la page\nSignature : Marc Modèle"
+}
