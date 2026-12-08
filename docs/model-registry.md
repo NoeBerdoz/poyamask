@@ -22,9 +22,12 @@ and `MLFLOW_TRACKING_PASSWORD`.
 | --- | --- | --- |
 | `demo` | `demonstration` | `pii-student-demo`, `pii-teacher-demo` |
 | `release` | `release` | `pii-student`, `pii-teacher` |
+| web site | `demonstration`, `gate_channel=web` | `pii-student-web` |
 
-The demo workflow publishes only the two locked student exports. The registry
-CLI still accepts the teacher target for historical workflows.
+The demo workflow publishes only the two locked student exports to
+`pii-student-demo`, and the browser export of the delivered student to
+`pii-student-web`. The registry CLI still accepts the teacher target for
+historical workflows.
 
 The gate and training runs use the same private GCS bucket. On the publishing
 machine, configure Google Application Default Credentials with
@@ -94,6 +97,33 @@ timestamps and owner IDs, and a gzip header with zero timestamp and no
 filename. The locked archives were produced with Python 3.13 and zlib 1.2.12.
 The command verifies the result against the committed SHA-256 before replacing
 a local archive. The workflow fetches the exact gzip bytes by DVC file pointer.
+
+## The web channel
+
+One approved student has two delivery targets: the desktop app installs the
+PyTorch int8 archive from `pii-student-demo`, and the web site serves the ONNX
+export of the same student from `pii-student-web`. The demonstration workflow
+publishes both after one approval of `demo-publish`.
+[The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
+
+`python -m pii_pseudonymizer.web_delivery publish` is the web publisher. It
+reuses this module's checks and storage steps with one difference in the
+evidence: the gate run must record `gate_channel=web`, PASS under the
+demonstration thresholds of the approved `params.yaml`, the archive's SHA-256,
+105/105 browser parity, the weight-only per-channel variant and the delivered
+student's training run, whose `model_sha256` must be the fp32 checkpoint the
+archive was exported from. A desktop gate run cannot publish to
+`pii-student-web`, and a web gate run cannot publish to `pii-student-demo`,
+because that registry accepts only the locked int8 archives.
+
+The archive object is `runs/web-students/models/<archive_sha256>/model.tar.gz`
+in the common artifact bucket. The version records `archive_uri`,
+`archive_generation`, `model_sha256`, both gate run IDs (`gate_run_id` for the
+web gate, `web.pytorch_gate_run_id` for the desktop gate of the same workflow
+run) and the provenance of the gate and training runs. The deploy job reads that
+generation, checks its SHA-256 and its files against the version, and deploys
+the site from those bytes. Reservations live under
+`runs/registry-publications/pii-student-web/`, and retries work as below.
 
 ## Retry
 
