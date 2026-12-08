@@ -5,12 +5,14 @@
 // app.js makes to /api/..., in this tab, with the same JSON and the same NDJSON events. The
 // model runs in the page's worker (web/browser/worker.js): it downloads the files of the
 // browser-equivalence PASS archive, checks each SHA-256 and keeps them in Cache Storage. Only
-// POST /api/answer goes to the network, with the masked text only. Nothing is stored except
-// the checked model files and the time they were stored.
+// POST /api/answer goes to the network with content, the masked text only. POST /api/timings
+// sends the two times of each message for Sentry, numbers only (web/live/timings.js). Nothing
+// is stored except the checked model files and the time they were stored.
 
 import { placeholdersIn, restoreParts } from '/src/engine.js';
 import { APPROVED_ARCHIVE_SHA256, MODELS } from '/src/model.js';
 import { ReadLimit, readText } from '/live/read-files.js';
+import { sendTimings } from '/live/timings.js';
 
 const networkFetch = window.fetch.bind(window);
 const MODEL = MODELS.approved;
@@ -374,7 +376,18 @@ function compose(history, current) {
 
 const error = (stage, message) => ({ event: 'error', stage, message });
 
+// The times go to Sentry once the message is over, as chat.py records them: the masking time
+// when masking finished, the full time only when the answer was restored.
 async function* run(conversation, prompt, files) {
+  const times = {};
+  try {
+    yield* runTurn(conversation, prompt, files, times);
+  } finally {
+    sendTimings(networkFetch, times, APPROVED_ARCHIVE_SHA256);
+  }
+}
+
+async function* runTurn(conversation, prompt, files, times) {
   const sources = prompt.trim() ? [{ kind: 'prompt', name: 'Prompt', text: prompt, size: 0 }] : [];
   for (const file of files) {
     let text;
@@ -432,6 +445,7 @@ async function* run(conversation, prompt, files) {
   }
   const pseudonymized = performance.now();
   const maskingMs = pseudonymized - start;
+  times.pseudonymizationMs = maskingMs;
 
   const current = masked.texts.join('\n\n');
   if (pyLength(current) > MAX_SENT_CHARS) {
@@ -508,6 +522,7 @@ async function* run(conversation, prompt, files) {
   const sentTokens = placeholdersIn(sentText);
   const table = Object.fromEntries(Object.entries(mapping).filter(([token]) => sentTokens.has(token)));
   const [parts, unknown] = restoreParts(response, table, [sentText]);
+  times.fullResponseMs = performance.now() - start;
   const turn = {
     responseId: uuid(),
     sources,
