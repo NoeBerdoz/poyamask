@@ -11,6 +11,7 @@ const FILES = [
   'style.css',
   'app.js',
   'worker.js',
+  'src/approved.js',
   'src/engine.js',
   'src/model.js',
   'src/pyre.js',
