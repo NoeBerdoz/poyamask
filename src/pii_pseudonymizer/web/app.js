@@ -7,7 +7,12 @@
   const $ = (selector, root = document) => root.querySelector(selector)
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)]
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+  // The breakpoints of app.css: under 1200 px the panel is a sheet, under 900 px the sidebar a drawer.
+  const compact = matchMedia('(max-width: 1199.98px)')
+  const narrow = matchMedia('(max-width: 899.98px)')
   const TOKEN = $('meta[name="pii-session"]').content
+  // Where the values stay. The browser version (web/live/browser-api.js) says "this device".
+  const PLACE = document.documentElement.dataset.place || 'this laptop'
   const app = $('#app')
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const PLACEHOLDER = /<[A-Z_]+_\d+>/g
@@ -338,11 +343,12 @@
       state.loadStart = null
       if (wasLoading) placeHerd(0)
     }
-    // The card on the left says why; here only where to look.
+    // The card on the left (below, on a narrow screen) says why; here only where to look.
+    const where = narrow.matches ? 'below' : 'at the bottom left'
     $('#heroFailed').textContent = s.installing
-      ? 'You can start typing now. The model installs in the card at the bottom left, and Send unlocks when it is ready.'
+      ? `You can start typing now. The model installs in the card ${where}, and Send unlocks when it is ready.`
       : s.action
-        ? `Install the detection model to find personal details on this laptop before sending. Use “${s.action}” in the model card, bottom left.`
+        ? `Install the detection model to find personal details on ${PLACE} before sending. Use “${s.action}” in the model card ${where}.`
         : s.message
     setAppState()
     updateComposer()
@@ -353,6 +359,18 @@
     if (state.turnCount) app.dataset.s = 'chat'
     else if (!s || s.state === 'loading') app.dataset.s = 'loading'
     else app.dataset.s = s.can_send ? 'ready' : 'failed'
+    placeModelCard()
+  }
+
+  // On a narrow screen the sidebar is a closed drawer, so while the model cannot be used its card
+  // moves under the first-screen text, where its button and install progress stay in view.
+  function placeModelCard() {
+    const card = $('#modelCard')
+    const target = narrow.matches && app.dataset.s === 'failed' ? $('#heroCard') : $('#side')
+    if (card.parentElement === target) return
+    const hadFocus = card.contains(document.activeElement)
+    target.append(card)
+    if (hadFocus) (card.querySelector('button:not([hidden]):not([disabled])') || textarea).focus()
   }
 
   $('#install').addEventListener('click', async () => {
@@ -401,16 +419,16 @@
     textarea.readOnly = locked
     $('#attach').disabled = locked
     $$('#att button').forEach((button) => { button.disabled = locked })
-    const label = state.busy ? sendStage || 'Checking on this laptop' : s && s.state === 'loading' ? 'Model loading' : 'Send'
+    const label = state.busy ? sendStage || `Checking on ${PLACE}` : s && s.state === 'loading' ? 'Model loading' : 'Send'
     if (sendButton.textContent !== label) {
       sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     }
     if (hintError) return
     if (s?.installing && !s.can_send) setHint('You can write now. Send unlocks when the model is installed.')
     else if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
-    else if (!s.can_send) setHint('Sending needs a working model: see the card on the left.')
+    else if (!s.can_send) setHint(`Sending needs a working model: see the model card ${narrow.matches ? 'above' : 'on the left'}.`)
     else if (state.busy || state.turnCount) setHint('')
-    else setHint('Checked on this laptop before anything is sent.')
+    else setHint(`Checked on ${PLACE} before anything is sent.`)
   }
 
   function draftFiles() {
@@ -551,7 +569,7 @@
     for (const file of draftFiles()) form.append('files', file, file.name)
     hintError = false
     state.busy = true
-    sendStage = 'Checking on this laptop'
+    sendStage = `Checking on ${PLACE}`
     updateComposer()
     let reply
     try {
@@ -665,7 +683,7 @@
       this.stage = 'detecting'
       $('#msgs').append(this.node)
       resetPanel('Looking…')
-      sendStage = 'Checking on this laptop'
+      sendStage = `Checking on ${PLACE}`
       updateComposer()
       scrollEnd(this.instant)
     }
@@ -759,7 +777,7 @@
         warn.prepend(`The LLM saw the last ${this.masked.history_turns} earlier messages of this conversation, not the oldest ${this.masked.history_dropped}. `)
       }
       state.lastTurn = this
-      sendStage = 'Checking the answer on this laptop'
+      sendStage = `Checking the answer on ${PLACE}`
       updateComposer()
       scrollEnd(this.instant)
     }
@@ -937,6 +955,8 @@
     app.classList.remove('has-found', 'has-masked', 'has-detected')
     $('#ledger').replaceChildren()
     $('#maskAux').textContent = aux
+    $('#panelCount').hidden = true
+    $('#openPanel').removeAttribute('aria-label')
     $('#openSheet').disabled = true
     $('#howLine').replaceChildren()
     $('#types').replaceChildren()
@@ -979,6 +999,11 @@
     rule.append(el('span', 'src rule'), `${values.length - byModel} by rules`)
     $('#howLine').replaceChildren(model, rule)
     $('#maskAux').textContent = values.length ? `${values.length} ${values.length === 1 ? 'value' : 'values'} in the last message` : 'Nothing personal found'
+    const panelCount = $('#panelCount')
+    panelCount.textContent = values.length
+    panelCount.hidden = false
+    $('#openPanel').setAttribute('aria-label', `Masking: ${values.length} ${values.length === 1 ? 'value' : 'values'} found in the last message`)
+    if (!instant && !reduce.matches) { panelCount.classList.remove('bump'); void panelCount.offsetWidth; panelCount.classList.add('bump') }
     app.classList.add('has-found')
     // The time of this message, counted up while the values appear.
     const fig = $('#msFig')
@@ -1099,16 +1124,93 @@
     }
     button.addEventListener('click', () => set(!panel.classList.contains('open')))
     close.addEventListener('click', () => { set(false); button.focus() })
-    panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { set(false); button.focus() } })
-    return set
+    return { set, panel, button }
   }
-  const setSheet = sheet($('#openSheet'), $('#sheet'), $('#closeSheet'))
-  const setModels = sheet($('#version'), $('#modelsSheet'), $('#closeModels'))
+  const sentSheet = sheet($('#openSheet'), $('#sheet'), $('#closeSheet'))
+  const modelsSheet = sheet($('#version'), $('#modelsSheet'), $('#closeModels'))
+  const setSheet = sentSheet.set
+  const openSheet = () => [sentSheet, modelsSheet].find((s) => s.panel.classList.contains('open'))
+  // The two sheets live in the panel: whatever hides the panel closes them too.
+  const closeSheets = () => { sentSheet.set(false); modelsSheet.set(false) }
+
+  // ---------- the drawer and the panel sheet of smaller windows ----------
+
+  // Each one is a modal dialog only while its window size makes it an overlay: the rest of the
+  // page is inert, focus goes to its Close button and back to the button that opened it.
+  // landing: where focus goes when a wider window turns the overlay into a column and its Close
+  // button disappears.
+  const overlays = {
+    side: { node: $('#side'), opener: $('#openSide'), close: $('#closeSide'), media: narrow, landing: $('#newChat') },
+    panel: { node: $('#panel'), opener: $('#openPanel'), close: $('#closePanel'), media: compact, landing: $('#hMask') },
+  }
+  let openOverlay = null
+  let returnFocus = null
+  function setOverlay(name, on, restoreFocus = true, from = overlays[name].opener) {
+    const overlay = overlays[name]
+    if (on && !overlay.media.matches) return
+    if (on && openOverlay && openOverlay !== name) setOverlay(openOverlay, false, false)
+    if (!on && openOverlay !== name) return
+    openOverlay = on ? name : null
+    if (!on && name === 'panel') closeSheets()
+    app.classList.toggle(name + '-shown', on)
+    overlay.opener.setAttribute('aria-expanded', String(on))
+    if (on) {
+      overlay.node.setAttribute('role', 'dialog')
+      overlay.node.setAttribute('aria-modal', 'true')
+    } else {
+      overlay.node.removeAttribute('role')
+      overlay.node.removeAttribute('aria-modal')
+    }
+    for (const other of [$('.chat'), ...Object.values(overlays).map((o) => o.node)]) {
+      if (other !== overlay.node) other.inert = on
+    }
+    if (on) {
+      returnFocus = from
+      overlay.close.focus()
+    } else if (restoreFocus) (returnFocus?.isConnected ? returnFocus : overlay.opener).focus()
+  }
+  for (const [name, overlay] of Object.entries(overlays)) {
+    overlay.opener.addEventListener('click', () => setOverlay(name, true))
+    overlay.close.addEventListener('click', () => setOverlay(name, false))
+    overlay.media.addEventListener('change', () => {
+      // The browser may already have moved focus to the body when its control was hidden.
+      const focused = document.activeElement === document.body ? lastFocus : document.activeElement
+      if (!focused || !overlay.node.contains(focused)) {
+        if (overlay.media.matches && name === 'panel') closeSheets()
+        else if (!overlay.media.matches) setOverlay(name, false, false)
+        return
+      }
+      if (overlay.media.matches) {
+        // The column becomes a closed overlay: its sheets close, and focus goes to the button
+        // that opens it again.
+        if (name === 'panel') closeSheets()
+        overlay.opener.focus()
+      } else {
+        // The overlay becomes a column and its Close button disappears: focus goes to the column.
+        setOverlay(name, false, false)
+        if (focused === overlay.close || !focused.checkVisibility()) overlay.landing.focus()
+      }
+    })
+  }
+  let lastFocus = null
+  addEventListener('focusin', (event) => { lastFocus = event.target })
+  $('#scrim').addEventListener('click', () => { if (openOverlay) setOverlay(openOverlay, false) })
+  $('#msgs').addEventListener('click', (event) => {
+    const button = event.target.closest('.see-masking')
+    if (!button) return
+    setOverlay('panel', true, true, button)
+  })
+  // Escape closes the frontmost dialog only: the drawer, else a sheet in the panel, else the panel.
   addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return
-    if ($('#sheet').classList.contains('open')) { setSheet(false); $('#openSheet').focus() }
-    if ($('#modelsSheet').classList.contains('open')) { setModels(false); $('#version').focus() }
-  })
+    const sheetOpen = openSheet()
+    if (openOverlay === 'side') setOverlay('side', false)
+    else if (sheetOpen) { sheetOpen.set(false); sheetOpen.button.focus() }
+    else if (openOverlay) setOverlay(openOverlay, false)
+    else return
+    event.stopPropagation()
+  }, true)
+  narrow.addEventListener('change', () => { if (state.status) applyStatus(state.status); else placeModelCard() })
 
   // ---------- conversations ----------
 
@@ -1138,7 +1240,7 @@
       button.type = 'button'
       button.append(el('span', '', item.title), el('span', '', item.updated ? timeLabel(item.updated) : 'Draft'))
       if (item.id === state.conversationId) li.setAttribute('aria-current', 'page')
-      button.addEventListener('click', () => openConversation(item.id))
+      button.addEventListener('click', () => { setOverlay('side', false, false); openConversation(item.id) })
       li.append(button)
       return li
     }))
@@ -1206,6 +1308,7 @@
 
   $('#newChat').addEventListener('click', () => {
     if (state.busy) return
+    setOverlay('side', false, false)
     state.opening = null
     selectConversation(newDraftId(), 'New conversation')
     setAppState()
