@@ -10,6 +10,7 @@
 
 import { placeholdersIn, restoreParts } from '/src/engine.js';
 import { APPROVED_ARCHIVE_SHA256, MODELS } from '/src/model.js';
+import { ReadLimit, readText } from '/live/read-files.js';
 
 const networkFetch = window.fetch.bind(window);
 const MODEL = MODELS.approved;
@@ -22,7 +23,6 @@ const MAX_SENT_CHARS = 14000; // chat.MAX_SENT_CHARS, the backend's limit
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 20 * 1024 ** 2;
 const MAX_UPLOAD_BYTES = 50 * 1024 ** 2;
-const TEXT_TYPES = ['txt', 'csv'];
 const FILE_TYPES = ['pdf', 'txt', 'docx', 'csv'];
 const ANSWER_TIMEOUT_MS = 60000;
 const TOTAL_BYTES = Object.values(MODEL.files).reduce((sum, file) => sum + file.bytes, 0);
@@ -374,27 +374,20 @@ function compose(history, current) {
 
 const error = (stage, message) => ({ event: 'error', stage, message });
 
-// files._decode: UTF-8 (with or without BOM), else Windows-1252 as Excel writes it.
-function decode(bytes) {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
-  }
-}
-
 async function* run(conversation, prompt, files) {
   const sources = prompt.trim() ? [{ kind: 'prompt', name: 'Prompt', text: prompt, size: 0 }] : [];
   for (const file of files) {
     let text;
     try {
-      text = decode(new Uint8Array(await file.arrayBuffer()));
-    } catch {
-      yield error('read', `Could not read ${file.name}, so nothing was sent. Check that it is a TXT or CSV file that opens on this device.`);
+      text = await readText(file.name, new Uint8Array(await file.arrayBuffer()));
+    } catch (failure) {
+      yield error('read', failure instanceof ReadLimit
+        ? `${file.name} ${failure.message}, so nothing was sent. Attach a shorter file or the part you need.`
+        : `Could not read ${file.name}, so nothing was sent. Check that it is a PDF, TXT, DOCX or CSV file that opens on this device.`);
       return;
     }
     if (!text.trim()) {
-      yield error('read', `No text found in ${file.name}, so nothing was sent. Remove the file or attach its text.`);
+      yield error('read', `No text found in ${file.name}, so nothing was sent. Scanned documents are not supported: remove the file or attach its text.`);
       return;
     }
     sources.push({ kind: 'file', name: file.name, text, size: file.size });
@@ -582,9 +575,6 @@ async function messages(request) {
   for (const file of files) {
     const extension = (file.name.split('.').pop() || '').toLowerCase();
     if (!FILE_TYPES.includes(extension)) return detail('Only PDF, TXT, DOCX and CSV files can be attached.', 415);
-    if (!TEXT_TYPES.includes(extension)) {
-      return detail(`${file.name}: the browser version reads TXT and CSV files only. PDF and DOCX files need the desktop app.`, 415);
-    }
     if (file.size > MAX_FILE_BYTES) return detail('This file is too large: attach files of at most 20 MB.', 413);
   }
   if (files.reduce((sum, file) => sum + file.size, 0) > MAX_UPLOAD_BYTES) {
@@ -689,9 +679,7 @@ const say = (selector, text) => {
 };
 say('#histLabel', 'Conversations in this tab');
 say('#histEmpty', 'None yet. They stay in this tab and are gone when you reload or close it.');
-say('.ready-only', 'The model is ready. Write a message, or attach a TXT or CSV file.');
 say('.models-note', 'The SHA-256 is the fingerprint of the approved ONNX archive. Each file of it is checked against its own SHA-256 in this browser, after the download and at each load.');
-document.querySelector('#fileInput')?.setAttribute('accept', '.txt,.csv');
 const turnTemplate = document.querySelector('#tTurn')?.content;
 const privacy = turnTemplate?.querySelector('.priv > span');
 if (privacy) {

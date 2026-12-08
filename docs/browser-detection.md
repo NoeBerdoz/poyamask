@@ -343,8 +343,13 @@ conversations (kept in the tab), metrics and the feedback preview. Only
 service on the same origin. The service calls Gemini 3.5 Flash-Lite first and
 Gemini 3.1 Flash-Lite as its free-tier fallback. The Gemini key stays on the server.
 
-The browser version differs from the desktop app in four places. It reads TXT and
-CSV attachments only and refuses PDF and DOCX files with a message. It saves no
+The browser version reads PDF, DOCX, TXT and CSV attachments like the desktop app.
+DOCX files are unzipped and read in the page without a library, and PDF files are
+read by pdf.js and its CMaps, served from the same origin and loaded only when a PDF
+is attached (`web/browser/test/files-parity.mjs` compares both with `files.read_text`).
+A file with more than 2,000,000 characters of text, a PDF with more than 500 pages or
+one that takes more than 30 seconds is refused with a message.
+It differs from the desktop app in three places. It saves no
 feedback: the thumbs answer that nothing is saved, and the comment preview still
 masks the comment in the page. The CPU figure is not available, and the memory
 figure is Chrome's estimate for the page and its worker. Conversations are gone
