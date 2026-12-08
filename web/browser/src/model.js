@@ -3,6 +3,8 @@
 // Part of NoeBerdoz/poyamask#148. The page refuses any file whose SHA-256
 // differs from the value here, downloaded or already stored in the browser.
 
+import { APPROVED } from './approved.js';
+
 export const THRESHOLD = 0.4;
 
 export const MODELS = {
@@ -45,19 +47,15 @@ export const MODELS = {
 // fp32 shares the tokenizer and labels of int8.
 MODELS.fp32.files = { ...MODELS.int8.files, ...MODELS.fp32.files };
 
-// The browser-equivalence PASS archive. Its digest also namespaces the Hosting URLs.
-export const APPROVED_ARCHIVE_SHA256 = '154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9';
+// The approved archive (src/approved.js). Its digest also namespaces the Hosting URLs.
+export const APPROVED_ARCHIVE_SHA256 = APPROVED.archiveSha256;
 const archivePath = `models/${APPROVED_ARCHIVE_SHA256}`;
 MODELS.approved = {
   name: 'Student, weight-only int8',
   files: {
-    model: {
-      path: `${archivePath}/model.onnx`,
-      bytes: 149531372,
-      sha256: '1100610cd08048a9fd861ee962a054e8646fae7e4d246111b58990a8cba97d7c',
-    },
-    tokenizer: { ...MODELS.int8.files.tokenizer, path: `${archivePath}/tokenizer.json` },
-    tokenizerConfig: { ...MODELS.int8.files.tokenizerConfig, path: `${archivePath}/tokenizer_config.json` },
-    labels: { ...MODELS.int8.files.labels, path: `${archivePath}/labels.json` },
+    model: { ...APPROVED.files.model, path: `${archivePath}/model.onnx` },
+    tokenizer: { ...APPROVED.files.tokenizer, path: `${archivePath}/tokenizer.json` },
+    tokenizerConfig: { ...APPROVED.files.tokenizerConfig, path: `${archivePath}/tokenizer_config.json` },
+    labels: { ...APPROVED.files.labels, path: `${archivePath}/labels.json` },
   },
 };
