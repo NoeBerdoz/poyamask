@@ -8,7 +8,7 @@ import webbrowser
 
 import uvicorn
 
-from pii_pseudonymizer.monitoring import init_sentry
+from pii_pseudonymizer.monitoring import init_sentry, without_trace_headers
 
 # Only this machine can reach the app. Not configurable on purpose.
 HOST = "127.0.0.1"
@@ -18,7 +18,7 @@ def server_config(port: int) -> uvicorn.Config:
     from pii_pseudonymizer.app import create_app
 
     return uvicorn.Config(
-        create_app(port=port),
+        without_trace_headers(create_app(port=port)),
         host=HOST,
         port=port,
         # An access line holds the path and query of each request: no log of them.

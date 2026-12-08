@@ -9,10 +9,12 @@ list in retry order. The default endpoint is local Ollama.
 Logs contain access lines and public upstream diagnostics without prompts or responses.
 """
 
+import asyncio
 import json
 import logging
 import os
 import random
+import re
 import secrets
 import time
 import urllib.error
@@ -21,10 +23,11 @@ from typing import Annotated
 
 import sentry_sdk
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.requests import ClientDisconnect
 
 from pii_pseudonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
-from pii_pseudonymizer.monitoring import init_sentry
+from pii_pseudonymizer.monitoring import init_sentry, without_trace_headers
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3:4b")
@@ -50,13 +53,20 @@ FALLBACK_ANSWER_PROMPT = (
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 PUBLIC_DEMO = os.environ.get("PII_BACKEND_PUBLIC") == "1"
-if not PUBLIC_DEMO:
-    init_sentry()
+# Both modes, with the same scrubbing. Without SENTRY_DSN nothing is sent.
+init_sentry()
 app = FastAPI(title="PII pseudonymizer backend")
 public_app = FastAPI(openapi_url=None)
 
 BUSY_MESSAGE = "Busy, please retry in a few seconds"
 MAX_PUBLIC_BODY_BYTES = 12 * MAX_ANSWER_CHARS + 1024
+MAX_TIMINGS_BODY_BYTES = 1024
+MAX_TIMING_MS = 600_000
+TIMINGS_READ_SECONDS = 5
+# The first 12 characters of the SHA-256 of the model archives that the web version may serve,
+# comma-separated. The default is the archive in web/browser/src/model.js. Any other prefix is
+# recorded as model=unknown, so that visitors cannot add model names to Sentry.
+DEFAULT_WEB_MODEL_PREFIXES = "154bdcf565b7"
 PUBLIC_BACKOFF_SECONDS = (0.5, 1.0)
 PUBLIC_LLM_TIMEOUT_SECONDS = 6
 PUBLIC_REQUEST_BUDGET_SECONDS = 20
@@ -129,17 +139,26 @@ def ask_llm(
     return content
 
 
-async def _public_text(request: Request) -> str:
+async def _bounded_json(request: Request, limit: int, too_long: str, invalid: str):
     # Bound even escaped JSON before parsing it. Error responses never echo input.
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_PUBLIC_BODY_BYTES:
-            raise HTTPException(413, "The text is too long.")
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, too_long)
         body.extend(chunk)
     try:
-        payload = json.loads(body)
+        return json.loads(body)
     except (ValueError, RecursionError):
-        raise HTTPException(400, "Send a JSON object with a text field.") from None
+        raise HTTPException(400, invalid) from None
+
+
+async def _public_text(request: Request) -> str:
+    payload = await _bounded_json(
+        request,
+        MAX_PUBLIC_BODY_BYTES,
+        "The text is too long.",
+        "Send a JSON object with a text field.",
+    )
     text = payload.get("text") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(400, "Enter some text to send.")
@@ -206,6 +225,63 @@ def public_answer(text: Annotated[str, Depends(_public_text)], response: Respons
     )
 
 
+Milliseconds = Annotated[float, Field(ge=0, le=MAX_TIMING_MS, allow_inf_nan=False)]
+
+
+class WebTimings(BaseModel):
+    """The times of one message in the browser version, as the desktop app records them in
+    chat.py. Numbers and the model's SHA-256 prefix only: no text, no name, no value. A null
+    full_response_time_ms means the same as leaving it out."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pseudonymization_time_ms: Milliseconds
+    # Only when the LLM answered and the answer was restored.
+    full_response_time_ms: Milliseconds | None = None
+    model: Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
+
+
+def web_model_label(prefix: str) -> str:
+    """The prefix if the server lists it in PII_WEB_MODEL_PREFIXES, otherwise "unknown"."""
+    configured = os.environ.get("PII_WEB_MODEL_PREFIXES") or DEFAULT_WEB_MODEL_PREFIXES
+    approved = {value.strip() for value in configured.split(",")}
+    return prefix if prefix in approved and re.fullmatch(r"[0-9a-f]{12}", prefix) else "unknown"
+
+
+@public_app.post("/api/timings", status_code=204)
+async def public_timings(request: Request) -> Response:
+    """Pass the browser's times on to Sentry with channel=web. Browsers report them themselves,
+    so a visitor can send made-up numbers; each request is checked on its own and kept cheap."""
+    # A body that never ends, or a visitor who leaves, ends the request without any metric.
+    read = _bounded_json(
+        request, MAX_TIMINGS_BODY_BYTES, "Too large.", "Send a JSON object of timings."
+    )
+    try:
+        payload = await asyncio.wait_for(read, TIMINGS_READ_SECONDS)
+    except TimeoutError:
+        raise HTTPException(408, "Too slow.") from None
+    except ClientDisconnect:
+        return Response(status_code=400)
+    try:
+        timings = WebTimings.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422, "Invalid timings.") from None
+    if (
+        timings.full_response_time_ms is not None
+        and timings.full_response_time_ms < timings.pseudonymization_time_ms
+    ):
+        raise HTTPException(422, "Invalid timings.")
+    attributes = {"channel": "web", "model": web_model_label(timings.model)}
+    sentry_sdk.metrics.distribution(
+        "pseudonymization_time", timings.pseudonymization_time_ms, "millisecond", attributes
+    )
+    if timings.full_response_time_ms is not None:
+        sentry_sdk.metrics.distribution(
+            "full_response_time", timings.full_response_time_ms, "millisecond", attributes
+        )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/answer")
 def answer(prompt: Prompt, authorization: str | None = Header(None)) -> Answer:
     """Return the response to pseudonymized content, with its placeholders unchanged."""
@@ -243,13 +319,18 @@ def approved_model(
     return offer
 
 
+# What uvicorn serves: Sentry's instrumentation never sees the trace headers of a request.
+served_app = without_trace_headers(app)
+served_public_app = without_trace_headers(public_app)
+
+
 if __name__ == "__main__":
     import uvicorn
 
     # Cloud Run gives the port in PORT, and the container sets PII_BACKEND_HOST=0.0.0.0.
     # Without them the backend stays reachable from this machine only.
     uvicorn.run(
-        public_app if PUBLIC_DEMO else app,
+        served_public_app if PUBLIC_DEMO else served_app,
         host=os.environ.get("PII_BACKEND_HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT") or os.environ.get("PII_BACKEND_PORT", "8000")),
     )

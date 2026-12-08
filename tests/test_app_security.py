@@ -125,6 +125,8 @@ def test_the_server_listens_on_this_machine_only(monkeypatch):
     config = start.server_config(8765)
     assert config.host == "127.0.0.1"
     assert not config.access_log and not config.proxy_headers and not config.server_header
+    # Sentry's instrumentation never sees the trace headers of a request.
+    assert config.app.__qualname__.startswith("without_trace_headers")
 
 
 def test_the_page_loads_nothing_from_elsewhere():
