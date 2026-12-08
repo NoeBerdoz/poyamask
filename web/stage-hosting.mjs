@@ -3,9 +3,10 @@
 //
 // The hosted page is the desktop app's own page, src/pii_pseudonymizer/web/, copied as it is
 // to /static/. index.html gets one more script before app.js: web/live/browser-api.js, which
-// answers app.js's /api/ calls in the browser, and web/live/read-files.js, which reads the
-// attached files. The worker, the JavaScript engine, pdf.js (/pdfjs/, imported only when a PDF
-// is attached) and the model files come from web/browser/ and the ONNX archive.
+// answers app.js's /api/ calls in the browser, web/live/read-files.js, which reads the
+// attached files, and web/live/timings.js, which sends the times of each message for Sentry.
+// The worker, the JavaScript engine, pdf.js (/pdfjs/, imported only when a PDF is attached)
+// and the model files come from web/browser/ and the ONNX archive.
 //
 // The archive must have the expected SHA-256: the registry record's with --publication (the
 // deploy job), the given one with --sha256, or by default the committed src/approved.js. Every
@@ -95,7 +96,7 @@ try {
     page.replace(APP_SCRIPT, `${SHIM}\n${APP_SCRIPT}`).replace('__SESSION_TOKEN__', 'browser'),
   );
   await mkdir(join(staged, 'live'));
-  for (const file of ['browser-api.js', 'read-files.js']) {
+  for (const file of ['browser-api.js', 'read-files.js', 'timings.js']) {
     await copyFile(join(web, 'live', file), join(staged, 'live', file));
   }
   await mkdir(join(staged, 'pdfjs'));

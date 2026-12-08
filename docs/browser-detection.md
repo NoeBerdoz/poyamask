@@ -350,8 +350,10 @@ model files. One extra script, `web/live/browser-api.js`, loads before the page'
 `app.js` and answers its local `/api/` calls in the browser, with the JSON and the
 NDJSON events of `app.py` and `chat.py`: model status and installation, messages,
 conversations (kept in the tab), metrics and the feedback preview. Only
-`POST /api/answer` leaves the page: Hosting forwards it to the public Cloud Run
-service on the same origin. The service calls Gemini 3.5 Flash-Lite first and
+`POST /api/answer` leaves the page with content: Hosting forwards it to the public Cloud Run
+service on the same origin. After each message, `web/live/timings.js` also sends
+`POST /api/timings` to the same service, with two times in milliseconds and the
+first 12 characters of the model archive's SHA-256, for Sentry (below). The service calls Gemini 3.5 Flash-Lite first and
 Gemini 3.1 Flash-Lite as its free-tier fallback. The Gemini key stays on the server.
 
 The browser version reads PDF, DOCX, TXT and CSV attachments like the desktop app.
@@ -375,6 +377,14 @@ when the tab is reloaded.
   busy, the service returns 429 and the page shows “Busy, please retry in a few
   seconds”. A temporary upstream timeout can also be retried within the same
   request budget.
+- Sentry gets the times of the browser version from the backend, never from the page:
+  the page loads no Sentry script and sends no text, file name, placeholder or value
+  to `/api/timings`. The backend checks each body strictly and records the metrics
+  `pseudonymization_time` and `full_response_time` with `channel=web`, like the
+  desktop app's with `channel=desktop` ([monitoring](architecture.md#monitoring)).
+  The browsers report these times themselves, so a visitor can send made-up numbers.
+  The request is never awaited, so a lost report changes nothing in the chat.
+  With `SENTRY_DSN` unset on the service, the times are checked and dropped.
 - The model URL includes the [PASS archive's SHA-256](../results/browser/onnx-gate-t2dev-2-browser.json).
   The worker checks the SHA-256 of every file before loading it, including files
   from the browser's cache, and refuses a file that differs by one byte.
@@ -397,7 +407,14 @@ folder against a publication record without sending anything. `node --test
 web/test/hosting.test.mjs` tests both refusals. The backend
 container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
 must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
-configured on Cloud Run. Set `LLM_MODELS` to the comma-separated public
+configured on Cloud Run, and `SENTRY_DSN` to send its times and errors to Sentry.
+`PII_WEB_MODEL_PREFIXES` lists the 12-character SHA-256 prefixes of the model archives
+the page may serve. Its default is the archive committed in `web/browser/src/approved.js`
+(read through `src/model.js`), and any other prefix is reported as `model=unknown`. A
+deploy of a new web archive by the workflow serves another SHA-256, so add its prefix
+(from the run's **Web deployment** Summary) to `PII_WEB_MODEL_PREFIXES` on the public
+service to keep its Sentry times labelled.
+Set `LLM_MODELS` to the comma-separated public
 model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
 `LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.
 
