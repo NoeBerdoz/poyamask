@@ -13,6 +13,10 @@ on:
           - missing-evaluation
           - publish-delivered-student
           - publish-control-student
+      web:
+        description: Also gate, publish and deploy the web site (delivered student only)
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -26,6 +30,7 @@ env:
   PROVIDER_VAR: DEMO_WIF_PROVIDER
   GATE_ACCOUNT_VAR: DEMO_GATE_SERVICE_ACCOUNT
   PUBLISH_ACCOUNT_VAR: DEMO_PUBLISH_SERVICE_ACCOUNT
+  WEB_DEPLOY_ACCOUNT_VAR: WEB_DEPLOY_SERVICE_ACCOUNT
   REVISION_VAR: DEMO_REV
   BACKEND_URL_VAR: DEMO_BACKEND_URL
   TRACKING_URI_SECRET: MLFLOW_TRACKING_URI
@@ -138,9 +143,111 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  publish:
+  # The web half of the same gate: the browser archive of the delivered student, exported
+  # here from its fp32 checkpoint, scored on frozen T2-dev with the demonstration floor and
+  # checked in headless Chrome. docs/browser-detection.md, "The web delivery".
+  web-gate:
     needs: gate
     if: >-
+      github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
+      inputs.scenario == 'publish-delivered-student' && inputs.web
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: training-gate
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      web_archive_sha256: ${{ steps.record.outputs.web_archive_sha256 }}
+      web_verdict: ${{ steps.record.outputs.web_verdict }}
+      web_gate_run_id: ${{ steps.record.outputs.web_gate_run_id }}
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - name: Log runner disk space
+        working-directory: .
+        run: df -h
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.revision }}
+          path: approved
+          persist-credentials: false
+      - name: Require the web delivery at the approved revision
+        run: |
+          test -f src/pii_pseudonymizer/web_delivery.py ||
+            { echo "::error::Set DEMO_REV to a main revision that includes the web delivery."; exit 1; }
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync export and scoring dependencies
+        run: uv sync --locked --group model-delivery --group web-export
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.GATE_ACCOUNT_VAR] }}
+      - name: Fetch T2-dev and the delivered student's fp32 checkpoint
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch
+      - name: Export the browser archive with the committed code
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery export
+          df -h
+      - name: Score the archive on T2-dev with native ONNX Runtime at basic
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score
+      - name: Write the native spans of the 105 parity texts
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery parity-reference
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: approved/web/browser/package-lock.json
+      - name: Install the pinned browser runtime
+        working-directory: approved/web/browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run the parity texts with ONNX Runtime Web in headless Chrome
+        run: |
+          digest=$(python3 -c 'import json; print(json.load(open(".pipeline/web/export.json"))["archive_sha256"])')
+          node web/browser/test/browser-parity.mjs --archive .pipeline/web/student-web.tar.gz \
+            --sha256 "$digest" --reference .pipeline/web/native-reference.json \
+            --out .pipeline/web/browser-parity.json
+      - name: Record the web verdict
+        id: record
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.GATE_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
+          DESKTOP_GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
+          DESKTOP_ARCHIVE_SHA256: ${{ needs.gate.outputs.archive_sha256 }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery record \
+            --pytorch-gate-run-id "$DESKTOP_GATE_RUN_ID" \
+            --pytorch-archive-sha256 "$DESKTOP_ARCHIVE_SHA256" --git-sha "$(git rev-parse HEAD)"
+      - name: Upload sanitized web gate evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-gate-evidence
+          path: approved/.pipeline/web-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Upload the gated web archive
+        if: steps.record.outputs.web_verdict == 'PASS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-onnx-archive
+          path: approved/.pipeline/web/student-web.tar.gz
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  # Waits for web-gate so that both publishing jobs wait in demo-publish together: one
+  # approval covers the desktop and the web delivery. A failed web gate does not block it.
+  publish:
+    needs: [gate, web-gate]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' &&
       github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
       (inputs.scenario == 'publish-delivered-student' || inputs.scenario == 'publish-control-student')
     runs-on: ubuntu-latest
@@ -212,3 +319,110 @@ jobs:
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish \
             "$SCENARIO" verify-publication "$RUNNER_TEMP/demo-publication.txt" "$GATE_RUN_ID"
+
+  # The web delivery after the same approval: register the gated ONNX archive in
+  # pii-student-web, then deploy the site from the registered bytes and check what it serves.
+  publish-web:
+    needs: [gate, web-gate]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' && needs.web-gate.result == 'success' &&
+      github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
+      needs.web-gate.outputs.web_verdict == 'PASS' && inputs.scenario == 'publish-delivered-student'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.revision }}
+          path: approved
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync publication dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-onnx-archive
+          path: approved/.pipeline/web-gated
+      - name: Verify the archive against the web gate
+        env:
+          EXPECTED_SHA256: ${{ needs.web-gate.outputs.web_archive_sha256 }}
+        run: echo "$EXPECTED_SHA256  .pipeline/web-gated/student-web.tar.gz" | sha256sum --check --strict
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Publish the web archive to pii-student-web
+        env:
+          GATE_RUN_ID: ${{ needs.web-gate.outputs.web_gate_run_id }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery publish \
+            --archive .pipeline/web-gated/student-web.tar.gz --gate-run-id "$GATE_RUN_ID" \
+            --record "$RUNNER_TEMP/web-publication.json"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        id: deploy-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_DEPLOY_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 1800s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Fetch the registered archive and verify it against the registry record
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-published \
+            "$RUNNER_TEMP/web-publication.json" .pipeline/web-published/student-web.tar.gz
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: approved/web/browser/package-lock.json
+      - name: Install the pinned browser runtime
+        working-directory: approved/web/browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stage the site from the registered archive
+        run: |
+          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
+            --publication "$RUNNER_TEMP/web-publication.json"
+          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" --dry-run
+      - name: Deploy to Firebase Hosting and check the live site
+        env:
+          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .pipeline/web-deploy-evidence
+          cp "$RUNNER_TEMP/web-publication.json" .pipeline/web-deploy-evidence/
+          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" \
+            --message "Actions run $RUN_URL" \
+            --served-out .pipeline/web-deploy-evidence/served.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          served = json.load(open(".pipeline/web-deploy-evidence/served.json"))
+          print("## Web deployment\n")
+          print(f"- Site: `{served['live']['origin']}`")
+          print(f"- Served archive SHA-256: `{served['live']['archive_sha256']}`")
+          print(f"- Registry: `models:/{served['registered_model']}/{served['registry_version']}`")
+          print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
+          print("- Live check: index.html, src/approved.js and every model file match.")
+          PY
+      - name: Upload web deployment evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-deploy-evidence
+          path: approved/.pipeline/web-deploy-evidence/
+          if-no-files-found: ignore
