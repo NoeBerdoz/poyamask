@@ -23,6 +23,9 @@ def _drop_text(event: dict, _hint: dict) -> dict:
                 frame["filename"] = filename.replace("\\", "/").rsplit("/", 1)[-1]
     for key in ("logentry", "message", "breadcrumbs", "request", "extra", "user"):
         event.pop(key, None)
+    # The trace context, with its sampling context that the SDK moves into the envelope header:
+    # both can come from a visitor's baggage or trace headers.
+    (event.get("contexts") or {}).pop("trace", None)
     return event
 
 
@@ -35,7 +38,26 @@ def _drop_metric_details(metric: dict, _hint: dict) -> dict:
     for key in list(attributes):
         if key in _METRIC_DETAILS or key.startswith(("url.", "http.", "user.")):
             del attributes[key]
+    # A trace ID can be continued from the headers of the request.
+    metric["trace_id"] = metric["span_id"] = None
     return metric
+
+
+# The headers that let a request continue a trace, with the values that the sender chooses.
+_TRACE_HEADERS = frozenset({b"sentry-trace", b"baggage", b"traceparent", b"tracestate"})
+
+
+def without_trace_headers(asgi_app):
+    """Serve asgi_app without the trace headers of the request, so that Sentry's instrumentation,
+    which wraps the app itself, never continues a trace that a visitor chose."""
+
+    async def served(scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = [(k, v) for k, v in scope["headers"] if k.lower() not in _TRACE_HEADERS]
+            scope = {**scope, "headers": headers}
+        await asgi_app(scope, receive, send)
+
+    return served
 
 
 def init_sentry(transport=None) -> None:
