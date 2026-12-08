@@ -64,6 +64,14 @@ model-delivery = [
     "google-auth>=2.62.1",
     "google-cloud-storage>=3.17.1",
 ]
+# The browser model: export the student to ONNX, quantize it and score it with native
+# ONNX Runtime (docs/browser-detection.md). Pinned: the export is checked byte for byte.
+web-export = [
+    { include-group = "engine" },
+    "onnx==1.23.2",
+    "onnxscript==0.7.2",
+    "onnxruntime==1.32.0",
+]
 
 [tool.uv]
 default-groups = ["dev", "tracking", "engine"]
