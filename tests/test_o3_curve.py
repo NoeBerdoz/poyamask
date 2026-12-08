@@ -268,6 +268,27 @@ def test_an_already_quantized_checkpoint_is_scored_as_its_only_point(
         o3_curve.load_point(manifest, "pruned-int8")
 
 
+def test_quantized_build_refuses_an_unknown_or_weightless_folder(
+    points, tmp_path, map_model_folder
+):
+    # A valid int8 artifact that no mapping knows must not pass as the delivered student.
+    other = tmp_path / "other-int8"
+    shutil.copytree(points / "pruned-int8", other)
+    with pytest.raises(o3_curve.O3Error, match="not a recognised model"):
+        o3_curve.build(other, tmp_path / "out" / "student", quantized=True)
+    with pytest.raises(ModelArchiveError, match="does not match"):
+        o3_curve.build(other, tmp_path / "out" / "student", archive_sha256="4" * 64, quantized=True)
+
+    # A known folder without int8 weights is no int8 point.
+    weightless = tmp_path / "weightless"
+    weightless.mkdir()
+    (weightless / "labels.json").write_text(json.dumps(["person"]))
+    map_model_folder(weightless, "5" * 64)
+    with pytest.raises(o3_curve.O3Error, match="not an int8 folder"):
+        o3_curve.build(weightless, tmp_path / "out" / "student", quantized=True)
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_changed_point_is_refused(points, tmp_path):
     weights = points / "pruned" / "model.safetensors"
     with weights.open("ab") as file:
@@ -316,7 +337,14 @@ def test_plot_draws_the_t2_dev_points_and_the_size_limit(tmp_path):
     o3_curve.plot(rows, ["tiny"], "Test CPU", figure)
     drawing = figure.read_text()
     assert "O3 limit: 1/8 of the teacher, 155.6 MB" in drawing
+    assert "recall measured on Test CPU" in drawing
     assert "pruned-int8" in drawing
     first = figure.read_bytes()
     o3_curve.plot(rows, ["tiny"], "Test CPU", figure)
     assert figure.read_bytes() == first
+
+    # The figure keeps the chip name out: Apple rows show a generic machine.
+    o3_curve.plot(rows, ["tiny"], "Apple M5 Max", figure)
+    drawing = figure.read_text()
+    assert "recall measured on an Apple silicon laptop" in drawing
+    assert "M5" not in drawing

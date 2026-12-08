@@ -187,24 +187,28 @@ uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build publishe
 uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/gliner2-pii \
   data/test/t1-openpii-1m.jsonl data/test/t1-open-pii-500k.jsonl data/test/t2-dev.jsonl
 uv run python -m pii_pseudonymizer.o3_curve table gliner2-pii --cpu "Apple M5 Max"
-uv run --group figures python -m pii_pseudonymizer.o3_curve plot gliner2-pii --cpu "Apple M5 Max"
+uv run --group figures python -m pii_pseudonymizer.o3_curve plot gliner2-pii --cpu "Apple M5 Max" \
+  --figure report/figures/o3-curve-gliner2-pii.svg
 ```
 
-The delivered curve uses the same commands on teacher v2 run 2 and on the delivered student. The teacher archive is extracted to a folder first, and the student's int8 folder is recorded as it is.
+The delivered curve uses the same commands on teacher v2 run 2 and on the delivered student. The teacher archive is extracted to a folder first, and the student's int8 folder is recorded as it is, pinned to the student's archive digest. The points go to a new folder under `.pipeline/o3/`, because `models/o3/teacher-v2` already holds the DVC pointers. The folder names keep the model names of `results/results.csv`.
 
 ```sh
 uv run dvc pull models/teacher-v2/model.tar.gz.dvc models/student/student-distilled-int8.dvc \
   data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.jsonl.dvc
-uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build <teacher-v2 folder> models/o3/teacher-v2 \
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build <teacher-v2 folder> .pipeline/o3/teacher-v2 \
   --archive-sha256 425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712
 uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build --quantized \
-  models/student/student-distilled-int8 models/o3/student-distilled
-uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/teacher-v2 \
+  models/student/student-distilled-int8 .pipeline/o3/student-distilled \
+  --archive-sha256 a450a8ca0c3acfc61f87dde1958cc4d094c0b47549b6498e19aba6f3a602dc11
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score .pipeline/o3/teacher-v2 \
   data/test/t1-openpii-1m.jsonl data/test/t2-dev.jsonl
-uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score models/o3/student-distilled \
+uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score .pipeline/o3/student-distilled \
   data/test/t1-openpii-1m.jsonl data/test/t2-dev.jsonl
 uv run --group figures python -m pii_pseudonymizer.o3_curve plot teacher-v2 student-distilled --cpu "Apple M5 Max"
 ```
+
+`build --quantized` refuses a folder that no mapping or `--archive-sha256` identifies, and a folder without int8 weights and their manifest.
 
 The T1 files are rebuilt with `uv run --group baselines python -m pii_pseudonymizer.public_data data/test/`. The `score` command refuses T2-final.
 

@@ -126,12 +126,23 @@ def build(
 
     disable_hf_telemetry()
     from pii_pseudonymizer.prune_gliner2 import write_pruned_model
-    from pii_pseudonymizer.quantize_gliner2 import read_int8_artifact, write_int8_model
+    from pii_pseudonymizer.quantize_gliner2 import (
+        MANIFEST_FILE,
+        WEIGHTS_FILE,
+        read_int8_artifact,
+        write_int8_model,
+    )
 
     identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
     mapped = operating_points.MAPPING.get(identity.archive_sha256)
     labels = list(mapped.prompts) if mapped else source_labels(source)
     if quantized:
+        # A quantized point must be a known model with its int8 weights and their manifest.
+        if identity.archive_sha256 is None:
+            raise O3Error(f"{source} is not a recognised model: give --archive-sha256")
+        missing = [name for name in (WEIGHTS_FILE, MANIFEST_FILE) if not (source / name).is_file()]
+        if missing:
+            raise O3Error(f"{source} is not an int8 folder: no {', '.join(missing)}")
         read_int8_artifact(source)
         manifest = {
             "name": points.name,
@@ -350,6 +361,11 @@ def table(rows: dict, names: Sequence[str], params: Path = PARAMS) -> str:
     return "\n".join(lines) + "\n"
 
 
+def cpu_label(cpu: str) -> str:
+    """The machine as the figure names it: Apple chips as a generic Apple silicon laptop."""
+    return "an Apple silicon laptop" if cpu.startswith("Apple") else cpu
+
+
 def plot(rows: dict, names: Sequence[str], cpu: str, figure: Path, params: Path = PARAMS) -> None:
     """Size against strict recall on T2-dev, one line per checkpoint, with the O3 size limit."""
     import matplotlib
@@ -397,7 +413,7 @@ def plot(rows: dict, names: Sequence[str], cpu: str, figure: Path, params: Path 
     axes.set_ylim(low - 1, high + 2)
     axes.set_xlabel("Size on disk (MB, all files)")
     axes.set_ylabel("Strict recall on T2-dev (%)")
-    axes.set_title(f"O3 compression curve (recall measured on {cpu})", fontsize=9)
+    axes.set_title(f"O3 compression curve (recall measured on {cpu_label(cpu)})", fontsize=9)
     axes.legend(fontsize=8, loc="lower right")
     axes.grid(alpha=0.3)
     figure_.tight_layout()
