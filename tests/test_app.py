@@ -307,14 +307,18 @@ def test_injected_slowdown_is_off_when_unset_or_empty(monkeypatch, configured):
 def test_injected_slowdown_counts_in_the_pseudonymization_time(monkeypatch, api):
     import sentry_sdk
 
-    times = {}
-    monkeypatch.setattr(
-        sentry_sdk.metrics, "distribution", lambda name, value, unit: times.update({name: value})
-    )
+    times, channels = {}, set()
+
+    def record(name, value, unit, attributes):
+        times[name] = value
+        channels.add(attributes["channel"])
+
+    monkeypatch.setattr(sentry_sdk.metrics, "distribution", record)
     monkeypatch.setenv("PII_TEST_SLOWDOWN_SECONDS", "0.3")
     post_message(api, "Marie Dupont")
     assert times["pseudonymization_time"] >= 300
     assert times["full_response_time"] >= times["pseudonymization_time"]
+    assert channels == {"desktop"}
 
 
 def test_the_manual_model_card_names_our_models_and_flags_others(monkeypatch):
