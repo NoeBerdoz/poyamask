@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { checkedTokenizerConfig, Refused, unpackArchive } from '../../hosting.mjs';
+import { ParityError, pageFailure } from './parity-errors.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -123,6 +124,7 @@ async function main() {
     await unpackArchive(args.archive, args.sha256, folder);
     const tokenizerConfig = await checkedTokenizerConfig();
     const threads = Number(args.threads);
+    const knownIds = new Set(reference.texts.map(({ id }) => id));
     const pageReference = JSON.stringify({
       threshold: reference.threshold,
       threads,
@@ -140,9 +142,15 @@ async function main() {
           request.on('data', (part) => parts.push(part));
           request.on('end', () => {
             send(204, '', 'text/plain');
-            const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+            let body;
+            try {
+              body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+            } catch {
+              fail(new ParityError('The page posted a malformed report.'));
+              return;
+            }
             if (url.pathname === '/result') done(body);
-            else fail(new Error(`The page failed: ${body.message}`));
+            else fail(new ParityError(pageFailure(body, knownIds)));
           });
           return;
         }
@@ -176,9 +184,9 @@ async function main() {
     // served from 127.0.0.1 only.
     if (process.platform === 'linux' && process.env.CI) flags.push('--no-sandbox');
     chrome = spawn(binary, [...flags, url], { stdio: 'ignore' });
-    const exited = new Promise((_, fail) => chrome.on('exit', (code) => fail(new Error(`Chrome exited (${code})`))));
+    const exited = new Promise((_, fail) => chrome.on('exit', (code) => fail(new ParityError(`Chrome exited (${Number(code)})`))));
     const limit = Number(args['timeout-minutes']) * 60_000;
-    const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error('The page did not finish in time.')), limit).unref());
+    const timeout = new Promise((_, fail) => setTimeout(() => fail(new ParityError('The page did not finish in time.')), limit).unref());
     const posted = await Promise.race([outcome, exited, timeout]);
     for (const pending of [outcome, exited, timeout]) pending.catch(() => {});
     const result = compare(reference, posted.results);
@@ -214,6 +222,10 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Refused ? `Parity refused: ${error.message}` : `Parity failed: ${error.message}`);
+  // Only our own fixed messages are printed: an exception raised while T2-dev is processed
+  // could quote a text, so anything else gives its error type only.
+  if (error instanceof Refused) console.error(`Parity refused: ${error.message}`);
+  else if (error instanceof ParityError) console.error(`Parity failed: ${error.message}`);
+  else console.error(`Parity failed (${error?.name ?? 'error'})`);
   process.exitCode = 1;
 });

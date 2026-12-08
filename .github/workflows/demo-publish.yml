@@ -417,7 +417,7 @@ jobs:
           print(f"- Served archive SHA-256: `{served['live']['archive_sha256']}`")
           print(f"- Registry: `models:/{served['registered_model']}/{served['registry_version']}`")
           print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
-          print("- Live check: index.html, src/approved.js and every model file match.")
+          print("- Live check: index.html equals the staged page; src/approved.js and the four model files match the record and pins.")
           PY
       - name: Upload web deployment evidence
         if: always()
