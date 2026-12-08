@@ -27,6 +27,8 @@ from pii_pseudonymizer.monitoring import injected_slowdown
 # backend.MAX_ANSWER_CHARS: the longest text that the backend accepts. Not imported, so the app
 # does not load the backend module. tests/test_chat.py checks that both agree.
 MAX_SENT_CHARS = 14000
+# The browser version's times reach Sentry through the public backend, with channel=web.
+SENTRY_ATTRIBUTES = {"channel": "desktop"}
 
 log = logging.getLogger("pii_pseudonymizer.app")
 
@@ -267,7 +269,9 @@ class Chat:
             return
         pseudonymized = perf_counter()
         masking_ms = (pseudonymized - start) * 1000
-        sentry_sdk.metrics.distribution("pseudonymization_time", masking_ms, "millisecond")
+        sentry_sdk.metrics.distribution(
+            "pseudonymization_time", masking_ms, "millisecond", SENTRY_ATTRIBUTES
+        )
 
         current = "\n\n".join(masked.texts)
         if len(current) > MAX_SENT_CHARS:
@@ -337,7 +341,7 @@ class Chat:
         table = {token: value for token, value in mapping.items() if token in sent_tokens}
         parts, unknown = engine.restore_parts(response, table, [sent_text])
         sentry_sdk.metrics.distribution(
-            "full_response_time", (perf_counter() - start) * 1000, "millisecond"
+            "full_response_time", (perf_counter() - start) * 1000, "millisecond", SENTRY_ATTRIBUTES
         )
         turn = Turn(
             response_id=str(uuid4()),

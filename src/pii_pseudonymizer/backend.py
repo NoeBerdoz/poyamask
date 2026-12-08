@@ -21,7 +21,7 @@ from typing import Annotated
 
 import sentry_sdk
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pii_pseudonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
 from pii_pseudonymizer.monitoring import init_sentry
@@ -50,13 +50,15 @@ FALLBACK_ANSWER_PROMPT = (
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 PUBLIC_DEMO = os.environ.get("PII_BACKEND_PUBLIC") == "1"
-if not PUBLIC_DEMO:
-    init_sentry()
+# Both modes, with the same scrubbing. Without SENTRY_DSN nothing is sent.
+init_sentry()
 app = FastAPI(title="PII pseudonymizer backend")
 public_app = FastAPI(openapi_url=None)
 
 BUSY_MESSAGE = "Busy, please retry in a few seconds"
 MAX_PUBLIC_BODY_BYTES = 12 * MAX_ANSWER_CHARS + 1024
+MAX_TIMINGS_BODY_BYTES = 1024
+MAX_TIMING_MS = 600_000
 PUBLIC_BACKOFF_SECONDS = (0.5, 1.0)
 PUBLIC_LLM_TIMEOUT_SECONDS = 6
 PUBLIC_REQUEST_BUDGET_SECONDS = 20
@@ -129,17 +131,26 @@ def ask_llm(
     return content
 
 
-async def _public_text(request: Request) -> str:
+async def _bounded_json(request: Request, limit: int, too_long: str, invalid: str):
     # Bound even escaped JSON before parsing it. Error responses never echo input.
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > MAX_PUBLIC_BODY_BYTES:
-            raise HTTPException(413, "The text is too long.")
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, too_long)
         body.extend(chunk)
     try:
-        payload = json.loads(body)
+        return json.loads(body)
     except (ValueError, RecursionError):
-        raise HTTPException(400, "Send a JSON object with a text field.") from None
+        raise HTTPException(400, invalid) from None
+
+
+async def _public_text(request: Request) -> str:
+    payload = await _bounded_json(
+        request,
+        MAX_PUBLIC_BODY_BYTES,
+        "The text is too long.",
+        "Send a JSON object with a text field.",
+    )
     text = payload.get("text") if isinstance(payload, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(400, "Enter some text to send.")
@@ -204,6 +215,48 @@ def public_answer(text: Annotated[str, Depends(_public_text)], response: Respons
     raise HTTPException(
         429, BUSY_MESSAGE, headers={"Cache-Control": "no-store", "Retry-After": "3"}
     )
+
+
+Milliseconds = Annotated[float, Field(ge=0, le=MAX_TIMING_MS, allow_inf_nan=False)]
+
+
+class WebTimings(BaseModel):
+    """The times of one message in the browser version, as the desktop app records them in
+    chat.py. Numbers and the model's SHA-256 prefix only: no text, no name, no value."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pseudonymization_time_ms: Milliseconds
+    # Only when the LLM answered and the answer was restored.
+    full_response_time_ms: Milliseconds | None = None
+    model: Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
+
+
+@public_app.post("/api/timings", status_code=204)
+async def public_timings(request: Request) -> Response:
+    """Pass the browser's times on to Sentry with channel=web. Browsers report them themselves,
+    so a visitor can send made-up numbers; each request is checked on its own and kept cheap."""
+    payload = await _bounded_json(
+        request, MAX_TIMINGS_BODY_BYTES, "Too large.", "Send a JSON object of timings."
+    )
+    try:
+        timings = WebTimings.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422, "Invalid timings.") from None
+    if (
+        timings.full_response_time_ms is not None
+        and timings.full_response_time_ms < timings.pseudonymization_time_ms
+    ):
+        raise HTTPException(422, "Invalid timings.")
+    attributes = {"channel": "web", "model": timings.model}
+    sentry_sdk.metrics.distribution(
+        "pseudonymization_time", timings.pseudonymization_time_ms, "millisecond", attributes
+    )
+    if timings.full_response_time_ms is not None:
+        sentry_sdk.metrics.distribution(
+            "full_response_time", timings.full_response_time_ms, "millisecond", attributes
+        )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/answer")

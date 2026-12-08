@@ -1,6 +1,11 @@
 import io
 import json
 import logging
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -288,3 +293,188 @@ def test_sentry_gets_llm_errors_without_content(api, monkeypatch, sentry_sent):
     assert "OSError" in sent
     for word in ["PERSON_1", "wohnt", "Zorbaweg", TOKEN]:
         assert word not in sent
+
+
+MODEL_PREFIX = "4f1c2e9a7b30"
+TIMINGS = {
+    "pseudonymization_time_ms": 412.5,
+    "full_response_time_ms": 2310,
+    "model": MODEL_PREFIX,
+}
+
+
+@pytest.fixture
+def recorded_metrics(monkeypatch):
+    recorded = []
+
+    def record(name, value, unit, attributes):
+        recorded.append((name, value, unit, attributes))
+
+    monkeypatch.setattr(backend.sentry_sdk.metrics, "distribution", record)
+    return recorded
+
+
+def test_public_timings_become_the_desktop_metrics_with_channel_web(recorded_metrics):
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/timings", json=TIMINGS)
+        assert reply.status_code == 204
+        assert reply.content == b""
+        partial = {key: TIMINGS[key] for key in ("pseudonymization_time_ms", "model")}
+        assert api.post("/api/timings", json=partial).status_code == 204
+    web = {"channel": "web", "model": MODEL_PREFIX}
+    assert recorded_metrics == [
+        ("pseudonymization_time", 412.5, "millisecond", web),
+        ("full_response_time", 2310.0, "millisecond", web),
+        ("pseudonymization_time", 412.5, "millisecond", web),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"pseudonymization_time_ms": -1},
+        {"full_response_time_ms": -0.5},
+        {"pseudonymization_time_ms": backend.MAX_TIMING_MS + 1},
+        {"pseudonymization_time_ms": "412"},
+        {"pseudonymization_time_ms": True},
+        {"pseudonymization_time_ms": None},
+        {"full_response_time_ms": 100},  # shorter than the masking it includes
+        {"model": "4F1C2E9A7B30"},
+        {"model": "4f1c2e9a7b30" * 2},
+        {"model": "private marker"},
+        {"model": 123},
+        {"text": "private marker"},
+        {"by_type": {"PERSON": 1}},
+    ],
+)
+def test_public_timings_refuse_wrong_or_unknown_fields(recorded_metrics, change):
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/timings", json=TIMINGS | change)
+    assert reply.status_code == 422
+    assert "private marker" not in reply.text
+    assert recorded_metrics == []
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        (b'{"pseudonymization_time_ms": NaN, "model": "4f1c2e9a7b30"}', 422),
+        (b'{"pseudonymization_time_ms": Infinity, "model": "4f1c2e9a7b30"}', 422),
+        (b'{"pseudonymization_time_ms": -Infinity, "model": "4f1c2e9a7b30"}', 422),
+        (b'{"pseudonymization_time_ms": 1e999, "model": "4f1c2e9a7b30"}', 422),
+        (b'{"model": "4f1c2e9a7b30"}', 422),
+        (b"[412.5]", 422),
+        (b"private marker", 400),
+        (b"", 400),
+        (json.dumps(TIMINGS | {"pad": " " * backend.MAX_TIMINGS_BODY_BYTES}).encode(), 413),
+    ],
+)
+def test_public_timings_refuse_non_finite_missing_malformed_and_oversize(
+    recorded_metrics, body, status
+):
+    with TestClient(backend.public_app) as api:
+        reply = api.post("/api/timings", content=body, headers={"Content-Type": "application/json"})
+    assert reply.status_code == status
+    assert "private marker" not in reply.text
+    assert recorded_metrics == []
+
+
+def test_public_timings_reach_sentry_without_request_details(sentry_sent):
+    with TestClient(backend.public_app) as api:
+        reply = api.post(
+            "/api/timings?q=query-marker",
+            json=TIMINGS,
+            headers={"User-Agent": "agent-marker", "X-Forwarded-For": "203.0.113.77"},
+        )
+    assert reply.status_code == 204
+    sent = sentry_sent()
+    for expected in ["pseudonymization_time", "full_response_time", '"web"', MODEL_PREFIX]:
+        assert expected in sent
+    for word in ["query-marker", "agent-marker", "203.0.113.77", "testclient", "/api/timings"]:
+        assert word not in sent
+
+
+PUBLIC_PROMPT = "Élise Burnier wohnt am Zorbaweg 17"
+
+
+def test_public_errors_reach_sentry_without_the_request(monkeypatch, sentry_sent):
+    def crash(text, model, system_prompt, deadline):
+        raise RuntimeError(f"crashed on {text}")
+
+    monkeypatch.setattr(backend, "_try_public_model", crash)
+    with TestClient(backend.public_app, raise_server_exceptions=False) as api:
+        reply = api.post(
+            "/api/answer?q=query-marker",
+            json={"text": PUBLIC_PROMPT},
+            headers={
+                "User-Agent": "agent-marker",
+                "X-Forwarded-For": "203.0.113.77",
+                "Cookie": "visit=cookie-marker",
+                "X-Extra": "header-marker",
+            },
+        )
+    assert reply.status_code == 500
+    assert "Zorbaweg" not in reply.text
+    sent = sentry_sent()
+    assert "RuntimeError" in sent
+    for word in [
+        "Élise",
+        "\\u00c9lise",
+        "Burnier",
+        "Zorbaweg",
+        "query-marker",
+        "agent-marker",
+        "203.0.113.77",
+        "cookie-marker",
+        "header-marker",
+    ]:
+        assert word not in sent
+
+
+@pytest.mark.parametrize("dsn", ["https://public@sentry.example/1", None])
+def test_public_mode_starts_sentry_only_with_a_dsn(dsn):
+    env = {key: value for key, value in os.environ.items() if key != "SENTRY_DSN"}
+    env |= {"PII_BACKEND_PUBLIC": "1"} | ({"SENTRY_DSN": dsn} if dsn else {})
+    script = (
+        "import sentry_sdk\n"
+        "from pii_pseudonymizer import backend\n"
+        "assert backend.PUBLIC_DEMO\n"
+        "print(sentry_sdk.get_client().transport is not None)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == str(bool(dsn))
+
+
+REPO = Path(__file__).resolve().parents[1]
+NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_browser_body_is_accepted_and_its_tests_pass(recorded_metrics):
+    script = (
+        "import { timingsPayload } from './web/live/timings.js';\n"
+        "const sha = 'cf2c7bcb03e154d1ec9214359f0bee2f29e2174770bd96da691ac5add4c8c152';\n"
+        "console.log(JSON.stringify(timingsPayload("
+        "{ pseudonymizationMs: 412.46, fullResponseMs: 2310.04 }, sha)));\n"
+    )
+    printed = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    with TestClient(backend.public_app) as api:
+        assert api.post("/api/timings", content=printed).status_code == 204
+    assert [name for name, *_ in recorded_metrics] == [
+        "pseudonymization_time",
+        "full_response_time",
+    ]
+    subprocess.run(
+        [NODE, "--test", "web/browser/test/timings-payload.mjs"],
+        cwd=REPO,
+        capture_output=True,
+        check=True,
+    )
