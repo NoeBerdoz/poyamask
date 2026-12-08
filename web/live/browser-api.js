@@ -10,7 +10,7 @@
 
 import { placeholdersIn, restoreParts } from '/src/engine.js';
 import { APPROVED_ARCHIVE_SHA256, MODELS } from '/src/model.js';
-import { readText } from '/live/read-files.js';
+import { ReadLimit, readText } from '/live/read-files.js';
 
 const networkFetch = window.fetch.bind(window);
 const MODEL = MODELS.approved;
@@ -380,8 +380,10 @@ async function* run(conversation, prompt, files) {
     let text;
     try {
       text = await readText(file.name, new Uint8Array(await file.arrayBuffer()));
-    } catch {
-      yield error('read', `Could not read ${file.name}, so nothing was sent. Check that it is a PDF, TXT, DOCX or CSV file that opens on this device.`);
+    } catch (failure) {
+      yield error('read', failure instanceof ReadLimit
+        ? `${file.name} ${failure.message}, so nothing was sent. Attach a shorter file or the part you need.`
+        : `Could not read ${file.name}, so nothing was sent. Check that it is a PDF, TXT, DOCX or CSV file that opens on this device.`);
       return;
     }
     if (!text.trim()) {

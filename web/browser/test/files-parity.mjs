@@ -5,7 +5,10 @@
 // cross-origin isolation, and adds a test page under /parity/. Open the printed address in a
 // browser: the page reads each fixture with read-files.js and posts the text back; this
 // script compares it with expected.json, the texts that Python's files.read_text gives
-// (written by make_file_fixtures.py), prints each difference and exits.
+// (written by make_file_fixtures.py), prints each difference and exits with 1 if any text
+// differs. The one tolerated difference is a space that pypdf keeps at the end of a PDF line.
+// The fixtures of the browser's own limits must fail with the expected error, the page must
+// be cross-origin isolated, and a PDF read with a 1 ms deadline must stop.
 //
 // Usage (from web/browser, after node ../stage-hosting.mjs ...):
 //   node test/files-parity.mjs [--site ../.hosting] [--fixtures fixtures/files] [--port 8742]
@@ -39,7 +42,7 @@ const TYPES = {
 // The test page: no inline script, the CSP forbids it.
 const PAGE = '<!doctype html><meta charset="utf-8"><title>Attachment parity</title><pre id="out">Reading...</pre><script type="module" src="/parity/files.js"></script>';
 const SCRIPT = `
-import { readText } from '/live/read-files.js';
+import { ReadLimit, loadPdfjs, readPdf, readText } from '/live/read-files.js';
 const names = await (await fetch('/parity/names.json')).json();
 const results = {};
 for (const name of names) {
@@ -47,6 +50,9 @@ for (const name of names) {
   try { results[name] = { text: await readText(name, bytes) }; } catch (error) { results[name] = { error: String(error) }; }
 }
 results['crossOriginIsolated'] = { text: String(crossOriginIsolated) };
+const pdf = new Uint8Array(await (await fetch('/parity/fixtures/salary-certificate.pdf')).arrayBuffer());
+try { await readPdf(pdf, await loadPdfjs(), { timeoutMs: 1 }); results['deadline'] = { text: 'no error' }; }
+catch (error) { results['deadline'] = { text: String(error instanceof ReadLimit) + ' ' + error.message }; }
 await fetch('/parity/result', { method: 'POST', body: JSON.stringify(results) });
 document.querySelector('#out').textContent = 'Done: see the terminal.';
 `;
@@ -65,22 +71,37 @@ function firstDifference(a, b) {
   return `first difference at code point ${i}: python ${around(x)}, browser ${around(y)}`;
 }
 
+// pypdf keeps the space before a line break that pdf.js drops.
+const withoutLineEndSpaces = (text) => text.replace(/ +\n/g, '\n');
+
 function report(results) {
-  console.log(`crossOriginIsolated: ${results.crossOriginIsolated?.text}`);
   let failed = 0;
+  const fail = (line) => {
+    failed++;
+    console.log(line);
+  };
+  const isolated = results.crossOriginIsolated?.text;
+  if (isolated === 'true') console.log('OK     crossOriginIsolated');
+  else fail(`FAIL   crossOriginIsolated is ${isolated}`);
+  const deadline = results.deadline?.text ?? '';
+  if (deadline.startsWith('true ')) console.log(`OK     deadline: ${deadline.slice(5)}`);
+  else fail(`FAIL   deadline: ${deadline}`);
   for (const [name, want] of Object.entries(expected)) {
     const got = results[name] ?? { error: 'no result' };
-    if (got.error !== undefined) {
-      failed++;
-      console.log(`ERROR  ${name}: ${got.error}`);
+    if (typeof want === 'object') {
+      if (got.error?.includes(want.browser_error)) console.log(`LIMIT  ${name}: ${got.error}`);
+      else fail(`FAIL   ${name}: expected the error "${want.browser_error}", got ${JSON.stringify(got).slice(0, 200)}`);
+    } else if (got.error !== undefined) {
+      fail(`ERROR  ${name}: ${got.error}`);
     } else if (got.text === want) {
       console.log(`SAME   ${name} (${[...want].length} characters)`);
-    } else if (got.text.replace(/\s+/g, ' ') === want.replace(/\s+/g, ' ')) {
-      console.log(`SPACE  ${name}: same words, other white space; ${firstDifference(want, got.text)}`);
+    } else if (name.endsWith('.pdf') && withoutLineEndSpaces(got.text) === withoutLineEndSpaces(want)) {
+      console.log(`SPACE  ${name}: only spaces before a line break differ; ${firstDifference(want, got.text)}`);
     } else {
-      console.log(`DIFF   ${name}: ${firstDifference(want, got.text)}`);
+      fail(`DIFF   ${name}: ${firstDifference(want, got.text)}`);
     }
   }
+  console.log(failed ? `${failed} failed` : 'All passed');
   return failed;
 }
 

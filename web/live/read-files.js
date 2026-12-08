@@ -10,9 +10,22 @@
 
 const MAX_ZIP_ENTRIES = 5000;
 const MAX_UNZIPPED_BYTES = 20 * 1024 ** 2; // all entries read from one DOCX together
+const MAX_GRID_SPAN = 64; // columns spanned by one table cell
+const MAX_TABLE_CELLS = 100000; // table cells of one DOCX, spans counted
+const MAX_TEXT_CHARS = 2000000; // text of one file; the LLM takes 14,000 characters anyway
+const MAX_PDF_PAGES = 500;
+const PDF_TIMEOUT_MS = 30000;
+const PDFJS_BASE = '/pdfjs/';
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE_DOCUMENT = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
+
+// A limit of the browser version: its message says what to do, read-files.js's other errors
+// only that the file could not be read.
+export class ReadLimit extends Error {
+  name = 'ReadLimit';
+}
+const tooMuchText = () => new ReadLimit(`has more than ${MAX_TEXT_CHARS.toLocaleString('en')} characters of text, too many to read in the browser`);
 
 // ---------- TXT and CSV ----------
 
@@ -101,6 +114,25 @@ async function inflate(data, limit) {
   return out;
 }
 
+// The encoding of an XML part, as an XML parser finds it: the byte order mark, else the first
+// bytes of "<?xml", else the declaration's encoding, else UTF-8.
+function xmlText(bytes) {
+  const [a, b, c] = bytes;
+  let label = 'utf-8';
+  if (a === 0xfe && b === 0xff) label = 'utf-16be';
+  else if (a === 0xff && b === 0xfe) label = 'utf-16le';
+  else if (a === 0xef && b === 0xbb && c === 0xbf) label = 'utf-8';
+  else if (a === 0x00 && b === 0x3c) label = 'utf-16be';
+  else if (a === 0x3c && b === 0x00) label = 'utf-16le';
+  else {
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+    const declared = /^<\?xml[^>]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']/.exec(head);
+    if (declared) label = declared[1].toLowerCase();
+  }
+  // TextDecoder drops the byte order mark; an unknown encoding is a RangeError.
+  return new TextDecoder(label === 'utf-16' ? 'utf-16le' : label).decode(bytes);
+}
+
 class Zip {
   constructor(bytes) {
     this.bytes = bytes;
@@ -134,7 +166,7 @@ class Zip {
   }
 
   async xml(name) {
-    const text = new TextDecoder().decode(await this.read(name));
+    const text = xmlText(await this.read(name));
     const document = new DOMParser().parseFromString(text, 'application/xml');
     if (document.getElementsByTagName('parsererror').length) throw new Error(`${name} is not XML`);
     return document;
@@ -181,38 +213,76 @@ function paragraphText(paragraph) {
 }
 
 const cellText = (tc) => children(tc, 'p').map(paragraphText).join('\n');
-const gridSpan = (tc) => Number(attribute(child(child(tc, 'tcPr'), 'gridSpan'), 'val') ?? 1);
-const gridBefore = (tr) => Number(attribute(child(child(tr, 'trPr'), 'gridBefore'), 'val') ?? 0);
+function gridValue(node, fallback, low) {
+  const value = attribute(node, 'val');
+  if (value === null) return fallback;
+  if (!/^\d{1,3}$/.test(value) || Number(value) < low || Number(value) > MAX_GRID_SPAN) {
+    throw new Error('a table has an invalid column span');
+  }
+  return Number(value);
+}
+const gridSpan = (tc) => gridValue(child(child(tc, 'tcPr'), 'gridSpan'), 1, 1);
+const gridBefore = (tr) => gridValue(child(child(tr, 'trPr'), 'gridBefore'), 0, 0);
 function vMerge(tc) {
   const merge = child(child(tc, 'tcPr'), 'vMerge');
   if (!merge) return null;
   return attribute(merge, 'val') || 'continue';
 }
 
-// _Row.cells: a horizontal span repeats its cell; a vertically merged cell is the one above.
-function rowCells(tr, rows) {
-  const cells = [];
-  const expand = (tc, row) => {
-    if (vMerge(tc) === 'continue') {
-      if (row === 0) throw new Error('a merged cell has no cell above');
-      const above = rows[row - 1];
-      let offset = gridBefore(rows[row]);
-      for (const sibling of children(rows[row], 'tc')) {
-        if (sibling === tc) break;
-        offset += gridSpan(sibling);
-      }
-      let at = gridBefore(above);
-      for (const candidate of children(above, 'tc')) {
-        if (at === offset) return expand(candidate, row - 1);
-        at += gridSpan(candidate);
-      }
-      throw new Error('no cell above a merged cell');
-    }
-    for (let i = 0; i < gridSpan(tc); i++) cells.push(tc);
+// The text of the body, line by line, within MAX_TEXT_CHARS.
+class Lines {
+  constructor() {
+    this.lines = [];
+    this.chars = 0;
+    this.cells = 0;
+  }
+
+  push(line) {
+    this.chars += line.length + 1;
+    if (this.chars > MAX_TEXT_CHARS) throw tooMuchText();
+    this.lines.push(line);
+  }
+
+  cell() {
+    if (++this.cells > MAX_TABLE_CELLS) throw new ReadLimit('has too many table cells to read in the browser');
+  }
+}
+
+// _Row.cells, row by row: a horizontal span repeats its cell; a vertically merged cell is the
+// cell at the same grid offset in the row above, already resolved.
+function tableLines(table, lines) {
+  const texts = new Map();
+  const textOf = (tc) => {
+    if (!texts.has(tc)) texts.set(tc, cellText(tc));
+    return texts.get(tc);
   };
-  const row = rows.indexOf(tr);
-  for (const tc of children(tr, 'tc')) expand(tc, row);
-  return cells;
+  let above = null; // the previous row: [{ offset, cell }] for each of its w:tc
+  for (const tr of children(table, 'tr')) {
+    const resolved = [];
+    const cells = [];
+    let offset = gridBefore(tr);
+    for (const tc of children(tr, 'tc')) {
+      let cell = tc;
+      if (vMerge(tc) === 'continue') {
+        const match = above?.find((entry) => entry.offset === offset);
+        if (!match) throw new Error('a merged table cell has no cell above');
+        cell = match.cell;
+      }
+      resolved.push({ offset, cell });
+      for (let i = 0; i < gridSpan(cell); i++) {
+        lines.cell();
+        cells.push(cell);
+      }
+      offset += gridSpan(tc);
+    }
+    let line = '';
+    cells.forEach((cell, i) => {
+      line += (i ? '\t' : '') + textOf(cell);
+      if (line.length > MAX_TEXT_CHARS) throw tooMuchText();
+    });
+    lines.push(line);
+    above = resolved;
+  }
 }
 
 export async function readDocx(bytes) {
@@ -227,23 +297,20 @@ export async function readDocx(bytes) {
   }
   const body = child((await zip.xml(part)).documentElement, 'body');
   if (!body) throw new Error('the document has no body');
-  const lines = [];
+  const lines = new Lines();
   for (const block of body.children) {
     if (block.namespaceURI !== W) continue;
     if (block.localName === 'p') lines.push(paragraphText(block));
-    else if (block.localName === 'tbl') {
-      const rows = children(block, 'tr');
-      for (const tr of rows) lines.push(rowCells(tr, rows).map(cellText).join('\t'));
-    }
+    else if (block.localName === 'tbl') tableLines(block, lines);
   }
-  return lines.join('\n');
+  return lines.lines.join('\n');
 }
 
 // ---------- PDF ----------
 
 let pdfjsLoaded = null;
 // The page's own copy of pdf.js, imported the first time a PDF is attached.
-export function loadPdfjs(base = '/pdfjs/') {
+export function loadPdfjs(base = PDFJS_BASE) {
   pdfjsLoaded ??= import(`${base}pdf.min.mjs`).then((pdfjs) => {
     pdfjs.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`;
     return pdfjs;
@@ -251,29 +318,59 @@ export function loadPdfjs(base = '/pdfjs/') {
   return pdfjsLoaded;
 }
 
-// The text items of each page, with a line break where pdf.js ends a line.
-export async function readPdf(bytes, pdfjs, options = {}) {
-  const task = pdfjs.getDocument({
-    data: bytes.slice(), // pdf.js transfers the buffer to its worker
-    useWasm: false, // the WebAssembly image decoders: text needs none
-    enableXfa: false,
-    verbosity: 0,
-    ...options,
-  });
+// The text items of each page, with a line break where pdf.js ends a line, read as a stream
+// within MAX_TEXT_CHARS.
+async function pdfText(task) {
   const document = await task.promise;
-  try {
-    const pages = [];
-    for (let number = 1; number <= document.numPages; number++) {
-      const page = await document.getPage(number);
-      const { items } = await page.getTextContent();
-      let text = '';
-      for (const item of items) text += item.str + (item.hasEOL ? '\n' : '');
-      pages.push(text.replace(/\n$/, ''));
-      page.cleanup();
+  if (document.numPages > MAX_PDF_PAGES) throw new ReadLimit(`has more than ${MAX_PDF_PAGES} pages, too many to read in the browser`);
+  let text = '';
+  for (let number = 1; number <= document.numPages; number++) {
+    const page = await document.getPage(number);
+    const reader = page.streamTextContent().getReader();
+    let pageText = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      for (const item of value.items) {
+        if (item.str === undefined) continue; // marked content
+        pageText += item.str + (item.hasEOL ? '\n' : '');
+      }
+      if (text.length + pageText.length > MAX_TEXT_CHARS) {
+        const limit = tooMuchText();
+        reader.cancel(limit).catch(() => {}); // not awaited: destroying the task ends it
+        throw limit;
+      }
     }
-    return pages.join('\n');
+    text += (number > 1 ? '\n' : '') + pageText.replace(/\n$/, '');
+    page.cleanup();
+  }
+  return text;
+}
+
+// The whole read has a deadline: destroying the loading task stops pdf.js's worker, even in
+// the middle of a page.
+export async function readPdf(bytes, pdfjs, { timeoutMs = PDF_TIMEOUT_MS, ...options } = {}) {
+  let timer;
+  let task;
+  try {
+    task = pdfjs.getDocument({
+      data: bytes.slice(), // pdf.js transfers the buffer to its worker
+      useWasm: false, // the WebAssembly image decoders: text needs none
+      enableXfa: false,
+      cMapUrl: `${PDFJS_BASE}cmaps/`, // the predefined CMaps of CJK fonts
+      cMapPacked: true,
+      verbosity: 0,
+      ...options,
+    });
+    const work = pdfText(task);
+    work.catch(() => {}); // after the deadline its rejection is expected
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new ReadLimit(`took longer than ${timeoutMs / 1000} seconds to read`)), timeoutMs);
+    });
+    return await Promise.race([work, deadline]);
   } finally {
-    await task.destroy();
+    clearTimeout(timer);
+    await task?.destroy().catch(() => {});
   }
 }
 

@@ -676,7 +676,8 @@
         const tx = $('.tx', cards[i])
         tx.replaceChildren()
         appendSegments(tx, source.segments, { start: i ? 0.25 : 0.1, step: i ? 0.07 : 0.12 })
-        const found = source.segments.filter((s) => 'value' in s).length
+        // Distinct placeholders, as the message total counts them: a repeated value counts once.
+        const found = new Set(source.segments.filter((s) => 'value' in s).map((s) => s.placeholder)).size
         const sum = $('.sum', cards[i])
         if (sum) sum.textContent = `/ ${found} of ${event.found} values`
       })

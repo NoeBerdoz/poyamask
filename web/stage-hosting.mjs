@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { APPROVED_ARCHIVE_SHA256, MODELS } from './browser/src/model.js';
@@ -42,7 +42,8 @@ const assets = [
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
 ];
-// pdf.js and its worker, served as /pdfjs/: read-files.js imports them from there.
+// pdf.js and its worker, served as /pdfjs/: read-files.js imports them from there, and the
+// CMaps under /pdfjs/cmaps/.
 const PDFJS = ['pdf.min.mjs', 'pdf.worker.min.mjs', '../LICENSE'];
 const appWeb = join(web, '..', 'src', 'pii_pseudonymizer', 'web');
 const APP_SCRIPT = '<script src="/static/app.js" defer></script>';
@@ -81,6 +82,11 @@ try {
   for (const file of PDFJS) {
     await copyFile(join(browser, 'node_modules/pdfjs-dist/build', file), join(staged, 'pdfjs', basename(file)));
   }
+  // The predefined CMaps that CJK fonts name: pdf.js fetches the ones a PDF needs.
+  await cp(join(browser, 'node_modules/pdfjs-dist/cmaps'), join(staged, 'pdfjs', 'cmaps'), {
+    recursive: true,
+    filter: (path) => !extname(path) || path.endsWith('.bcmap') || path.endsWith('LICENSE'),
+  });
   // Removes the service worker of the earlier prototype page from the browsers that have it.
   await copyFile(join(web, 'live', 'sw.js'), join(staged, 'sw.js'));
   const output = join(web, '.hosting');
