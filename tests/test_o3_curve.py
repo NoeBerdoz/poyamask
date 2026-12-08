@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import shutil
 
 import pytest
 
@@ -221,6 +222,73 @@ def test_each_point_is_scored_alone_with_exact_sizes(points, tmp_path, monkeypat
     assert shared_table.count("| non-factorized |") == len(o3_curve.POINTS)
 
 
+def test_an_already_quantized_checkpoint_is_scored_as_its_only_point(
+    points, tmp_path, monkeypatch, map_model_folder
+):
+    # The delivered student exists only as a pruned int8 folder, like a built pruned-int8 point.
+    student = tmp_path / "student-int8"
+    shutil.copytree(points / "pruned-int8", student)
+    map_model_folder(student, "3" * 64, name="fixture-student")
+    folder = tmp_path / "points" / "student"
+    o3_curve.main(["build", "--quantized", str(student), str(folder)])
+
+    manifest = o3_curve.read_manifest(folder)
+    assert list(manifest["points"]) == ["pruned-int8"]
+    assert manifest["archive_sha256"] == "3" * 64
+    assert manifest["labels"] == POLICY31
+    assert manifest["points"]["pruned-int8"]["size_bytes"] == _bytes_on_disk(student)
+    assert sorted(path.name for path in folder.iterdir()) == [o3_curve.MANIFEST]
+    with pytest.raises(o3_curve.O3Error, match="no fp32 point"):
+        o3_curve.load_point(manifest, "fp32")
+
+    dataset = tmp_path / "t2-dev.jsonl"
+    dataset.write_text(
+        json.dumps(
+            {"id": "a", "text": TEXT, "entities": [{"start": 0, "end": 5, "label": "PERSON"}]}
+        )
+        + "\n"
+    )
+    latency_ids = tmp_path / "latency_ids.txt"
+    latency_ids.write_text("a\n")
+    monkeypatch.setattr("pii_pseudonymizer.evaluate.cpu_name", lambda: "Test CPU")
+    out = tmp_path / "results"
+    rows = o3_curve.score(folder, [dataset], out, latency_ids=latency_ids)
+
+    assert [row["model"] for row in rows] == ["student-pruned-int8"]
+    assert int(rows[0]["size_bytes"]) == _bytes_on_disk(student)
+    assert "int8" in rows[0]["runtime"]
+    detector = o3_curve.load_point(manifest, "pruned-int8")
+    assert detector.operating_point.name == "fixture-student"
+    assert detector.operating_point.threshold == 0.40
+    assert o3_curve.read_rows(out / "results.csv", ["student"], "Test CPU").keys() == {
+        ("student-pruned-int8", "t2-dev")
+    }
+    (student / "labels.json").write_text(json.dumps(["changed"]))
+    with pytest.raises(o3_curve.O3Error, match="changed since build"):
+        o3_curve.load_point(manifest, "pruned-int8")
+
+
+def test_quantized_build_refuses_an_unknown_or_weightless_folder(
+    points, tmp_path, map_model_folder
+):
+    # A valid int8 artifact that no mapping knows must not pass as the delivered student.
+    other = tmp_path / "other-int8"
+    shutil.copytree(points / "pruned-int8", other)
+    with pytest.raises(o3_curve.O3Error, match="not a recognised model"):
+        o3_curve.build(other, tmp_path / "out" / "student", quantized=True)
+    with pytest.raises(ModelArchiveError, match="does not match"):
+        o3_curve.build(other, tmp_path / "out" / "student", archive_sha256="4" * 64, quantized=True)
+
+    # A known folder without int8 weights is no int8 point.
+    weightless = tmp_path / "weightless"
+    weightless.mkdir()
+    (weightless / "labels.json").write_text(json.dumps(["person"]))
+    map_model_folder(weightless, "5" * 64)
+    with pytest.raises(o3_curve.O3Error, match="not an int8 folder"):
+        o3_curve.build(weightless, tmp_path / "out" / "student", quantized=True)
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_changed_point_is_refused(points, tmp_path):
     weights = points / "pruned" / "model.safetensors"
     with weights.open("ab") as file:
@@ -269,7 +337,14 @@ def test_plot_draws_the_t2_dev_points_and_the_size_limit(tmp_path):
     o3_curve.plot(rows, ["tiny"], "Test CPU", figure)
     drawing = figure.read_text()
     assert "O3 limit: 1/8 of the teacher, 155.6 MB" in drawing
+    assert "recall measured on Test CPU" in drawing
     assert "pruned-int8" in drawing
     first = figure.read_bytes()
     o3_curve.plot(rows, ["tiny"], "Test CPU", figure)
     assert figure.read_bytes() == first
+
+    # The figure keeps the chip name out: Apple rows show a generic machine.
+    o3_curve.plot(rows, ["tiny"], "Apple M5 Max", figure)
+    drawing = figure.read_text()
+    assert "recall measured on an Apple silicon laptop" in drawing
+    assert "M5" not in drawing

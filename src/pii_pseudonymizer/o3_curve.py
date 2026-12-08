@@ -6,6 +6,8 @@ int8 by NoeBerdoz/poyamask#72 (pruned-int8).
 
 Usage:
     uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build <checkpoint> <points>
+    uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve build --quantized \
+        <int8 folder> <points>
     uv run --group gliner2-tests python -m pii_pseudonymizer.o3_curve score <points> <set.jsonl>...
     uv run --group figures python -m pii_pseudonymizer.o3_curve plot <name>... --cpu <cpu>
     uv run python -m pii_pseudonymizer.o3_curve table <name>... --cpu <cpu>
@@ -13,6 +15,8 @@ Usage:
 `<checkpoint>` is a local GLiNER2 folder, or `published` for GLiNER2-PII at the pinned commit.
 `build` writes `<points>/pruned`, `<points>/pruned-int8` and `<points>/points.json`, which
 records the three folders, their exact sizes and digests, and the labels the model receives.
+`build --quantized` takes a checkpoint that is already pruned and int8, such as the delivered
+student, and writes only `<points>/points.json`, with that folder as its single pruned-int8 point.
 `score` runs each point alone through the evaluation script, so the rows go to
 `results/results.csv` as `<name>-fp32`, `<name>-pruned` and `<name>-pruned-int8`, where
 `<name>` is the name of the `<points>` folder. The latency is timed on T2-dev only, as the
@@ -99,9 +103,18 @@ def source_labels(source: Path) -> list[str]:
 
 
 def build(
-    source: Path, points: Path, tokens: Path = TOKENS, *, archive_sha256: str | None = None
+    source: Path,
+    points: Path,
+    tokens: Path = TOKENS,
+    *,
+    archive_sha256: str | None = None,
+    quantized: bool = False,
 ) -> dict:
-    """Write the pruned and int8 points of `source` into `points`, and their manifest."""
+    """Write the pruned and int8 points of `source` into `points`, and their manifest.
+
+    With `quantized`, `source` is already a pruned int8 folder: the manifest records it as the
+    only point, and nothing is converted.
+    """
     if not source.is_dir():
         raise NotADirectoryError(source)
     if points.resolve().is_relative_to(source.resolve()):
@@ -113,11 +126,34 @@ def build(
 
     disable_hf_telemetry()
     from pii_pseudonymizer.prune_gliner2 import write_pruned_model
-    from pii_pseudonymizer.quantize_gliner2 import write_int8_model
+    from pii_pseudonymizer.quantize_gliner2 import (
+        MANIFEST_FILE,
+        WEIGHTS_FILE,
+        read_int8_artifact,
+        write_int8_model,
+    )
 
     identity = operating_points.identify_folder(source, archive_sha256=archive_sha256)
     mapped = operating_points.MAPPING.get(identity.archive_sha256)
     labels = list(mapped.prompts) if mapped else source_labels(source)
+    if quantized:
+        # A quantized point must be a known model with its int8 weights and their manifest.
+        if identity.archive_sha256 is None:
+            raise O3Error(f"{source} is not a recognised model: give --archive-sha256")
+        missing = [name for name in (WEIGHTS_FILE, MANIFEST_FILE) if not (source / name).is_file()]
+        if missing:
+            raise O3Error(f"{source} is not an int8 folder: no {', '.join(missing)}")
+        read_int8_artifact(source)
+        manifest = {
+            "name": points.name,
+            "source": str(source.resolve()),
+            "labels": labels,
+            "archive_sha256": identity.archive_sha256,
+            "points": {"pruned-int8": point_record(source)},
+        }
+        points.mkdir(parents=True)
+        (points / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
     pruned = points / "pruned"
     int8 = points / "pruned-int8"
     write_pruned_model(source, tokens, pruned)
@@ -161,16 +197,20 @@ def load_point(
     from pii_pseudonymizer.baselines import Gliner2Detector
     from pii_pseudonymizer.quantize_gliner2 import Int8SpanExtractor
 
+    if point not in manifest["points"]:
+        raise O3Error(f"{manifest['name']} has no {point} point")
     expected = manifest["points"][point]
     folder = Path(expected["path"])
     actual = point_record(folder)
     if actual != expected:
         raise O3Error(f"{folder} changed since build: {actual} != {expected}")
-    source = Path(manifest["points"]["fp32"]["path"])
+    # An already-quantized checkpoint has no fp32 point: its int8 folder is the source.
+    fp32 = manifest["points"].get("fp32")
+    source = Path(fp32["path"]) if fp32 else folder
     identity = operating_points.identify_folder(
         source, archive_sha256=manifest.get("archive_sha256")
     )
-    if identity.files_sha256 != manifest["points"]["fp32"]["sha256"]:
+    if fp32 and identity.files_sha256 != fp32["sha256"]:
         raise O3Error(f"{source} changed since build")
     operating_point = operating_points.resolve(
         identity.archive_sha256,
@@ -222,7 +262,7 @@ def score(
     datasets: Sequence[Path],
     out_dir: Path,
     *,
-    only: Sequence[str] = POINTS,
+    only: Sequence[str] | None = None,
     latency_ids: Path | None = None,
     shared_scorer: bool = False,
     labels: list[str] | None = None,
@@ -235,7 +275,7 @@ def score(
         check_dataset(dataset)
     manifest = read_manifest(points)
     rows = []
-    for point in only:
+    for point in only or [point for point in POINTS if point in manifest["points"]]:
         detector = load_point(
             manifest, point, shared_scorer=shared_scorer, labels=labels, threshold=threshold
         )
@@ -321,6 +361,11 @@ def table(rows: dict, names: Sequence[str], params: Path = PARAMS) -> str:
     return "\n".join(lines) + "\n"
 
 
+def cpu_label(cpu: str) -> str:
+    """The machine as the figure names it: Apple chips as a generic Apple silicon laptop."""
+    return "an Apple silicon laptop" if cpu.startswith("Apple") else cpu
+
+
 def plot(rows: dict, names: Sequence[str], cpu: str, figure: Path, params: Path = PARAMS) -> None:
     """Size against strict recall on T2-dev, one line per checkpoint, with the O3 size limit."""
     import matplotlib
@@ -368,7 +413,7 @@ def plot(rows: dict, names: Sequence[str], cpu: str, figure: Path, params: Path 
     axes.set_ylim(low - 1, high + 2)
     axes.set_xlabel("Size on disk (MB, all files)")
     axes.set_ylabel("Strict recall on T2-dev (%)")
-    axes.set_title(f"O3 compression curve (recall measured on {cpu})", fontsize=9)
+    axes.set_title(f"O3 compression curve (recall measured on {cpu_label(cpu)})", fontsize=9)
     axes.legend(fontsize=8, loc="lower right")
     axes.grid(alpha=0.3)
     figure_.tight_layout()
@@ -385,6 +430,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     build_.add_argument("points", type=Path, help="new folder for the points, named after them")
     build_.add_argument("--tokens", type=Path, default=TOKENS)
     build_.add_argument("--archive-sha256", help="verified SHA-256 of the source archive")
+    build_.add_argument(
+        "--quantized",
+        action="store_true",
+        help="the checkpoint is already pruned and int8: record it as the only point",
+    )
     score_ = commands.add_parser("score", help="score each point alone on test sets")
     score_.add_argument("points", type=Path)
     score_.add_argument("datasets", type=Path, nargs="+")
@@ -412,6 +462,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 args.points,
                 args.tokens,
                 archive_sha256=args.archive_sha256,
+                quantized=args.quantized,
             )
             for point, record in manifest["points"].items():
                 print(f"{point}: {record['size_bytes']} bytes, sha256 {record['sha256']}")
@@ -421,7 +472,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 args.points,
                 args.datasets,
                 args.out,
-                only=args.only or POINTS,
+                only=args.only,
                 shared_scorer=args.shared_scorer,
                 labels=args.labels,
                 threshold=args.threshold,
