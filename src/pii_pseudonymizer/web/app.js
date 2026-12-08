@@ -1124,24 +1124,24 @@
     }
     button.addEventListener('click', () => set(!panel.classList.contains('open')))
     close.addEventListener('click', () => { set(false); button.focus() })
-    panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { set(false); button.focus() } })
-    return set
+    return { set, panel, button }
   }
-  const setSheet = sheet($('#openSheet'), $('#sheet'), $('#closeSheet'))
-  const setModels = sheet($('#version'), $('#modelsSheet'), $('#closeModels'))
-  addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return
-    if ($('#sheet').classList.contains('open')) { setSheet(false); $('#openSheet').focus() }
-    if ($('#modelsSheet').classList.contains('open')) { setModels(false); $('#version').focus() }
-  })
+  const sentSheet = sheet($('#openSheet'), $('#sheet'), $('#closeSheet'))
+  const modelsSheet = sheet($('#version'), $('#modelsSheet'), $('#closeModels'))
+  const setSheet = sentSheet.set
+  const openSheet = () => [sentSheet, modelsSheet].find((s) => s.panel.classList.contains('open'))
+  // The two sheets live in the panel: whatever hides the panel closes them too.
+  const closeSheets = () => { sentSheet.set(false); modelsSheet.set(false) }
 
   // ---------- the drawer and the panel sheet of smaller windows ----------
 
   // Each one is a modal dialog only while its window size makes it an overlay: the rest of the
   // page is inert, focus goes to its Close button and back to the button that opened it.
+  // landing: where focus goes when a wider window turns the overlay into a column and its Close
+  // button disappears.
   const overlays = {
-    side: { node: $('#side'), opener: $('#openSide'), close: $('#closeSide'), media: narrow },
-    panel: { node: $('#panel'), opener: $('#openPanel'), close: $('#closePanel'), media: compact },
+    side: { node: $('#side'), opener: $('#openSide'), close: $('#closeSide'), media: narrow, landing: $('#newChat') },
+    panel: { node: $('#panel'), opener: $('#openPanel'), close: $('#closePanel'), media: compact, landing: $('#hMask') },
   }
   let openOverlay = null
   let returnFocus = null
@@ -1151,6 +1151,7 @@
     if (on && openOverlay && openOverlay !== name) setOverlay(openOverlay, false, false)
     if (!on && openOverlay !== name) return
     openOverlay = on ? name : null
+    if (!on && name === 'panel') closeSheets()
     app.classList.toggle(name + '-shown', on)
     overlay.opener.setAttribute('aria-expanded', String(on))
     if (on) {
@@ -1171,19 +1172,43 @@
   for (const [name, overlay] of Object.entries(overlays)) {
     overlay.opener.addEventListener('click', () => setOverlay(name, true))
     overlay.close.addEventListener('click', () => setOverlay(name, false))
-    overlay.media.addEventListener('change', () => { if (!overlay.media.matches) setOverlay(name, false, false) })
+    overlay.media.addEventListener('change', () => {
+      // The browser may already have moved focus to the body when its control was hidden.
+      const focused = document.activeElement === document.body ? lastFocus : document.activeElement
+      if (!focused || !overlay.node.contains(focused)) {
+        if (overlay.media.matches && name === 'panel') closeSheets()
+        else if (!overlay.media.matches) setOverlay(name, false, false)
+        return
+      }
+      if (overlay.media.matches) {
+        // The column becomes a closed overlay: its sheets close, and focus goes to the button
+        // that opens it again.
+        if (name === 'panel') closeSheets()
+        overlay.opener.focus()
+      } else {
+        // The overlay becomes a column and its Close button disappears: focus goes to the column.
+        setOverlay(name, false, false)
+        if (focused === overlay.close || !focused.checkVisibility()) overlay.landing.focus()
+      }
+    })
   }
+  let lastFocus = null
+  addEventListener('focusin', (event) => { lastFocus = event.target })
   $('#scrim').addEventListener('click', () => { if (openOverlay) setOverlay(openOverlay, false) })
   $('#msgs').addEventListener('click', (event) => {
     const button = event.target.closest('.see-masking')
     if (!button) return
     setOverlay('panel', true, true, button)
   })
-  // Capture phase: an open text sheet inside the panel closes first, on its own Escape.
+  // Escape closes the frontmost dialog only: the drawer, else a sheet in the panel, else the panel.
   addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !openOverlay) return
-    if ($('#sheet').classList.contains('open') || $('#modelsSheet').classList.contains('open')) return
-    setOverlay(openOverlay, false)
+    if (event.key !== 'Escape') return
+    const sheetOpen = openSheet()
+    if (openOverlay === 'side') setOverlay('side', false)
+    else if (sheetOpen) { sheetOpen.set(false); sheetOpen.button.focus() }
+    else if (openOverlay) setOverlay(openOverlay, false)
+    else return
+    event.stopPropagation()
   }, true)
   narrow.addEventListener('change', () => { if (state.status) applyStatus(state.status); else placeModelCard() })
 

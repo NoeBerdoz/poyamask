@@ -543,6 +543,10 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
   .app { grid-template-columns: var(--side-w) minmax(0, 1fr); }
   .panel-toggle { display: inline-flex; }
   .turn:last-child[data-s="restored"] .see-masking, .turn:last-child[data-s="error"] .see-masking { display: inline-flex; animation: fade-in .3s linear 1s both; }
+  /* In the sheet the counts and "Text sent to the LLM" come above the table, not after 17 rows. */
+  .panel .sec[aria-labelledby="hMask"] { display: flex; flex-direction: column; }
+  .panel .sec[aria-labelledby="hMask"] > .ledger-empty, .panel .sec[aria-labelledby="hMask"] > .ledger { order: 1; }
+  .panel .sec-foot { margin: 2px 0 10px; }
   /* In the sheet, a long value wraps instead of being cut. */
   .panel .ledger li { height: auto; min-height: 32px; padding: 5px 0; }
   .panel .ledger .v { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
