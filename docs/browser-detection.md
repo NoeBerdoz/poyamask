@@ -4,7 +4,7 @@ Issue NoeBerdoz/poyamask#148 asks for a web page that finds the personal data in
 
 **The goal for the final talk.** The class and the teacher can try the browser demo with invented examples. The browser detects and masks personal data, sends only the masked prompt to Gemini through the backend, and restores values in the answer locally.
 
-**Status, 7 December 2026.** The browser uses the weight-only int8 per-channel student that passed the [browser-port equivalence check](#the-browser-port-amendment-7-december-2026). The earlier ONNX candidates and the phase 2 prototype remain documented below.
+**Status, 8 December 2026.** The browser uses the weight-only int8 per-channel student that passed the [browser-port equivalence check](#the-browser-port-amendment-7-december-2026). The web site is now a delivery target of the demo workflow: the gate exports and scores the browser archive, the registry publishes it after the same human approval as the desktop student, and the site is deployed from the registered version ([The web delivery](#the-web-delivery-8-december-2026)). The earlier ONNX candidates and the phase 2 prototype remain documented below.
 
 ## The decision: ONNX Runtime Web
 
@@ -321,15 +321,26 @@ Before evaluation, the scorer exclusively creates `onnx-gate-reservations/browse
 
 The rule is `EQUIVALENCE_RULE` and `EQUIVALENCE_BAND` in [onnx_gate.py](../src/pii_pseudonymizer/onnx_gate.py). The command that scores the second candidate once under it is in [Reproduce phase 3](#reproduce-phase-3).
 
-### Step 8 in CI: the design, not built yet
+### The web delivery, 8 December 2026
 
-The release job of `training.yml` would get a third dispatch choice, `evaluate: browser-onnx`, with the owner's go:
+One approved model now has two delivery targets. The desktop app installs the PyTorch int8 student from `pii-student-demo`, as before. The web site serves the ONNX export of the same student from `pii-student-web`. Both come from one run of **Actions → Demo gate and publish** with the scenario `publish-delivered-student`, and one approval of the `demo-publish` environment releases both. The desktop path is unchanged.
 
-1. **Dependency.** A dependency group `onnx = ["onnxruntime==1.32.0"]` in `pyproject.toml`, then `uv lock` (network) and `uv sync --locked --group gliner2-tests --group onnx`. Not done here: `uv.lock` has no `onnxruntime` yet, and a `pyproject.toml` change without a new lock would break `uv sync --locked` in CI.
-2. **The archive.** The frozen archive goes to the DVC remote under its own pointer, for example `models/browser/student-int8-onnx.tar.gz.dvc`, and its SHA-256 is pinned in `params.yaml` next to the champion lock. The job pulls T2-dev, the champion and this archive.
-3. **The score.** `python -m pii_pseudonymizer.onnx_gate score` as here, on the hosted x86_64 runner, where the champion runs with oneDNN reduced range. ONNX Runtime uses other int8 kernels on x86_64, so the CI counts can differ from the laptop's; the CI verdict is a new verdict and the laptop verdict above is kept.
-4. **The rest of the gate.** The job adds the rows the gate already needs: `regex+onnx-int8` for Swiss recall, teacher v1 for the retention ratio and the 30-text p95 of both. `gate.py`'s `runtime_match` compares PyTorch int8 settings, so the browser file needs its own runtime record (`onnxruntime` version, execution provider, threads) beside the champion's; the champion and recall checks themselves are unchanged.
-5. **The record.** A PASS logs the archive's SHA-256, both rows and the runtime to MLflow. A FAIL publishes nothing and the step summary shows the counts.
+The workflow runs four jobs after the existing `gate`:
+
+1. **`web-gate`** (environment `training-gate`, only when the desktop gate recorded PASS for the delivered student and the `web` input is on). It downloads frozen T2-dev by its DVC pointer and the delivered student's fp32 checkpoint by its exact GCS generation, and checks the checkpoint's SHA-256 (`a551e7b5…`). `python -m pii_pseudonymizer.web_delivery export` runs the committed `scripts/onnx/export_student.py` and `quantize_student.py --weight-only --per-channel`, then packs the archive with `onnx_student.build_archive`. `score` loads that exact archive with native ONNX Runtime 1.32.0 at `basic` and scores it on T2-dev. `parity-reference` writes the native spans of every engine chunk of the 105 parity texts, and `web/browser/test/browser-parity.mjs` runs the same chunks with ONNX Runtime Web 1.31.1 (WebAssembly) in headless Chrome and compares them. `record` applies the rule below and records the verdict as a gate run in `tsm-gates`, with the archive's SHA-256, the parity count and the desktop gate run ID. The job uploads the sanitized evidence (`web-gate-evidence`) and, after a PASS, the archive itself (`web-onnx-archive`, kept three days).
+2. **`publish`** is the desktop publication, unchanged. It now waits until `web-gate` has finished, so that both publishing jobs ask for the `demo-publish` approval at the same time. A failed or skipped web gate does not stop it.
+3. **`publish-web`** (environment `demo-publish`, same approval) checks the downloaded archive against the web gate's SHA-256 and registers it in `pii-student-web` (`web_delivery publish`). The publisher accepts only a finished web gate run in `tsm-gates` with `gate_status=PASS`, `gate_channel=web`, the demonstration thresholds and T2-dev of the approved `params.yaml`, the same archive SHA-256, 105/105 browser parity and the delivered student's training run. It stores the archive once under `runs/web-students/models/<sha256>/model.tar.gz` and records its URI and generation in the version. The same job then switches to the deploy identity, downloads that registered generation, checks it against the registry record (`fetch-published`), stages the site from it with `web/stage-hosting.mjs --publication`, checks the staged folder again in a dry run, and deploys it to the Firebase Hosting site `poyamask` with `web/deploy-hosting.mjs`. The deploy script refuses to send anything if one staged model file, or the hosted `src/approved.js`, differs from the record.
+4. After the release, the deploy script fetches `https://poyamask.web.app/index.html`, `/src/approved.js` and every file under `/models/<sha256>/` and checks them against the record. The served SHA-256 goes to the run's Summary, to the `web-deploy-evidence` artifact (`served.json`) and to the Hosting release message.
+
+**The rule** (`WEB_RULE` in [web_delivery.py](../src/pii_pseudonymizer/web_delivery.py), written before any CI score). The browser archive is held to the same demonstration rule as the PyTorch archive: its model-only strict recall on frozen T2-dev, as an exact fraction, must be at least `quality_gate.demonstration.min_recall` (837/1080), and equality passes. The demonstration gate has no champion comparison, so none is applied. The score uses native ONNX Runtime at `basic`, the float path that ONNX Runtime Web runs. The verdict also needs browser parity for the same archive: equal labelled spans on all 105 texts (5 invented, 100 T2-dev). The reason for the rule does not depend on the expected score: the web site serves the same student as the desktop app, so it gets the same floor.
+
+**The archive identity.** The SHA-256 covers the tar.gz that holds `model.onnx`, `tokenizer.json`, `labels.json` and the manifest `onnx-student.json`. The page also loads `tokenizer_config.json`, which is the student checkpoint's own file. It is committed as `web/browser/tokenizer_config.json`, pinned in `web/browser/src/approved.js`, and the export checks that the checkpoint's copy is the same file. The committed `src/approved.js` names the 7 December archive. The staging script writes the hosted copy for the archive it stages, so the deployed page checks exactly the registered files.
+
+**A CI export is a new artifact.** A CI export does not have to reproduce the laptop archive byte for byte, and it gets its own verdict. On an Apple silicon laptop the export reproduces `model.onnx` exactly (`1100610c…`), but the archive SHA-256 differs (`ba945296…` instead of `154bdcf5…`). The manifest records the SHA-256 of the intermediate fp32 graph, and the fp32 graph's bytes differ from the 7 December file (same nodes and the same 165 weight tensors; two exports on the same checkout give the same bytes). The hosted runner may also produce other bytes.
+
+**The local run of the job steps** (an Apple silicon laptop, 8 December 2026, the delivered checkpoint, no MLflow write): the export took 22 seconds, the CI archive `ba94529641b469f4402d683bbb0b35987512d1b0fa4023b48ad2a8561513ed4f` protected **952/1,080** entities on T2-dev with native `basic` (character precision 12,019/12,688, the same counts as the 7 December browser-equivalence run, because `model.onnx` is the same file), and ONNX Runtime Web 1.31.1 in headless Chrome 158 agreed on **105/105** texts, largest score difference 3.3e-6. Under the rule this is a PASS (952/1,080 ≥ 837/1,080). The hosted runner's verdict is recorded by the workflow.
+
+**What it does not change.** The release gate for new app models stays as it is. The browser-equivalence verdict of 7 December stays on record. The control student is not delivered to the web: its 0.65 cutoff would need another page build, and the site keeps the delivered student. Switch the `web` input off to run the desktop scenarios alone, for example during a live presentation: the desktop publication waits for the web gate, whose time on the hosted runner is not measured yet.
 
 ## The live demonstration
 
@@ -368,16 +379,22 @@ when the tab is reloaded.
   The worker checks the SHA-256 of every file before loading it, including files
   from the browser's cache, and refuses a file that differs by one byte.
 
-To stage the site, install the pinned browser dependencies from
+The workflow deploys the site (see [The web delivery](#the-web-delivery-8-december-2026)).
+To stage it by hand, install the pinned browser dependencies from
 `web/browser/package-lock.json` and run this command from the repository root:
 
 ```sh
-node web/stage-hosting.mjs <PASS archive.tar.gz> <exported tokenizer_config.json>
+node web/stage-hosting.mjs <ONNX archive.tar.gz> [--sha256 <archive SHA-256>]
 ```
 
-The staging command verifies both inputs, copies the desktop app's page to
-`/static/`, adds the browser API script to its `index.html` and copies the worker,
-the JavaScript engine and the model files to `web/.hosting`. Deploy that directory using `web/firebase.json`. The backend
+Without `--sha256`, the archive must be the one named in `web/browser/src/approved.js`.
+The staging command checks the archive's SHA-256 and every file against its manifest,
+copies the desktop app's page to `/static/`, adds the browser API script to its
+`index.html`, copies the worker, the JavaScript engine and the model files to
+`web/.hosting`, and writes the hosted `src/approved.js` for that archive.
+`node web/deploy-hosting.mjs --publication <record.json> --dry-run` checks the staged
+folder against a publication record without sending anything. `node --test
+web/test/hosting.test.mjs` tests both refusals. The backend
 container uses `PII_BACKEND_PUBLIC=1` to serve the public route. The public service
 must be reachable by Hosting, with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`
 configured on Cloud Run. Set `LLM_MODELS` to the comma-separated public
@@ -494,6 +511,20 @@ $P -m pii_pseudonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.
   --out results/browser/onnx-gate-t2dev-2-browser.json \
   --rule browser-equivalence --graph-optimization basic
 ```
+
+The web delivery of the workflow runs these steps from the repository root, with the fp32 checkpoint in `.pipeline/web/source.tar.gz` and T2-dev pulled. Locally, any Python with the `web-export` group of `uv.lock` (or the `.venv-onnx` above, which has the same versions) works:
+
+```sh
+python -m pii_pseudonymizer.web_delivery export
+python -m pii_pseudonymizer.web_delivery score
+python -m pii_pseudonymizer.web_delivery parity-reference
+digest=$(python3 -c 'import json; print(json.load(open(".pipeline/web/export.json"))["archive_sha256"])')
+node web/browser/test/browser-parity.mjs --archive .pipeline/web/student-web.tar.gz \
+  --sha256 "$digest" --reference .pipeline/web/native-reference.json \
+  --out .pipeline/web/browser-parity.json
+```
+
+`record`, `publish` and `fetch-published` need the MLflow and GCS credentials of the workflow.
 
 The two archives rebuild to the SHA-256 values above. The tests (`tests/test_onnx_student.py`, `tests/test_onnx_gate.py`) use small fixtures; the ones that need `onnx` and `onnxruntime` skip in the project environment.
 

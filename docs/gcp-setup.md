@@ -894,6 +894,169 @@ GitHub service accounts, the creator role, the publishing login, the
 `demo-publish` environment, the repository provider variable and the two demo
 variables in `training-gate`. Keep the shared gate environment and credentials.
 
+### Web delivery from GitHub Actions
+
+The demo workflow also delivers the approved student to the web site
+(`web-gate` and `publish-web` in `demo-publish.yml`,
+[the web delivery](browser-detection.md#the-web-delivery-8-december-2026)).
+Run the steps below once, as an operator, after the pull request merges. They
+reuse the `github-demo` pool and provider, whose condition already accepts only
+`demo-publish.yml` on `main`, dispatched by hand, in `training-gate` or
+`demo-publish`. Nothing here creates a key.
+
+| Identity | New access | Why |
+| --- | --- | --- |
+| `github-demo-gate` (`training-gate`) | GET on the delivered student's fp32 checkpoint object | `web_delivery fetch` exports the ONNX archive from it |
+| `github-demo-publisher` (`demo-publish`) | GET and CREATE under `runs/web-students/models/`, CREATE under `runs/registry-publications/pii-student-web/` | `web_delivery publish` stores the content-addressed archive once and reserves the version |
+| `pii-web-deploy` (new, `demo-publish`) | GET under `runs/web-students/models/`, `piiHostingDeployer` on the project | the deploy job reads the registered archive and releases the site |
+
+The archive SHA-256 of a CI export is only known after the gate, so the web
+grants use a prefix instead of an exact object. `piiDemoObjectCreator` holds
+only `storage.objects.create`, so the publisher can add an archive but cannot
+replace or delete one. `piiHostingDeployer` holds only
+`firebasehosting.sites.get` and `firebasehosting.sites.update`, which cover
+creating, uploading, finalizing and releasing a Hosting version. If a deploy
+is refused because of the `/api/**` Cloud Run rewrite, add `roles/run.viewer`
+to `pii-web-deploy`, or replace the custom role with `roles/firebasehosting.admin`.
+
+What each flag does: `--condition` limits a bucket binding to one object
+(`resource.name ==`) or one prefix (`resource.name.startsWith`);
+`--member=principalSet://…/attribute.environment/demo-publish` lets only
+workflow jobs in the `demo-publish` environment that the provider already
+accepted impersonate the account; `--role` names the predefined or custom role;
+`--stage=GA` makes the custom role usable; `--condition=None` adds a project
+binding without a condition.
+
+```bash
+set -euo pipefail
+set +x
+gc() { gcloud --configuration=tsm-machledata "$@"; }
+P=tsmmachledata-projet PN=517094606847
+POOL_PATH="projects/$PN/locations/global/workloadIdentityPools/github-demo"
+GATE="github-demo-gate@$P.iam.gserviceaccount.com"
+PUBLISH="github-demo-publisher@$P.iam.gserviceaccount.com"
+DEPLOY="pii-web-deploy@$P.iam.gserviceaccount.com"
+SOURCE_BUCKET=tsm-machledata-anonymizer-training
+SOURCE_OBJECT=pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz
+ARCHIVE_BUCKET=tsmmachledata-projet-mlflow
+READER="projects/$P/roles/piiModelArchiveReader"
+CREATOR="projects/$P/roles/piiDemoObjectCreator"
+DEPLOYER="projects/$P/roles/piiHostingDeployer"
+WEB_PREFIX="projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/web-students/models/"
+WEB_RESERVATIONS="projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/registry-publications/pii-student-web/"
+
+web_bindings() {
+  local action=$1
+  gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCE_BUCKET" --project="$P" \
+    --member="serviceAccount:$GATE" --role="$READER" \
+    --condition="title=web-source-checkpoint,expression=resource.name == 'projects/_/buckets/$SOURCE_BUCKET/objects/$SOURCE_OBJECT'"
+  gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
+    --member="serviceAccount:$PUBLISH" --role="$READER" \
+    --condition="title=web-archive-read,expression=resource.name.startsWith('$WEB_PREFIX')"
+  gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
+    --member="serviceAccount:$PUBLISH" --role="$CREATOR" \
+    --condition="title=web-archive-create,expression=resource.name.startsWith('$WEB_PREFIX')"
+  gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
+    --member="serviceAccount:$PUBLISH" --role="$CREATOR" \
+    --condition="title=web-reservations,expression=resource.name.startsWith('$WEB_RESERVATIONS')"
+  gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
+    --member="serviceAccount:$DEPLOY" --role="$READER" \
+    --condition="title=web-archive-deploy,expression=resource.name.startsWith('$WEB_PREFIX')"
+  gc projects "${action}-iam-policy-binding" "$P" \
+    --member="serviceAccount:$DEPLOY" --role="$DEPLOYER" --condition=None
+  gc iam service-accounts "${action}-iam-policy-binding" "$DEPLOY" --project="$P" \
+    --role=roles/iam.workloadIdentityUser \
+    --member="principalSet://iam.googleapis.com/$POOL_PATH/attribute.environment/demo-publish"
+}
+
+# Once: the deploy identity and its Hosting role.
+gc iam service-accounts create pii-web-deploy --project="$P" \
+  --display-name="Web site deploy from demo-publish.yml"
+gc iam roles create piiHostingDeployer --project="$P" --stage=GA \
+  --title='Firebase Hosting deployer' \
+  --permissions=firebasehosting.sites.get,firebasehosting.sites.update
+web_bindings add
+gh variable set WEB_DEPLOY_SERVICE_ACCOUNT --repo NoeBerdoz/poyamask \
+  --env demo-publish --body "$DEPLOY"
+```
+
+Create `pii-student-web` in MLflow and give the publishing login `EDIT` on it.
+Set `MLFLOW_URI` to the HTTPS tracking origin and enter the admin password at
+the prompt.
+
+```bash
+python3 - "$MLFLOW_URI" <<'PY'
+import base64
+import getpass
+import json
+import sys
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+origin = urlsplit(sys.argv[1])
+if origin.scheme != "https" or not origin.hostname or origin.username is not None:
+    raise SystemExit("Set MLFLOW_URI to the tracking server's HTTPS origin.")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+opener = build_opener(NoRedirect())
+auth = "Basic " + base64.b64encode(
+    f"admin:{getpass.getpass('MLflow admin password: ')}".encode()
+).decode()
+
+
+def post(path, data):
+    request = Request(
+        f"https://{origin.netloc}/api/{path}", json.dumps(data).encode(),
+        {"Content-Type": "application/json"},
+    )
+    request.add_unredirected_header("Authorization", auth)
+    with opener.open(request, timeout=20) as reply:
+        reply.read()
+
+
+try:
+    post("2.0/mlflow/registered-models/create", {"name": "pii-student-web"})
+except HTTPError as error:
+    if json.load(error).get("error_code") != "RESOURCE_ALREADY_EXISTS":
+        raise
+post(
+    "3.0/mlflow/users/permissions/grant",
+    {
+        "username": "actions-demo-publisher",
+        "resource_type": "registered_model",
+        "resource_id": "pii-student-web",
+        "permission": "EDIT",
+    },
+)
+print("pii-student-web: actions-demo-publisher has EDIT")
+PY
+```
+
+Then set `DEMO_REV` in `training-gate` to the merged `main` commit, so the gate
+runs the web delivery code, as in [Deploy and pin the merged revision](#demo-publication-from-github-actions).
+The web jobs change nothing in the backend, so the existing demo backend keeps
+working. Follow the usual procedure if you redeploy it from the same revision.
+
+The deploy job records the served archive SHA-256 in the run's Summary, in the
+`web-deploy-evidence` artifact and in the Hosting release message. To keep it
+next to `DEMO_REV`, copy it into an environment variable after a deploy:
+
+```bash
+gh variable set WEB_MODEL_SHA256 --repo NoeBerdoz/poyamask --env demo-publish \
+  --body "<served archive SHA-256 from the run Summary>"
+```
+
+**Remove access.** Run `web_bindings remove` from the same block, then delete
+`pii-web-deploy`, the `piiHostingDeployer` role, the two GitHub variables and
+the MLflow grant. Keep the registered versions, the archive objects and the
+reservations with the evidence.
+
 ## Backend on Cloud Run
 
 The backend of NoeBerdoz/poyamask#64 runs as the Cloud Run service `pii-backend` in europe-west4, the region of our training jobs. Cloud Run builds the image from the `Dockerfile` with Cloud Build, so no local Docker is needed. `.gcloudignore` uploads only the files that the image needs.

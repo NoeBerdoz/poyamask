@@ -2,6 +2,10 @@
 
 The demonstration gate uses strict recall on frozen T2-dev and compares exact fractions against the `837/1080` floor (77.50%) in `params.yaml`. On CPU, teacher v1 epoch 1 protected 806/1,080 spans and failed. On an Apple silicon laptop, the delivered int8 student protected 954/1,080 spans at 0.40, and the int8 control protected 895/1,080 spans at 0.65. Both students use ordered `POLICY31` and pass. The int8 result depends on the CPU's quantized engine, so the count on GitHub's hosted runner may differ slightly from the Mac count. The workflow accepts a student when the gate records PASS for its exact archive SHA-256 on frozen T2-dev with a count at or above the floor, and it records the measured count and the int8 engine in the Summary and the evidence. The two refusal scenarios still require their exact counts. Evaluation selects the ordered prompts and cutoff by archive SHA-256 and records both in the gate report. [Teacher operating point](teacher.md#operating-point)
 
+## One approved model, two delivery targets
+
+The workflow delivers the approved student to the desktop app and to the web site. For `publish-delivered-student`, the jobs run in this order: `gate` scores the PyTorch archive, `web-gate` exports the ONNX archive of the same student in CI, scores it on frozen T2-dev with the same `837/1080` floor and checks it in headless Chrome, then `publish` (desktop, `pii-student-demo`) and `publish-web` (`pii-student-web`, then the Firebase Hosting deploy of https://poyamask.web.app) wait together for one approval of **demo-publish**. The desktop publication does not depend on the web result. The control student is delivered to the desktop only. Turn the `web` input off to skip the web jobs, for example during the live presentation. [The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
+
 ## Prepare the rehearsal
 
 Set `DEMO_REV` to the full commit SHA from `main` after the demo student delivery and release policy changes have both merged. Redeploy `pii-backend-demo` from that commit and set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-student-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
@@ -128,7 +132,7 @@ Expect exit status 1 and the missing-evaluation FAIL line. Keep the log and the 
 
 ## 3. Publish the delivered int8 student and install it on the laptop
 
-Dispatch `publish-delivered-student`. Check **PASS**, a measured recall of at least `837/1080` and `student-distilled-int8` with ordered `POLICY31` at 0.40 in the Summary. The Mac measured `954/1080`. The hosted count may differ slightly and is recorded in the Summary. Approve **demo-publish** and wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer. Continue to the laptop install below.
+Dispatch `publish-delivered-student`. Check **PASS**, a measured recall of at least `837/1080` and `student-distilled-int8` with ordered `POLICY31` at 0.40 in the Summary. The Mac measured `954/1080`. The hosted count may differ slightly and is recorded in the Summary. With the `web` input on, also check the **Web delivery gate** section: PASS, the ONNX recall (the Mac measured `952/1080`), 105/105 browser parity and the web archive SHA-256. Approve **demo-publish** once: both publishing jobs are waiting. Wait for the publication Summary with the version, archive URI and generation, gate run ID, and verified offer, and for the **Web publication** and **Web deployment** sections with the `pii-student-web` version and the SHA-256 the site serves. Continue to the laptop install below.
 
 ### Local fallback for scenario 3
 
@@ -274,4 +278,5 @@ Early in the demo, send three to five short fake requests from the warmed app on
 - [ ] Publish the delivered int8 student first and the int8 control second, each after its own demonstration PASS. Check the exact-object read grants and record the registry version numbers.
 - [ ] Check the refused archive download, unchanged SQLite rows and active hash, and a successful fake prompt after the failure. Match all installs to same-hash PASS runs and record zero unmatched installs.
 - [ ] Check the Sentry rule is resolved before presenting. Warm the separate app, record a dated rehearsal alert as fallback and keep the slow app alive for the flush.
+- [ ] With the `web` input on, check the web gate PASS, the `pii-student-web` version and the served SHA-256 under `/models/` on https://poyamask.web.app. Keep `web-gate-evidence` and `web-deploy-evidence`.
 - [ ] Link the five pieces of evidence in [NoeBerdoz/poyamask#67](https://github.com/NoeBerdoz/poyamask/issues/67).
