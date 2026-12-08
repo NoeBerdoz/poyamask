@@ -37,3 +37,6 @@ feedback.jsonl
 !/models/teacher-v2/
 !/models/student/
 !/models/champion/
+# DVC pointers of the O3 teacher points; points.json records local paths.
+!/models/o3/
+/models/o3/*/points.json

@@ -1,0 +1,6 @@
+outs:
+- md5: d47df152756093d5d19296adb17c1d4f.dir
+  size: 719813224
+  nfiles: 6
+  hash: md5
+  path: pruned

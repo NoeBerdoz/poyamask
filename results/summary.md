@@ -67,6 +67,14 @@
 | regex+privacy-filter | t1-openpii-1m-200 | 79.5 % | 97.5 % | 2826.9 | 355.51 |
 | regex+privacy-filter | t1-swiss | 78.1 % | 91.3 % | 2826.9 |  |
 | regex+privacy-filter | t1-swiss-200 | 76.7 % | 90.8 % | 2826.9 |  |
+| student-distilled-pruned-int8 | t1-openpii-1m | 98.4 % | 99.3 % | 154.2 |  |
+| student-distilled-pruned-int8 | t2-dev | 88.3 % | 94.7 % | 154.2 | 366.84 |
+| teacher-v2-fp32 | t1-openpii-1m | 98.6 % | 99.4 % | 1244.4 |  |
+| teacher-v2-fp32 | t2-dev | 91.8 % | 95.6 % | 1244.4 | 312.98 |
+| teacher-v2-pruned | t1-openpii-1m | 98.5 % | 99.4 % | 719.8 |  |
+| teacher-v2-pruned | t2-dev | 91.7 % | 95.6 % | 719.8 | 284.24 |
+| teacher-v2-pruned-int8 | t1-openpii-1m | 98.3 % | 99.4 % | 196.9 |  |
+| teacher-v2-pruned-int8 | t2-dev | 89.3 % | 96.6 % | 196.9 | 544.77 |
 
 ## Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz
 
