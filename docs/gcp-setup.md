@@ -1177,6 +1177,21 @@ whose publish jobs could still be rerun behind the reviewer. `undo` deletes
 it does not touch `demo-publish`. `TEACHER_V1_OBJECT` in the script is the MD5
 of `models/teacher-v1/model.tar.gz.dvc`.
 
+**The control on the web.** With the `web` input on, `publish-control-student`
+also runs the web gate, which exports the control student from its fp32
+checkpoint (`pipeline/outputs/2046728e83a5557051cec2b618f63bcd/model.tar.gz`,
+generation `1796316536068179`, SHA-256 `45cd092b…`, pinned in `SOURCES` of
+`web_delivery.py`). `github-demo-gate` can read only the delivered student's
+checkpoint (binding `web-source-checkpoint` above), so grant it the same
+exact-object read on the control's. `setup` first checks that the object still
+has the pinned generation, then adds one binding titled
+`web-source-checkpoint-control`; `check` prints it; `undo` removes it.
+
+```bash
+bash scripts/deploy/operator/champion-web-control.sh setup
+bash scripts/deploy/operator/champion-web-control.sh check
+```
+
 **4. Pin the merged revision.** The merge deploys `pii-backend-demo` after CI
 ([Code deployment from GitHub Actions](#code-deployment-from-github-actions)), so
 its offer follows the `champion` alias. Check that the **Deploy code** run of the
@@ -1189,8 +1204,9 @@ The web bootstrap is `WEB_BOOTSTRAP_SHA256` in `champion.py`; the
 `pii-student-web` v1 as `bootstrap` champions and record PASS with equal
 fractions, and both publishing jobs should start in `model-publish` without a review request,
 pass their champion check and end with the `champion` alias on the new versions.
-Then dispatch `publish-control-student` and check the desktop FAIL and that
-nothing was published.
+Then dispatch `publish-control-student` with `web` on and check the desktop
+FAIL, the web FAIL (the **Web delivery gate** section) and that nothing was
+published.
 
 **Roll back.** Open **Actions → Roll back a model channel**, choose the channel,
 and give the earlier version and its archive SHA-256. Run it from `main`. The

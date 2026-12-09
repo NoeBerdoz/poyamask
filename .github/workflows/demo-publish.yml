@@ -14,7 +14,7 @@ on:
           - publish-delivered-student
           - publish-control-student
       web:
-        description: Also gate the web channel and deploy the site if it wins (delivered student only)
+        description: Also gate the web channel and deploy the site if it wins (the two students)
         type: boolean
         default: true
 
@@ -105,7 +105,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ steps.revision.outputs.sha }}
-          WEB_RELEASE: ${{ inputs.scenario == 'publish-delivered-student' && inputs.web }}
+          WEB_RELEASE: >-
+            ${{ inputs.web && (inputs.scenario == 'publish-delivered-student' ||
+            inputs.scenario == 'publish-control-student') }}
           # The account that started the run: on a re-run, still the original dispatcher.
           ACTOR_ID: ${{ github.actor_id }}
           OWNER_ID: ${{ github.repository_owner_id }}
@@ -214,15 +216,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  # The web channel, independent of the desktop verdict: the browser archive of the delivered
-  # student, exported here from its fp32 checkpoint, and the web champion are scored on frozen
-  # T2-dev in this job, and the challenger is checked in headless Chrome.
-  # docs/browser-detection.md, "The web delivery".
+  # The web channel, independent of the desktop verdict: the browser archive of the scenario's
+  # student (delivered or control), exported here from its pinned fp32 checkpoint at the page's
+  # 0.40 cutoff, and the web champion are scored on frozen T2-dev in this job, and the
+  # challenger is checked in headless Chrome. docs/browser-detection.md, "The web delivery".
   web-gate:
     needs: revision
     if: >-
-      github.ref == 'refs/heads/main' &&
-      inputs.scenario == 'publish-delivered-student' && inputs.web
+      github.ref == 'refs/heads/main' && inputs.web &&
+      (inputs.scenario == 'publish-delivered-student' ||
+      inputs.scenario == 'publish-control-student')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: training-gate
@@ -267,11 +270,14 @@ jobs:
             --channel web --out .pipeline/web/champion.json
           uv run --locked --no-sync python -m pii_pseudonymizer.champion fetch \
             --record .pipeline/web/champion.json --out .pipeline/web/champion.tar.gz
-      - name: Fetch T2-dev and the delivered student's fp32 checkpoint
-        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch
+      - name: Fetch T2-dev and the scenario student's fp32 checkpoint
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch \
+            --scenario "$SCENARIO"
       - name: Export the browser archive with the committed code
         run: |
-          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery export
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery export \
+            --scenario "$SCENARIO"
           df -h
       - name: Score the challenger and the champion on T2-dev with native ONNX Runtime at basic
         run: |
@@ -293,7 +299,7 @@ jobs:
           node web/browser/test/browser-parity.mjs --archive .pipeline/web/student-web.tar.gz \
             --sha256 "$digest" --reference .pipeline/web/native-reference.json \
             --out .pipeline/web/browser-parity.json
-      - name: Record the champion/challenger web verdict
+      - name: Record the champion/challenger web verdict and report the scenario's expectation
         id: record
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
@@ -301,7 +307,7 @@ jobs:
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery record \
-            --git-sha "$(git rev-parse HEAD)"
+            --scenario "$SCENARIO" --git-sha "$(git rev-parse HEAD)"
       - name: Upload sanitized web gate evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -415,10 +421,11 @@ jobs:
           uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish \
             "$SCENARIO" verify-publication "$RUNNER_TEMP/demo-publication.txt" "$GATE_RUN_ID"
 
-  # The web publication on a web PASS, without approval. It checks that the web champion is
-  # still the one the gate scored, registers the archive in pii-student-web, reads the live
-  # Hosting release, repairs what an interrupted attempt left (web-plan), releases the new
-  # version, checks the live site, then moves the alias by compare-and-set. If a step fails or
+  # The web publication on a web PASS, without approval, for either student: the measured
+  # verdict decides, the scenario's expected verdict is only reported. It checks that the web
+  # champion is still the one the gate scored, registers the archive in pii-student-web, reads
+  # the live Hosting release, repairs what an interrupted attempt left (web-plan), releases the
+  # new version, checks the live site, then moves the alias by compare-and-set. If a step fails or
   # the run is cancelled after the release and before the alias moved, the earlier release is
   # put back, so the site and the alias always name the same version. Every Hosting writer
   # (this job, rollback.yml and the code deploy) shares the hosting-poyamask group.
@@ -427,7 +434,8 @@ jobs:
     if: >-
       !cancelled() && needs.web-gate.result == 'success' &&
       github.ref == 'refs/heads/main' && needs.web-gate.outputs.web_verdict == 'PASS' &&
-      inputs.scenario == 'publish-delivered-student'
+      (inputs.scenario == 'publish-delivered-student' ||
+      inputs.scenario == 'publish-control-student')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: model-publish
