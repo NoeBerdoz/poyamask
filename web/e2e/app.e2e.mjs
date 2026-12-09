@@ -370,26 +370,67 @@ test('a corrupted model download is refused', { timeout: 180_000 }, async () => 
   }
 });
 
-test('install the model: progress, then ready', { timeout: 300_000 }, async () => {
+// A cold CDN edge holds the first byte of model.onnx while it fetches the file from origin
+// (about 17 s on poyamask.web.app). Long enough for the slow-start line, which shows at 10 s.
+const SLOW_START_MS = 11_500;
+
+test('install the model: a slow first byte, then progress, then ready', { timeout: 300_000 }, async () => {
   await page.eval(() => {
-    window.__e2eInstall = { phases: [], percents: [], shown: false };
+    // Each change of the transfer: waiting (indeterminate bar) or a percentage.
+    window.__e2eInstall = { phases: [], percents: [], shown: false, transfer: [] };
     const record = () => {
       const progress = document.querySelector('#installProgress');
       if (!progress.hidden) window.__e2eInstall.shown = true;
       const current = progress.querySelector('li[aria-current="step"]')?.dataset.phase;
       if (current && window.__e2eInstall.phases.at(-1) !== current) window.__e2eInstall.phases.push(current);
-      const percent = document.querySelector('#downloadTrack').getAttribute('aria-valuenow');
+      const track = document.querySelector('#downloadTrack');
+      const percent = track.getAttribute('aria-valuenow');
       if (percent !== null) window.__e2eInstall.percents.push(Number(percent));
+      const now = track.classList.contains('waiting') ? 'waiting' : percent;
+      if (now !== null && window.__e2eInstall.transfer.at(-1) !== now) window.__e2eInstall.transfer.push(now);
     };
     new MutationObserver(record).observe(document.querySelector('#modelCard'), { subtree: true, attributes: true, childList: true, characterData: true });
   });
   const modelRequests = site.requests.filter((path) => path.endsWith('/model.onnx')).length;
-  await page.click('#install');
-  await waitReady();
+  site.slowStart = { file: 'model.onnx', ms: SLOW_START_MS };
+  try {
+    await page.click('#install');
+    // The model is requested and held: the card says so, with no percentage.
+    const waiting = await page.waitFor(
+      () => {
+        const track = document.querySelector('#downloadTrack');
+        return track.classList.contains('waiting') && !track.hasAttribute('aria-valuenow') &&
+          { line: document.querySelector('#installSize').textContent, spoken: track.getAttribute('aria-valuetext') };
+      },
+      { timeout: 30_000, interval: 100, what: 'the waiting state' },
+    );
+    assert.equal(waiting.line, 'Preparing the download…');
+    assert.equal(waiting.spoken, 'Preparing the download of 155 MB');
+    assert.equal(site.held, 1, 'the waiting state shows while model.onnx has sent no byte');
+    const bar = await page.eval(() => {
+      const span = document.querySelector('#downloadTrack span');
+      return { animation: getComputedStyle(span).animationName, width: span.getBoundingClientRect().width };
+    });
+    assert.equal(bar.animation, 'indeterminate', 'the bar slides');
+    assert.ok(bar.width > 0, 'the bar is visible');
+    assert.equal(await page.eval(() => document.querySelector('#installSlow').hidden), true, 'no slow-start line at first');
+    // After 10 s without a byte, one line explains the wait.
+    await page.waitFor(() => !document.querySelector('#installSlow').hidden, { timeout: 15_000, what: 'the slow-start line' });
+    assert.equal(site.held, 1, 'the slow-start line shows while model.onnx is still held');
+    await waitReady();
+  } finally {
+    site.slowStart = null;
+  }
   const seen = await page.eval(() => window.__e2eInstall);
   assert.ok(seen.shown, 'the install progress was shown');
   assert.ok(seen.phases.includes('installed'), `the steps end at "installed" (seen: ${seen.phases.join(' > ')})`);
   assert.ok(seen.percents.length && Math.max(...seen.percents) === 100, 'the download reached 100 %');
+  const lastWait = seen.transfer.lastIndexOf('waiting');
+  assert.ok(lastWait >= 0, 'the waiting state was recorded');
+  assert.ok(
+    seen.transfer.slice(lastWait + 1).some((percent) => Number(percent) > 50),
+    `the percentage bar takes over once bytes arrive (seen: ${seen.transfer.join(' > ')})`,
+  );
   assert.equal(site.requests.filter((path) => path.endsWith('/model.onnx')).length, modelRequests + 1, 'one download of the model');
   const card = await page.eval(() => ({
     state: document.querySelector('#modelCard').dataset.state,
