@@ -72,12 +72,14 @@ export const GOALS: Goal[] = [
     // 1.7. Both parts passed, so O3 is met.
     // Earlier, non-reference CPU, kept off the slide: 2.2 times faster at p95 on an Intel Core
     // i7-1355U (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP).
+    // The speed is the PyTorch student's on that laptop: since 9 December the talk presents the
+    // web app, so the slide line says "on our laptop" and the web file's speed is not claimed.
     id: 'O3',
     name: 'Compression',
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'met',
-    note: '8.07 times smaller than the teacher. On our reference laptop, 1.7 times faster at p95.',
-    done: ['8.07 times smaller', '1.7 times faster at p95'],
+    note: '8.07 times smaller than the teacher. In PyTorch on our reference laptop, 1.7 times faster at p95.',
+    done: ['8.07 times smaller', '1.7 times faster on our laptop'],
   },
   {
     // docs/smart-goals.md, O4: the app adds 0 leaks and restores 100 % of the intact placeholders.
@@ -85,12 +87,14 @@ export const GOALS: Goal[] = [
     // LLM and Sentry captures): delivered student + app rules, 100/100 planted IDs detected, 0 app
     // leaks, 111/111 restored (100 %); :14 "Both targets pass for both detectors". GLiNER2-PII:
     // 112/112 (:11). docs/final-results.md: 9/9 corruptions flagged, 0 backend calls in 6 failures.
+    // The test ran our laptop app's Python code (results/o4.md:3), not the web page, so the slide
+    // line names the laptop app.
     id: 'O4',
     name: 'No app leak',
     rule: '0 leaks added by the app, exact restoration, no silent failure',
     status: 'met',
-    note: 'Across four test requests with our student, the app added zero leaks and put back all 111 placeholders.',
-    done: ['0 leaks in 4 requests', '111 of 111 put back'],
+    note: 'Four test requests with our student, in our laptop app only: zero leaks added, all 111 placeholders put back.',
+    done: ['0 leaks in 4 requests, on our laptop app', '111 of 111 put back'],
   },
   {
     // docs/smart-goals.md, O5: 0 installs without a passing gate, five scenarios by 7 December.

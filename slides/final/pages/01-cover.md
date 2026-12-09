@@ -6,7 +6,7 @@ art: true
 
 <p class="eyebrow">On-device PII pseudonymizer</p>
 
-<h1>Keeping personal data <em>on the laptop</em></h1>
+<h1>Keeping personal data <em>on your device</em></h1>
 
 <p>How we train, check and ship a small PII pseudonymizer model</p>
 

@@ -1,17 +1,17 @@
 ---
 part: 1
-eyebrow: Live demo
+eyebrow: Our app in the browser
 clicks: 3
 ---
 
-# We mask detected personal data *before* it leaves the laptop
+# We mask detected personal data *before* it leaves your device
 
 <AppDemo />
 
 <style>
-/* This headline runs 1,160 px at the deck's 44 px and wraps, which pushes the laptop's base
-   off the slide. At 42 px it fits on one line inside the 72 px margins. The scoped selector
-   (.slidev-layout h1[data-v]) outranks the theme's .slidev-layout h1. */
+/* This headline runs about 1,186 px at the deck's 44 px and wraps, which pushes the browser
+   window into the footer. At 42 px it fits on one line inside the 72 px margins (1,132 px). The
+   scoped selector (.slidev-layout h1[data-v]) outranks the theme's .slidev-layout h1. */
 .slidev-layout h1 {
   font-size: 42px;
   max-width: none;
@@ -19,24 +19,29 @@ clicks: 3
 </style>
 
 <!--
-Target time 0:35. [speaker] Block 1 continues. This simulation is the demo inside the 8 minutes, and it opens the talk: it shows what we built before we say how. The real app on the laptop is shown only in the questions, if someone asks.
+Target time 0:35. [speaker] Block 1 continues. This simulation is the demo inside the 8 minutes, and it opens the talk: it shows what we built before we say how. The real web app is shown only in the questions, if someone asks. The QR code on the last slide opens it.
 
-This is our app, in a simple replay. Our small model is already installed on the laptop. The CPU curve is an illustration. The memory figures are measured.
-[click] We type a made-up name and AVS number, the Swiss social security number. The student finds the name, a rule the number.
-[click] The app replaces them with placeholders, so the cloud AI never sees the real values.
-[click] The answer comes back, and the app puts the real values back.
+This is a simulated replay of our app in the browser, at poyamask.web.app. Our small model is already downloaded and stored in the browser.
+[click] We type a made-up name and AVS number, the Swiss social security number. In the browser, our model finds the name, and a rule finds the number.
+[click] The app replaces them with placeholders. Only this masked text goes to the cloud AI, so it does not see these two values.
+[click] The answer comes back with placeholders, and the browser puts the real values back.
 
-If asked: the model alone hides 954 of 1,080 test values (88.3 percent). Rules add AVS numbers and IBANs, checked by checksum, and phones and e-mails, found by pattern. A missed value is a leak, and we count it.
+If asked: with the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum, and phones and e-mails, found by pattern. A missed value can still go through, so use made-up data.
+If asked: how fast is it in the browser? The real app shows its own time for each message. This replay shows no time, because we did not measure the file the site serves. Our speed result, 1.7 times faster than the teacher, was measured in PyTorch on our reference laptop.
+If asked: which cloud AI? Gemini 3.5 Flash-Lite from Google, through our backend on Google Cloud in Europe. Only the masked text goes to Gemini. We use the free tier, where Google may use what it receives to improve its products. That is why we ask for made-up data. Our backend does not log prompts or answers.
+If asked: is there still a laptop app? Yes. The same page also runs as a local app, with the PyTorch file of the same student.
 
 Facts behind the slide, not to read aloud:
 - Marie Dupont and the AVS number are made up, the same as on the workflow slide.
-- 126 MB is the compressed archive the app downloads (models/student/student-distilled-int8.tar.gz.dvc, 126,190,785 bytes). Unpacked, the student is 154 MB, the size on the other slides.
-- The install itself is not played: the talk opens here, before the gate is explained. The model shown installed is pii-student-demo v1, archive hash a450a8c (data/app.ts). The slide does not print them.
-- 210 ms is our student's median on our reference laptop, an Intel Core i5-1130G7 (results/o3/o3-reference-timing.json, line 255). The real app measures its own time on the laptop it runs on.
-- The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_pseudonymizer/rules.py, find_avs, find_iban, find_phone, find_email). Our student finds names, addresses and the rest. The app marks each value with what found it.
-- Memory of the app: 0.11 GB with no model, 1.17 GB with the student loaded, 1.31 GB after one prompt. Measured with the real app and the delivered int8 student on an Apple silicon laptop, December 7th, 2026 (data/app.ts).
-- Illustration, not a measurement: the CPU curve, the shape of the memory curve between its measured points, and the grey lines that stand for the rest of the app's text. The real app, shown in the questions, measures its own values.
-- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 12 today). In the presenter view, press G, type its number, press Enter.
+- The browser runs our student, exported to ONNX, with ONNX Runtime Web (WebAssembly) in a worker. It downloads about 155 MB of model files once (data/web.ts, MODEL_BYTES), checks the SHA-256 of each file before it loads it, and keeps them for the next visit. The install itself is not played: the talk opens here, before the gate is explained.
+- Only the text with placeholders goes to our backend, the Cloud Run service pii-backend-public in europe-west4, which asks Gemini 3.5 Flash-Lite and can fall back to Gemini 3.1 Flash-Lite (data/web.ts, SITE and LLM). The real values and the placeholder table stay in the browser, which puts the values back (docs/browser-detection.md, "The live demonstration").
+- 952 of 1,080 is the web gate's score for the file the site serves, with native ONNX Runtime set to compute like the browser. Chrome found exactly the same values as that check on 105 texts, our 100 test texts among them (data/gate.ts, WEB_DUEL, run 48298624542). The PyTorch file of the same student finds 954.
+- The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_pseudonymizer/rules.py, ported to web/browser/src/rules.js). Our student finds names, addresses and the rest. The app marks each value with what found it.
+- No speed or memory figure on the slide: the browser was timed only with an earlier prototype file, 199 ms median in headless Chrome on an Apple silicon laptop (results/browser/browser-latency.json). That is not the file the site serves, so the slide does not use it. The real app shows its own figures.
+- Illustration, not a measurement: the grey lines stand for the rest of the app's text, the Pilot panel at the bottom right included.
+- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real web app is the first appendix page, "Backup still of the app in the browser" (slide 12 today). In the presenter view, press G, type its number, press Enter.
 
-Sources: A simulation of our app (the window bar says "Simulated replay"). Real: archive size (DVC pointer), masking time (results/o3/o3-reference-timing.json), memory (measured, data/app.ts). Illustration: the CPU curve.
+Free tier: docs/gcp-setup.md, "Data" ("On the free tier, Google may use the prompts and responses to improve its products").
+
+Sources: A simulation of our web app (the window bar says "Simulated replay"). The texts "Stored in this browser" and "Values put back on this device" are the web app's own words (web/live/browser-api.js). Real: the model files (data/web.ts) and the web gate's score (data/gate.ts).
 -->
