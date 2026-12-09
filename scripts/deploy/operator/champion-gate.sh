@@ -5,7 +5,7 @@
 #
 #   bash scripts/deploy/operator/champion-gate.sh runs           # read only: runs that can be rerun
 #   bash scripts/deploy/operator/champion-gate.sh retire <run-id>...   # keep evidence, delete run
-#   bash scripts/deploy/operator/champion-gate.sh setup
+#   bash scripts/deploy/operator/champion-gate.sh setup [--acknowledge-retired]
 #   bash scripts/deploy/operator/champion-gate.sh check          # read only
 #   bash scripts/deploy/operator/champion-gate.sh undo
 #
@@ -23,8 +23,10 @@
 # Rerun risk. A job rerun runs the workflow file and the inputs of its original run, up to 30
 # days after it. A publish or publish-web job of a run from before the cutover runs the old
 # floor-based code without the champion check, and without the reviewer it would no longer wait.
-# Before setup, list those runs with `runs`, and retire each one that has a publish or
-# publish-web job: `retire` downloads its artifacts to retired-runs/<id>/ and deletes the run.
+# Before setup, list those runs with `runs` (all pages of the window; any failed read stops it),
+# and retire each floor-based one: `retire` downloads its artifacts to retired-runs/<id>/ and
+# deletes the run only if that download succeeded. setup runs the same inventory and refuses to
+# remove the reviewer while one remains, unless --acknowledge-retired is passed.
 set -euo pipefail
 set +x
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -99,35 +101,79 @@ check() {
     --jq '[.branch_policies[] | {name, type}]'
 }
 
-runs() {
-  # Runs of the last 30 days, the window in which a job can be rerun, with their publish jobs.
-  local since id
+# The runs of demo-publish.yml in the last 30 days, the window in which a job can be rerun, read
+# page by page. Prints one line per run: "<id> floor" for a floor-based run with a publish or
+# publish-web job (it has no revision job: it predates the champion gate), "<id> champion"
+# otherwise. Any failed read stops the script: an incomplete inventory is never empty.
+inventory() {
+  local since listing ids id jobs
   since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-30d +%Y-%m-%dT%H:%M:%SZ)
-  for id in $(gh run list --repo "$REPO" --workflow demo-publish.yml --limit 200 \
-      --json databaseId,createdAt --jq ".[] | select(.createdAt >= \"$since\") | .databaseId"); do
-    gh run view "$id" --repo "$REPO" --json databaseId,createdAt,headSha,jobs \
-      --jq '{id: .databaseId, created: .createdAt, commit: .headSha,
-             publish: [.jobs[] | select(.name == "publish" or .name == "publish-web") | "\(.name)=\(.conclusion)"]}'
+  listing=$(gh api --paginate \
+    "repos/$REPO/actions/workflows/demo-publish.yml/runs?per_page=100&created=%3E%3D$since") ||
+    { echo "Cannot list the runs of demo-publish.yml. Nothing was changed." >&2; exit 1; }
+  ids=$(jq -r '.workflow_runs[].id' <<<"$listing") ||
+    { echo "Cannot read the run list. Nothing was changed." >&2; exit 1; }
+  for id in $ids; do
+    [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unexpected run ID. Nothing was changed." >&2; exit 1; }
+    jobs=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100") ||
+      { echo "Cannot list the jobs of run $id. Nothing was changed." >&2; exit 1; }
+    jobs=$(jq -r '.jobs[].name' <<<"$jobs") ||
+      { echo "Cannot read the jobs of run $id. Nothing was changed." >&2; exit 1; }
+    if grep -qxE 'publish|publish-web' <<<"$jobs" && ! grep -qx revision <<<"$jobs"; then
+      echo "$id floor"
+    else
+      echo "$id champion"
+    fi
   done
 }
 
+runs() {
+  local found
+  found=$(inventory)
+  printf '%s\n' "$found" | sed '/^$/d'
+  echo "Complete: $(grep -c ' floor$' <<<"$found" || true) floor-based publish run(s) can still be rerun."
+}
+
 retire() {
-  local id
+  local id artifacts
   for id in "$@"; do
     [[ "$id" =~ ^[0-9]+$ ]] || { echo "Pass run IDs." >&2; exit 2; }
     mkdir -p "retired-runs/$id"
-    gh run download "$id" --repo "$REPO" --dir "retired-runs/$id" || true
-    gh run view "$id" --repo "$REPO" --json databaseId,createdAt,headSha,jobs > "retired-runs/$id/run.json"
+    gh run view "$id" --repo "$REPO" --json databaseId,createdAt,headSha,jobs > "retired-runs/$id/run.json" ||
+      { echo "Cannot read run $id. It was not deleted." >&2; exit 1; }
+    artifacts=$(gh api "repos/$REPO/actions/runs/$id/artifacts" --jq .total_count) ||
+      { echo "Cannot list the artifacts of run $id. It was not deleted." >&2; exit 1; }
+    if [ "$artifacts" != 0 ]; then
+      gh run download "$id" --repo "$REPO" --dir "retired-runs/$id" ||
+        { echo "Downloading the artifacts of run $id failed. It was not deleted." >&2; exit 1; }
+    fi
     gh run delete "$id" --repo "$REPO"
   done
 }
 
+# setup removes the reviewer only after a complete inventory shows no floor-based publish run
+# that could still be rerun, or with --acknowledge-retired once the operator retired them.
+require_retired() {
+  local found
+  if [ "${1:-}" = --acknowledge-retired ]; then
+    echo "notice: the operator acknowledged that the floor-based publish runs are retired"
+    return
+  fi
+  found=$(inventory)
+  if grep -q ' floor$' <<<"$found"; then
+    grep ' floor$' <<<"$found" >&2
+    echo "These floor-based publish runs can still be rerun. Retire them first (retire <id>...), or pass --acknowledge-retired. Nothing was changed." >&2
+    exit 1
+  fi
+}
+
 case "${1:-}" in
   setup | undo | check) require_tools gcloud gh jq ;;
-  runs | retire) require_tools gh ;;
+  runs | retire) require_tools gh jq ;;
 esac
 case "${1:-}" in
   setup)
+    require_retired "${2:-}"
     conditions
     gate_bindings add
     provider "$NEW_CONDITION"

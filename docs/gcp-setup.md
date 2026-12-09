@@ -1096,30 +1096,37 @@ workflow file and the inputs of its original run, up to 30 days after it. A
 `publish` or `publish-web` job from before the cutover runs the floor-based code,
 which has no champion check, and once the reviewer is gone it would no longer
 wait. The new code also refuses to publish a gate run without
-`gate_rule=champion-challenger`, but an old job runs old code. List the runs of
-the last 30 days with their publish jobs, then retire each one that has a
-`publish` or `publish-web` job. `retire` downloads the run's artifacts to
-`retired-runs/<id>/` with its job list, then deletes the run. Link the kept
-evidence from NoeBerdoz/poyamask#67 before deleting.
+`gate_rule=champion-challenger`, but an old job runs old code. `runs` lists every
+run of the last 30 days, page by page, and marks `floor` each one with a
+`publish` or `publish-web` job and no `revision` job (it predates the champion
+gate); any failed read stops it, so an incomplete list is never shown as empty.
+Retire each `floor` run. `retire` saves the run's job list and downloads its
+artifacts to `retired-runs/<id>/`, and deletes the run only if the download
+succeeded. Link the kept evidence from NoeBerdoz/poyamask#67 before deleting.
 
 ```bash
 bash scripts/deploy/operator/champion-gate.sh runs
 bash scripts/deploy/operator/champion-gate.sh retire <run-id> [<run-id>...]
 ```
 
-**2. Create the read-only login.** Run as the MLflow admin. The script asks for
-the admin password, a new password for the login, and then the same password for
-the GitHub secret.
+**2. Create the read-only login.** Run as the MLflow admin. `setup` asks for the
+admin password, a new password for the login, and then the same password for the
+GitHub secret. `check` only reads: it asks for the admin password, prints the
+login's permission on the two registered models and the two experiments (each
+must be `READ`) and checks that `training-gate` has the secret.
 
 ```bash
 bash scripts/deploy/operator/champion-reader.sh setup "$MLFLOW_URI"
 bash scripts/deploy/operator/champion-reader.sh check "$MLFLOW_URI"
 ```
 
-**3. Grants, provider and environment.** `setup` adds the two gate bindings,
-replaces the provider condition with the paired one below and removes the
-required reviewer, then prints the `check` reads. `undo` restores the reviewer,
-the 9 December condition and removes the bindings.
+**3. Grants, provider and environment.** `setup` first runs the same complete
+inventory as `runs` and stops, before any change, while a `floor` run remains or
+a read fails; pass `--acknowledge-retired` only if you retired them and a read
+keeps failing. Then it adds the two gate bindings, replaces the provider
+condition with the paired one below and removes the required reviewer, and
+prints the `check` reads. `undo` restores the reviewer, the 9 December condition
+and removes the bindings (a binding already absent is skipped).
 
 ```bash
 bash scripts/deploy/operator/champion-gate.sh setup
