@@ -84,7 +84,7 @@ def stage_results(name, dataset_sha256, *, champion_count=951, recall=None):
     }
     latency = {
         "latency_inputs": "30",
-        "latency_calls": "90",
+        "latency_calls": "300",
         "latency_ids_sha256": "e" * 64,
     }
     size = "154172538" if scenario.student else "1244444426"

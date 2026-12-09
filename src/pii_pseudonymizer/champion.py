@@ -45,7 +45,6 @@ CHANNELS = {"desktop": DESKTOP_MODEL, "web": WEB_MODEL}
 PARAMS = Path("params.yaml")
 T2_DEV_ENTITIES = 1080
 SWISS_LABELS = ("AVS", "IBAN", "PHONE")
-LATENCY_INPUTS = 30
 
 DESKTOP_RULE = (
     "Desktop channel (pii-student-demo), 9 December 2026. The challenger PyTorch archive and the "
@@ -249,8 +248,13 @@ def decide_desktop(
         for key in ("cpu", "threads", "latency_ids_sha256", "latency_inputs", "latency_calls"):
             if not challenger.get(key) or challenger.get(key) != teacher.get(key):
                 raise _Missing(f"challenger and teacher latency differ in {key}")
-        if challenger["latency_inputs"] != str(LATENCY_INPUTS):
-            raise _Missing(f"the latency protocol needs {LATENCY_INPUTS} inputs")
+        from pii_pseudonymizer.gate import GateInputError, latency_protocol
+
+        for row in (challenger, teacher):
+            try:
+                latency_protocol(row)
+            except GateInputError as exc:
+                raise _Missing(f"{row['model']}: {exc}") from None
         try:
             measured = Fraction(challenger["latency_p95_ms_raw"])
             reference = Fraction(teacher["latency_p95_ms_raw"])

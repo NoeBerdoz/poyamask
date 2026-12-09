@@ -43,7 +43,7 @@ def row(model, protected, correct=12063, predicted=12754, **changes):
 def latency(p95):
     return {
         "latency_inputs": "30",
-        "latency_calls": "90",
+        "latency_calls": "300",
         "latency_ids_sha256": "e" * 64,
         "latency_p95_ms_raw": str(p95),
     }
@@ -168,6 +168,12 @@ def test_desktop_p95_is_at_most_two_thirds_of_the_teacher(p95, verdict):
         ({"runtime": {"champion": dict(INT8, activation_range="full")}}, "champion recall"),
         ({"runtime": {"champion": {"precision": "fp32"}}}, "champion recall"),
         ({"teacher": {"latency_ids_sha256": "0" * 64}}, "p95 latency"),
+        ({"candidate": {"latency_calls": "90"}, "teacher": {"latency_calls": "90"}}, "p95 latency"),
+        ({"candidate": {"latency_calls": "1"}, "teacher": {"latency_calls": "1"}}, "p95 latency"),
+        (
+            {"candidate": {"latency_inputs": "29"}, "teacher": {"latency_inputs": "29"}},
+            "p95 latency",
+        ),
         ({"release": {"champion_archive_sha256": "b" * 64}}, "champion release pins"),
     ],
 )
