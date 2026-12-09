@@ -39,7 +39,7 @@ Facts behind the slide, not to read aloud:
 - The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_pseudonymizer/rules.py, ported to web/browser/src/rules.js). Our student finds names, addresses and the rest. The app marks each value with what found it.
 - No speed or memory figure on the slide: the browser was timed only with an earlier prototype file, 199 ms median in headless Chrome on an Apple silicon laptop (results/browser/browser-latency.json). That is not the file the site serves, so the slide does not use it. The real app shows its own figures.
 - Illustration, not a measurement: the grey lines stand for the rest of the app's text, the Pilot panel at the bottom right included.
-- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real web app is the first appendix page, "Backup still of the app in the browser" (slide 12 today). In the presenter view, press G, type its number, press Enter.
+- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real web app is the appendix page "Backup still of the app in the browser". In the presenter view, press G, type backup, press Enter.
 
 Free tier: docs/gcp-setup.md, "Data" ("On the free tier, Google may use the prompts and responses to improve its products").
 
