@@ -235,8 +235,13 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .file header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; transition: margin .55s var(--ease); }
 .doc { width: 26px; height: 32px; border: 1.5px solid var(--ink); border-radius: 2px; position: relative; flex: none; }
 .doc::after { content: "PDF"; position: absolute; left: -4px; bottom: 3px; font: 400 var(--fs-micro)/1 var(--mono); background: var(--ink); color: var(--paper); padding: 2px 2px 1px; }
-.file .nm { font-size: var(--fs-ui); font-weight: 500; }
-.file .mt, .file .sum { font: 400 var(--fs-caption) var(--mono); color: var(--muted); white-space: nowrap; }
+.file .fid { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.file .nm { display: block; font-size: var(--fs-ui); font-weight: 500; overflow-wrap: anywhere; }
+/* "PDF / 119 KB / 7 of 7 values": each part brings its "/" before it, and the row is pulled left
+   by one separator, so the "/" of a part that wraps to a new line is cut off by .fid. */
+.file .meta { display: flex; flex-wrap: wrap; margin-left: -3ch; font: 400 var(--fs-caption) var(--mono); color: var(--muted); }
+.file .mt, .file .sum { white-space: nowrap; }
+.file .meta > span::before { content: "/"; display: inline-block; width: 3ch; text-align: center; }
 .file .tx { font-size: var(--fs-small); line-height: 2.1; color: var(--muted); }
 .file .tx .pii-v { color: var(--red); }
 .file .not-sent { flex: none; white-space: nowrap; margin-left: auto; font: 400 var(--fs-label) var(--mono); color: var(--muted-2); border: 1px solid var(--hair); border-radius: 4px; padding: 3px 6px; }
@@ -245,7 +250,7 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .turn[data-s="waiting"] .file .fold, .turn[data-s="restored"] .file .fold { grid-template-rows: 0fr; opacity: 0; }
 .turn[data-s="waiting"] .file header, .turn[data-s="restored"] .file header { margin-bottom: 0; }
 .file .sum { display: none; }
-.turn[data-s="waiting"] .file .sum, .turn[data-s="restored"] .file .sum { display: inline; }
+.turn[data-s="waiting"] .file .sum, .turn[data-s="restored"] .file .sum { display: block; }
 .scan { position: absolute; top: 0; bottom: 0; left: 0; width: 70px; background: linear-gradient(90deg, transparent, var(--hair-2) 70%, var(--ink) 70%, var(--ink) calc(70% + 1.5px), transparent calc(70% + 1.5px)); opacity: 0; pointer-events: none; transform: translateX(-80px); }
 .turn[data-s="detecting"] .scan { animation: scan 1.5s var(--ease) var(--sd, 0s) both; }
 @keyframes scan { 0% { opacity: 1; transform: translateX(-80px); } 90% { opacity: 1; } 100% { opacity: 0; transform: translateX(var(--sw, 560px)); } }
@@ -445,7 +450,6 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-steps { display: grid; gap: 3px; list-style: none; margin: 2px 0 0; padding: 7px 0 0; border-top: 1px solid var(--hair); }
 .install-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; color: var(--muted); font-size: var(--fs-small); line-height: 1.35; }
 .install-steps li > span:first-child { text-align: center; }
-.install-step-note { display: block; font-weight: 400; }
 .install-transfer[hidden] + .install-steps { border-top: 0; margin-top: 0; padding-top: 0; }
 .install-steps li[aria-current] { color: var(--ink); font-weight: 700; }
 .install-steps li[aria-current] > span:first-child { color: var(--red); }
@@ -655,3 +659,21 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 @media (prefers-reduced-motion: reduce) {
   .side, .panel, .scrim { transition-duration: .01s !important; }
 }
+
+/* The answer's Markdown (answer.js): paragraphs, lists, code, headings and rules, in the answer's
+   own type. Restored values keep their red. */
+.answer .text { white-space: normal; }
+.answer .text > :first-child { margin-top: 0; }
+.answer .text > :last-child { margin-bottom: 0; }
+.answer .text p { margin: 0 0 .75em; white-space: pre-wrap; }
+.answer .text ul, .answer .text ol { margin: 0 0 .75em; padding-left: 1.5em; }
+.answer .text li { margin: .2em 0; padding-left: .15em; white-space: pre-wrap; }
+.answer .text li > ul, .answer .text li > ol { margin: .2em 0 .3em; }
+.answer .text li::marker { color: var(--muted); }
+.answer .text strong { font-weight: 600; }
+.answer .text code { font: 400 .875em var(--mono); background: var(--ui); border-radius: 4px; padding: .1em .35em; }
+.answer .text pre { margin: 0 0 .75em; padding: 10px 12px; background: var(--ui); border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+.answer .text pre code { background: none; padding: 0; white-space: pre; }
+.answer .text .md-h { font-weight: 600; margin: 1.1em 0 .4em; }
+.answer .text .md-h1 { font-size: var(--fs-title); }
+.answer .text hr { border: 0; border-top: 1px solid var(--hair); margin: 1em 0; }

@@ -1,6 +1,7 @@
 // The A2 conversation cockpit (#123). Plain JavaScript, no build step, nothing loaded from elsewhere.
 // Every text from the user, the files or the LLM is written with textContent or text nodes only:
-// an answer is never read as HTML or Markdown, so it cannot load an image or a script.
+// an answer is never read as HTML. answer.js shows a small part of its Markdown as DOM nodes,
+// with no link and no image, so it cannot load an image or a script.
 'use strict'
 
 ;(() => {
@@ -66,9 +67,10 @@
   }
 
   // A personal value and its placeholder share one grid cell, so the swap never moves the text.
+  // A value that a PDF broke over two lines is shown on one: "Zoé Exemple", not a two-line block.
   function pii(value, placeholder, type, delay) {
     const node = $('#tPii').content.firstElementChild.cloneNode(true)
-    $('.pii-v', node).textContent = value
+    $('.pii-v', node).textContent = PoyamaskAnswer.inlineValue(value)
     $('.chip', node).textContent = placeholder
     $('.pii-tag', node).textContent = type
     node.dataset.type = type
@@ -697,7 +699,7 @@
         // Distinct placeholders, as the message total counts them: a repeated value counts once.
         const found = new Set(source.segments.filter((s) => 'value' in s).map((s) => s.placeholder)).size
         const sum = $('.sum', cards[i])
-        if (sum) sum.textContent = `/ ${found} of ${event.found} values`
+        if (sum) sum.textContent = `${found} of ${event.found} values`
       })
       $('.me', this.node).classList.add('found')
       const nFound = $('.n-found', this.node)
@@ -746,13 +748,11 @@
       const text = $('.text', this.node)
       text.replaceChildren()
       text.classList.add('chips')
-      let index = 0
-      this.answerText = ''
-      for (const part of event.parts) {
-        this.answerText += part.text
-        if (part.placeholder) text.append(pii(part.text, part.placeholder, part.placeholder.slice(1).replace(/_\d+>$/, ''), index++ * 0.11))
-        else text.append(part.text)
-      }
+      // The answer's Markdown as DOM nodes, each value in red where its placeholder was.
+      const index = event.parts.filter((part) => part.placeholder).length
+      PoyamaskAnswer.render(text, event.parts, (i, part) =>
+        pii(part.text, part.placeholder, part.placeholder.slice(1).replace(/_\d+>$/, ''), i * 0.11))
+      this.answerText = event.parts.map((part) => part.placeholder ? PoyamaskAnswer.inlineValue(part.text) : part.text).join('')
       if (event.unknown.length) {
         const warn = $('.warn', this.node)
         warn.hidden = false
@@ -983,8 +983,8 @@
       const name = el('span', '', value.type)
       name.title = value.type
       type.append(mark, name)
-      const shown = el('span', 'v', value.value)
-      shown.title = value.value
+      const shown = el('span', 'v', PoyamaskAnswer.inlineValue(value.value))
+      shown.title = shown.textContent
       shown.tabIndex = 0
       const slot = el('span', 'slot')
       const placeholder = chip(value.placeholder)

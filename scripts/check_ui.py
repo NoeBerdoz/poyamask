@@ -689,17 +689,13 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
                 "document.querySelector('.install-steps [aria-current]')?.dataset.phase === 'verify'"
             )
             step = b.js(
-                "const note = document.querySelector('.install-step-note');"
                 "return { line: document.querySelector('#downloadDone').textContent,"
-                " note: note.textContent, readable: parseFloat(getComputedStyle(note).fontSize)"
-                " >= parseFloat(getComputedStyle(note.closest('li')).fontSize) };"
+                " label: document.querySelector('.install-steps [aria-current]').lastElementChild.textContent };"
             )
             expect(
-                "channel: verification explains the automatic check at step-label size",
+                "channel: verification shows the check step",
                 step["line"] == "Download complete. Checking the file…"
-                and step["note"]
-                == "The app automatically checks the file against the approved model."
-                and step["readable"],
+                and step["label"] == "Verify download",
             )
             b.run("fill", "#ta", "A draft while the model installs")
             expect(
