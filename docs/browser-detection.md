@@ -472,8 +472,8 @@ names side by side), a reload that loads the stored model, the light and dark th
 that only placeholders reach `/api/answer`, that the answer comes back with the values in
 place, that each restored value sits on the line of its neighbours unless the answer breaks
 the line there, and that no raw `**` or `__` remains. A check marked `knownFailure()` is a
-bug of main, today only the 404 of `/favicon.ico`: it is reported as TODO until it passes,
-and its marker is then removed.
+bug of main (none today): it is reported as TODO until it passes, and its marker is then
+removed.
 The **Web end-to-end** workflow (`.github/workflows/web-e2e.yml`) runs them on every pull
 request and push to main that touches `web/` or `src/pii_pseudonymizer/web/`, and uploads a
 screenshot of each scenario when one fails. To run them locally, from the repository root:

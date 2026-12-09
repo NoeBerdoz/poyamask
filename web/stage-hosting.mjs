@@ -131,6 +131,8 @@ try {
     recursive: true,
     filter: (path) => !extname(path) || path.endsWith('.bcmap') || path.endsWith('LICENSE'),
   });
+  // Browsers also ask the site root for /favicon.ico, whatever the page links.
+  await copyFile(join(appWeb, 'favicon.ico'), join(staged, 'favicon.ico'));
   // Removes the service worker of the earlier prototype page from the browsers that have it.
   await copyFile(join(web, 'live', 'sw.js'), join(staged, 'sw.js'));
   await verifyStaged(staged, record);
