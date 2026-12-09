@@ -17,7 +17,7 @@ case "${1:-}" in
   check)
     gc builds list --project="$P" --region="$R" --limit=50 --format='value(serviceAccount)' |
       sort | uniq -c
-    gc builds list --project="$P" --limit=50 --format='value(id,serviceAccount)'
+    gc builds list --project="$P" --region=global --limit=50 --format='value(id,serviceAccount)'
     ;;
   retire)
     gc projects remove-iam-policy-binding "$P" --member="$LEGACY" \

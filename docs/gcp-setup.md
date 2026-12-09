@@ -1134,9 +1134,12 @@ accepts tokens only from that file on `main`. The first step of the run uses
 nothing but that file and the GitHub API. It requires, for the head of `main` and
 for the commit to deploy:
 
-- a successful CI run of a push to `main`;
-- a merged pull request whose merge commit is that commit, or a run dispatched by
-  the repository owner.
+- at least one successful CI run of a push to `main`, read from the API: an API
+  error, an error body or a count that is not a positive integer stops the run;
+- a merged pull request whose merge commit is that commit, or a run that the
+  repository owner dispatched. The owner is matched by account ID, with the account
+  that started the run (`github.actor_id`), which stays the original dispatcher when
+  someone re-runs it.
 
 A run started by CI or by `demo-publish.yml` deploys the head of `main` only, so
 the workflow file and the code come from the same commit. Only after these checks
@@ -1154,32 +1157,40 @@ to `main` deploys only if the owner dispatches the run himself.
 | Job | What it does and checks |
 | --- | --- |
 | `changes` | Runs the checks above, then reads the commit each target runs: the `commit-sha` label of the Cloud Run revision that serves all the traffic, and `commit <sha>` in the message of the live Hosting release. It fetches `main` again, so that a newer deployed commit is always known. A target is deployed when the files it is built from changed since that commit, or when no commit is recorded. The site is built from `web/**` and `src/pii_pseudonymizer/web/**`. The backends are built from `src/pii_pseudonymizer/**` except `web/`, `Dockerfile`, `.gcloudignore`, `pyproject.toml`, `uv.lock` and `params.yaml`, which the backend reads at run time. A run started by another workflow never deploys a commit older than the one a target runs, and stops if a target runs a commit that is not on `main`. A dispatch may do both: that is how a rollback works. The plan is in the run's Summary. |
-| `backends` | For `pii-backend-public`, then `pii-backend-demo`. Reads the revision that serves all the traffic (the old one) and its settings. `gcloud run deploy --source` builds the commit's `Dockerfile` and creates a revision with no traffic, tagged `candidate` and labelled `commit-sha=<sha>`. The new revision must have the old revision's service account, environment variables and secret references: the script compares the two revisions, not the service template. It probes the candidate URL. On the public backend, `POST /api/timings` with valid times must answer 204 and with invalid times 422. The probe never calls `/api/answer`, whose Gemini quota is shared. On the demo backend, `GET /models/demo/latest` with the token from Secret Manager must answer 200 with a positive version and a 64-hex SHA-256, the same as the live service before the deploy. Only then does all the traffic move to that exact revision, by name, and the live URL gets the same probe again. |
+| `backends` | For `pii-backend-public`, then `pii-backend-demo`. Reads the revision that serves all the traffic (the old one) and its settings. `gcloud run deploy --source` builds the commit's `Dockerfile` and creates a revision with no traffic, labelled `commit-sha=<sha>`, whose name suffix `r<run id>-<attempt>` and traffic tag `c-<run id>-<attempt>` are unique to the run. It refuses to start if any traffic tag is already on the service. The new revision must have the old revision's service account, environment variables and secret references: the script compares the two revisions, not the service template. It probes the candidate URL. On the public backend, `POST /api/timings` with valid times must answer 204 and with invalid times 422. The probe never calls `/api/answer`, whose Gemini quota is shared. On the demo backend, `GET /models/demo/latest` with the token from Secret Manager must answer 200 with a positive version and a 64-hex SHA-256, the same as the live service before the deploy. Only then does all the traffic move to that exact revision, by name, and the live URL gets the same probe again. |
 | `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Finds the version of `pii-student-web` that registered that archive and that the gate still approves, with the same checks as the publication: a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered. If the registry has a `champion` alias on `pii-student-web`, it must name that same archive. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Refuses the deploy if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
 
-**When a backend deploy fails.** Before the traffic moves, the candidate gets no
-traffic and its tag is removed. After it moved, the script's exit trap sends the
-traffic back to the old revision, retries, and reads the traffic back. The log says
-that the old revision serves 100 % only after it has read so. Otherwise the log
-shows the traffic it observed and the
-`gcloud run services update-traffic … --to-revisions=<old>=100 --remove-tags=candidate`
+**When a backend deploy fails.** Before it changes anything, the script records,
+in the runner's temporary folder, the revision that serves, the name of the
+revision it will create and its tag. On any failure its exit trap runs
+`scripts/deploy/restore-backend.sh`, which only ever changes this run's tag and
+this run's revision:
+
+- it first waits until Cloud Run has reconciled the service (`observedGeneration`
+  equals `generation`, and Ready is not in progress), because an update that was
+  interrupted may still be applying;
+- it leaves everything alone and fails if the traffic list is empty, if a revision
+  this run did not create has traffic, or if this run's tag names another revision;
+- otherwise it sends 100 % to the old revision and removes this run's tag, never
+  another one, and checks again after the next reconciliation.
+
+The log says "checked at generation N" only when, at the current generation, the
+old revision serves 100 % and this run's tag is gone. Otherwise it shows the
+traffic it observed and the
+`gcloud run services update-traffic … --to-revisions=<old>=100 --remove-tags=c-<run id>-<attempt>`
 command that restores it. The job fails in every case and the site is not
 deployed.
 
 **When a run is cancelled or times out.** GitHub stops the deploy step by signalling
-its root process, so the script's own trap may not run. Before it changes anything,
-the script records the revision that served (and then the candidate it created) in
-the runner's temporary folder. The next step, *Restore the old revisions after a
-failed, cancelled or timed-out deploy*, runs when the deploy step failed or the run
-was cancelled. For each backend it does nothing if the deploy finished or never
-started. If the old revision still serves, it only removes a `candidate` tag left
-behind. If this run's candidate serves, it sends 100 % back to the old revision. If
-a revision this run did not deploy serves, it changes nothing and fails. It reads
-the traffic back after every attempt and fails with the observed traffic and the
-command above if the old revision does not serve 100 %. The deploy step has a
-40-minute limit inside the job's 55, so a timeout leaves time for this step. A
-second cancellation can stop the restore step too: then nothing in the log says
-"checked", and the command above restores the service by hand.
+its root process, so the script's own trap may not run. The next step, *Restore the
+old revisions after a failed, cancelled or timed-out deploy*, runs when the deploy
+step failed or the run was cancelled, and calls the same restore for each backend
+from the recorded state. It does nothing for a backend whose deploy finished or
+never started. The deploy step has a 40-minute limit inside the job's 55, so a
+timeout leaves time for this step. A second cancellation, or the end of the job,
+can stop the restore step too, and the recovery on a hosted runner during an
+in-flight Cloud Run operation has only been tested against a stand-in: if the log
+has no "checked" line, run the printed command by hand.
 
 **When a site deploy fails.** Any failure before the release leaves the live site
 as it was. The live check runs after Firebase Hosting has released the new
@@ -1210,7 +1221,7 @@ start if the live release changed since it read the served model.
 
 | Identity | Can | Cannot |
 | --- | --- | --- |
-| `pii-backend-deploy` (new) | Deploy and manage revisions and traffic of `pii-backend-public` and `pii-backend-demo` only (Cloud Run Developer on each service). Run revisions as `pii-backend-demo` and builds as `pii-backend-build` (Service Account User on these two accounts only). Start Cloud Build builds (Cloud Build Editor on the project, the narrowest role that can). Upload source archives to `run-sources-tsmmachledata-projet-europe-west4` and list the project's bucket names, which `gcloud` needs to check the bucket's owner. Read the `cloud-run-source-deploy` repository. Read the secret `pii-backend-demo-token`, for the probe. | Change IAM, secrets or any other service. Read the MLflow, DVC or training buckets. Publish a model. Deploy the site. |
+| `pii-backend-deploy` (new) | Deploy and manage revisions and traffic of `pii-backend-public` and `pii-backend-demo` only (Cloud Run Developer on each service). Act as `pii-backend-demo` (the runtime account of both services) and `pii-backend-build` (Service Account User on these two accounts only), so a build it starts can run as either. Start Cloud Build builds (Cloud Build Editor on the project, the narrowest role that can). Upload source archives to `run-sources-tsmmachledata-projet-europe-west4` and list the project's bucket names, which `gcloud` needs to check the bucket's owner. Read the `cloud-run-source-deploy` repository. Read the secret `pii-backend-demo-token`, for the probe. | Change IAM, secrets or any other service. Publish a model. Deploy the site. Directly, it cannot read a bucket or a secret other than the demo token, but see **Builds** below: through a build as the runtime account it reaches what that account reaches. |
 | `pii-backend-build` (narrowed) | Read the uploaded sources in the source bucket, push images to `cloud-run-source-deploy`, write build logs. | Read any other bucket. Delete images. Act as another account. |
 | `pii-web-deploy` (existing) | Release the site (Firebase Hosting Admin, unchanged). Read the registered web archives under `runs/web-students/models/` (unchanged). The new binding only lets `deploy.yml` in `web-site` use it too. | Write any bucket. Touch Cloud Run. Publish a model. |
 | MLflow login `actions-web-deploy` (new) | READ on `pii-student-web`, `tsm-gates` and `tsm-training`, to recheck the served version and read the `champion` alias. | Register, edit, alias or approve anything. |
@@ -1226,14 +1237,23 @@ workflow is by account, not by job. Nothing here creates a key.
 
 `web-site` restricts deployments to the `main` branch, has no reviewer and does
 not let administrators bypass that rule. The approval stays where a model is
-published: in `demo-publish`. Code reaches the deploy accounts through a merged
-pull request with green CI, or through the owner's dispatch.
+published: in `demo-publish`. Code reaches the deploy accounts only as the merge of
+a pull request with green CI, or through the owner's own dispatch.
 
 **Builds.** Cloud Build has no per-resource roles, so Cloud Build Editor applies to
 the whole project. A build runs as an account its caller may act as. The deploy
-account may act as `pii-backend-build` only, which the block below narrows to the
-source bucket, the image repository and the logs. It may not act as the Compute
-Engine default account, the project's default build account. The project still has
+script always names `pii-backend-build`, which the setup narrows to the source
+bucket, the image repository and the logs. But the deploy account must also act as
+the runtime account `pii-backend-demo` to deploy revisions, and nothing restricts
+which of the two a build it submits runs as. Code merged to `main` can therefore
+submit a build that runs as `pii-backend-demo`, which reads the demo backend token,
+the Gemini key, the demo MLflow password and the Sentry DSN, and signs URLs for the
+model archives it may read. We accept this residual risk: `main` is not protected,
+by the owner's choice, so anyone with write access to the repository can already
+change the workflows, and this path gives them nothing a workflow change would not.
+Separating build submission from the account that attaches the runtime identity
+would close it. The deploy account may not act as the Compute Engine default
+account, the project's default build account. The project still has
 the legacy Cloud Build account `517094606847@cloudbuild.gserviceaccount.com`, which
 needs no grant to be used and holds Cloud Build Service Account on the whole
 project, with read and write access to every bucket. On 9 December 2026 nothing
@@ -1307,7 +1327,7 @@ the reviewer.
 Run in bash, with the HTTPS origin of the tracking server:
 
 ```bash
-bash scripts/deploy/operator/mlflow-login.sh 'https://<tracking host>'
+bash scripts/deploy/operator/mlflow-login.sh setup 'https://<tracking host>'
 ```
 
 It creates the MLflow login `actions-web-deploy` with READ on `pii-student-web`,
@@ -1324,6 +1344,13 @@ Run in bash. It only reads.
 ```bash
 bash scripts/deploy/operator/identities.sh check
 ```
+
+It prints both provider conditions, then one line per grant of the code
+deployment, with its resource, identity, role and condition: the project, the four
+service accounts (`pii-backend-deploy`, `pii-web-deploy`, the runtime account
+`pii-backend-demo` and `pii-backend-build`), the two Cloud Run services, the source
+bucket, the image repository and the demo token secret. A resource with no such
+grant says so. Then the environment, its branch rule, variables and secrets.
 
 The new condition must name `deploy.yml`, the two events and `web-site`. The
 `github` provider must still name `demo-publish.yml`, `workflow_dispatch` and its
@@ -1345,11 +1372,23 @@ bash scripts/deploy/operator/identities.sh undo
 It disables `deploy.yml`, removes every grant of step 3 and the `web-site` members
 of step 4, deletes `pii-backend-deploy`, `piiSourceBucketLister`, the provider and
 the environment, then gives `pii-backend-build` its project-wide Cloud Run Builder
-role back and removes its three narrow grants. The `demo-publish` member of
-`pii-web-deploy` and its Hosting and archive grants stay for `publish-web`.
-Delete the MLflow login `actions-web-deploy` with the admin API
-(`POST /api/2.0/mlflow/users/delete`). The revisions, the `commit-sha` labels and
-the Hosting releases stay as history.
+role back and removes its three narrow grants. It works before the merge, when
+`deploy.yml` is not on `main` yet, and after a partial setup: a workflow, resource
+or grant that is already absent is skipped with a notice. Any other error, such as
+a denied permission, stops it. The `demo-publish` member of `pii-web-deploy` and its
+Hosting and archive grants stay for `publish-web`. A deleted provider stays in the
+pool, deleted, for 30 days, and its ID cannot be reused in that time.
+
+Then delete the MLflow login and its secret. Run in bash:
+
+```bash
+bash scripts/deploy/operator/mlflow-login.sh undo 'https://<tracking host>'
+```
+
+It sends `DELETE /api/2.0/mlflow/users/delete` with `{"username": "actions-web-deploy"}`
+as the body, as MLflow 3.18 expects, then deletes the secret
+`MLFLOW_WEB_DEPLOY_PASSWORD` if the environment still has it. The revisions, the
+`commit-sha` labels and the Hosting releases stay as history.
 
 #### Retire the legacy build account
 
@@ -1396,8 +1435,11 @@ runs newer code than `DEMO_REV`, which its probe checks: it must offer the same
 model as before.
 
 The `gate` job of `demo-publish.yml` now stops at once, before the gate and the
-approval, if CI did not pass on `DEMO_REV` as a push to `main`, or, for a web
-release, if `DEMO_REV` lacks the shared deploy steps of this pull request. After
+approval, unless `DEMO_REV` has a successful CI push run on `main` (an API error
+stops it too), is the merge of a pull request into `main` or the owner dispatched
+the run (by account ID), and, for a web release, has the shared deploy steps of
+this pull request. Both jobs that select the archive run that selection from the
+`DEMO_REV` checkout, never from the dispatched head. After
 the merge, set `DEMO_REV` to the merge commit before the next model
 publication. Setting it needs a token that can write environment variables, which
 the workflow does not have and should not have:

@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""A stand-in for the gcloud commands of scripts/deploy/deploy-backend.sh.
+"""A stand-in for the gcloud commands of scripts/deploy/deploy-backend.sh and restore-backend.sh.
 
-State in $STUB_STATE (JSON): the serving revision, the candidate and its tag. Behaviour from
-environment variables set by tests/test_deploy.py. Every call is appended to $STUB_LOG.
+State in $STUB_STATE (JSON):
+  serving          the revision with 100 % of the traffic;
+  split            or a list of [revision, percent] pairs;
+  tags             {tag: revision};
+  generation       the service generation, raised by every deploy and traffic update;
+  stale_reads      reads left that still show the earlier traffic, with observedGeneration one
+                   behind and Ready Unknown (an update Cloud Run has not reconciled yet);
+  previous         the traffic those stale reads show;
+  restore_failures traffic updates to svc-1 that fail before one succeeds.
+Behaviour from environment variables set by tests/test_deploy.py. Every call is appended to
+$STUB_LOG. The old revision is svc-1.
 """
 
 import json
@@ -14,19 +23,14 @@ from pathlib import Path
 args = sys.argv[1:]
 state_path = Path(os.environ["STUB_STATE"])
 state = json.loads(state_path.read_text())
+state.setdefault("tags", {})
+state.setdefault("generation", 1)
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write("gcloud " + " ".join(args) + "\n")
 
 
 def save():
     state_path.write_text(json.dumps(state))
-
-
-def revision_spec(name):
-    env = [{"name": "A", "value": "1"}, {"name": "T", "valueFrom": {"secretKeyRef": {"name": "s"}}}]
-    if name == "svc-2" and os.environ.get("CANDIDATE_ENV_DIFFERS"):
-        env = env[:1]
-    return {"serviceAccountName": "runtime@p", "containers": [{"env": env}]}
 
 
 def flag(name):
@@ -36,20 +40,58 @@ def flag(name):
     return None
 
 
+def traffic(view):
+    if view.get("split"):
+        entries = [{"percent": percent, "revisionName": name} for name, percent in view["split"]]
+    else:
+        entries = [{"percent": 100, "revisionName": view["serving"]}]
+    for tag, revision in view["tags"].items():
+        entries.append({"tag": tag, "revisionName": revision, "url": f"https://{tag}.cand.test"})
+    return entries
+
+
+def revision_spec(name):
+    env = [{"name": "A", "value": "1"}, {"name": "T", "valueFrom": {"secretKeyRef": {"name": "s"}}}]
+    if name != "svc-1" and os.environ.get("CANDIDATE_ENV_DIFFERS"):
+        env = env[:1]
+    return {"serviceAccountName": "runtime@p", "containers": [{"env": env}]}
+
+
+def changed(previous):
+    """A change Cloud Run accepted: the next STALE_AFTER_UPDATE reads do not show it yet."""
+    state["generation"] += 1
+    if stale := int(os.environ.get("STALE_AFTER_UPDATE", "0")):
+        state["stale_reads"], state["previous"] = stale, previous
+
+
+def snapshot():
+    return {"serving": state["serving"], "split": state.get("split"), "tags": dict(state["tags"])}
+
+
 joined = " ".join(args)
 if "run services describe" in joined:
-    traffic = [{"percent": 100, "revisionName": state["serving"]}]
-    if state.get("tag"):
-        traffic.append({"tag": "candidate", "revisionName": state["tag"], "url": "https://cand.test"})
-    print(json.dumps({"status": {"url": "https://live.test", "traffic": traffic}}))
+    generation = state["generation"]
+    view, observed, ready = state, generation, "True"
+    if state.get("stale_reads", 0) > 0:
+        state["stale_reads"] -= 1
+        view, observed, ready = state["previous"], generation - 1, "Unknown"
+        save()
+    entries = [] if os.environ.get("EMPTY_TRAFFIC") else traffic(view)
+    status = {"url": "https://live.test", "observedGeneration": observed, "traffic": entries}
+    status["conditions"] = [{"type": "Ready", "status": ready}]
+    print(json.dumps({"metadata": {"generation": generation}, "status": status}))
 elif "run revisions describe" in joined:
     name = args[args.index("describe") + 1]
-    labels = {"commit-sha": os.environ.get("CANDIDATE_LABEL", "")} if name == "svc-2" else {}
+    labels = {"commit-sha": os.environ.get("CANDIDATE_LABEL", "")} if name != "svc-1" else {}
     print(json.dumps({"metadata": {"labels": labels}, "spec": revision_spec(name)}))
 elif "run deploy" in joined:
     if os.environ.get("FAIL_DEPLOY"):
         sys.exit(1)
-    state["tag"] = "svc-2"
+    previous = snapshot()
+    service = args[args.index("deploy") + 1]
+    name = os.environ.get("TAGGED_REVISION") or f"{service}-{flag('revision-suffix')}"
+    state["tags"][args[args.index("--tag") + 1]] = name
+    changed(previous)
     save()
 elif "run services update-traffic" in joined:
     target = flag("to-revisions")
@@ -57,12 +99,14 @@ elif "run services update-traffic" in joined:
         state["restore_failures"] -= 1
         save()
         sys.exit(1)
+    previous = snapshot()
     if target:
-        state["serving"] = target.removesuffix("=100")
-    if flag("remove-tags"):
-        state["tag"] = None
+        state["serving"], state["split"] = target.removesuffix("=100"), None
+    if remove := flag("remove-tags"):
+        state["tags"].pop(remove, None)
+    changed(previous)
     save()
-    if target == "svc-2=100" and os.environ.get("KILL_ON_PROMOTE"):
+    if target and target != "svc-1=100" and os.environ.get("KILL_ON_PROMOTE"):
         os.kill(os.getppid(), signal.SIGTERM)
 elif "secrets versions access" in joined:
     print("stub-demo-token", end="")

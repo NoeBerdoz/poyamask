@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
@@ -98,29 +99,43 @@ jobs:
           printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
       # Before the gate and the approval: publish-web releases the site with DEMO_REV's code
       # and its shared deploy steps, so a revision that cannot be released stops here.
-      - name: Require a successful CI push run on main and the shared deploy steps
+      - name: Require CI, a merged pull request or the owner's dispatch, and the deploy steps
         working-directory: workflow
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ steps.revision.outputs.sha }}
           WEB_RELEASE: ${{ inputs.scenario == 'publish-delivered-student' && inputs.web }}
+          # The account that started the run: on a re-run, still the original dispatcher.
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
         run: |
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count)
-          [ "$passed" != 0 ] ||
-            { echo "::error::DEMO_REV $REVISION has no successful CI push run on main."; exit 1; }
+          api="repos/$GITHUB_REPOSITORY"
+          refuse() { echo "::error::$1"; exit 1; }
+          runs=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+            refuse "Cannot read the CI runs of DEMO_REV $REVISION."
+          [[ $runs =~ ^[1-9][0-9]*$ ]] ||
+            refuse "DEMO_REV $REVISION has no successful CI push run on main."
+          if pr=$(gh api "$api/commits/$REVISION/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$REVISION\") | .number][0] // empty") &&
+              [ -n "$pr" ]; then
+            echo "DEMO_REV $REVISION is the merge of pull request #$pr."
+          elif [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]; then
+            echo "::notice::DEMO_REV $REVISION has no merged pull request. The owner dispatched this run."
+          else
+            refuse "DEMO_REV $REVISION did not come from a merged pull request. The owner can dispatch this run."
+          fi
           if [ "$WEB_RELEASE" = true ] &&
               ! git cat-file -e "$REVISION:.github/actions/deploy-site/action.yml" 2>/dev/null; then
-            echo "::error::Set DEMO_REV to a main commit that includes the code deployment (.github/actions/deploy-site)."
-            exit 1
+            refuse "Set DEMO_REV to a main commit that includes the code deployment (.github/actions/deploy-site)."
           fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.revision.outputs.sha }}
           path: approved
           persist-credentials: false
+      # The verified DEMO_REV's own code, never the dispatch head's.
       - name: Select the archive and verify the policy
         id: select
-        run: PYTHONPATH=../workflow/src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
+        run: PYTHONPATH=src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -283,16 +298,13 @@ jobs:
         run: df -h
       - uses: actions/checkout@v7
         with:
-          path: workflow
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
           ref: ${{ needs.gate.outputs.revision }}
           path: approved
           persist-credentials: false
+      # The verified DEMO_REV's own code, never the dispatch head's.
       - name: Select the archive and verify the policy
         id: select
-        run: PYTHONPATH=../workflow/src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
+        run: PYTHONPATH=src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved

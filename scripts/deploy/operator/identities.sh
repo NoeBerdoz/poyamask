@@ -7,7 +7,11 @@
 #   bash scripts/deploy/operator/identities.sh undo
 #
 # setup stops at the first command that fails. A rerun then stops at the first resource that
-# already exists: continue from there by hand with the same commands.
+# already exists: continue from there by hand with the same commands. undo works before and
+# after the merge and after a partial setup: a workflow, resource or grant that is already
+# absent is skipped with a notice, and any other error, a denied permission for one, stops it.
+# check prints, for every grant the setup makes, the resource, the identity, the role and the
+# condition.
 set -euo pipefail
 set +x
 gc() { gcloud --configuration=tsm-machledata "$@"; }
@@ -20,32 +24,49 @@ RUNTIME="pii-backend-demo@$P.iam.gserviceaccount.com"
 BUILDER="pii-backend-build@$P.iam.gserviceaccount.com"
 SOURCES="run-sources-$P-$R" IMAGES=cloud-run-source-deploy
 MEMBER="principalSet://iam.googleapis.com/$POOL_PATH/attribute.environment/$ENVIRONMENT"
+# Empty for setup; absent_ok for undo.
+WRAP=
+
+# Runs a command; an error that says the target is already absent becomes a notice.
+absent_ok() {
+  local out
+  if out=$("$@" 2>&1); then
+    return 0
+  fi
+  if grep -qiE 'NOT_FOUND|not found|does not exist|could not find any workflows|HTTP 404|already deleted' \
+    <<<"$out"; then
+    echo "notice: already absent, skipped: ${*:1:6}"
+    return 0
+  fi
+  printf '%s\n' "$out" >&2
+  return 1
+}
 
 deploy_bindings() {
   local action=$1 service account role
   for service in pii-backend-public pii-backend-demo; do
-    gc run services "${action}-iam-policy-binding" "$service" --project="$P" --region="$R" \
+    $WRAP gc run services "${action}-iam-policy-binding" "$service" --project="$P" --region="$R" \
       --member="serviceAccount:$DEPLOYER" --role=roles/run.developer
   done
   for account in "$RUNTIME" "$BUILDER"; do
-    gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
+    $WRAP gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
       --member="serviceAccount:$DEPLOYER" --role=roles/iam.serviceAccountUser
   done
   for role in roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer \
       "projects/$P/roles/piiSourceBucketLister"; do
-    gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$DEPLOYER" \
+    $WRAP gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$DEPLOYER" \
       --role="$role" --condition=None
   done
   for role in roles/storage.objectCreator roles/storage.legacyBucketReader; do
-    gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
+    $WRAP gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
       --member="serviceAccount:$DEPLOYER" --role="$role"
   done
-  gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
+  $WRAP gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
     --location="$R" --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.reader
-  gc secrets "${action}-iam-policy-binding" pii-backend-demo-token --project="$P" \
+  $WRAP gc secrets "${action}-iam-policy-binding" pii-backend-demo-token --project="$P" \
     --member="serviceAccount:$DEPLOYER" --role=roles/secretmanager.secretAccessor
   for account in "$DEPLOYER" "$WEB"; do
-    gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
+    $WRAP gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
       --role=roles/iam.workloadIdentityUser --member="$MEMBER"
   done
 }
@@ -54,11 +75,11 @@ deploy_bindings() {
 # project-wide Cloud Run Builder role.
 builder_bindings() {
   local action=$1
-  gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
+  $WRAP gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
     --member="serviceAccount:$BUILDER" --role=roles/storage.objectViewer
-  gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
+  $WRAP gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
     --location="$R" --member="serviceAccount:$BUILDER" --role=roles/artifactregistry.writer
-  gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$BUILDER" \
+  $WRAP gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$BUILDER" \
     --role=roles/logging.logWriter --condition=None
 }
 
@@ -98,17 +119,40 @@ JSON
   gh variable set WEB_DEPLOY_SERVICE_ACCOUNT --repo "$REPO" --env "$ENVIRONMENT" --body "$WEB"
 }
 
+# Prints "resource, identity, role, condition" for every grant of the code deployment in an
+# IAM policy read by the command given.
+WHO='pii-backend-deploy@|pii-backend-build@|pii-web-deploy@|attribute\.environment/web-site'
+grants() {
+  local resource=$1
+  shift
+  "$@" --format=json | jq -r --arg resource "$resource" --arg who "$WHO" '
+    [.bindings[]? | .role as $role
+      | (if .condition then "\(.condition.title): \(.condition.expression)" else "no condition" end) as $c
+      | .members[] | select(test($who)) | [$resource, ., $role, $c] | @tsv]
+    | if length == 0 then ["\($resource)\t(no grant of the code deployment)"] else . end | .[]'
+}
+
 check() {
+  echo "== Providers: the new condition, and the demo provider unchanged"
   gc iam workload-identity-pools providers describe "$PROVIDER" --project="$P" \
     --location=global --workload-identity-pool="$POOL" --format='value(attributeCondition)'
   gc iam workload-identity-pools providers describe github --project="$P" \
     --location=global --workload-identity-pool="$POOL" --format='value(attributeCondition)'
-  gc iam service-accounts get-iam-policy "$DEPLOYER" --project="$P" --format=json
-  gc iam service-accounts get-iam-policy "$WEB" --project="$P" --format=json
-  gc run services get-iam-policy pii-backend-public --project="$P" --region="$R" --format=json
-  gc run services get-iam-policy pii-backend-demo --project="$P" --region="$R" --format=json
-  gc projects get-iam-policy "$P" --format=json |
-    jq '[.bindings[] | select(any(.members[]; test("pii-backend-(deploy|build)@"))) | .role]'
+  echo "== Grants: resource, identity, role, condition"
+  grants "project $P" gc projects get-iam-policy "$P"
+  for account in "$DEPLOYER" "$WEB" "$RUNTIME" "$BUILDER"; do
+    grants "service account $account" gc iam service-accounts get-iam-policy "$account" --project="$P"
+  done
+  for service in pii-backend-public pii-backend-demo; do
+    grants "Cloud Run service $service" \
+      gc run services get-iam-policy "$service" --project="$P" --region="$R"
+  done
+  grants "bucket gs://$SOURCES" gc storage buckets get-iam-policy "gs://$SOURCES" --project="$P"
+  grants "repository $IMAGES" \
+    gc artifacts repositories get-iam-policy "$IMAGES" --project="$P" --location="$R"
+  grants "secret pii-backend-demo-token" \
+    gc secrets get-iam-policy pii-backend-demo-token --project="$P"
+  echo "== Environment $ENVIRONMENT"
   gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '{can_admins_bypass, protection_rules}'
   gh api "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" \
     --jq '[.branch_policies[] | {name, type}]'
@@ -117,13 +161,14 @@ check() {
 }
 
 undo() {
-  gh workflow disable deploy.yml --repo "$REPO"
+  WRAP=absent_ok
+  absent_ok gh workflow disable deploy.yml --repo "$REPO"
   deploy_bindings remove
-  gc iam service-accounts delete "$DEPLOYER" --project="$P"
-  gc iam roles delete piiSourceBucketLister --project="$P"
-  gc iam workload-identity-pools providers delete "$PROVIDER" --project="$P" \
-    --location=global --workload-identity-pool="$POOL"
-  gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT"
+  absent_ok gc iam service-accounts delete "$DEPLOYER" --project="$P" --quiet
+  absent_ok gc iam roles delete piiSourceBucketLister --project="$P" --quiet
+  absent_ok gc iam workload-identity-pools providers delete "$PROVIDER" --project="$P" \
+    --location=global --workload-identity-pool="$POOL" --quiet
+  absent_ok gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT"
   # The build account as it was: the project-wide Cloud Run Builder role.
   gc projects add-iam-policy-binding "$P" --member="serviceAccount:$BUILDER" \
     --role=roles/run.builder --condition=None

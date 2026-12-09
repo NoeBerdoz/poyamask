@@ -8,7 +8,8 @@
 #   1. Read the revision that serves all the traffic (OLD), its service account, and for the
 #      demo service the model offer it serves now (GET /models/demo/latest, 200, a positive
 #      version and a 64-hex SHA-256).
-#   2. gcloud run deploy --source with --no-traffic --tag candidate: Cloud Build builds the
+#   2. gcloud run deploy --source with --no-traffic, a revision suffix r<run id>-<attempt>
+#      and a tag c-<run id>-<attempt>, both unique to this run: Cloud Build builds the
 #      Dockerfile of the commit, Cloud Run creates a revision (CANDIDATE) that gets no traffic,
 #      labelled commit-sha=<commit>. CANDIDATE must have OLD's service account, environment
 #      and secret references.
@@ -30,7 +31,13 @@ COMMIT=${2:?commit}
 SOURCE=${3:?source dir}
 : "${GCP_PROJECT:?}" "${GCP_REGION:?}" "${BUILD_SERVICE_ACCOUNT:?}"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-TAG=candidate
+# Unique to this run and attempt: a restore never touches a revision or a tag it did not make.
+RUN_ID=${GITHUB_RUN_ID:?GITHUB_RUN_ID}
+RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-1}
+[[ $RUN_ID =~ ^[0-9]+$ && $RUN_ATTEMPT =~ ^[0-9]+$ ]] || { echo "::error::Invalid run ID."; exit 1; }
+SUFFIX="r$RUN_ID-$RUN_ATTEMPT"
+TAG="c-$RUN_ID-$RUN_ATTEMPT"
+EXPECTED="$SERVICE-$SUFFIX"
 TIMINGS_OK='{"pseudonymization_time_ms":1.0,"model":"000000000000"}'
 TIMINGS_BAD='{"pseudonymization_time_ms":"x","model":"000000000000"}'
 RESTORE_ATTEMPTS=${RESTORE_ATTEMPTS:-3}
@@ -114,7 +121,8 @@ probe() { if [ "$SERVICE" = pii-backend-public ]; then probe_public "$@"; else p
 # before its trap can run (a cancellation or a timeout signals the step's root process).
 STATE=${DEPLOY_STATE_DIR:-$(mktemp -d)}
 mkdir -p "$STATE"
-rm -f "$STATE/$SERVICE.old" "$STATE/$SERVICE.candidate" "$STATE/$SERVICE.done"
+rm -f "$STATE/$SERVICE.old" "$STATE/$SERVICE.candidate" "$STATE/$SERVICE.tag" \
+  "$STATE/$SERVICE.done"
 PHASE=read
 OLD=
 on_exit() {
@@ -137,8 +145,8 @@ before_json=$(describe)
 URL=$(jq -er .status.url <<<"$before_json")
 OLD=$(python3 "$HERE/plan.py" serving-revision <(printf '%s' "$before_json")) ||
   fail "no single revision serves all the traffic: fix the traffic by hand first."
-if jq -e --arg tag "$TAG" '.status.traffic[]? | select(.tag == $tag)' <<<"$before_json" >/dev/null; then
-  fail "a '$TAG' tag is left from an earlier deploy: remove it by hand first."
+if jq -e '.status.traffic[]? | select(.tag != null)' <<<"$before_json" >/dev/null; then
+  fail "a traffic tag is left, from an earlier deploy or another change: remove it by hand first."
 fi
 old_settings=$(settings "$OLD") || fail "cannot read $OLD."
 RUNTIME_ACCOUNT=$(jq -er .serviceAccountName <<<"$old_settings") ||
@@ -154,10 +162,12 @@ if [ "$SERVICE" = pii-backend-demo ]; then
   echo "$SERVICE offers $BEFORE before the deploy"
 fi
 
-# 2. The candidate revision, without traffic.
+# 2. The candidate revision, without traffic. The state names it before it exists.
+printf '%s\n' "$EXPECTED" >"$STATE/$SERVICE.candidate"
+printf '%s\n' "$TAG" >"$STATE/$SERVICE.tag"
 printf '%s\n' "$OLD" >"$STATE/$SERVICE.old"
 PHASE=deploy
-run deploy "$SERVICE" --source "$SOURCE" --no-traffic --tag "$TAG" \
+run deploy "$SERVICE" --source "$SOURCE" --no-traffic --tag "$TAG" --revision-suffix="$SUFFIX" \
   --service-account="$RUNTIME_ACCOUNT" --update-labels="commit-sha=$COMMIT" \
   --build-service-account="projects/$GCP_PROJECT/serviceAccounts/$BUILD_SERVICE_ACCOUNT" ||
   fail "the build or the deploy failed."
@@ -166,8 +176,7 @@ CANDIDATE=$(jq -er --arg tag "$TAG" '.status.traffic[] | select(.tag == $tag) | 
   <<<"$after_json") || fail "no '$TAG' revision after the deploy."
 CANDIDATE_URL=$(jq -er --arg tag "$TAG" '.status.traffic[] | select(.tag == $tag) | .url' \
   <<<"$after_json") || fail "no '$TAG' URL after the deploy."
-[ "$CANDIDATE" != "$OLD" ] || fail "the deploy created no new revision."
-printf '%s\n' "$CANDIDATE" >"$STATE/$SERVICE.candidate"
+[ "$CANDIDATE" = "$EXPECTED" ] || fail "the '$TAG' tag names $CANDIDATE, not $EXPECTED."
 [ "$(python3 "$HERE/plan.py" serving-revision <(printf '%s' "$after_json"))" = "$OLD" ] ||
   fail "the deploy moved traffic."
 label=$(run revisions describe "$CANDIDATE" --format=json |

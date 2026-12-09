@@ -88,8 +88,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           INPUT_COMMIT: ${{ inputs.commit }}
-          ACTOR: ${{ github.triggering_actor }}
-          OWNER: ${{ github.repository_owner }}
+          # The account that started the run: on a re-run, still the original dispatcher.
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -99,11 +100,20 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           skip() { echo "::notice::$1"; exit 0; }
           refuse() { echo "::error::$1"; exit 1; }
-          ci_passed() {
-            [ "$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&status=success&per_page=1" --jq .total_count)" != 0 ]
+          # The number of successful CI push runs on main for a commit. Fails on an API error
+          # or anything but a non-negative integer: no CI evidence is never a pass.
+          ci_runs() {
+            local count
+            count=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+              return 1
+            [[ $count =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+            printf '%s' "$count"
           }
           merged_pr() {
             gh api "$api/commits/$1/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$1\") | .number][0] // empty"
+          }
+          owner_dispatch() {
+            [ "$EVENT" = workflow_dispatch ] && [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]
           }
           if [ "$EVENT" = workflow_dispatch ]; then
             sha=${INPUT_COMMIT:-$GITHUB_SHA}
@@ -123,18 +133,22 @@ jobs:
             sha=$GITHUB_SHA
           fi
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || refuse "Pass the full SHA of a commit on main."
-          status=$(gh api "$api/compare/$sha...$GITHUB_SHA" --jq .status)
+          status=$(gh api "$api/compare/$sha...$GITHUB_SHA" --jq .status) ||
+            refuse "Cannot compare $sha with the head of main."
           [[ $status == ahead || $status == identical ]] || refuse "$sha is not on main."
-          if ! ci_passed "$GITHUB_SHA"; then
+          head_runs=$(ci_runs "$GITHUB_SHA") || refuse "Cannot read the CI runs of $GITHUB_SHA."
+          if [ "$head_runs" -lt 1 ]; then
             [ "$EVENT" = workflow_dispatch ] && refuse "CI has not passed on the head of main, $GITHUB_SHA."
-            latest=$(gh api "$api/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // "none"')
-            skip "CI has not passed on the head of main, $GITHUB_SHA, yet (last passed: $latest). Its own CI run deploys it."
+            skip "CI has not passed on the head of main, $GITHUB_SHA, yet. Its own CI run deploys it."
           fi
-          [ "$sha" = "$GITHUB_SHA" ] || ci_passed "$sha" || refuse "$sha has no successful CI run on main."
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            runs=$(ci_runs "$sha") || refuse "Cannot read the CI runs of $sha."
+            [ "$runs" -ge 1 ] || refuse "$sha has no successful CI run on main."
+          fi
           for commit in $(printf '%s\n' "$sha" "$GITHUB_SHA" | sort -u); do
             if pr=$(merged_pr "$commit") && [ -n "$pr" ]; then
               echo "$commit is the merge of pull request #$pr."
-            elif [ "$EVENT" = workflow_dispatch ] && [ "$ACTOR" = "$OWNER" ]; then
+            elif owner_dispatch; then
               echo "::notice::$commit has no merged pull request. The owner dispatched this run."
             else
               refuse "$commit did not come from a merged pull request. The owner can deploy it with a dispatch."

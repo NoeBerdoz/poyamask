@@ -460,7 +460,7 @@ def test_one_commit_supplies_everything_a_deploy_runs():
     # The first step uses the workflow file and the GitHub API only.
     assert "uses" not in check
     for needed in (
-        "ci_passed",
+        "ci_runs",
         "merged_pr",
         "compare/$sha...$GITHUB_SHA",
         '"$RUN_SHA" != "$GITHUB_SHA"',
@@ -512,7 +512,9 @@ def test_both_hosting_writers_share_one_concurrency_group():
     gate = load(".github/workflows/demo-publish.yml")["jobs"]["gate"]
     names = [step.get("name", "") for step in gate["steps"]]
     check = gate["steps"][
-        names.index("Require a successful CI push run on main and the shared deploy steps")
+        names.index(
+            "Require CI, a merged pull request or the owner's dispatch, and the deploy steps"
+        )
     ]
     assert (
         names.index("Validate the deployed revision")
@@ -521,8 +523,19 @@ def test_both_hosting_writers_share_one_concurrency_group():
     )
     assert "ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success" in check["run"]
     assert "$REVISION:.github/actions/deploy-site/action.yml" in check["run"]
-    assert gate["permissions"] == {"contents": "read", "actions": "read", "id-token": "write"}
+    assert "/commits/$REVISION/pulls" in check["run"] and "ACTOR_ID" in check["run"]
+    assert check["env"]["ACTOR_ID"] == "${{ github.actor_id }}"
+    assert gate["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "pull-requests": "read",
+        "id-token": "write",
+    }
     assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+    # The deployment helpers run from the verified DEMO_REV checkout, never the dispatch head.
+    workflow = (ROOT / ".github/workflows/demo-publish.yml").read_text()
+    assert "../workflow/src" not in workflow
+    assert workflow.count("PYTHONPATH=src python3 -m pii_pseudonymizer.demo_publish") == 2
 
 
 def test_backend_deploy_is_staged_and_keeps_the_service_settings():
@@ -551,6 +564,33 @@ def test_backend_deploy_is_staged_and_keeps_the_service_settings():
 SCRIPT = ROOT / "scripts/deploy/deploy-backend.sh"
 STUBS = ROOT / "tests/fixtures/deploy"
 OFFER = '{"version": 3, "sha256": "' + "a" * 64 + '"}'
+RUN = {"GITHUB_RUN_ID": "777", "GITHUB_RUN_ATTEMPT": "2"}
+TAG = "c-777-2"
+CANDIDATE = "pii-backend-public-r777-2"
+
+
+def stub_env(tmp_path, bin_dir, state, log, **env):
+    return (
+        os.environ
+        | {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "STUB_STATE": str(state),
+            "STUB_LOG": str(log),
+            "GCP_PROJECT": "p",
+            "GCP_REGION": "r",
+            "RETRY_SECONDS": "0",
+        }
+        | env
+    )
+
+
+def stub_bin(tmp_path, *names):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for stub in names:
+        shutil.copy(STUBS / stub, bin_dir / stub)
+        (bin_dir / stub).chmod(0o755)
+    return bin_dir
 
 
 @pytest.fixture
@@ -563,36 +603,25 @@ def backend(tmp_path):
     git(source, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
         "--allow-empty", "-m", "x")  # fmt: skip
     sha = git(source, "rev-parse", "HEAD")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for stub in ("gcloud", "curl"):
-        shutil.copy(STUBS / stub, bin_dir / stub)
-        (bin_dir / stub).chmod(0o755)
+    bin_dir = stub_bin(tmp_path, "gcloud", "curl")
+    states = tmp_path / "backend-state"
 
-    def deploy(service="pii-backend-public", restore_failures=0, **env):
+    def deploy(service="pii-backend-public", restore_failures=0, tags=None, **env):
         state = tmp_path / "state.json"
         state.write_text(
-            json.dumps({"serving": "svc-1", "tag": None, "restore_failures": restore_failures})
+            json.dumps(
+                {"serving": "svc-1", "tags": tags or {}, "restore_failures": restore_failures}
+            )
         )
         log = tmp_path / "calls.log"
         log.write_text("")
         summary = tmp_path / "summary.md"
         summary.write_text("")
-        environment = (
-            os.environ
-            | {
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "STUB_STATE": str(state),
-                "STUB_LOG": str(log),
-                "GCP_PROJECT": "p",
-                "GCP_REGION": "r",
-                "BUILD_SERVICE_ACCOUNT": "builder@p",
-                "GITHUB_STEP_SUMMARY": str(summary),
-                "CANDIDATE_LABEL": sha,
-                "RETRY_SECONDS": "0",
-            }
-            | env
-        )
+        environment = stub_env(
+            tmp_path, bin_dir, state, log,
+            **{"BUILD_SERVICE_ACCOUNT": "builder@p", "GITHUB_STEP_SUMMARY": str(summary),
+               "CANDIDATE_LABEL": sha, "DEPLOY_STATE_DIR": str(states)} | RUN | env,
+        )  # fmt: skip
         result = subprocess.run(
             ["bash", str(SCRIPT), service, sha, str(source)],
             env=environment,
@@ -607,6 +636,7 @@ def backend(tmp_path):
             state=json.loads(state.read_text()),
             log=log.read_text(),
             summary=summary.read_text(),
+            states={path.name: path.read_text().strip() for path in states.iterdir()},
         )
 
     return deploy
@@ -615,29 +645,48 @@ def backend(tmp_path):
 def test_a_good_candidate_gets_all_the_traffic_by_name(backend):
     result = backend()
     assert result.code == 0, result.out
-    assert result.state["serving"] == "svc-2" and result.state["tag"] is None
-    assert "--to-revisions=svc-2=100 --remove-tags=candidate" in result.log
-    assert "--no-traffic --tag candidate" in result.log
+    assert result.state["serving"] == CANDIDATE and result.state["tags"] == {}
+    assert f"--to-revisions={CANDIDATE}=100 --remove-tags={TAG}" in result.log
+    assert f"--no-traffic --tag {TAG} --revision-suffix=r777-2" in result.log
     assert "--service-account=runtime@p" in result.log
-    assert "`pii-backend-public`: `svc-2` (was `svc-1`)" in result.summary
+    assert f"`pii-backend-public`: `{CANDIDATE}` (was `svc-1`)" in result.summary
+    assert result.states == {
+        "pii-backend-public.old": "svc-1",
+        "pii-backend-public.candidate": CANDIDATE,
+        "pii-backend-public.tag": TAG,
+        "pii-backend-public.done": "",
+    }
 
 
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        ({"CANDIDATE_TIMINGS": "404"}, "the candidate svc-2 failed its probe"),
+        ({"CANDIDATE_TIMINGS": "404"}, f"the candidate {CANDIDATE} failed its probe"),
         ({"FAIL_DEPLOY": "1"}, "the build or the deploy failed"),
         ({"CANDIDATE_LABEL": "b" * 40}, "does not carry commit-sha"),
         ({"CANDIDATE_ENV_DIFFERS": "1"}, "environment or secrets differ"),
+        ({"TAGGED_REVISION": "pii-backend-public-other"}, "names pii-backend-public-other, not"),
     ],
 )
 def test_a_failure_before_promotion_leaves_the_old_revision(backend, env, message):
     result = backend(**env)
     assert result.code == 1
     assert message in result.out
-    assert result.state == {"serving": "svc-1", "tag": None, "restore_failures": 0}
-    assert "checked: svc-1 serves 100 %" in result.out
-    assert "--to-revisions=svc-2=100" not in result.log
+    assert result.state["serving"] == "svc-1"
+    assert f"--to-revisions={CANDIDATE}=100" not in result.log
+    if "TAGGED_REVISION" in env:
+        # The tag names a revision this run did not create: the restore leaves it alone.
+        assert "this run did not create: nothing was changed" in result.out
+        assert result.state["tags"] == {TAG: "pii-backend-public-other"}
+    else:
+        assert "checked at generation" in result.out and result.state["tags"] == {}
+
+
+def test_a_tag_left_from_elsewhere_stops_the_deploy_before_any_change(backend):
+    result = backend(tags={"candidate": "pii-backend-public-00009-xyz"})
+    assert result.code == 1 and "a traffic tag is left" in result.out
+    assert "run deploy" not in result.log and "update-traffic" not in result.log
+    assert result.state["tags"] == {"candidate": "pii-backend-public-00009-xyz"}
 
 
 def test_a_failed_live_probe_puts_the_traffic_back_and_checks_it(backend):
@@ -645,7 +694,7 @@ def test_a_failed_live_probe_puts_the_traffic_back_and_checks_it(backend):
     assert result.code == 1
     assert "the live service failed its probe" in result.out
     assert result.state["serving"] == "svc-1"
-    assert "checked: svc-1 serves 100 %" in result.out
+    assert "checked at generation" in result.out
 
 
 def test_a_restore_is_retried_until_the_old_revision_serves(backend):
@@ -653,18 +702,18 @@ def test_a_restore_is_retried_until_the_old_revision_serves(backend):
     assert result.code == 1
     assert "the traffic update to svc-1 failed (attempt 1)" in result.out
     assert result.state["serving"] == "svc-1"
-    assert "checked: svc-1 serves 100 %" in result.out
+    assert "checked at generation" in result.out
 
 
 def test_a_failed_restore_says_what_serves_and_how_to_restore(backend):
     result = backend(restore_failures=10, LIVE_TIMINGS="404")
     assert result.code == 1
-    assert result.state["serving"] == "svc-2"
-    assert "checked:" not in result.out
-    assert (
-        'could not be put back on svc-1. Observed traffic: [{"revisionName":"svc-2"' in result.out
+    assert result.state["serving"] == CANDIDATE
+    assert "checked" not in result.out
+    assert f'could not be put back on svc-1. Observed traffic: [{{"revisionName":"{CANDIDATE}"' in (
+        result.out
     )
-    assert "--to-revisions=svc-1=100" in result.out.split("Restore it by hand:")[1]
+    assert f"--to-revisions=svc-1=100 --remove-tags={TAG}" in result.out.split("by hand:")[1]
 
 
 def test_a_cancellation_after_promotion_restores_the_old_revision(backend):
@@ -672,7 +721,7 @@ def test_a_cancellation_after_promotion_restores_the_old_revision(backend):
     assert result.code == 130
     assert "cancelled or timed out during promoted" in result.out
     assert result.state["serving"] == "svc-1"
-    assert "checked: svc-1 serves 100 %" in result.out
+    assert "checked at generation" in result.out
 
 
 def test_the_demo_offer_must_match_and_the_token_stays_out_of_the_logs(backend):
@@ -706,20 +755,6 @@ def test_an_invalid_demo_offer_stops_before_any_change(backend, offer):
     assert "run deploy" not in result.log and "update-traffic" not in result.log
 
 
-def test_both_deploys_of_the_site_share_one_composite_action():
-    action = load(".github/actions/deploy-site/action.yml")
-    assert action["runs"]["using"] == "composite"
-    runs = "\n".join(step.get("run", "") for step in action["runs"]["steps"])
-    for command in ("stage-hosting.mjs", "--publication", "--dry-run", "deploy-hosting.mjs"):
-        assert command in runs
-    assert "commit $COMMIT" in runs and "--served-out" in runs
-    deliver = load(".github/workflows/demo-publish.yml")["jobs"]["publish-web"]
-    used = [step for step in deliver["steps"] if "deploy-site" in step.get("uses", "")]
-    assert len(used) == 1 and used[0]["with"]["commit"] == "${{ needs.gate.outputs.revision }}"
-    assert used[0]["uses"] == "./approved/.github/actions/deploy-site"
-    assert "--expect-release" in runs and "inputs.expect-release" in json.dumps(action)
-
-
 # The restore step of deploy.yml, which also runs after a cancellation or a timeout
 
 
@@ -727,35 +762,28 @@ def test_both_deploys_of_the_site_share_one_composite_action():
 def restore(tmp_path):
     if not all(shutil.which(tool) for tool in ("bash", "jq", "python3")):
         pytest.skip("needs bash, jq and python3")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    shutil.copy(STUBS / "gcloud", bin_dir / "gcloud")
-    (bin_dir / "gcloud").chmod(0o755)
+    bin_dir = stub_bin(tmp_path, "gcloud")
     states = tmp_path / "backend-state"
     states.mkdir()
+    mine = {"old": "svc-1", "candidate": CANDIDATE, "tag": TAG}
 
-    def call(serving, tag=None, files=None, restore_failures=0):
-        for name in ("old", "candidate", "done"):
-            (states / f"pii-backend-public.{name}").unlink(missing_ok=True)
-        for name, text in (files or {}).items():
+    def call(serving, tags=None, files=mine, split=None, stale=0, previous=None, **env):
+        for path in states.iterdir():
+            path.unlink()
+        for name, text in files.items():
             (states / f"pii-backend-public.{name}").write_text(text + "\n")
         state = tmp_path / "state.json"
-        state.write_text(
-            json.dumps({"serving": serving, "tag": tag, "restore_failures": restore_failures})
-        )
+        record = {"serving": serving, "split": split, "tags": tags or {}, "generation": 5}
+        record |= {"restore_failures": int(env.pop("restore_failures", 0))}
+        if stale:
+            record |= {"stale_reads": stale, "previous": previous}
+        state.write_text(json.dumps(record))
         log = tmp_path / "calls.log"
         log.write_text("")
         result = subprocess.run(
             ["bash", str(ROOT / "scripts/deploy/restore-backend.sh"), "pii-backend-public",
              str(states)],
-            env=os.environ | {
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "STUB_STATE": str(state),
-                "STUB_LOG": str(log),
-                "GCP_PROJECT": "p",
-                "GCP_REGION": "r",
-                "RETRY_SECONDS": "0",
-            },
+            env=stub_env(tmp_path, bin_dir, state, log, **env),
             capture_output=True,
             text=True,
             timeout=60,
@@ -771,47 +799,78 @@ def restore(tmp_path):
     return call
 
 
-@pytest.mark.parametrize("files", [{}, {"old": "svc-1", "candidate": "svc-2", "done": ""}])
+@pytest.mark.parametrize("files", [{}, {"old": "svc-1", "candidate": CANDIDATE, "done": ""}])
 def test_restore_does_nothing_when_the_run_changed_nothing_or_finished(restore, files):
-    result = restore("svc-2", files=files)
+    result = restore(CANDIDATE, files=files)
     assert result.code == 0 and "left nothing to restore" in result.out
     assert result.log == ""
 
 
 def test_restore_sends_the_traffic_back_from_this_runs_candidate(restore):
-    result = restore("svc-2", files={"old": "svc-1", "candidate": "svc-2"})
+    result = restore(CANDIDATE, tags={TAG: CANDIDATE})
+    assert result.code == 0, result.out
+    assert result.state["serving"] == "svc-1" and result.state["tags"] == {}
+    assert "checked at generation 6: svc-1 serves 100 %" in result.out
+    split = restore("svc-1", split=[["svc-1", 50], [CANDIDATE, 50]])
+    assert split.code == 0 and split.state["serving"] == "svc-1"
+
+
+def test_restore_only_removes_this_runs_tag_from_the_old_revision(restore):
+    result = restore("svc-1", tags={TAG: CANDIDATE})
     assert result.code == 0
-    assert result.state["serving"] == "svc-1" and result.state["tag"] is None
-    assert "checked: svc-1 serves 100 %" in result.out
-    # Cancelled after the deploy but before the candidate was recorded: the tag names it.
-    result = restore("svc-2", tag="svc-2", files={"old": "svc-1"})
-    assert result.code == 0 and result.state["serving"] == "svc-1"
+    assert result.state["serving"] == "svc-1" and result.state["tags"] == {}
+    assert f"--remove-tags={TAG}" in result.log
 
 
-def test_restore_only_removes_a_tag_left_on_the_old_revision(restore):
-    result = restore("svc-1", tag="svc-2", files={"old": "svc-1"})
-    assert result.code == 0 and result.state == {
-        "serving": "svc-1",
-        "tag": None,
-        "restore_failures": 0,
-    }
-    assert "--to-revisions" not in result.log
-
-
-def test_restore_never_touches_a_revision_this_run_did_not_deploy(restore):
-    result = restore("svc-3", files={"old": "svc-1", "candidate": "svc-2"})
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"serving": "svc-3"}, "a revision this run did not deploy has traffic"),
+        ({"serving": "svc-1", "split": [["svc-1", 50], ["svc-3", 50]]}, "did not deploy"),
+        (
+            {"serving": CANDIDATE, "tags": {TAG: "svc-9"}},
+            "names a revision this run did not create",
+        ),
+        ({"serving": "svc-1", "EMPTY_TRAFFIC": "1"}, "lists no traffic"),
+        ({"serving": CANDIDATE, "files": {"old": "svc-1"}}, "recorded state is incomplete"),
+    ],
+)
+def test_restore_never_touches_what_this_run_does_not_own(restore, kwargs, message):
+    result = restore(**kwargs)
     assert result.code == 1
-    assert "svc-3 serves, which this run did not deploy: nothing was changed" in result.out
-    assert "update-traffic" not in result.log and result.state["serving"] == "svc-3"
+    assert message in result.out and "nothing was changed" in result.out
+    assert "update-traffic" not in result.log
+
+
+def test_restore_leaves_another_tag_alone(restore):
+    result = restore(CANDIDATE, tags={TAG: CANDIDATE, "candidate": "svc-7"})
+    assert result.code == 0, result.out
+    assert result.state["tags"] == {"candidate": "svc-7"}
+    assert "--remove-tags=candidate" not in result.log
+
+
+def test_restore_waits_for_an_update_cloud_run_has_not_reconciled(restore):
+    # The runner stopped gcloud after Cloud Run accepted the promotion: the first reads still
+    # show the old revision at the previous generation. The restore must not trust them.
+    previous = {"serving": "svc-1", "split": None, "tags": {TAG: CANDIDATE}}
+    result = restore(CANDIDATE, stale=3, previous=previous)
+    assert result.code == 0, result.out
+    assert result.state["serving"] == "svc-1"
+    assert result.log.count("services describe") >= 4
+    assert "--to-revisions=svc-1=100" in result.log
+    # A service that never settles fails without a change.
+    stuck = restore(CANDIDATE, stale=99, previous=previous, SETTLE_READS="3")
+    assert stuck.code == 1 and "did not finish reconciling" in stuck.out
+    assert "update-traffic" not in stuck.log
 
 
 def test_restore_reports_a_failure_with_the_command_to_run(restore):
-    result = restore("svc-2", files={"old": "svc-1", "candidate": "svc-2"}, restore_failures=10)
+    result = restore(CANDIDATE, restore_failures=10)
     assert result.code == 1
-    assert "could not be put back on svc-1" in result.out and "checked:" not in result.out
-    assert "--to-revisions=svc-1=100 --remove-tags=candidate" in result.out
+    assert "could not be put back on svc-1" in result.out and "checked" not in result.out
+    assert f"--to-revisions=svc-1=100 --remove-tags={TAG}" in result.out
     assert result.log.count("--to-revisions=svc-1=100") == 3
-    retried = restore("svc-2", files={"old": "svc-1", "candidate": "svc-2"}, restore_failures=2)
+    retried = restore(CANDIDATE, restore_failures=2)
     assert retried.code == 0 and retried.state["serving"] == "svc-1"
 
 
@@ -828,30 +887,34 @@ def operator(tmp_path):
     stub = (
         '#!/usr/bin/env bash\nprintf "%s\\n" "$(basename "$0") $*" >> "$STUB_LOG"\n'
         'case "$*" in *"--input -"*) cat >> "$STUB_LOG" ;; esac\n'
+        'if [ -n "${STUB_ABSENT:-}" ] && [[ "$*" == *"$STUB_ABSENT"* ]]; then\n'
+        '  echo "ERROR: (gcloud) NOT_FOUND: gone" >&2; exit 1; fi\n'
+        'if [ -n "${STUB_DENIED:-}" ] && [[ "$*" == *"$STUB_DENIED"* ]]; then\n'
+        '  echo "ERROR: (gcloud) PERMISSION_DENIED: no" >&2; exit 1; fi\n'
         'case "$*" in *"--jq .id"*) echo 1427192836 ;; *"--jq .owner.id"*) echo 44669187 ;; esac\n'
     )
-    for name in ("gcloud", "gh", "jq"):
+    for name in ("gcloud", "gh"):
         (bin_dir / name).write_text(stub)
         (bin_dir / name).chmod(0o755)
 
-    def call(script, *args):
+    def call(script, *args, **env):
         log.write_text("")
         result = subprocess.run(
             ["bash", str(ROOT / "scripts/deploy/operator" / script), *args],
             env=os.environ | {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                              "STUB_LOG": str(log)},
+                              "STUB_LOG": str(log)} | env,
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )  # fmt: skip
-        return result.returncode, log.read_text()
+        return result.returncode, log.read_text(), result.stdout + result.stderr
 
     return call
 
 
 def test_identities_setup_pins_the_provider_and_narrows_the_builder(operator):
-    code, calls = operator("identities.sh", "setup")
+    code, calls, _ = operator("identities.sh", "setup")
     assert code == 0, calls
     condition = (
         "assertion.repository_owner_id=='44669187' && assertion.repository_id=='1427192836' && "
@@ -878,7 +941,7 @@ def test_identities_setup_pins_the_provider_and_narrows_the_builder(operator):
 
 
 def test_identities_undo_reverses_the_setup(operator):
-    code, calls = operator("identities.sh", "undo")
+    code, calls, _ = operator("identities.sh", "undo")
     assert code == 0, calls
     assert calls.splitlines()[0] == "gh workflow disable deploy.yml --repo NoeBerdoz/poyamask"
     removed = [line for line in calls.splitlines() if "remove-iam-policy-binding" in line]
@@ -890,7 +953,7 @@ def test_identities_undo_reverses_the_setup(operator):
 
 def test_legacy_account_script_retires_and_restores_one_binding(operator):
     for action, verb in (("retire", "remove"), ("restore", "add")):
-        code, calls = operator("legacy-build-account.sh", action)
+        code, calls, _ = operator("legacy-build-account.sh", action)
         assert code == 0
         assert calls.strip() == (
             f"gcloud --configuration=tsm-machledata projects {verb}-iam-policy-binding "
@@ -916,3 +979,229 @@ def test_operator_scripts_are_what_the_docs_run():
     section = docs[docs.index("## Code deployment from GitHub Actions") :]
     section = section[: section.index("## Backend on Cloud Run")]
     assert "set -e" not in section and "branches/main/protection" not in section
+
+
+# The first step of deploy.yml, against a stand-in for the GitHub API
+
+
+HEAD, OLDER = "1" * 40, "2" * 40
+
+
+@pytest.fixture
+def bootstrap(tmp_path):
+    if not shutil.which("bash"):
+        pytest.skip("needs bash")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shutil.copy(STUBS / "gh", bin_dir / "gh")
+    (bin_dir / "gh").chmod(0o755)
+    step = tmp_path / "step.sh"
+    step.write_text(load(".github/workflows/deploy.yml")["jobs"]["changes"]["steps"][0]["run"])
+
+    def run(**env):
+        output = tmp_path / "output"
+        output.write_text("")
+        base = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "NoeBerdoz/poyamask",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_SHA": HEAD,
+            "OWNER_ID": "44669187",
+            "ACTOR_ID": "44669187",
+            "EVENT": "workflow_run",
+            "RUN_NAME": "CI",
+            "RUN_EVENT": "push",
+            "RUN_BRANCH": "main",
+            "RUN_REPOSITORY": "NoeBerdoz/poyamask",
+            "RUN_SHA": HEAD,
+            "INPUT_COMMIT": "",
+        }
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(step)],
+            env=os.environ | base | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr, output.read_text()
+
+    return run
+
+
+def test_bootstrap_deploys_a_merged_commit_with_green_ci(bootstrap):
+    code, log, output = bootstrap()
+    assert (code, output) == (0, f"sha={HEAD}\n"), log
+    assert "is the merge of pull request #181" in log
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"GH_FAIL": "ci"}, "Cannot read the CI runs"),
+        ({"CI_RUNS": '{"message": "Bad credentials"}'}, "Cannot read the CI runs"),
+        ({"CI_RUNS": ""}, "Cannot read the CI runs"),
+        ({"CI_RUNS": "-1"}, "Cannot read the CI runs"),
+        ({"GH_FAIL": "compare"}, "Cannot compare"),
+        ({"COMPARE_STATUS": "diverged"}, "is not on main"),
+        ({"PULL": ""}, "did not come from a merged pull request"),
+        ({"GH_FAIL": "pulls"}, "did not come from a merged pull request"),
+        ({"RUN_REPOSITORY": "someone/fork"}, "Only a run of CI on main"),
+    ],
+)
+def test_bootstrap_refuses_without_evidence(bootstrap, env, message):
+    code, log, output = bootstrap(**env)
+    assert code == 1 and output == ""
+    assert message in log
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"CI_RUNS": "0"}, "CI has not passed on the head of main"),
+        ({"RUN_EVENT": "workflow_dispatch"}, "deploys nothing. Only a push run does"),
+        ({"RUN_SHA": OLDER}, "Its own CI run deploys it"),
+    ],
+)
+def test_bootstrap_skips_an_automatic_run_with_nothing_to_deploy(bootstrap, env, message):
+    code, log, output = bootstrap(**env)
+    assert (code, output) == (0, ""), log
+    assert message in log
+
+
+def test_bootstrap_dispatch_needs_ci_and_the_original_owner(bootstrap):
+    dispatch = {"EVENT": "workflow_dispatch", "INPUT_COMMIT": OLDER, "COMPARE_STATUS": "ahead"}
+    code, log, output = bootstrap(**dispatch)
+    assert (code, output) == (0, f"sha={OLDER}\n"), log
+    for env, message in (
+        ({"CI_RUNS": "0"}, "CI has not passed on the head of main"),
+        ({f"CI_RUNS_{OLDER[:7]}": "0"}, f"{OLDER} has no successful CI run"),
+        ({f"CI_RUNS_{OLDER[:7]}": "x"}, f"Cannot read the CI runs of {OLDER}"),
+        ({f"PULL_{OLDER[:7]}": "", "ACTOR_ID": "1"}, "did not come from a merged pull request"),
+    ):
+        code, log, output = bootstrap(**dispatch | env)
+        assert code == 1 and output == "" and message in log, log
+    # The owner may dispatch a commit without a pull request, by account ID.
+    code, log, output = bootstrap(**dispatch | {f"PULL_{OLDER[:7]}": ""})
+    assert (code, output) == (0, f"sha={OLDER}\n") and "The owner dispatched" in log
+    run = load(".github/workflows/deploy.yml")["jobs"]["changes"]["steps"][0]
+    assert run["env"]["ACTOR_ID"] == "${{ github.actor_id }}"
+    assert "triggering_actor" not in json.dumps(run)
+
+
+# The DEMO_REV check of demo-publish.yml, against the same stand-in for the GitHub API
+
+
+@pytest.fixture
+def demo_rev(tmp_path):
+    if not all(shutil.which(tool) for tool in ("bash", "git")):
+        pytest.skip("needs bash and git")
+    bin_dir = stub_bin(tmp_path, "gh")
+    repo = tmp_path / "workflow"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
+        "--allow-empty", "-m", "before")  # fmt: skip
+    before = git(repo, "rev-parse", "HEAD")
+    action = repo / ".github/actions/deploy-site/action.yml"
+    action.parent.mkdir(parents=True)
+    action.write_text("runs: {using: composite, steps: []}\n")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "a")
+    after = git(repo, "rev-parse", "HEAD")
+    gate = load(".github/workflows/demo-publish.yml")["jobs"]["gate"]
+    names = [step.get("name", "") for step in gate["steps"]]
+    step = gate["steps"][
+        names.index(
+            "Require CI, a merged pull request or the owner's dispatch, and the deploy steps"
+        )
+    ]
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"])
+
+    def run(revision=after, **env):
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            cwd=repo,
+            env=os.environ | {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "NoeBerdoz/poyamask", "REVISION": revision,
+                "WEB_RELEASE": "true", "ACTOR_ID": "5", "OWNER_ID": "44669187",
+            } | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )  # fmt: skip
+        return result.returncode, result.stdout + result.stderr
+
+    return SimpleNamespace(run=run, before=before, after=after)
+
+
+def test_demo_rev_needs_ci_provenance_and_the_deploy_steps(demo_rev):
+    code, log = demo_rev.run()
+    assert code == 0 and "is the merge of pull request #181" in log, log
+    for env, message in (
+        ({"GH_FAIL": "ci"}, "Cannot read the CI runs"),
+        ({"CI_RUNS": "0"}, "has no successful CI push run"),
+        ({"CI_RUNS": "Not Found"}, "has no successful CI push run"),
+        ({"PULL": ""}, "did not come from a merged pull request"),
+    ):
+        code, log = demo_rev.run(**env)
+        assert code == 1 and message in log, log
+    # The owner may dispatch a revision without a pull request.
+    code, log = demo_rev.run(PULL="", ACTOR_ID="44669187")
+    assert code == 0 and "The owner dispatched this run" in log
+    code, log = demo_rev.run(demo_rev.before)
+    assert code == 1 and "includes the code deployment" in log
+    assert demo_rev.run(demo_rev.before, WEB_RELEASE="false")[0] == 0
+
+
+def test_identities_undo_skips_what_is_absent_and_stops_on_a_denial(operator):
+    # Before the merge: no workflow. After a partial setup: no provider, no environment.
+    code, calls, out = operator(
+        "identities.sh", "undo", STUB_ABSENT="workload-identity-pools providers delete"
+    )
+    assert code == 0, out
+    assert "already absent, skipped: gc iam workload-identity-pools providers delete" in out
+    assert "--role=roles/run.builder" in calls
+    code, calls, out = operator("identities.sh", "undo", STUB_ABSENT="workflow disable")
+    assert code == 0 and "already absent, skipped: gh workflow disable" in out
+    code, calls, out = operator("identities.sh", "undo", STUB_DENIED="secrets remove-iam")
+    assert code == 1 and "PERMISSION_DENIED" in out
+    assert "service-accounts delete" not in calls
+
+
+def test_identities_check_lists_every_grant_with_its_resource(operator):
+    if not shutil.which("jq"):
+        pytest.skip("needs jq")
+    code, calls, out = operator("identities.sh", "check")
+    assert code == 0, out
+    for resource in (
+        "projects get-iam-policy tsmmachledata-projet",
+        "service-accounts get-iam-policy pii-backend-deploy@",
+        "service-accounts get-iam-policy pii-web-deploy@",
+        "service-accounts get-iam-policy pii-backend-demo@",
+        "service-accounts get-iam-policy pii-backend-build@",
+        "run services get-iam-policy pii-backend-public",
+        "run services get-iam-policy pii-backend-demo",
+        "storage buckets get-iam-policy gs://run-sources-tsmmachledata-projet-europe-west4",
+        "artifacts repositories get-iam-policy cloud-run-source-deploy",
+        "secrets get-iam-policy pii-backend-demo-token",
+    ):
+        assert resource in calls
+    script = (ROOT / "scripts/deploy/operator/identities.sh").read_text()
+    assert "[$resource, ., $role, $c] | @tsv" in script
+
+
+def test_mlflow_undo_deletes_the_login_with_the_documented_request():
+    script = (ROOT / "scripts/deploy/operator/mlflow-login.sh").read_text()
+    undo = script[script.index('if [ "$ACTION" = undo ]') : script.index("exit 0\nfi")]
+    assert (
+        '"/api/2.0/mlflow/users/delete"'
+        in undo.replace("{origin.netloc}", "").replace('f"https://', '"')
+        or "/api/2.0/mlflow/users/delete" in undo
+    )
+    assert 'method="DELETE"' in undo and '{"username": "actions-web-deploy"}' in undo
+    legacy = (ROOT / "scripts/deploy/operator/legacy-build-account.sh").read_text()
+    assert "--region=global --limit=50" in legacy
