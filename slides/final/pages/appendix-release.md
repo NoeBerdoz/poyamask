@@ -6,7 +6,7 @@ source: 'NoeBerdoz/poyamask#67 (comments of December 6th and 7th), NoeBerdoz/poy
 # The gate and the champion rule, every number
 
 <script setup>
-import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS } from '../data/gate'
+import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS, CHAMPION_RUN, DESKTOP_DUEL } from '../data/gate'
 import { FOUNDING_CI, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED, PAIRED_PASS_CONFIRMED, PAIRED_PASS_RUN, PAIRED_PASS } from '../data/champion'
 import { fmtCount, pct } from '../data/util'
 </script>
@@ -14,7 +14,7 @@ import { fmtCount, pct } from '../data/util'
 <div class="appx">
 
 <div class="atable gt-table">
-  <div class="caption">Demo scenario</div><div class="caption num">T2-dev recall</div><div class="caption">Gate</div><div class="caption num">Actions run</div>
+  <div class="caption">Demo scenario, December 5th and 6th</div><div class="caption num">T2-dev recall</div><div class="caption">Gate</div><div class="caption num">Actions run</div>
   <template v-for="g in GATE_CASES" :key="g.id">
     <div>{{ g.model }}</div>
     <div class="num">{{ g.recall ? fmtCount(g.recall) : 'no results' }}</div>
@@ -30,8 +30,8 @@ import { fmtCount, pct } from '../data/util'
 <div class="cols notes">
 <div>
 
-- The demonstration floor is {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on December 7th: p95 12’201 ms, over the 10’000 ms limit.
-- Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checks a pass at or above the floor for the exact file.
+- Until December 9th, a model passed the demo gate at or above the floor of {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration, and a person approved each publication. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on December 7th: p95 12’201 ms, over the 10’000 ms limit.
+- Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checked a pass at or above the floor for the exact file. Since December 9th, it compares each new model with the champion in the same run, without approval: run {{ CHAMPION_RUN }}, {{ fmtCount(DESKTOP_DUEL.challenger) }} against {{ fmtCount(DESKTOP_DUEL.champion) }}.
 
 </div>
 <div>

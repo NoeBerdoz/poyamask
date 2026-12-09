@@ -33,7 +33,7 @@ Time one real read-through aloud, with the clicks, and write it here:
 measured read-through: [to measure].
 The order tells one story: what we built, the big picture, how we built the model step by step
 (each step as MLOps: versioned data, a cloud job, MLflow, a check), how a model reaches the
-laptop through the gate, and what came out. The app comes first, so the audience sees what we
+laptop and the browser through the gate, and what came out. The app comes first, so the audience sees what we
 built before how.
 Every number comes from data/*.ts, which names the source file and line of each one.
 The pages after Questions are a reader appendix: not presented.
@@ -89,6 +89,10 @@ src: ./pages/appendix-mlops.md
 
 ---
 src: ./pages/appendix-gate-delivery.md
+---
+
+---
+src: ./pages/appendix-web.md
 ---
 
 ---

@@ -32,7 +32,7 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 - V1: {{ TEACHER_V1.rows }} public rows, {{ TEACHER_V1.epochs }} epochs. It lost {{ V1_WRONG.lost }} T2-dev values the published model found, {{ V1_WRONG.lostInTables }} in CSV tables. V2: {{ TEACHER_V2.replaced }} rows became tables and extracts, each row trains only its source's labels, {{ TEACHER_V2.epochs }} epoch, {{ TEACHER_V2.labels }} labels at {{ TEACHER_V2.cutoff }}. No single cause claimed.
 
 ### Tracking and cost
-- MLflow runs on a free-tier e2-micro machine. {{ MLFLOW_TEXT }}
+- MLflow runs on an e2-medium machine since December 8th. {{ MLFLOW_TEXT }}
 - Student phase, December 2nd to 3rd: {{ STUDENT_PHASE_BILL.gross }} gross, {{ STUDENT_PHASE_BILL.net }} after education credits ({{ CREDITS }} in total).
 - The project, {{ PROJECT_COST.from }} to {{ PROJECT_COST.to }}: {{ '$' + PROJECT_COST.grossUsd }} gross on Google Cloud (Vertex AI {{ PROJECT_COST.vertexUsd }}, Compute Engine {{ PROJECT_COST.computeUsd }}, the rest under 1), fully covered by {{ PROJECT_COST.coveredBy }}.
 
@@ -41,4 +41,5 @@ const MLFLOW_TEXT = MLFLOW_PARTS.map((p) => `${p.title} (${p.tool}): ${p.what}`)
 
 <!--
 Appendix for readers, not presented. Numbers from data/cloud.ts, data/mlflow.ts, data/cost.ts and data/build.ts.
+The MLflow machine: an e2-medium (2 shared vCPUs, 4 GB of memory) since December 8th. It started as a free-tier e2-micro and was resized because version searches took about 9 s while gate runs used it (docs/architecture.md).
 -->

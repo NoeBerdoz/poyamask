@@ -1,12 +1,14 @@
 ---
 eyebrow: Appendix for readers
-source: 'docs/test-set-decision.md (T2-dev), params.yaml (quality_gate), .github/workflows/demo-publish.yml, docs/model-registry.md (Delivery).'
+source: 'docs/test-set-decision.md (T2-dev), docs/demonstration.md (9 December 2026), docs/model-registry.md (The champion alias, Delivery), demo-publish.yml, rollback.yml.'
 ---
 
 # The gate and delivery, in words
 
 <script setup>
 import { T2_DEV } from '../data/testset'
+import { CHAMPION_RUN, DESKTOP_DUEL } from '../data/gate'
+import { fmtCount } from '../data/util'
 </script>
 
 <div class="appx cols">
@@ -20,13 +22,15 @@ import { T2_DEV } from '../data/testset'
 </div>
 <div>
 
-### From a PASS to the laptop
-- Publication waits for a person's approval in the GitHub environment `demo-publish`. A test cannot see everything, so someone checks the result and the file before anything reaches users.
-- The backend offers a version only with a PASS for the same archive SHA-256. Its download link is signed and valid 15 minutes. The app checks size and SHA-256, checks that the model loads, and keeps the last good version.
+### From a PASS to the users
+- Since December 9th, no person approves a model. In one run, the gate scores the new model and the champion, the model in use. The new model needs recall and character precision each at least the champion's. A tie passes.
+- On a PASS, MLflow's alias `champion` moves to the new version. Each channel has its own champion: `pii-student-demo` for the app, `pii-student-web` for the web. First run: {{ CHAMPION_RUN }}, {{ fmtCount(DESKTOP_DUEL.challenger) }} against {{ fmtCount(DESKTOP_DUEL.champion) }}.
+- People review the code in pull requests. If something goes wrong, a person starts the rollback workflow, which moves the alias back to an earlier version.
+- The backend offers only the version the alias names. Its download link is signed and valid 15 minutes. The app checks size and SHA-256 and that the model loads, and keeps the last good version.
 
 </div>
 </div>
 
 <!--
-Appendix for readers, not presented. Numbers from data/testset.ts. The facts of the former gate-rules and registry slides.
+Appendix for readers, not presented. Numbers from data/testset.ts and data/gate.ts. The facts of the former gate-rules and registry slides. Until December 9th a person approved each publication in the GitHub environment demo-publish, after a fixed floor of 837/1,080.
 -->
