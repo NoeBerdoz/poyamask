@@ -415,6 +415,8 @@ def _publish(
         evidence = _evidence(
             client, policy, gate_run_id, digest, identity=identity, require_rule=required
         )
+        if required:
+            _require_current_champion(client, gate_run_id, params)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -468,6 +470,18 @@ def _publish(
                 "Check whether the request finished before retrying the same publication"
             ) from None
         return _verify_version(client, version, source, version_tags)
+
+
+def _require_current_champion(client: MlflowClient, gate_run_id: str, params: Path) -> None:
+    """Refuse a demo publication whose gate scored another champion than the current one.
+
+    Every writer of pii-student-demo goes through here, the workflow and a person alike, so a
+    stale PASS never registers a version (champion.check_current).
+    """
+    try:
+        champion.check_current(client, "desktop", gate_run_id, params)
+    except champion.ChampionError as exc:
+        raise PublicationError(str(exc)) from None
 
 
 def _client() -> MlflowClient:

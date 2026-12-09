@@ -711,6 +711,18 @@ def _web_evidence(
     return training.info.artifact_uri, gate.info.artifact_uri, version_tags
 
 
+def _require_current_champion(client, gate_run_id: str, params: Path) -> None:
+    """Refuse a web publication whose gate scored another champion than the current one.
+
+    Every writer of pii-student-web goes through here, so a stale PASS never registers a
+    version (champion.check_current).
+    """
+    try:
+        champion.check_current(client, CHANNEL, gate_run_id, params)
+    except champion.ChampionError as exc:
+        raise WebDeliveryError(str(exc)) from None
+
+
 def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
     """Register a web PASS archive in pii-student-web. Returns the version and the record."""
     from google.cloud import storage
@@ -730,6 +742,7 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
         digest = sha256_file(snapshot)
         manifest = read_manifest(snapshot, digest)
         evidence = _web_evidence(client, policy, gate_run_id, digest, require_rule=True)
+        _require_current_champion(client, gate_run_id, params)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(REGISTRY_MODEL)

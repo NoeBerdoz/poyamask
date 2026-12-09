@@ -22,6 +22,8 @@ from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 ROOT = Path(__file__).resolve().parents[1]
+# The publisher's current-champion check. The fixture stands it in; one test runs it for real.
+REQUIRE_CURRENT = web._require_current_champion
 DATASET_SHA = "e" * 64
 
 
@@ -312,6 +314,8 @@ def setup(tmp_path, monkeypatch):
         registry.storage, "Client", lambda: SimpleNamespace(bucket=lambda _: bucket)
     )
     client.create_registered_model(web.REGISTRY_MODEL)
+    checked = []
+    monkeypatch.setattr(web, "_require_current_champion", lambda *args: checked.append(args[1]))
 
     def record_gate(verdict="PASS", params_=None, tags=None, status="FINISHED"):
         run_tags = {
@@ -682,3 +686,19 @@ def test_node_staging_and_deploy_checks_when_node_is_available():
         check=False,
     )
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+
+
+def test_every_web_publication_refuses_a_stale_pass(pinned, monkeypatch):
+    setup = pinned
+    first, _ = setup.publish(setup.record_gate())
+    setup.client.set_registered_model_alias(web.REGISTRY_MODEL, champion.ALIAS, first.version)
+    monkeypatch.setattr(web, "_require_current_champion", REQUIRE_CURRENT)
+    # Scored against the bootstrap v1, but v1 is now the alias: another champion, refused.
+    stale = setup.record_gate()
+    with pytest.raises(web.WebDeliveryError, match="Run the gate again"):
+        setup.publish(stale)
+    names = f"name = '{web.REGISTRY_MODEL}'"
+    assert len(setup.client.search_model_versions(names)) == 1
+    current = setup.record_gate(params_={"champion.source": "alias"})
+    version, _ = setup.publish(current)
+    assert int(version.version) == 2

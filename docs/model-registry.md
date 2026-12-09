@@ -78,6 +78,17 @@ publisher reads and writes archive bytes directly in GCS.
 
 ## Publish
 
+The supported writer of `pii-student-demo` and `pii-student-web` is the publish
+jobs of `demo-publish.yml`, which run one at a time in the `demo-model-publish`
+concurrency group shared with `rollback.yml` (the web job also holds
+`hosting-poyamask`). A demo publication through the command below goes through
+the same checks: besides the gate's champion/challenger PASS, it refuses a gate
+whose recorded champion is no longer the current one (`champion.check_current`),
+before it stages or registers anything, in `registry.py` and in
+`web_delivery.publish` alike. It does not move the alias, and it runs outside the
+workflows' concurrency group: use it only for the release target, or when no run
+of the two workflows is in progress.
+
 From the repository root, using its trusted experiment configuration, run:
 
 ```sh
@@ -85,7 +96,7 @@ uv run --locked python -m pii_pseudonymizer.registry \
   --archive .pipeline/model.tar.gz \
   --gate-run-id "<finished gate run ID>" \
   --model student \
-  --target demo
+  --target release
 ```
 
 For a historical gate, extract the Git-tracked `params.yaml` from the approved
