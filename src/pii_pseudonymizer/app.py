@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from python_multipart.multipart import MultipartParser, parse_options_header
@@ -236,6 +236,11 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     def index():
         return page.replace("__SESSION_TOKEN__", token)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        # Browsers ask the root for it, whatever the page links.
+        return FileResponse(WEB / "favicon.ico", media_type="image/x-icon")
 
     @app.get("/api/status")
     def status():
