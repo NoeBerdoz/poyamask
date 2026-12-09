@@ -419,6 +419,27 @@ for (const name of ['notes.txt', 'contacts.csv', 'letter.docx', 'referral.pdf'])
   });
 }
 
+test('a name split across two PDF lines is one person for the LLM', { timeout: 300_000 }, async (t) => {
+  site.answer = scriptedAnswer;
+  // referral.pdf breaks "Zoé" / "Exemple" over two lines, notes.txt writes it on one line.
+  const result = await send({ prompt: 'Compare the two attached files.', files: ['referral.pdf', 'notes.txt'] });
+  await checkMessage(t, result, [...VALUES['referral.pdf'], ...VALUES['notes.txt']]);
+  const tokenAfter = (text, words) => text.match(new RegExp(`${words}\\s*(<[A-Z_]+_\\d+>)`))?.[1];
+  const split = tokenAfter(result.sent, 'our patient');
+  await t.test('both forms are sent as one placeholder', () => {
+    assert.ok(split, `no placeholder after "our patient" in ${JSON.stringify(result.sent.slice(0, 200))}`);
+    assert.equal(tokenAfter(result.sent, 'Patient:'), split, 'the one-line form has the placeholder of the split form');
+    // The first placeholder of the message: the scripted answer uses it.
+    const restored = result.answer.values.find(([chip]) => chip === split)?.[1];
+    assert.equal(restored, 'Zoé Exemple', 'restored on one line');
+  });
+  await t.test('a later message keeps that placeholder', async () => {
+    const next = await send({ prompt: 'Write two lines to Zoé Exemple.', newChat: false });
+    assert.ok(!next.sent.includes('Zoé') && !next.sent.includes('Exemple'), 'the name was sent');
+    assert.equal(tokenAfter(next.sent, 'lines to'), split);
+  });
+});
+
 test('reload uses the stored model', { timeout: 180_000 }, async () => {
   const from = site.requests.length;
   await page.reload();

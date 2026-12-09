@@ -86,20 +86,65 @@ def test_value_found_in_one_text_is_hidden_in_the_others(model):
     assert results == ["Madame <PERSON_1>", "<PERSON_2> a appelé"]
 
 
-def test_value_broken_over_two_lines_is_found(model):
-    """Found, but kept apart from the one-line form, so each comes back exactly (issue #31)."""
+def test_value_broken_over_two_lines_is_one_value(model):
+    """Found across the line break (issue #31), and one person for the LLM: both forms get one
+    placeholder, restored on one line."""
     model(("PERSON", "Marie Dupont"))
     results, mapping = pseudonymize(["Marie\nDupont et Marie Dupont"])
-    assert results == ["<PERSON_1> et <PERSON_2>"]
-    assert mapping == {"<PERSON_1>": "Marie\nDupont", "<PERSON_2>": "Marie Dupont"}
+    assert results == ["<PERSON_1> et <PERSON_1>"]
+    assert mapping == {"<PERSON_1>": "Marie Dupont"}
 
 
-def test_pseudonymize_then_restore_gives_back_the_exact_text(model):
+@pytest.mark.parametrize(
+    "split",
+    ["Marie\nDupont", "Marie \n Dupont", "Marie\tDupont", "Marie\u00a0Dupont", "Marie  Dupont"],
+)
+def test_any_white_space_inside_a_value_gives_one_placeholder(model, split):
+    model(("PERSON", "Marie Dupont"))
+    results, mapping = pseudonymize([f"{split} écrit. Marie Dupont répond.", f"Signé {split}"])
+    assert results == ["<PERSON_1> écrit. <PERSON_1> répond.", "Signé <PERSON_1>"]
+    assert mapping == {"<PERSON_1>": "Marie Dupont"}
+
+
+def test_the_first_form_seen_is_restored_with_one_space(model):
+    model(("PERSON", "Zoé Morand"))
+    results, mapping = pseudonymize(["Patiente Zoé\r\nMorand, puis Zoé Morand."])
+    assert results == ["Patiente <PERSON_1>, puis <PERSON_1>."]
+    assert restore("Bonjour <PERSON_1>.", mapping, results) == ("Bonjour Zoé Morand.", [])
+
+
+def test_different_names_and_cases_keep_their_own_placeholders(model):
+    model(("PERSON", "Marie Dupont"), ("PERSON", "Marie Dupond"))
+    results, mapping = pseudonymize(["Marie\nDupont, Marie Dupond, MARIE  DUPONT et Marie Dupont."])
+    assert results == ["<PERSON_1>, <PERSON_2>, <PERSON_3> et <PERSON_1>."]
+    assert mapping == {
+        "<PERSON_1>": "Marie Dupont",
+        "<PERSON_2>": "Marie Dupond",
+        "<PERSON_3>": "MARIE DUPONT",
+    }
+
+
+@pytest.mark.parametrize("label", ["SECRET", "USERNAME"])
+def test_a_password_keeps_its_exact_spaces(model, label):
+    model((label, "maple  fern"), (label, "maple fern"))
+    texts, mapping = pseudonymize(["Ancien: maple  fern. Nouveau: maple fern."])
+    assert texts == [f"Ancien: <{label}_1>. Nouveau: <{label}_2>."]
+    assert mapping == {f"<{label}_1>": "maple  fern", f"<{label}_2>": "maple fern"}
+    assert restore(f"<{label}_1> puis <{label}_2>", mapping, texts) == (
+        "maple  fern puis maple fern",
+        [],
+    )
+
+
+def test_pseudonymize_then_restore_gives_back_the_text_with_one_space(model):
     model(("PERSON", "Marie Dupont"))
     text = "Marie\nDupont, MARIE  DUPONT et Marie Dupont, Marie Dupont."
     texts, mapping = pseudonymize([text])
-    assert texts == ["<PERSON_1>, <PERSON_2> et <PERSON_3>, <PERSON_3>."]
-    assert restore(texts[0], mapping, texts) == (text, [])
+    assert texts == ["<PERSON_1>, <PERSON_2> et <PERSON_1>, <PERSON_1>."]
+    assert restore(texts[0], mapping, texts) == (
+        "Marie Dupont, MARIE DUPONT et Marie Dupont, Marie Dupont.",
+        [],
+    )
 
 
 def test_same_text_under_two_labels_gets_two_placeholders(monkeypatch):
@@ -482,6 +527,36 @@ def test_a_conversation_keeps_its_placeholders_and_numbers(model):
     again = engine.mask(["Bonjour Marie Dupont"], second.mapping, use_model=False)
     assert again.texts == ["Bonjour <PERSON_1>"]
     assert again.model_calls == 0
+
+
+def test_a_split_value_keeps_the_placeholder_of_an_earlier_message(model):
+    model(("PERSON", "Zoé Morand"))
+    first = engine.mask(["Écris à Zoé Morand."])
+    model()  # the model misses the name now: the search of the earlier value finds it
+    second = engine.mask(
+        ["Lettre de Zoé\nMorand", "Zoé \u00a0Morand"], first.mapping, first.reserved
+    )
+    assert second.texts == ["Lettre de <PERSON_1>", "<PERSON_1>"]
+    assert second.mapping == {"<PERSON_1>": "Zoé Morand"}
+
+
+def test_an_earlier_split_value_is_one_value_with_the_one_line_form(model):
+    model(("PERSON", "Zoé\nMorand"), ("PERSON", "Zoé Morand"))
+    first = engine.mask(["Lettre de Zoé\nMorand"])
+    second = engine.mask(["Et Zoé Morand ?"], first.mapping, first.reserved)
+    assert first.mapping == second.mapping == {"<PERSON_1>": "Zoé Morand"}
+    assert second.texts == ["Et <PERSON_1> ?"]
+
+
+def test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first(model):
+    """An earlier version gave "Zoé\\nMorand" and "Zoé Morand" two placeholders. Each keeps
+    its own, and a new spelling gets the one given first."""
+    known = {"<PERSON_1>": "Zoé\nMorand", "<PERSON_2>": "Zoé Morand"}
+    masked = engine.mask(
+        ["Zoé\nMorand", "Zoé Morand", "Zoé\tMorand"], known, {"PERSON_2"}, use_model=False
+    )
+    assert masked.texts == ["<PERSON_1>", "<PERSON_2>", "<PERSON_1>"]
+    assert masked.mapping == known
 
 
 def test_a_placeholder_typed_after_it_was_given_is_replaced_too(model):
