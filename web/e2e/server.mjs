@@ -66,6 +66,11 @@ export async function startSite(root) {
     answer: () => 'Done.',
     // A served file name to corrupt (one byte flipped in its middle), or null.
     corrupt: null,
+    // { file, ms }: hold the response of a served file name for ms before its first byte, as a
+    // cold CDN edge does while it fetches the file from origin. Or null.
+    slowStart: null,
+    // How many responses are held now.
+    held: 0,
     url: null,
   };
   const server = createServer((request, response) => {
@@ -106,6 +111,15 @@ export async function startSite(root) {
         bytes[bytes.length >> 1] ^= 0xff;
       }
       const type = headersFor(path)['Content-Type'] ?? TYPES[extname(file)] ?? 'application/octet-stream';
+      const slow = site.slowStart;
+      if (slow && path.endsWith(`/${slow.file}`)) {
+        site.held++;
+        setTimeout(() => {
+          site.held--;
+          send(200, bytes, type, { 'Content-Length': bytes.length });
+        }, slow.ms);
+        return;
+      }
       send(200, bytes, type, { 'Content-Length': bytes.length });
     } catch {
       send(404, 'Not found', 'text/plain');

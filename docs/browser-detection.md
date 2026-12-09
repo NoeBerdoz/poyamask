@@ -465,7 +465,8 @@ local stand-in that answers with Markdown and with placeholders in bold, in list
 side, repeated and at line starts. No prompt leaves the machine.
 
 The scenarios: no model on the first visit (Send points at the model card and sends nothing), a corrupted model download
-refused, the install with its progress, a typed prompt with names and an AVS number, a TXT,
+refused, the install with its progress after a first byte held for 11.5 s (the waiting state, then
+the percentage), a typed prompt with names and an AVS number, a TXT,
 CSV, DOCX and PDF attachment (a name split across two PDF lines, accents, punctuation, two
 names side by side), the PDF with the split name and a file with the same name on one line
 (one placeholder for both, kept in the next message), a reload that loads the stored model, the light and dark themes, a
