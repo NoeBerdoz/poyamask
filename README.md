@@ -84,7 +84,7 @@ flowchart TB
 
 ### How code reaches production
 
-`deploy.yml` runs when CI passes on `main`. It deploys a commit only when that commit is the merge of a pull request with green CI. A direct push to `main` deploys only if the owner starts the run himself. It deploys the two Cloud Run backends, `pii-backend-public` for the web app and `pii-backend-demo` for the laptop app's demo channel, each as a staged revision that must pass a probe before it gets traffic. Then it deploys the site with the commit's code and the model the site already serves.
+`deploy.yml` runs when CI passes on `main`. It deploys a commit only when that commit is the merge of a pull request with green CI. A direct push to `main` deploys only if the owner starts the run. It deploys the two Cloud Run backends, `pii-backend-public` for the web app and `pii-backend-demo` for the laptop app's demo channel, each as a staged revision that must pass a probe before it gets traffic. Then it deploys the site with the commit's code and the model the site already serves.
 
 The code deployment never registers, promotes or chooses a model. It checks that the live site serves the web champion and stops if not. The release backend `pii-backend` is still deployed by hand. To go back to older code, start **Deploy code** by hand with the SHA of an older `main` commit. Details are in [gcp-setup.md](docs/gcp-setup.md#code-deployment-from-github-actions).
 
