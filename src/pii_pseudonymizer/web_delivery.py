@@ -14,13 +14,20 @@ this order:
     python -m pii_pseudonymizer.web_delivery publish --archive <a> --gate-run-id <id> ...
     python -m pii_pseudonymizer.web_delivery fetch-published <record> <out>
 
+The code deployment (.github/workflows/deploy.yml) redeploys the site with new code and the
+model that is already published:
+
+    python -m pii_pseudonymizer.web_delivery fetch-current --served-sha256 <live archive>
+        --record <out> --out <archive>
+
 `export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
 the committed export code and the documented variant (int8 weights, one scale per output
 column, float compute). `score` scores that exact archive on frozen T2-dev with native ONNX
 Runtime at graph optimization `basic`, the path the browser runs. `record` applies WEB_RULE
 and records the verdict in the gate experiment. `publish` registers a PASS archive in
 `pii-student-web` after the human approval, and `fetch-published` gives the deploy job the
-exact registered bytes. docs/browser-detection.md explains the rule.
+exact registered bytes. `fetch-current` finds the version of the archive the live site serves,
+rechecks it as `publish` does, and downloads it. docs/browser-detection.md explains the rule.
 """
 
 from __future__ import annotations
@@ -46,6 +53,8 @@ from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 REGISTRY_MODEL = "pii-student-web"
+# The alias the model workflow points at the version a channel must serve, when it exists.
+CHAMPION_ALIAS = "champion"
 CHANNEL = "web"
 PROFILE = "demonstration"
 STUDENT = DELIVERED
@@ -779,8 +788,8 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
     return version, publication
 
 
-def fetch_published(publication: dict, out: Path) -> None:
-    """Download the registered generation and check it against the registry record."""
+def _download(publication: dict, out: Path) -> dict:
+    """Download the recorded generation, check it against its SHA-256 and return its manifest."""
     from google.cloud import storage
 
     digest = publication.get("archive_sha256", "")
@@ -804,9 +813,140 @@ def fetch_published(publication: dict, out: Path) -> None:
             str(downloaded), raw_download=True, if_generation_match=number
         )
         manifest = read_manifest(downloaded, digest)
-        if manifest["files"] != publication.get("files"):
+        if "files" in publication and manifest["files"] != publication["files"]:
             raise WebDeliveryError("The registered archive's files differ from the record")
         downloaded.replace(out)
+    return manifest
+
+
+def fetch_published(publication: dict, out: Path) -> None:
+    """Download the registered generation and check it against the registry record."""
+    if not isinstance(publication.get("files"), dict):
+        raise WebDeliveryError("The publication record does not list the archive's files")
+    _download(publication, out)
+
+
+# The published version, for the code deployment
+
+
+def _deliverable(client, policy, version) -> dict | None:
+    """The publication record of a version the demo gate still approves, or None.
+
+    Applies the publication's own checks again: a READY version that is not archived, whose
+    web gate run still records PASS for its SHA-256 under the approved params.yaml, and whose
+    source, run and tags are the ones `publish` registered.
+    """
+    from pii_pseudonymizer import registry
+
+    tags = version.tags
+    digest, generation = tags.get("model_sha256", ""), tags.get("archive_generation", "")
+    if (
+        version.name != REGISTRY_MODEL
+        or version.status != "READY"
+        or version.current_stage == "Archived"
+        or not _SHA256.fullmatch(digest)
+        or not re.fullmatch(r"[1-9][0-9]*", generation)
+    ):
+        return None
+    try:
+        training_root, gate_root, evidence = _web_evidence(
+            client, policy, tags.get("gate_run_id", ""), digest
+        )
+        bucket_name, _ = registry._gcs_path(training_root)
+        if registry._gcs_path(gate_root)[0] != bucket_name:
+            return None
+        archive_uri = f"gs://{bucket_name}/{object_name(digest)}"
+        registry._verify_version(
+            client,
+            version,
+            archive_uri.removesuffix("/model.tar.gz"),
+            evidence | {"archive_uri": archive_uri, "archive_generation": generation},
+        )
+    except (WebDeliveryError, registry.PublicationError):
+        return None
+    return {
+        "registered_model": REGISTRY_MODEL,
+        "version": int(version.version),
+        "archive_sha256": digest,
+        "archive_uri": archive_uri,
+        "archive_generation": generation,
+        "gate_run_id": tags["gate_run_id"],
+        "gate_git_sha": evidence["gate.git_sha"],
+    }
+
+
+def _champion(client):
+    """The version the `champion` alias of pii-student-web names, or None without the alias."""
+    from mlflow.exceptions import MlflowException
+
+    try:
+        return client.get_model_version_by_alias(REGISTRY_MODEL, CHAMPION_ALIAS)
+    except MlflowException as exc:
+        # MLflow answers INVALID_PARAMETER_VALUE "Registered model alias ... not found."
+        if exc.error_code == "INVALID_PARAMETER_VALUE" and "not found" in str(exc.message):
+            return None
+        raise
+
+
+def served_publication(client, served_sha256: str, params: Path = PARAMS) -> dict:
+    """The approved pii-student-web version of the archive the live site serves.
+
+    A code deployment never chooses a model: it keeps the one the site serves, after checking
+    that a version of pii-student-web registered it and that its web gate still approves it,
+    with the checks of `publish`. When the registry has a `champion` alias, it must name that
+    same archive. Anything else stops the deployment.
+    """
+    from pii_pseudonymizer import registry
+
+    if not _SHA256.fullmatch(served_sha256 or ""):
+        raise WebDeliveryError("Pass the SHA-256 of the archive the live site serves")
+    try:
+        policy = registry._approved_policy(params, PROFILE)
+    except registry.PublicationError as exc:
+        raise WebDeliveryError(str(exc)) from None
+    found = None
+    token = None
+    while found is None:
+        versions = client.search_model_versions(
+            f"name = '{REGISTRY_MODEL}'", order_by=["version_number DESC"], page_token=token
+        )
+        for version in versions:
+            if version.tags.get("model_sha256") != served_sha256:
+                continue
+            if found := _deliverable(client, policy, version):
+                break
+            print(f"Skipped {REGISTRY_MODEL} version {version.version}: its checks failed.")
+        token = versions.token
+        if not token:
+            break
+    if found is None:
+        raise WebDeliveryError(
+            f"The live site serves archive {served_sha256}, which no approved "
+            f"{REGISTRY_MODEL} version registers. Nothing was deployed. Publish the model "
+            "with demo-publish.yml"
+        )
+    champion = _champion(client)
+    if champion is not None and champion.tags.get("model_sha256") != served_sha256:
+        raise WebDeliveryError(
+            f"The live site serves archive {served_sha256}, but the {CHAMPION_ALIAS} alias of "
+            f"{REGISTRY_MODEL} names version {champion.version}. Nothing was deployed. Deliver "
+            "the champion to the site with the model workflow first"
+        )
+    found["champion"] = champion is not None
+    return found
+
+
+def fetch_current(
+    client, out: Path, record: Path, served_sha256: str, params: Path = PARAMS
+) -> dict:
+    """Download the version the site serves and write its publication record, files included."""
+    _new_file(record)
+    publication = served_publication(client, served_sha256, params)
+    manifest = _download(publication, out)
+    publication["files"] = manifest["files"]
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(publication, indent=2) + "\n", encoding="utf-8")
+    return publication
 
 
 def _client():
@@ -841,6 +981,10 @@ def main(argv: list[str] | None = None) -> None:
     fetching = commands.add_parser("fetch-published", help="download the registered archive")
     fetching.add_argument("record", type=Path)
     fetching.add_argument("out", type=Path)
+    current = commands.add_parser("fetch-current", help="download the version the site serves")
+    current.add_argument("--record", type=Path, required=True)
+    current.add_argument("--out", type=Path, required=True)
+    current.add_argument("--served-sha256", required=True, help="the archive the site serves")
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -880,6 +1024,24 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"models:/{REGISTRY_MODEL}/{version.version}")
             case "fetch-published":
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
+            case "fetch-current":
+                publication = fetch_current(_client(), args.out, args.record, args.served_sha256)
+                _append(
+                    "GITHUB_STEP_SUMMARY",
+                    "\n".join(
+                        [
+                            "## Web model the site keeps serving",
+                            "",
+                            f"- Version: `models:/{REGISTRY_MODEL}/{publication['version']}`",
+                            f"- Archive SHA-256: `{publication['archive_sha256']}`",
+                            f"- Web gate run: `{publication['gate_run_id']}`",
+                            f"- Web gate commit: `{publication['gate_git_sha']}`",
+                            "- Champion alias: "
+                            + ("names this archive" if publication["champion"] else "not set"),
+                        ]
+                    ),
+                )
+                print(json.dumps({k: v for k, v in publication.items() if k != "files"}))
     except WebDeliveryError as exc:
         parser.exit(1, f"Web delivery failed. {exc}\n")
     except subprocess.CalledProcessError as exc:

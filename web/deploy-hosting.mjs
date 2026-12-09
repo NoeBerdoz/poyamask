@@ -6,6 +6,7 @@
 //
 //   node web/deploy-hosting.mjs --publication <record.json> [--dir web/.hosting]
 //     [--config web/firebase.json] [--dry-run] [--message <text>] [--served-out <file>]
+//     [--expect-release <live release name>]
 //   node web/deploy-hosting.mjs --publication <record.json> --verify-only [--origin <url>]
 //
 // Before any request, the staged folder must hold exactly the published files: one
@@ -16,15 +17,27 @@
 // After the release, the command fetches the live page, src/approved.js, the four model
 // files and pdf.js's worker, and checks them: index.html against the staged page, approved.js
 // and the archive files against the record, tokenizer_config.json and the worker against
-// their pins. Errors name a fixed
-// operation and an HTTP status, never a response body.
+// their pins. If that check fails, the command releases the version that was live before,
+// checks that the live channel serves it again, and fails. --expect-release refuses the deploy
+// when the live release is no longer the one the caller read. Errors name a fixed operation and
+// an HTTP status, never a response body.
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 import { APPROVED } from './browser/src/approved.js';
-import { approvedModule, checkRecord, PDFJS_WORKER, Refused, sha256Bytes, verifyStaged, WEB } from './hosting.mjs';
+import {
+  approvedModule,
+  checkRecord,
+  PDFJS_WORKER,
+  Refused,
+  releaseMessage,
+  restoreMessage,
+  sha256Bytes,
+  verifyStaged,
+  WEB,
+} from './hosting.mjs';
 
 const API = 'https://firebasehosting.googleapis.com/v1beta1';
 
@@ -36,6 +49,7 @@ const { values: args } = parseArgs({
     origin: { type: 'string' },
     message: { type: 'string', default: '' },
     'served-out': { type: 'string' },
+    'expect-release': { type: 'string' },
     'quota-project': { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
     'verify-only': { type: 'boolean', default: false },
@@ -89,7 +103,7 @@ async function gzippedFiles(folder) {
 class HostingError extends Error {}
 
 const VERSION_NAME = /^sites\/[a-z0-9-]+\/versions\/[A-Za-z0-9_-]+$/;
-const RELEASE_NAME = /^sites\/[a-z0-9-]+\/releases\/[A-Za-z0-9_-]+$/;
+const RELEASE_NAME = /^sites\/[a-z0-9-]+\/(?:channels\/live\/)?releases\/[A-Za-z0-9_-]+$/;
 const UPLOAD_URL = /^https:\/\/upload-firebasehosting\.googleapis\.com\/upload\/sites\/[a-z0-9-]+\/versions\/[A-Za-z0-9_-]+\/files$/;
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -134,10 +148,42 @@ function expect(operation, value, pattern) {
   return value;
 }
 
-async function deploy(site, config, staged, message, apiBase) {
-  const token = process.env.HOSTING_ACCESS_TOKEN;
-  if (!token) throw new Refused('Set HOSTING_ACCESS_TOKEN to an OAuth access token for Firebase Hosting.');
-  const api = client(token, args['quota-project']);
+/** The release of the live channel: its name, its version and its message, or null. */
+async function liveChannel(api, apiBase, site) {
+  const channel = await api('get live channel', 'GET', `${apiBase}/sites/${site}/channels/live`);
+  const release = channel.release;
+  if (release === undefined || release === null) return null;
+  return {
+    name: expect('get live channel', release.name, RELEASE_NAME),
+    version: expect('get live channel', release.version?.name, VERSION_NAME),
+    message: typeof release.message === 'string' ? release.message : '',
+  };
+}
+
+/** Release the version that was live before, then check that the live channel serves it. */
+async function restore(api, apiBase, site, previous, attempts) {
+  try {
+    await api(
+      'restore release',
+      'POST',
+      `${apiBase}/sites/${site}/releases?versionName=${encodeURIComponent(previous.version)}`,
+      // The earlier message keeps its "commit <sha>": deploy.yml reads it back.
+      { message: restoreMessage(previous.message) },
+    );
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      if ((await liveChannel(api, apiBase, site))?.version === previous.version) return;
+      if (attempt < attempts) await new Promise((done) => setTimeout(done, Number(args['retry-ms'])));
+    }
+    throw new HostingError('restore release: the live channel serves another version');
+  } catch (error) {
+    const reason = error instanceof HostingError ? error.message : 'request failed';
+    throw new HostingError(
+      `The live check failed and the restore failed (${reason}). Release ${previous.version} by hand.`,
+    );
+  }
+}
+
+async function deploy(api, site, config, staged, message, apiBase) {
   const created = await api('create version', 'POST', `${apiBase}/sites/${site}/versions`, { config });
   const version = expect('create version', created.name, VERSION_NAME);
   const populated = await api('populate files', 'POST', `${apiBase}/${version}:populateFiles`, { files: staged.files });
@@ -158,7 +204,7 @@ async function deploy(site, config, staged, message, apiBase) {
     'create release',
     'POST',
     `${apiBase}/sites/${site}/releases?versionName=${encodeURIComponent(version)}`,
-    { message: message.slice(0, 512) },
+    { message },
   );
   return {
     version,
@@ -254,8 +300,25 @@ async function main() {
   const label = publication.registered_model
     ? `${publication.registered_model} v${publication.version}, archive ${publication.archive_sha256}, gate ${publication.gate_run_id}`
     : `archive ${publication.archive_sha256}`;
-  const released = await deploy(site, hostingConfig(firebase), staged, [label, args.message].filter(Boolean).join('. '), args.api);
-  const live = await verifyLive(origin, publication, folder, Number(args.attempts));
+  // Checked before any request: Hosting refuses a release message over 255 characters.
+  const message = releaseMessage(label, args.message);
+  const token = process.env.HOSTING_ACCESS_TOKEN;
+  if (!token) throw new Refused('Set HOSTING_ACCESS_TOKEN to an OAuth access token for Firebase Hosting.');
+  const api = client(token, args['quota-project']);
+  const previous = await liveChannel(api, args.api, site);
+  if (args['expect-release'] !== undefined && (previous?.name ?? '') !== args['expect-release']) {
+    throw new Refused('The live release changed since the served model was read. Nothing was deployed.');
+  }
+  const released = await deploy(api, site, hostingConfig(firebase), staged, message, args.api);
+  let live;
+  try {
+    live = await verifyLive(origin, publication, folder, Number(args.attempts));
+  } catch (error) {
+    const reason = error instanceof Refused ? error.message : 'request failed';
+    if (!previous) throw new Refused(`${reason} No earlier release to restore: check the site by hand.`);
+    await restore(api, args.api, site, previous, Number(args.attempts));
+    throw new Refused(`${reason} The earlier version ${previous.version} is live again.`);
+  }
   const served = { ...summary, ...released, live };
   if (args['served-out']) await writeFile(resolve(args['served-out']), `${JSON.stringify(served, null, 2)}\n`);
   console.log(JSON.stringify(served, null, 2));

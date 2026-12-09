@@ -65,6 +65,8 @@ jobs:
     environment: training-gate
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
@@ -95,14 +97,45 @@ jobs:
             exit 1
           fi
           printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+      # Before the gate and the approval: publish-web releases the site with DEMO_REV's code
+      # and its shared deploy steps, so a revision that cannot be released stops here.
+      - name: Require CI, a merged pull request or the owner's dispatch, and the deploy steps
+        working-directory: workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.revision.outputs.sha }}
+          WEB_RELEASE: ${{ inputs.scenario == 'publish-delivered-student' && inputs.web }}
+          # The account that started the run: on a re-run, still the original dispatcher.
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          refuse() { echo "::error::$1"; exit 1; }
+          runs=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+            refuse "Cannot read the CI runs of DEMO_REV $REVISION."
+          [[ $runs =~ ^[1-9][0-9]*$ ]] ||
+            refuse "DEMO_REV $REVISION has no successful CI push run on main."
+          if pr=$(gh api "$api/commits/$REVISION/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$REVISION\") | .number][0] // empty") &&
+              [ -n "$pr" ]; then
+            echo "DEMO_REV $REVISION is the merge of pull request #$pr."
+          elif [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]; then
+            echo "::notice::DEMO_REV $REVISION has no merged pull request. The owner dispatched this run."
+          else
+            refuse "DEMO_REV $REVISION did not come from a merged pull request. The owner can dispatch this run."
+          fi
+          if [ "$WEB_RELEASE" = true ] &&
+              ! git cat-file -e "$REVISION:.github/actions/deploy-site/action.yml" 2>/dev/null; then
+            refuse "Set DEMO_REV to a main commit that includes the code deployment (.github/actions/deploy-site)."
+          fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.revision.outputs.sha }}
           path: approved
           persist-credentials: false
+      # The verified DEMO_REV's own code, never the dispatch head's.
       - name: Select the archive and verify the policy
         id: select
-        run: PYTHONPATH=../workflow/src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
+        run: PYTHONPATH=src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -265,16 +298,13 @@ jobs:
         run: df -h
       - uses: actions/checkout@v7
         with:
-          path: workflow
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
           ref: ${{ needs.gate.outputs.revision }}
           path: approved
           persist-credentials: false
+      # The verified DEMO_REV's own code, never the dispatch head's.
       - name: Select the archive and verify the policy
         id: select
-        run: PYTHONPATH=../workflow/src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
+        run: PYTHONPATH=src python3 -m pii_pseudonymizer.demo_publish "$SCENARIO" select
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -331,6 +361,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: demo-publish
+    # The site job of deploy.yml writes to Hosting in the same group: one writer at a time.
+    concurrency:
+      group: hosting-poyamask
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -338,6 +372,7 @@ jobs:
       run:
         working-directory: approved
     steps:
+      # The gate job checked that CI passed on this revision and that it has the deploy steps.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.gate.outputs.revision }}
@@ -386,43 +421,13 @@ jobs:
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-published \
             "$RUNNER_TEMP/web-publication.json" .pipeline/web-published/student-web.tar.gz
-      - uses: actions/setup-node@v7
+      # The approved revision's own deploy steps: one commit for the code and the steps.
+      - name: Stage, deploy and check the site
+        uses: ./approved/.github/actions/deploy-site
         with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: approved/web/browser/package-lock.json
-      - name: Install the pinned browser runtime
-        working-directory: approved/web/browser
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage the site from the registered archive
-        run: |
-          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
-            --publication "$RUNNER_TEMP/web-publication.json"
-          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" --dry-run
-      - name: Deploy to Firebase Hosting and check the live site
-        env:
-          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          mkdir -p .pipeline/web-deploy-evidence
-          cp "$RUNNER_TEMP/web-publication.json" .pipeline/web-deploy-evidence/
-          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" \
-            --message "Actions run $RUN_URL" \
-            --served-out .pipeline/web-deploy-evidence/served.json
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          served = json.load(open(".pipeline/web-deploy-evidence/served.json"))
-          print("## Web deployment\n")
-          print(f"- Site: `{served['live']['origin']}`")
-          print(f"- Served archive SHA-256: `{served['live']['archive_sha256']}`")
-          print(f"- Registry: `models:/{served['registered_model']}/{served['registry_version']}`")
-          print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
-          print("- Live check: index.html equals the staged page; src/approved.js and the four model files match the record and pins.")
-          PY
-      - name: Upload web deployment evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: web-deploy-evidence
-          path: approved/.pipeline/web-deploy-evidence/
-          if-no-files-found: ignore
+          directory: approved
+          record: ${{ runner.temp }}/web-publication.json
+          archive: .pipeline/web-published/student-web.tar.gz
+          commit: ${{ needs.gate.outputs.revision }}
+          access-token: ${{ steps.deploy-auth.outputs.access_token }}
+          evidence-name: web-deploy-evidence
