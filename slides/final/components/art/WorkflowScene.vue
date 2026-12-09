@@ -1,20 +1,19 @@
 <script setup lang="ts">
-// Our MLOps workflow, from the data to the two places our model runs, with the quality gate
-// inside it. The trail runs across the top: data, training, tracking, gate, registry, and there
-// it forks: one line goes on to the app on the laptop, the other arcs over it to the web
-// version in the browser. One card hangs under the step being told, with the real thing that
-// step makes. Below, the désalpe band is the gate itself, framed so that the gate stands under
+// Our MLOps workflow for the web app, from the data to the browser, with the quality gate inside
+// it. The trail runs across the top: data, training, tracking, gate, registry, app in the
+// browser. One card hangs under the step being told, with the real thing that step makes. Below, the désalpe band is the gate itself, framed so that the gate stands under
 // GATE: the meadow on the left (the alp, where models are trained), the road down to the village
 // on the right. The champion, the model in use, wears the queen's crown on the road behind the
 // gate and faces each new model across it. Nobody stands at the gate, and no person walks
 // with the herd: the gate opens by itself. A person only comes in on the last click, to the
 // previous version: people can roll back.
-// The two duels are two real runs, told in their order in time: first the pass (champion v4,
-// where the champion's own file was sent again), then, once v5 holds the label, the refusal of a
-// weaker model (champion v5). The gate card names the run of each.
+// The two duels are two runs of the web channel, told in their order in time: first the pass
+// (champion v1, where the champion's own file was sent again), then, once v2 holds the label, a
+// later run against v2. The gate card names the run of each. Until the later run's numbers exist,
+// its count and verdict print as "to measure" chips and the challenger only waits at the gate.
 // One beat per click:
 //   0  data: only the first step is lit; the card, one column wide, names what DVC keeps; the
-//      herd walks up to the shut gate, our student first, the weaker model behind it; the
+//      herd walks up to the shut gate, our student first, the next model behind it; the
 //      crowned champion waits behind the gate
 //   1  training: the line runs on to the second step, the card grows by one column
 //   2  tracking: the same for the third step
@@ -22,18 +21,19 @@
 //      The champion's tag and our student's tag come up (sent again: the champion's own file);
 //      a check rises, the gate opens and it walks through; the card says both scores tied and
 //      all checks passed
-//   4  registry: the gate shuts; v4 was in use, version 5 is registered and the champion label
+//   4  registry: the gate shuts; v1 was in use, version 2 is registered and the champion label
 //      is set on it; the crown flies from the old champion to our student, whose tag now says
 //      champion, and the old champion pales, turns and steps back: it is the previous version,
 //      kept in the registry
-//   5  delivery: the line forks and runs to both outputs at once; the card shows what each
-//      checks, the ticks drawn one by one
+//   5  the app: the line runs on to the app in the browser; the card shows what it checks, the
+//      ticks drawn one by one
 //   6  the gate again, a later run: the gate card comes back with that run; the new champion
-//      turns to face the gate, the weaker model steps up, hides fewer values: its patches turn
-//      red, a red cross rises and it turns back to the meadow
+//      turns to face the gate and the next model steps up. If it was refused, its patches turn
+//      red, a red cross rises and it turns back to the meadow; while the run is not measured, it
+//      waits at the gate and its count and the verdict print as "to measure"
 //   7  the sum: one card under the whole trail says who decides what (the gate for models,
 //      people for the code, a person for a rollback); a person walks in from the village and
-//      stops by the previous version; the weaker model's tag dims
+//      stops by the previous version; the next model's tag dims
 // Words and numbers come in as props from the page. The one red is a failure: the refused cow,
 // its cross, its count and the verdict line; the trail's red marker shows the step being told.
 // The crown prints in ink here. The band is cut without its ornamented border, so the slide
@@ -47,11 +47,12 @@ import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from 
 type Step = { label: string; tool: string }
 type Tag = { label: string; value: string }
 const props = defineProps<{
-  steps: Step[] // seven: data, training, tracking, gate, registry, then the two outputs: app, web
+  steps: Step[] // six: data, training, tracking, gate, registry, app
   intro: { line: string; chip: string }[] // card 0: one column for each of the first three steps
   testset: { count: string; unit: string; line: string } // such as 1'080 / test values / in 100 texts we wrote
-  duel: { title: string; rule: string; runs: [string, string]; verdicts: [string, string] } // the gate card: the rule, then each duel's run and verdict
-  weaker: Tag // such as Weaker model / 806/1'080
+  duel: { title: string; rule: string; runs: [string, string]; verdicts: [string, string | null] } // the gate card: the rule, then each duel's run and verdict (null: not measured yet)
+  later: { label: string; value: string | null; refused: boolean } // the later run's new model: its count (null: not measured yet) and whether the gate refused it
+  todo: string // the chip for a number we do not have yet, such as "to measure"
   student: Tag // such as Our student / 956/1'080
   champion: Tag // such as Model in use / 956/1'080
   roles: { challenger: string; again: string; champion: string; before: string } // the words over the cows: New model, Sent again, Champion, Previous version
@@ -61,14 +62,12 @@ const props = defineProps<{
 }>()
 
 // ---------- the trail ----------
-const N = 7
+const N = 6
 const X_FIRST = 136
 const X_LAST = 1144
 const sx = (i: number) => X_FIRST + (i * (X_LAST - X_FIRST)) / (N - 1)
 const TRAIL_Y = 222 // the line of the trail
-const ARC_Y = 196 // the branch to the web version runs over the app at this height
-const MAIN = 5 // the main line runs from the data to the app (step 5); the web (step 6) is the branch
-const BRANCH = `M ${sx(4) + 8} ${TRAIL_Y} C ${sx(4) + 40} ${TRAIL_Y} ${sx(4) + 46} ${ARC_Y} ${sx(4) + 80} ${ARC_Y} H ${sx(6) - 22} Q ${sx(6)} ${ARC_Y} ${sx(6)} ${TRAIL_Y - 8}`
+const MAIN = N - 1 // the last step, the app
 
 // ---------- the stage: the gate of the pasture, a little smaller than on its own slide ----------
 const S = 0.82 // px of the slide per band unit
@@ -81,12 +80,12 @@ const TOP = 186 // the band is cropped above this line, in band units
 const BACK = GY - 12 // the lane behind the road, where a cow that steps aside stands
 // middles of the cows: at the gate (Q1), waiting (Q2), on the meadow (F1), through the gate (P),
 // the champion on the road (C0) and where it steps back to (CB). Our student stands first at the
-// gate, the weaker model waits behind it.
+// gate, the next model waits behind it.
 // The person who comes in on the last click walks from M0, off the slide, to M1, by the version
 // before. P keeps the tag over our student clear of the gate's roof, and C0 keeps the champion's
 // tag clear of our student's and short of the far hill, whose crest would cut through it. The
 // version before has a lower, one-line label, under that crest.
-const Q1 = G - 186, Q2 = G - 310, F1 = G - 546, P = G + 190, C0 = G + 368, CB = G + 410
+const Q1 = G - 186, Q2 = G - 310, F1 = G - 546, P = G + 190, C0 = G + 360, CB = G + 410
 const M0 = G + 820, M1 = G + 515
 const HEAD_Y = 100 // a badge sits this far above a cow's ground
 const BADGE_R = 17
@@ -96,16 +95,16 @@ const BADGE_R = 17
 // columns of the intro card; v1, v2: the verdicts of the first and the later run, and n2 switches
 // the gate card's run label to the later run; reg, alias: version 5 is registered, then the
 // champion label is set on it; k1, k2: the ticks of the two outputs. The tags: t3 our student's,
-// tc the champion's, tg the previous version's, t1 the weaker model's (dw dims it once its step
+// tc the champion's, tg the previous version's, t1 the next model's (dw dims it once its step
 // is told). x3, b3: our student's place and check; fs: which way it faces (1 right, -1 left);
 // cf: the crown's flight; og: the old champion pales and steps back; x1, y1, f1, m1, b1: the
-// weaker model's place, lane, facing, red patches and cross; xm: the person of the last click.
-const NOW: number[][] = [[0], [1], [2], [3], [4], [5, 6], [3], []] // the steps told on each click
+// next model's place, lane, facing, red patches and cross; xm: the person of the last click.
+const NOW: number[][] = [[0], [1], [2], [3], [4], [5], [3], []] // the steps told on each click
 const inOutSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2
 const part = (v: number, a: number, b: number) => Math.max(0, Math.min(1, (v - a) / (b - a)))
 function target(n: number): Channels {
   const c: Channels = {
-    pan: 0, fill: 0, fork: 0, i0: 1, c1: 0, c2: 0, i1: 0, i2: 0, i3: 0, i4: 0, v1: 0, v2: 0, n2: 0,
+    pan: 0, fill: 0, i0: 1, c1: 0, c2: 0, i1: 0, i2: 0, i3: 0, i4: 0, v1: 0, v2: 0, n2: 0,
     reg: 0, alias: 0, k1: 0, k2: 0,
     x3: Q1, b3: 0, fs: 1, t3: 0, tc: 0, tg: 0, gate: 0, cf: 0, og: 0,
     x1: Q2, y1: 0, f1: 1, m1: 0, b1: 0, t1: 0, dw: 0, xm: M0,
@@ -114,8 +113,8 @@ function target(n: number): Channels {
   if (n >= 2) Object.assign(c, { fill: 2, c2: 1 })
   if (n >= 3) Object.assign(c, { fill: 3, i0: 0, i1: 1, v1: 1, t3: 1, tc: 1, b3: 1, gate: 1, x3: P })
   if (n >= 4) Object.assign(c, { fill: 4, i1: 0, i2: 1, reg: 1, alias: 1, cf: 1, og: 1, tc: 0, tg: 1, gate: 0 })
-  if (n >= 5) Object.assign(c, { fill: MAIN, fork: 1, i2: 0, i3: 1, k1: 1, k2: 1 })
-  if (n >= 6) Object.assign(c, { i3: 0, i1: 1, n2: 1, v2: 1, fs: -1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, t1: 1 })
+  if (n >= 5) Object.assign(c, { fill: MAIN, i2: 0, i3: 1, k1: 1, k2: 1 })
+  if (n >= 6) Object.assign(c, { i3: 0, i1: 1, n2: 1, v2: 1, fs: -1, t1: 1, x1: Q1 }, props.later.refused ? { x1: F1, y1: 1, f1: -1, m1: 1, b1: 1 } : {})
   if (n >= 7) Object.assign(c, { i1: 0, i4: 1, xm: M1, dw: 1 })
   return c
 }
@@ -155,7 +154,6 @@ const beats: Record<number, Seg[]> = {
   ],
   5: [
     ...step('i2', 'i3', MAIN),
-    { k: 'fork', to: 1, at: 0, dur: 650, ease: inOutCubic },
     { k: 'k1', to: 1, at: 720, dur: 500, ease: linear },
     { k: 'k2', to: 1, at: 900, dur: 1100, ease: linear },
   ],
@@ -167,13 +165,18 @@ const beats: Record<number, Seg[]> = {
     { k: 'fs', to: -1, at: 0, dur: 600, ease: inOutSine },
     { k: 'x1', to: Q1, at: 0, dur: 650, ease: inOutCubic },
     { k: 't1', to: 1, at: 450, dur: 400 },
-    { k: 'm1', to: 1, at: 800, dur: 420, ease: outCubic },
-    { k: 'b1', to: 1, at: 800, dur: 700, ease: linear },
     { k: 'v2', to: 1, at: 820, dur: 420 },
-    { k: 'f1', to: -1, at: 1150, dur: 300, ease: inOutSine },
-    { k: 'x1', to: F1, at: 1250, dur: 1100, ease: inOutCubic },
-    { k: 'y1', to: 1, at: 1250, dur: 700, ease: inOutCubic },
-  ],
+    // the refusal, only once the later run is measured and refused it
+    ...(props.later.refused
+      ? [
+          { k: 'm1', to: 1, at: 800, dur: 420, ease: outCubic },
+          { k: 'b1', to: 1, at: 800, dur: 700, ease: linear },
+          { k: 'f1', to: -1, at: 1150, dur: 300, ease: inOutSine },
+          { k: 'x1', to: F1, at: 1250, dur: 1100, ease: inOutCubic },
+          { k: 'y1', to: 1, at: 1250, dur: 700, ease: inOutCubic },
+        ]
+      : []),
+  ] as Seg[],
   7: [
     { k: 'i1', to: 0, at: 0, dur: 280 },
     { k: 'i4', to: 1, at: 300, dur: 420 },
@@ -192,7 +195,7 @@ const now = computed(() => NOW[Math.max(0, Math.min(NOW.length - 1, clicks.value
 
 // ---------- the trail, drawn ----------
 const fillX = computed(() => sx(0) + (sx(1) - sx(0)) * Math.max(0, Math.min(MAIN, ch.fill)))
-const reached = (i: number) => (i <= MAIN ? ch.fill >= i - 0.02 : ch.fork >= 0.98)
+const reached = (i: number) => ch.fill >= i - 0.02
 const stateOf = (i: number) => {
   if (!reached(i)) return 'todo'
   return now.value.includes(i) ? 'now' : 'done'
@@ -202,9 +205,9 @@ const stateOf = (i: number) => {
 type CardId = 'i0' | 'i1' | 'i2' | 'i3' | 'i4'
 const CARDS: Record<CardId, { left: number; width: number; stems: number[]; shows: number[] }> = {
   i0: { left: 72, width: 560, stems: [0, 1, 2], shows: [0, 1, 2] },
-  i1: { left: sx(3) - 430, width: 860, stems: [3], shows: [3, 6] },
-  i2: { left: sx(4) - 380, width: 760, stems: [4], shows: [4] },
-  i3: { left: 1208 - 900, width: 900, stems: [5, 6], shows: [5] },
+  i1: { left: Math.min(sx(3) - 465, 1208 - 930), width: 930, stems: [3], shows: [3, 6] },
+  i2: { left: Math.min(sx(4) - 380, 1208 - 860), width: 860, stems: [4], shows: [4] },
+  i3: { left: 1208 - 780, width: 780, stems: [5], shows: [5] },
   i4: { left: 72, width: 1136, stems: [], shows: [7] },
 }
 // a card that comes in arrives from the right; a card that goes leaves to the left
@@ -232,7 +235,7 @@ const colOn = (i: number) => (i === 0 ? 1 : i === 1 ? ch.c1 : ch.c2)
 // a column's words come in once the card has grown under them
 const colText = (i: number) => (i === 0 ? 1 : part(colOn(i), 0.45, 1))
 // the gate card's two runs share one place: the first run's label and verdict, then the later
-// run's (its label at once, its verdict when the weaker model is refused)
+// run's (its label at once, its verdict once the next model has been tested)
 const runsOn = computed(() => [ch.v1 * (1 - ch.n2), ch.n2])
 const verdicts = computed(() => [ch.v1 * (1 - ch.n2), ch.v2])
 
@@ -300,13 +303,10 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 
 <template>
   <div class="wf" :style="{ opacity: fade }">
-    <!-- the trail: the main line to the app, and the branch that forks at the registry and
-         arcs over the app to the web version -->
+    <!-- the trail, from the data to the app in the browser -->
     <svg class="trail" width="1280" height="260" aria-hidden="true">
       <line :x1="sx(0)" :y1="TRAIL_Y" :x2="sx(MAIN)" :y2="TRAIL_Y" class="track" />
-      <path :d="BRANCH" class="track branch" />
       <line :x1="sx(0)" :y1="TRAIL_Y" :x2="fillX" :y2="TRAIL_Y" class="fill" />
-      <path :d="BRANCH" pathLength="1" class="fill branch" :style="{ strokeDashoffset: 1 - ch.fork, opacity: ch.fork > 0.001 ? 1 : 0 }" />
       <g v-for="(s, i) in steps" :key="s.label">
         <circle v-if="stateOf(i) === 'now'" :cx="sx(i)" :cy="TRAIL_Y" r="14" class="halo" />
         <circle :cx="sx(i)" :cy="TRAIL_Y" r="7" class="node" :class="stateOf(i)" />
@@ -343,13 +343,16 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
         <p class="rtext">{{ duel.rule }}</p>
         <div class="verdicts">
           <!-- the first run passed (a check), the later run was refused (a red cross) -->
-          <p v-for="(v, i) in duel.verdicts" :key="i" class="verdict" :class="{ bad: i === 1 }" :style="on(verdicts[i])">
-            <svg width="20" height="20" viewBox="0 0 14 14" aria-hidden="true">
-              <path v-if="i === 1" d="M3.4 3.4l7.2 7.2M10.6 3.4l-7.2 7.2" />
-              <path v-else d="M2 7.6l3.3 3.2L12.2 3.4" />
-            </svg>
-            <span>{{ v }}</span>
-          </p>
+          <template v-for="(v, i) in duel.verdicts" :key="i">
+            <p v-if="v" class="verdict" :class="{ bad: i === 1 && later.refused }" :style="on(verdicts[i])">
+              <svg width="20" height="20" viewBox="0 0 14 14" aria-hidden="true">
+                <path v-if="i === 1 && later.refused" d="M3.4 3.4l7.2 7.2M10.6 3.4l-7.2 7.2" />
+                <path v-else d="M2 7.6l3.3 3.2L12.2 3.4" />
+              </svg>
+              <span>{{ v }}</span>
+            </p>
+            <p v-else class="verdict" :style="on(verdicts[i])"><span class="todo-chip">{{ todo }}</span></p>
+          </template>
         </div>
       </div>
     </div>
@@ -394,16 +397,17 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 
     <!-- the stage: the gate of the pasture -->
     <div class="stage">
-      <PoyaBand :view="view" :top="TOP" :figures="figures" :gate="ch.gate" :border="false" label="The gate of the pasture: the champion waits behind it; a weaker new model is refused and turns back; our student hides as many values, walks through, takes the crown and walks on; the old champion pales and steps back as the version before; at the end a person comes to it">
+      <PoyaBand :view="view" :top="TOP" :figures="figures" :gate="ch.gate" :border="false" label="The gate of the pasture: the champion waits behind it; our student, sent again, hides as many values, walks through and takes the crown; the old champion pales and steps back as the previous version; the next model comes to the gate; at the end a person comes to the previous version">
         <use href="#pb-crQ" :transform="crownT" stroke="var(--pa-hole)" stroke-width="2" stroke-linejoin="round" />
         <use href="#pb-crQ" :transform="crownT" />
         <ArtBadge :x="cow1.x" :y="cow1.y - HEAD_Y" kind="cross" colour="var(--red)" :v="ch.b1" :r="BADGE_R" />
         <g :opacity="1 - crowned"><ArtBadge :x="stu.x" :y="GY - HEAD_Y" kind="check" :v="ch.b3" :r="BADGE_R" /></g>
         <template #labels="{ px, py }">
-          <div class="tag refused" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', ...on(ch.t1 * (1 - 0.6 * ch.dw)) }">
+          <div class="tag" :class="{ refused: later.refused }" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', ...on(ch.t1 * (1 - 0.6 * ch.dw)) }">
             <div class="role">{{ roles.challenger }}</div>
-            <div class="name">{{ weaker.label }}</div>
-            <div class="val">{{ weaker.value }}</div>
+            <div class="name">{{ later.label }}</div>
+            <div v-if="later.value" class="val">{{ later.value }}</div>
+            <div v-else class="val"><span class="todo-chip">{{ todo }}</span></div>
           </div>
           <div class="tag" :style="{ left: px(old.x) + 'px', top: py(labelBottom(old.y)) + 'px', ...on(ch.tc) }">
             <div class="role ink">{{ roles.champion }}</div>
@@ -453,9 +457,6 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
   stroke: var(--ink);
   stroke-width: 3.5;
   stroke-linecap: round;
-}
-.fill.branch {
-  stroke-dasharray: 1;
 }
 .node {
   fill: var(--paper);

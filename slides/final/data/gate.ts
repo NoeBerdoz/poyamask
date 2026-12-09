@@ -118,6 +118,22 @@ export const WEAKER_DUEL = {
   championVersion: 5,
 }
 
+// A later run of the web channel against the web champion (v2): NOT MEASURED YET. The gate run
+// on the control student's ONNX export is being prepared. Until its evidence exists this stays
+// null, and the workflow slide prints "to measure" chips for the count and the verdict and shows
+// no refusal. When the run exists, fill it from its web-gate-evidence/web-gate.json:
+//   { run: '<Actions run id>', challenger: { n, of: 1080 }, champion: { n, of: 1080 },
+//     charPrecision: { challenger: { n, of }, champion: { n, of } }, verdict: 'FAIL' | 'PASS' }
+// Do not use the desktop counts (806, run 48320036911) for the web channel.
+export type WebRefusal = {
+  run: string
+  challenger: Count
+  champion: Count
+  charPrecision: { challenger: Count; champion: Count }
+  verdict: 'FAIL' | 'PASS'
+}
+export const WEB_REFUSAL: WebRefusal | null = null
+
 // The control student under the new rule: not run yet. docs/demonstration.md, scenario 4: on
 // the laptop it finds 895/1,080 against the champion's 954/1,080, so it would be refused. On
 // 7 December it passed the 837 floor and was published.
