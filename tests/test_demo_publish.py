@@ -496,3 +496,79 @@ def test_dispatch_choices_and_publisher_match_the_scenarios():
         assert (f"inputs.scenario == '{name}'" in publish["if"]) == (scenario.student is not None)
     assert any("--model student --target demo" in step.get("run", "") for step in publish["steps"])
     assert any("verify-publication" in step.get("run", "") for step in publish["steps"])
+
+
+class _Offers:
+    """A backend that answers each request with the next reply: a status or an offer."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def open(self, request, timeout):
+        from urllib.error import HTTPError
+
+        self.requests.append(request)
+        reply = self.replies.pop(0)
+        if isinstance(reply, int):
+            raise HTTPError(request.full_url, reply, "status", {}, BytesIO(b"secret detail"))
+        if isinstance(reply, Exception):
+            raise reply
+        return BytesIO(json.dumps(reply).encode())
+
+
+def _offer(version=5):
+    return {
+        "channel": "demo",
+        "model": "pii-student-demo",
+        "version": version,
+        "sha256": demo.V2_SHA256,
+        "gate_run_id": RUN_ID,
+    }
+
+
+def _check(monkeypatch, replies):
+    backend = _Offers(replies)
+    monkeypatch.setattr(demo, "build_opener", lambda *handlers: backend)
+    waits = []
+    try:
+        demo.check_offer(
+            "https://demo.example", "tok3n", 5, demo.V2_SHA256, RUN_ID, sleep=waits.append
+        )
+    finally:
+        backend.waits = waits
+    return backend
+
+
+def test_offer_check_retries_a_503_then_passes(monkeypatch, capsys):
+    from urllib.error import URLError
+
+    backend = _check(monkeypatch, [503, URLError(ConnectionRefusedError()), _offer()])
+    assert backend.waits == list(demo.OFFER_RETRY_DELAYS[:2])
+    assert backend.requests[0].get_header("Authorization") == "Bearer tok3n"
+    out = capsys.readouterr().out
+    assert "(503)" in out and "tok3n" not in out and "demo.example" not in out
+
+
+def test_offer_check_fails_after_the_bound_of_503(monkeypatch):
+    from urllib.error import HTTPError
+
+    attempts = len(demo.OFFER_RETRY_DELAYS) + 1
+    assert attempts == 6 and sum(demo.OFFER_RETRY_DELAYS) == 90
+    with pytest.raises(HTTPError) as failed:
+        _check(monkeypatch, [503] * attempts + [_offer()])
+    assert failed.value.code == 503
+
+
+@pytest.mark.parametrize("reply", [401, 404, _offer(version=4)])
+def test_offer_check_fails_at_once_on_a_client_error_or_another_version(monkeypatch, reply):
+    from urllib.error import HTTPError
+
+    backend = _Offers([reply, _offer()])
+    monkeypatch.setattr(demo, "build_opener", lambda *handlers: backend)
+    waits = []
+    with pytest.raises((HTTPError, demo.DemoError)):
+        demo.check_offer(
+            "https://demo.example", "tok3n", 5, demo.V2_SHA256, RUN_ID, sleep=waits.append
+        )
+    assert waits == [] and len(backend.requests) == 1
