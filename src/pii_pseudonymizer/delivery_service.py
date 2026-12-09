@@ -2,7 +2,12 @@
 
 The offer follows the registered model's `champion` alias when it is set (champion.py): the
 demo workflow moves it after an automatic champion/challenger PASS and a person moves it back
-with the rollback workflow. Without an alias, the newest approved version is offered, as before.
+with the rollback workflow. Every request confirms the alias with MLflow before it signs a
+remembered offer, within the same short budget; when MLflow does not answer in time, the
+outage policy below applies, so a rollback takes effect as soon as MLflow answers. Without an
+alias, the demo channel offers the newest approved version of the archive pinned in
+quality_gate.release, as the gate resolves its champion, and the release channel the newest
+approved version.
 
 MLflow runs on a small VM and can take several seconds per call when it is busy. The backend
 keeps the last publication it confirmed in memory, per process: it answers from it without
@@ -25,7 +30,7 @@ from google.api_core.exceptions import Forbidden, NotFound
 from google.auth.transport.requests import Request
 from google.cloud import storage
 
-from pii_pseudonymizer import registry
+from pii_pseudonymizer import champion, registry
 from pii_pseudonymizer.champion import ALIAS
 from pii_pseudonymizer.model_delivery import (
     CHANNEL_MODELS,
@@ -67,6 +72,7 @@ class Publication:
 class _Confirmed:
     publication: Publication
     at: float  # time.monotonic() of the MLflow answer
+    alias: int | None = None  # the champion alias when MLflow confirmed it, None if not set
 
 
 _clock = time.monotonic
@@ -74,6 +80,13 @@ _lock = threading.Lock()
 _confirmed: dict[Channel, _Confirmed] = {}
 _lookups: dict[Channel, Future] = {}
 _executor = ThreadPoolExecutor(max_workers=len(CHANNEL_MODELS), thread_name_prefix="offer")
+_alias_executor = ThreadPoolExecutor(max_workers=len(CHANNEL_MODELS), thread_name_prefix="alias")
+_UNKNOWN = object()
+
+
+def _bootstrap(channel: Channel) -> str | None:
+    """The archive the gate takes as champion while no alias exists, or None for any version."""
+    return champion.bootstrap_sha256("desktop", Path("params.yaml")) if channel == "demo" else None
 
 
 def _seconds(name: str, default: float) -> float:
@@ -162,10 +175,18 @@ def _examine(channel: Channel, client, policy, version, opened: dict):
     return publication, blob, opened["credentials"]
 
 
-def _champion_version(client, name: str):
-    """The version the `champion` alias names, or None when the alias is not set."""
+def _alias(client, name: str) -> int | None:
     number = (client.get_registered_model(name).aliases or {}).get(ALIAS)
-    return None if number is None else client.get_model_version(name, str(number))
+    return None if number is None else int(number)
+
+
+def _alias_now(channel: Channel):
+    """The alias as MLflow says it now, or _UNKNOWN when MLflow does not answer in the budget."""
+    future = _alias_executor.submit(lambda: _alias(registry._client(), CHANNEL_MODELS[channel]))
+    try:
+        return future.result(timeout=_seconds("PII_OFFER_BUDGET_SECONDS", BUDGET_SECONDS))
+    except Exception:
+        return _UNKNOWN
 
 
 def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
@@ -192,14 +213,15 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
         policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
         name = CHANNEL_MODELS[channel]
         opened = {"name": os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)}
-        aliased = _champion_version(client, name)
-        if aliased is not None:
-            if remembered is not None and int(aliased.version) != remembered.publication.version:
+        alias = _alias(client, name)
+        if alias is not None:
+            aliased = client.get_model_version(name, str(alias))
+            if remembered is not None and alias != remembered.publication.version:
                 forget()
             found = _examine(channel, client, policy, aliased, opened)
             if isinstance(found, tuple):
                 publication, blob, credentials = found
-                entry = _Confirmed(publication, _clock())
+                entry = _Confirmed(publication, _clock(), alias)
                 with _lock:
                     _confirmed[channel] = entry
                 return entry, blob, credentials
@@ -207,6 +229,7 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
             if found == "unreadable":
                 raise OSError("The champion's model archive is not readable")
             raise NoApprovedModel
+        pinned = _bootstrap(channel)
         token = None
         archive_unavailable = False
         while True:
@@ -219,6 +242,8 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
                 number = int(version.version)
                 if remembered is not None and number < remembered.publication.version:
                     forget()  # before any call for this version, which may fail
+                if pinned and version.tags.get("model_sha256") != pinned:
+                    continue  # not the gate's bootstrap champion
                 found = _examine(channel, client, policy, version, opened)
                 if isinstance(found, tuple):
                     publication, blob, credentials = found
@@ -297,6 +322,13 @@ def _offer(channel: Channel) -> ApprovedModel:
     stale_limit = _seconds("PII_OFFER_STALE_SECONDS", STALE_SECONDS)
     remembered, age = _remembered(channel)
     if age is not None and age < _seconds("PII_OFFER_FRESH_SECONDS", FRESH_SECONDS):
+        alias = _alias_now(channel)
+        if alias is not _UNKNOWN and alias != remembered.alias:
+            # The champion moved (a promotion or a rollback): forget, and ask MLflow again.
+            with _lock:
+                if _confirmed.get(channel) is remembered:
+                    _confirmed.pop(channel, None)
+            return _offer(channel)
         offer = _sign_again(remembered.publication)
         if not _still_current(channel, remembered, stale_limit):
             raise _Superseded
