@@ -1,0 +1,103 @@
+name: Deploy the web site
+description: >-
+  Stage the site from a registered web archive and the code of a checked-out commit, check the
+  staged files in a dry run, release them on Firebase Hosting and check what the live site
+  serves. Used by publish-web in demo-publish.yml and by the site job in deploy.yml.
+
+inputs:
+  directory:
+    description: The checkout whose web/ code builds the site
+    required: true
+  record:
+    description: >-
+      The publication record of the registered archive (JSON), absolute or relative to
+      directory
+    required: true
+  archive:
+    description: >-
+      The registered archive, already checked against the record, absolute or relative to
+      directory
+    required: true
+  commit:
+    description: The full commit SHA of the checkout, written into the Hosting release message
+    required: true
+  access-token:
+    description: OAuth access token of the Hosting deploy identity
+    required: true
+  expect-release:
+    description: >-
+      The live release the caller read the served model from. The deploy refuses to start if
+      another release is live. Empty for no check.
+    required: false
+    default: ''
+  evidence-name:
+    description: Name of the uploaded evidence artifact
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash --noprofile --norc -eo pipefail {0}
+      env:
+        COMMIT: ${{ inputs.commit }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: |
+        [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Pass the full commit SHA."; exit 1; }
+        [ "$(git -C "$DIRECTORY" rev-parse HEAD)" = "$COMMIT" ] ||
+          { echo "::error::The checkout is not at $COMMIT."; exit 1; }
+    - uses: actions/setup-node@v7
+      with:
+        node-version: lts/*
+        cache: npm
+        cache-dependency-path: ${{ inputs.directory }}/web/browser/package-lock.json
+    - name: Install the pinned browser runtime
+      shell: bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ inputs.directory }}/web/browser
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - name: Stage the site from the registered archive and dry-run the deploy
+      shell: bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ inputs.directory }}
+      env:
+        RECORD: ${{ inputs.record }}
+        ARCHIVE: ${{ inputs.archive }}
+      run: |
+        node web/stage-hosting.mjs "$ARCHIVE" --publication "$RECORD"
+        node web/deploy-hosting.mjs --publication "$RECORD" --dry-run
+    - name: Deploy to Firebase Hosting and check the live site
+      shell: bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ inputs.directory }}
+      env:
+        RECORD: ${{ inputs.record }}
+        COMMIT: ${{ inputs.commit }}
+        HOSTING_ACCESS_TOKEN: ${{ inputs.access-token }}
+        EXPECT_RELEASE: ${{ inputs.expect-release }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        mkdir -p .pipeline/web-deploy-evidence
+        cp "$RECORD" .pipeline/web-deploy-evidence/web-publication.json
+        expect=(); [ -z "$EXPECT_RELEASE" ] || expect=(--expect-release "$EXPECT_RELEASE")
+        # "commit <sha>" records the code the site runs: deploy.yml reads it back. If the live
+        # check fails, the command releases the earlier version again and fails.
+        node web/deploy-hosting.mjs --publication "$RECORD" "${expect[@]}" \
+          --message "commit $COMMIT. Actions run $RUN_URL" \
+          --served-out .pipeline/web-deploy-evidence/served.json
+        python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json
+        import os
+        served = json.load(open(".pipeline/web-deploy-evidence/served.json"))
+        print("## Web deployment\n")
+        print(f"- Site: `{served['live']['origin']}`")
+        print(f"- Code: `{os.environ['COMMIT']}`")
+        print(f"- Served archive SHA-256: `{served['live']['archive_sha256']}`")
+        print(f"- Registry: `models:/{served['registered_model']}/{served['registry_version']}`")
+        print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
+        print("- Live check: index.html equals the staged page; src/approved.js and the four model files match the record and pins.")
+        PY
+    - name: Upload web deployment evidence
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ inputs.evidence-name }}
+        path: ${{ inputs.directory }}/.pipeline/web-deploy-evidence/
+        if-no-files-found: ignore
