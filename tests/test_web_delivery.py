@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,9 +17,9 @@ import yaml
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from mlflow.tracking import MlflowClient
 
-from pii_pseudonymizer import champion, onnx_student, registry
+from pii_pseudonymizer import benchmark, champion, demo_publish, onnx_student, registry
 from pii_pseudonymizer import web_delivery as web
-from pii_pseudonymizer.demo_students import DELIVERED
+from pii_pseudonymizer.demo_students import CONTROL, DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,15 @@ REQUIRE_CURRENT = web._require_current_champion
 DATASET_SHA = "e" * 64
 
 
-def build(tmp_path: Path, *, variant=web.VARIANT, model=b"graph", name="web.tar.gz") -> Path:
+def build(
+    tmp_path: Path,
+    *,
+    variant=web.VARIANT,
+    model=b"graph",
+    name="web.tar.gz",
+    threshold=web.WEB_THRESHOLD,
+    student=DELIVERED,
+) -> Path:
     folder = tmp_path / f"files-{name}"
     folder.mkdir()
     (folder / "model.onnx").write_bytes(model)
@@ -41,8 +50,8 @@ def build(tmp_path: Path, *, variant=web.VARIANT, model=b"graph", name="web.tar.
         out,
         details={
             "variant": variant,
-            "threshold": DELIVERED.threshold,
-            "source_checkpoint_sha256": DELIVERED.source_checkpoint_sha256,
+            "threshold": threshold,
+            "source_checkpoint_sha256": student.source_checkpoint_sha256,
             "fp32_onnx_sha256": "f" * 64,
         },
     )
@@ -215,8 +224,295 @@ def test_export_refuses_another_checkpoint_before_running_anything(tmp_path, mon
     source = tmp_path / "other.tar.gz"
     source.write_bytes(b"not the student")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("export ran"))
-    with pytest.raises(web.WebDeliveryError, match="not the delivered fp32"):
-        web.export(source, tmp_path / "out.tar.gz")
+    for pin in web.SOURCES:
+        with pytest.raises(
+            web.WebDeliveryError, match=f"not the fp32 checkpoint of {pin.student.name}"
+        ):
+            web.export(pin, source, tmp_path / "out.tar.gz")
+
+
+# The two students
+
+
+def test_the_web_cutoff_is_the_one_the_page_runs_and_hosting_accepts():
+    model = (ROOT / "web/browser/src/model.js").read_text()
+    page = float(re.search(r"export const THRESHOLD = ([0-9.]+);", model)[1])
+    assert page == web.WEB_THRESHOLD == DELIVERED.threshold
+    assert (
+        "new OnnxStudent(ort, session, tokenizer, labels, THRESHOLD)"
+        in (ROOT / "web/browser/worker.js").read_text()
+    )
+    assert "manifest.threshold !== THRESHOLD" in (ROOT / "web/hosting.mjs").read_text()
+    # The control's desktop operating point is not one the page can serve.
+    assert CONTROL.threshold != web.WEB_THRESHOLD
+
+
+def test_each_student_scenario_exports_its_own_pinned_checkpoint():
+    delivered = web.source_for("publish-delivered-student")
+    control = web.source_for("publish-control-student")
+    assert delivered.student == DELIVERED
+    assert (delivered.object, delivered.generation) == (
+        "pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz",
+        1796316436668573,
+    )
+    assert delivered.reference_archive_sha256 == web.REFERENCE_ARCHIVE_SHA256
+    assert control.student == CONTROL
+    assert (control.object, control.generation) == (
+        "pipeline/outputs/2046728e83a5557051cec2b618f63bcd/model.tar.gz",
+        1796316536068179,
+    )
+    assert control.student.source_checkpoint_sha256 == (
+        "45cd092b53e61c77c6eb37e6f84368ec19de4feeede7fffa658e6fa72eac5ea3"
+    )
+    assert control.reference_archive_sha256 is None
+    assert sorted(web.web_scenarios()) == ["publish-control-student", "publish-delivered-student"]
+    for name in ("degraded-epoch-1", "missing-evaluation", "unknown"):
+        with pytest.raises(web.WebDeliveryError, match="has no web gate"):
+            web.source_for(name)
+    for pin in web.SOURCES:
+        assert web.source_by_checkpoint(pin.student.source_checkpoint_sha256) == pin
+    assert web.source_by_checkpoint("0" * 64) is None
+
+
+def test_read_manifest_accepts_either_student_at_the_page_cutoff_only(tmp_path):
+    control = build(tmp_path, student=CONTROL, name="control.tar.gz")
+    manifest = web.read_manifest(control, web.sha256_file(control))
+    assert manifest["source_checkpoint_sha256"] == CONTROL.source_checkpoint_sha256
+    own_cutoff = build(tmp_path, student=CONTROL, threshold=CONTROL.threshold, name="own.tar.gz")
+    with pytest.raises(web.WebDeliveryError, match="documented export"):
+        web.read_manifest(own_cutoff, web.sha256_file(own_cutoff))
+
+
+class FakeStorage:
+    """google.cloud.storage.Client for fetch: records each download and writes `payload`."""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.downloads = []
+
+    def __call__(self):
+        return self
+
+    def bucket(self, name):
+        def blob(object_name, generation=None):
+            def download(filename, *, raw_download, if_generation_match):
+                self.downloads.append((name, object_name, generation, if_generation_match))
+                Path(filename).write_bytes(self.payload)
+
+            return SimpleNamespace(download_to_filename=download)
+
+        return SimpleNamespace(blob=blob)
+
+
+@pytest.fixture
+def workdir(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    monkeypatch.setattr(web, "WORK", work)
+    monkeypatch.setattr(web, "SOURCE", work / "source.tar.gz")
+    monkeypatch.setattr(web, "EXPORT_RECORD", work / "export.json")
+    t2_dev = tmp_path / "t2-dev.jsonl"
+    t2_dev.write_text("{}\n")
+    monkeypatch.setattr(web, "T2_DEV", t2_dev)
+    return work
+
+
+def test_fetch_downloads_the_control_checkpoint_by_generation_and_checks_it(workdir, monkeypatch):
+    from google.cloud import storage
+
+    checkpoint = b"control fp32 checkpoint"
+    pin = replace(
+        web.source_for("publish-control-student"),
+        student=replace(CONTROL, source_checkpoint_sha256=hashlib.sha256(checkpoint).hexdigest()),
+    )
+    fake = FakeStorage(checkpoint)
+    monkeypatch.setattr(storage, "Client", fake)
+    web.fetch(pin)
+    assert fake.downloads == [
+        (web.SOURCE_BUCKET, pin.object, pin.generation, pin.generation),
+    ]
+    assert web.SOURCE.read_bytes() == checkpoint
+    web.SOURCE.unlink()
+    fake.payload = b"another checkpoint"
+    with pytest.raises(web.WebDeliveryError, match="is not student-control-int8"):
+        web.fetch(pin)
+    assert not web.SOURCE.exists()
+
+
+def test_export_writes_the_page_cutoff_and_names_the_control_source(workdir, tmp_path, monkeypatch):
+    source = tmp_path / "control.tar.gz"
+    source.write_bytes(b"control fp32 checkpoint")
+    student = replace(CONTROL, source_checkpoint_sha256=web.sha256_file(source))
+    pin = replace(web.source_for("publish-control-student"), student=student)
+    monkeypatch.setattr(web, "SOURCES", (web.SOURCES[0], pin))
+    monkeypatch.setattr(web, "_versions", lambda: {})
+    monkeypatch.setattr(benchmark, "cpu_name", lambda: "CPU")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(Path(command[1]).name)
+        if command[1].endswith("export_student.py"):
+            folder = Path(command[3])
+            folder.mkdir(parents=True)
+            (folder / "student-fp32.onnx").write_bytes(b"fp32 graph")
+            (folder / "tokenizer.json").write_text('{"tokenizer": true}')
+            (folder / "labels.json").write_text(json.dumps(list(POLICY31)))
+            shutil.copyfile(ROOT / web.TOKENIZER_CONFIG, folder / "tokenizer_config.json")
+        else:
+            assert command[1].endswith("quantize_student.py")
+            Path(command[4]).write_bytes(b"int8 graph")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(web, "TOKENIZER_CONFIG", ROOT / web.TOKENIZER_CONFIG)
+    out = workdir / "student-web.tar.gz"
+    workdir.mkdir()
+    record = web.export(pin, source, out)
+    assert calls == ["export_student.py", "quantize_student.py"]
+    manifest = web.read_manifest(out, record["archive_sha256"])
+    assert manifest["threshold"] == web.WEB_THRESHOLD
+    assert manifest["source_checkpoint_sha256"] == student.source_checkpoint_sha256
+    assert record["student"] == "student-control-int8"
+    assert (record["threshold"], record["desktop_threshold"]) == (0.40, 0.65)
+    assert record["source_object"] == f"gs://{web.SOURCE_BUCKET}/{pin.object}"
+    assert record["source_generation"] == pin.generation
+    assert record["training_run_id"] == CONTROL.training_run_id
+    # No laptop reference exists for the control: no comparison is claimed.
+    assert record["reference_archive_sha256"] is None
+    assert record["same_bytes_as_reference"] is None
+
+
+def test_expected_web_verdicts_are_reported_never_decide():
+    assert demo_publish.SCENARIOS["publish-delivered-student"].web_verdict == "PASS"
+    assert demo_publish.SCENARIOS["publish-control-student"].web_verdict == "FAIL"
+    assert web.expectation("publish-control-student", "FAIL") == []
+    assert web.expectation("publish-control-student", "PASS") == [
+        "the web gate recorded PASS, the scenario expects FAIL"
+    ]
+    assert web.expectation("publish-delivered-student", "FAIL") == [
+        "the web gate recorded FAIL, the scenario expects PASS"
+    ]
+
+
+T2_DEV_SHA = yaml.safe_load((ROOT / "params.yaml").read_text())["quality_gate"]["t2_dev_sha256"]
+
+
+@pytest.fixture
+def recorded(tmp_path, monkeypatch):
+    """record() on a control export against a stand-in champion, with a file MLflow store."""
+    import mlflow
+
+    from pii_pseudonymizer import tracking
+
+    uri = (tmp_path / "mlruns").as_uri()
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    monkeypatch.setenv("MLFLOW_ENABLE_TELEMETRY", "false")
+    outputs, summary = tmp_path / "outputs.txt", tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    @contextmanager
+    def tracked_run(kind, pointer, params, git_sha):
+        with mlflow.start_run() as run:
+            yield run
+
+    monkeypatch.setattr(tracking, "tracked_run", tracked_run)
+    work = tmp_path / "work"
+    for name, file in (
+        ("ARCHIVE", "student-web.tar.gz"),
+        ("EXPORT_RECORD", "export.json"),
+        ("SCORE_RECORD", "score.json"),
+        ("BROWSER_PARITY", "browser-parity.json"),
+        ("CHAMPION_RECORD", "champion.json"),
+        ("CHAMPION_ARCHIVE", "champion.tar.gz"),
+        ("CHAMPION_SCORE", "champion-score.json"),
+    ):
+        monkeypatch.setattr(web, name, work / file)
+    monkeypatch.setattr(web, "EVIDENCE", tmp_path / "evidence")
+    work.mkdir()
+
+    def run(protected, *, student=CONTROL, scenario="publish-control-student"):
+        for path in (*work.iterdir(), outputs, summary):
+            path.unlink(missing_ok=True)
+        shutil.rmtree(tmp_path / "evidence", ignore_errors=True)
+        folder = tmp_path / f"build-{protected}-{student.name}"
+        folder.mkdir()
+        archive = build(folder, student=student, name="a.tar.gz")
+        shutil.copyfile(archive, web.ARCHIVE)
+        digest = web.sha256_file(web.ARCHIVE)
+        web.CHAMPION_ARCHIVE.write_bytes(b"champion archive")
+        champion_sha = web.sha256_file(web.CHAMPION_ARCHIVE)
+        files = web.read_manifest(web.ARCHIVE, digest)["files"]
+        for path, record in (
+            (
+                web.EXPORT_RECORD,
+                {
+                    "archive_sha256": digest,
+                    "archive_bytes": 1,
+                    "files": files,
+                    "fp32_onnx_sha256": "f" * 64,
+                    "versions": {},
+                    "same_bytes_as_reference": None,
+                    "reference_archive_sha256": None,
+                },
+            ),
+            (
+                web.SCORE_RECORD,
+                score(
+                    protected, sha256=digest, dataset_sha256=T2_DEV_SHA, benchmark_job="web-gate-1"
+                ),
+            ),
+            (
+                web.CHAMPION_SCORE,
+                score(952, sha256=champion_sha, dataset_sha256=T2_DEV_SHA),
+            ),
+            (web.BROWSER_PARITY, parity(archive_sha256=digest, t2_dev_sha256=T2_DEV_SHA)),
+            (
+                web.CHAMPION_RECORD,
+                {
+                    "channel": "web",
+                    "registered_model": "pii-student-web",
+                    "version": 1,
+                    "source": "bootstrap",
+                    "archive_sha256": champion_sha,
+                    "archive_generation": "7",
+                    "gate_run_id": "c" * 32,
+                },
+            ),
+        ):
+            path.write_text(json.dumps(record))
+        result = web.record("a" * 40, scenario)
+        return result, outputs.read_text(), summary.read_text()
+
+    return run
+
+
+def test_record_refuses_the_control_and_reports_that_the_scenario_expected_it(recorded):
+    result, outputs, summary = recorded(901)
+    assert result["verdict"] == "FAIL"
+    assert (result["expected_verdict"], result["expectation_differences"]) == ("FAIL", [])
+    assert (result["student"], result["threshold"]) == ("student-control-int8", 0.40)
+    assert result["pytorch_archive_sha256"] == CONTROL.archive_sha256
+    assert "web_verdict=FAIL" in outputs
+    assert "**Verdict** FAIL (the scenario expects FAIL)" in summary
+    assert "challenger 901/1080 < champion 952/1080" in summary
+    assert "Differs from the scenario" not in summary
+    assert json.loads((Path(web.EVIDENCE) / "web-gate.json").read_text())["verdict"] == "FAIL"
+
+
+def test_a_control_web_pass_is_reported_and_still_decides(recorded):
+    result, outputs, summary = recorded(952)
+    assert result["verdict"] == "PASS"
+    assert result["expectation_differences"] == [
+        "the web gate recorded PASS, the scenario expects FAIL"
+    ]
+    # The measured verdict reaches publish-web unchanged.
+    assert "web_verdict=PASS" in outputs
+    assert "Differs from the scenario: the web gate recorded PASS" in summary
+
+
+def test_record_refuses_an_export_of_the_other_student(recorded):
+    with pytest.raises(web.WebDeliveryError, match="not the export of student-control-int8"):
+        recorded(901, student=DELIVERED)
 
 
 def test_committed_tokenizer_config_matches_the_page_pin():
@@ -293,20 +589,35 @@ def setup(tmp_path, monkeypatch):
     training_id = client.create_experiment(
         experiments["training"], artifact_location="gs://test-bucket/runs/training"
     )
-    training = client.create_run(
-        training_id,
-        tags={
-            "mlflow.source.git.commit": "d" * 40,
-            "params_sha256": "f" * 64,
-            "data.0.dvc_path": "train.jsonl",
-            "data.0.dvc_hash_algorithm": "md5",
-            "data.0.dvc_hash": "c" * 32,
-        },
+
+    def training_run(student):
+        run = client.create_run(
+            training_id,
+            tags={
+                "mlflow.source.git.commit": "d" * 40,
+                "params_sha256": "f" * 64,
+                "data.0.dvc_path": "train.jsonl",
+                "data.0.dvc_hash_algorithm": "md5",
+                "data.0.dvc_hash": "c" * 32,
+            },
+        )
+        client.log_param(run.info.run_id, "model_sha256", student.source_checkpoint_sha256)
+        client.set_terminated(run.info.run_id, "FINISHED")
+        return run
+
+    training = training_run(DELIVERED)
+    control_training = training_run(CONTROL)
+    delivered, control = web.SOURCES
+    monkeypatch.setattr(
+        web,
+        "SOURCES",
+        (
+            replace(delivered, student=replace(DELIVERED, training_run_id=training.info.run_id)),
+            replace(
+                control, student=replace(CONTROL, training_run_id=control_training.info.run_id)
+            ),
+        ),
     )
-    client.log_param(training.info.run_id, "model_sha256", DELIVERED.source_checkpoint_sha256)
-    client.set_terminated(training.info.run_id, "FINISHED")
-    student = replace(DELIVERED, training_run_id=training.info.run_id)
-    monkeypatch.setattr(web, "STUDENT", student)
     archive = build(tmp_path)
     digest = web.sha256_file(archive)
     bucket = Bucket(tmp_path / "gcs")
@@ -362,6 +673,7 @@ def setup(tmp_path, monkeypatch):
         bucket=bucket,
         record_gate=record_gate,
         training=training,
+        control_training=control_training,
         publish=lambda run_id, archive=archive: web.publish(client, archive, run_id, params),
     )
 
@@ -399,8 +711,14 @@ def test_a_web_pass_is_published_once_with_its_evidence(setup):
         ({"params_": {"gate_channel": None}}, "web demonstration gate run"),
         ({"params_": {"gate_profile": "release"}}, "web demonstration gate run"),
         ({"params_": {"quality_gate.demonstration.min_recall": "836/1080"}}, "thresholds differ"),
-        ({"tags": {"web.browser_parity": "104/105"}}, "delivered student's export"),
-        ({"tags": {"web.variant": "weight-only-per-tensor"}}, "delivered student's export"),
+        ({"tags": {"web.browser_parity": "104/105"}}, "a student's export"),
+        ({"tags": {"web.variant": "weight-only-per-tensor"}}, "a student's export"),
+        ({"tags": {"export.source_checkpoint_sha256": "0" * 64}}, "a student's export"),
+        # The control's checkpoint with the delivered student's training run and archive.
+        (
+            {"tags": {"export.source_checkpoint_sha256": CONTROL.source_checkpoint_sha256}},
+            "a student's export",
+        ),
         ({"params_": {"gate_rule": None}}, "champion/challenger web gate run"),
         ({"params_": {"champion.version": None}}, "champion/challenger web gate run"),
         ({"tags": {"web.pytorch_gate_run_id": "not-a-run"}}, "invalid desktop gate run"),
@@ -420,6 +738,31 @@ def test_publication_refuses_another_archive_than_the_gated_one(setup, tmp_path)
     other = build(tmp_path, model=b"other graph", name="other.tar.gz")
     with pytest.raises(web.WebDeliveryError, match="does not match the web gate"):
         setup.publish(run_id, other)
+
+
+def test_a_control_web_pass_is_published_through_the_same_checks(setup, tmp_path):
+    folder = tmp_path / "control-build"
+    folder.mkdir()
+    archive = build(folder, student=CONTROL, model=b"control graph", name="control.tar.gz")
+    digest = web.sha256_file(archive)
+    control_tags = {
+        "training_run_id": setup.control_training.info.run_id,
+        "export.source_checkpoint_sha256": CONTROL.source_checkpoint_sha256,
+        "web.pytorch_archive_sha256": CONTROL.archive_sha256,
+    }
+    # The control's checkpoint with the delivered student's training run: refused.
+    mixed = setup.record_gate(
+        params_={"model_sha256": digest},
+        tags=control_tags | {"training_run_id": setup.training.info.run_id},
+    )
+    with pytest.raises(web.WebDeliveryError, match="a student's export"):
+        setup.publish(mixed, archive)
+    run_id = setup.record_gate(params_={"model_sha256": digest}, tags=control_tags)
+    version, record = setup.publish(run_id, archive)
+    assert version.run_id == setup.control_training.info.run_id
+    assert version.tags["export.source_checkpoint_sha256"] == CONTROL.source_checkpoint_sha256
+    assert version.tags["web.pytorch_archive_sha256"] == CONTROL.archive_sha256
+    assert record["archive_sha256"] == digest
 
 
 def test_fetch_published_returns_the_recorded_bytes_only(setup, tmp_path):
@@ -582,6 +925,37 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_without_approval()
         "${{ vars[env.PUBLISH_ACCOUNT_VAR] }}",
         "${{ vars[env.WEB_DEPLOY_ACCOUNT_VAR] }}",
     ]
+
+
+def test_both_students_get_a_web_gate_with_the_web_input_and_publish_only_on_pass():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/demo-publish.yml").read_bytes(), Loader=yaml.BaseLoader
+    )
+    jobs = workflow["jobs"]
+    students = ("publish-delivered-student", "publish-control-student")
+    for name in ("web-gate", "publish-web"):
+        condition = jobs[name]["if"]
+        assert all(f"inputs.scenario == '{student}'" in condition for student in students)
+    assert "inputs.web" in jobs["web-gate"]["if"]
+    for scenario in ("degraded-epoch-1", "missing-evaluation"):
+        assert scenario not in jobs["web-gate"]["if"] + jobs["publish-web"]["if"]
+    # A control web PASS goes through the same publication as the delivered one: only the
+    # measured verdict, never the expected one, opens publish-web.
+    assert "needs.web-gate.outputs.web_verdict == 'PASS'" in jobs["publish-web"]["if"]
+    assert "expected" not in jobs["publish-web"]["if"]
+    release = next(
+        step["env"]["WEB_RELEASE"]
+        for step in jobs["revision"]["steps"]
+        if "WEB_RELEASE" in step.get("env", {})
+    )
+    assert "inputs.web" in release and all(student in release for student in students)
+    runs = "\n".join(step.get("run", "") for step in jobs["web-gate"]["steps"])
+    for command in ("web_delivery fetch", "web_delivery export", "web_delivery record"):
+        line = runs[runs.index(command) :].split("\n", 2)
+        assert '--scenario "$SCENARIO"' in " ".join(line[:2]), command
+    # The desktop path is unchanged: gate for every scenario, publish for the two students.
+    assert jobs["gate"]["if"] == "github.ref == 'refs/heads/main'"
+    assert all(f"inputs.scenario == '{student}'" in jobs["publish"]["if"] for student in students)
 
 
 # The web champion in a real (file) registry
