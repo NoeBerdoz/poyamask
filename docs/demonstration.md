@@ -156,7 +156,7 @@ Click **Install latest approved detection model**, then send a short prompt with
 
 ## 4. The control is refused, and a failed download keeps the installed version
 
-Once the laptop installation in scenario 3 is recorded, dispatch `publish-control-student`. The Summary shows **FAIL**: the control's recall and character precision are below the champion's in the same job (on the laptop it protected 895/1,080 spans against the champion's 954). On 7 December it passed the `837/1080` floor and was published. Now nothing is published and the backend keeps offering the champion.
+Once the laptop installation in scenario 3 is recorded, dispatch `publish-control-student`. The Summary shows **FAIL**: the control's recall is below the champion's in the same job (on the laptop, 895/1,080 against 954/1,080). Its character precision is higher (11,518/11,990 against 12,052/12,724), but each of the two must be at least the champion's. On 7 December it passed the `837/1080` floor and was published. Now nothing is published and the backend keeps offering the champion.
 
 To show that a failed download keeps the installed version, dispatch `publish-delivered-student` once more. It passes against itself and publishes a new version of the same archive, which becomes the champion. Do not install it yet: block its download on the laptop as below.
 
