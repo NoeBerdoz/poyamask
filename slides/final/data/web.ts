@@ -1,0 +1,47 @@
+// The web version (the browser delivery), for the workflow slide, the closing slide and the
+// appendix page "The web version". The gate counts of the web channel are in data/gate.ts (WEB_DUEL).
+
+// The site: Firebase Hosting site "poyamask" (web/firebase.json), https://poyamask.web.app.
+// Hosting serves the page, the worker, the engine and the model files. Most of the page's local
+// /api/ calls are answered inside the browser (web/live/browser-api.js); Hosting forwards the
+// answer and timing requests to the Cloud Run service pii-backend-public in europe-west4 (the
+// "rewrites" of web/firebase.json; docs/browser-detection.md, "The live demonstration").
+export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app', backend: 'pii-backend-public' }
+
+// What a visitor downloads for the model: the three files of the web champion's archive, from
+// run 48298624542, web-gate-evidence/web-gate.json "files": model.onnx 149,531,376 bytes,
+// tokenizer.json 5,196,244 and labels.json 419, together 154,728,039 bytes (about 155 MB). The
+// runtime and the page come on top.
+export const MODEL_BYTES = 149531376 + 5196244 + 419
+
+// In the browser: ONNX Runtime Web 1.31.1 (WebAssembly) runs the ONNX export of our student. The
+// worker checks the SHA-256 of every model file before loading it, cache included, and refuses
+// a file that differs by one byte (docs/browser-detection.md, "The live demonstration";
+// web/browser/worker.js). The gate checks the same archive with native ONNX Runtime 1.32.0 at
+// graph optimization basic, and compares the browser's labelled spans with it on 105 texts:
+// 5 invented and 100 of T2-dev (docs/browser-detection.md, "The web delivery"). Agreement can
+// include values both miss.
+export const ENGINE = { web: 'ONNX Runtime Web 1.31.1', native: 'ONNX Runtime 1.32.0', parityTexts: 105, invented: 5, t2dev: 100 }
+
+// The public backend: POST /api/answer carries the text in which the browser replaced the values
+// it found; a value the detector missed goes through as it is. The original prompt and the
+// placeholder mapping stay in the browser, which puts the values back into the answer. The service
+// tries Gemini 3.5 Flash-Lite first and can fall back to Gemini 3.1 Flash-Lite; the key stays on
+// the server. It accepts up to 14,000 characters and does not log prompts or answers
+// (docs/browser-detection.md, "The live demonstration").
+export const LLM = { first: 'Gemini 3.5 Flash-Lite', fallback: 'Gemini 3.1 Flash-Lite', maxChars: 14000 }
+
+// What this app keeps: no feedback is saved and conversations live in the tab's memory only. After
+// each message the browser reports the masking time and, when an answer was restored, the total
+// response time, with the first 12 characters of the model's SHA-256 and no message text
+// (web/live/timings.js). The backend checks the report and records pseudonymization_time and
+// full_response_time in Sentry, tagged channel=web, when its SENTRY_DSN is set. A report can be
+// lost or made up by a visitor (docs/architecture.md, "Monitoring", "The web version").
+export const SENTRY = { metrics: ['pseudonymization_time', 'full_response_time'], channel: 'web' }
+
+// After each deploy the deploy script checks the served page and selected files: index.html byte
+// for byte against the staged page, /src/approved.js, the three registered model files and the
+// pinned tokenizer_config.json under /models/<sha256>/, and the pinned PDF worker. It does not hash
+// every staged file or run a conversation (docs/browser-detection.md, "The web delivery", step 4;
+// web/deploy-hosting.mjs; run 48298624542, web-deploy-evidence/served.json).
+export const LIVE_CHECK = { modelFiles: 3 }

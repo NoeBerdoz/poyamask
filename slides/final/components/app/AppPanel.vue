@@ -1,24 +1,19 @@
 <script setup lang="ts">
-// The right column of the simulated app, drawn as an illustration of the real one
+// The right column of the simulated web app, drawn as an illustration of the real one
 // (web/index.html, Masking and Pilot). What stays as text: each value found, in red, and the
-// placeholder sent in its place; how it was found (model or rule); the masking time; and the
-// memory of the app, measured (data/app.ts). The titles, the version line and the CPU's label
-// are abstract lines; the CPU and memory of the last 30 seconds are small curves.
+// placeholder sent in its place, and how it was found (model or rule). The titles and the whole
+// Pilot section are abstract lines: the replay shows no masking time, CPU or memory figure,
+// because we have no browser measurement of the model file the site serves (./sim.ts).
 // Pure display: AppDemo.vue passes the state.
 import type { Val } from './sim'
 
 export type RowView = { val: Val; show: number; chip: number }
-export type Curve = { line: string; area: string }
 export type PanelView = {
   rows: RowView[]
   empty: boolean
   how: number
   byModel: number
   byRule: number
-  live: boolean
-  ms: string
-  cpu: Curve
-  mem: Curve & { now: string }
 }
 defineProps<{ v: PanelView }>()
 
@@ -34,8 +29,8 @@ const flap = (p: number) => ({
   <aside class="ad-panel">
     <section class="ad-sec" aria-label="Masking">
       <div class="ad-sec-h" aria-hidden="true">
-        <span class="ad-line ad-dark" style="width: 76px" />
-        <span class="ad-line" style="width: 40px" />
+        <span class="ad-line ad-dark" style="width: 84px" />
+        <span class="ad-line ad-aux" style="width: 120px" />
       </div>
       <ul class="ad-ledger">
         <li v-if="v.empty" class="ad-ghost" aria-hidden="true"><span class="ad-line" style="width: 62%" /><span class="ad-skel" /></li>
@@ -57,38 +52,16 @@ const flap = (p: number) => ({
       </div>
     </section>
 
-    <section class="ad-sec ad-pilot" aria-label="Pilot">
-      <div class="ad-sec-h" aria-hidden="true">
+    <!-- the Pilot, abstract: its figures are the real app's own measurements, not shown here -->
+    <section class="ad-sec ad-pilot" aria-hidden="true">
+      <div class="ad-sec-h">
         <span class="ad-line ad-dark" style="width: 54px" />
-        <span v-if="v.live" class="ad-pulse" />
-        <span class="ad-line ad-ver" style="width: 96px" />
+        <span class="ad-pulse" />
+        <span class="ad-line ad-ver" style="width: 110px" />
       </div>
-
-      <div class="ad-fig">
-        <span class="ad-ct">Masking</span>
-        <span class="ad-big figure-num">{{ v.ms }}<small>ms</small></span>
-      </div>
-      <div class="ad-fig">
-        <span class="ad-ct">Memory</span>
-        <span class="ad-big figure-num">{{ v.mem.now }}<small>GB</small></span>
-      </div>
-
-      <div class="ad-proc" aria-hidden="true">
-        <div>
-          <svg class="ad-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
-            <path class="ad-area" :d="v.cpu.area" />
-            <path class="ad-curve" :d="v.cpu.line" />
-          </svg>
-          <span class="ad-line" style="width: 34px" />
-        </div>
-        <div>
-          <svg class="ad-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
-            <path class="ad-area" :d="v.mem.area" />
-            <path class="ad-curve" :d="v.mem.line" />
-          </svg>
-          <span class="ad-line" style="width: 52px" />
-        </div>
-      </div>
+      <div class="ad-row"><span class="ad-line" style="width: 128px" /><span class="ad-line ad-dark" style="width: 44px" /></div>
+      <div class="ad-row"><span class="ad-line" style="width: 150px" /><span class="ad-line" style="width: 20px" /></div>
+      <div class="ad-row"><span class="ad-line" style="width: 96px" /><span class="ad-line" style="width: 20px" /></div>
     </section>
   </aside>
 </template>
@@ -103,7 +76,7 @@ const flap = (p: number) => ({
   border-left: 1px solid var(--hair);
 }
 .ad-sec {
-  padding: 13px 12px 11px;
+  padding: 16px 16px 14px;
 }
 .ad-sec + .ad-sec {
   border-top: 1px solid var(--hair);
@@ -122,12 +95,13 @@ const flap = (p: number) => ({
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .ad-sec-h .ad-line.ad-dark {
-  height: 8px;
-  border-radius: 4px;
+  height: 9px;
+  border-radius: 4.5px;
 }
+.ad-aux,
 .ad-ver {
   margin-left: auto;
 }
@@ -141,7 +115,7 @@ const flap = (p: number) => ({
 .ad-chip {
   display: inline-block;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -159,30 +133,30 @@ const flap = (p: number) => ({
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
-  height: 34px;
+  gap: 9px;
+  height: 40px;
   margin: 0;
   line-height: 1.3;
   border-top: 1px solid rgba(22, 22, 22, 0.08);
 }
 .ad-ledger li.ad-ghost {
-  grid-template-columns: minmax(0, 1fr) 62px;
+  grid-template-columns: minmax(0, 1fr) 72px;
 }
 /* how a value was found: a full square for our model, an empty one for a rule */
 .ad-src {
   flex: none;
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 12px;
+  height: 12px;
   box-sizing: border-box;
-  border: 1.5px solid var(--ink);
+  border: 1.6px solid var(--ink);
   border-radius: 1.5px;
 }
 .ad-src-model {
   background: var(--ink);
 }
 .ad-v {
-  font-size: 17.5px;
+  font-size: 19px;
   color: var(--red);
   white-space: nowrap;
   overflow: hidden;
@@ -198,8 +172,8 @@ const flap = (p: number) => ({
 }
 .ad-skel {
   justify-self: stretch;
-  min-width: 56px;
-  height: 20px;
+  min-width: 72px;
+  height: 22px;
   border-radius: 4px;
   background: rgba(22, 22, 22, 0.07);
 }
@@ -209,71 +183,29 @@ const flap = (p: number) => ({
 }
 .ad-how {
   display: flex;
-  gap: 16px;
-  margin-top: 8px;
-  font-size: 13.5px;
-  color: var(--muted);
+  gap: 18px;
+  margin-top: 10px;
+  font-size: 16px;
+  color: var(--ink);
 }
 .ad-how > span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .ad-pilot {
   margin-top: auto;
   display: grid;
-  gap: 8px;
+  gap: 16px;
   align-content: start;
 }
 .ad-pilot .ad-sec-h {
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
-.ad-fig {
+.ad-row {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-}
-.ad-ct {
-  font-size: 14px;
-  color: var(--muted);
-}
-.ad-big {
-  font-size: 24px;
-  line-height: 1.05;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.ad-big small {
-  margin-left: 3px;
-  font-size: 13px;
-  font-weight: 400;
-  font-stretch: 100%;
-  letter-spacing: 0;
-  color: var(--muted);
-}
-.ad-proc {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-top: 6px;
-}
-.ad-spark {
-  display: block;
-  width: 100%;
-  height: 34px;
-  margin-bottom: 7px;
-  overflow: visible;
-}
-.ad-area {
-  fill: rgba(22, 22, 22, 0.08);
-}
-.ad-curve {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.4;
-  vector-effect: non-scaling-stroke;
-  stroke-linejoin: round;
+  align-items: center;
 }
 </style>

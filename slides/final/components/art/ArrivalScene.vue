@@ -8,7 +8,7 @@
 // hearts: one entry per goal, as the closing page gives them: 'var(--red)' for a missed goal,
 // 'var(--ink)' for a met one, anything else for a goal still pending. The houses show them as
 // on the goals slide: a box in the round window of the gable, with a red cross, an ink tick, or
-// empty. Only the last house stands in this window.
+// empty. The last three houses stand in this window.
 import { computed } from 'vue'
 import PoyaBand from './PoyaBand.vue'
 import { WINDOWS, type Fig } from './band-data'
@@ -16,7 +16,10 @@ import { flowerColours } from './flowers'
 import { useBeats, outCubic, type Seg } from '../lib/beats'
 
 const props = withDefaults(defineProps<{ hearts?: string[] }>(), { hearts: () => [] })
-const VIEW = WINDOWS.arrival
+// The window keeps the right edge of WINDOWS.arrival but reaches further left, so the same picture
+// draws smaller, about 290 px tall instead of 400, and the closing slide's QR code and address
+// stay the largest things on it. It starts just after the box of the fourth house from the end.
+const VIEW = { x: 4770, w: WINDOWS.arrival.x + WINDOWS.arrival.w - 4770 }
 const { ch } = useBeats({
   target: () => ({ step: 0 }),
   beats: {},
