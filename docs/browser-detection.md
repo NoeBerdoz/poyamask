@@ -464,7 +464,7 @@ served on 127.0.0.1 with the headers of `web/firebase.json`, and `/api/answer` i
 local stand-in that answers with Markdown and with placeholders in bold, in lists, side by
 side, repeated and at line starts. No prompt leaves the machine.
 
-The scenarios: no model on the first visit (Send sends nothing), a corrupted model download
+The scenarios: no model on the first visit (Send points at the model card and sends nothing), a corrupted model download
 refused, the install with its progress, a typed prompt with names and an AVS number, a TXT,
 CSV, DOCX and PDF attachment (a name split across two PDF lines, accents, punctuation, two
 names side by side), a reload that loads the stored model, the light and dark themes, a
@@ -472,7 +472,8 @@ names side by side), a reload that loads the stored model, the light and dark th
 that only placeholders reach `/api/answer`, that the answer comes back with the values in
 place, that each restored value sits on the line of its neighbours unless the answer breaks
 the line there, and that no raw `**` or `__` remains. A check marked `knownFailure()` is a
-bug of main: it is reported as TODO until it passes, and its marker is then removed.
+bug of main, today only the 404 of `/favicon.ico`: it is reported as TODO until it passes,
+and its marker is then removed.
 The **Web end-to-end** workflow (`.github/workflows/web-e2e.yml`) runs them on every pull
 request and push to main that touches `web/` or `src/pii_pseudonymizer/web/`, and uploads a
 screenshot of each scenario when one fails. To run them locally, from the repository root:

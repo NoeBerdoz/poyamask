@@ -33,13 +33,6 @@ const PLACEHOLDERS = /<[A-Z_]+_\d+>/g;
 const MESSAGE_TIMEOUT = 180_000;
 
 const KNOWN = {
-  markdown:
-    'KNOWN FAILURE on main: the answer is written as plain text, so Markdown markers (** and __) ' +
-    'show as they are. Remove this marker when the answer renders Markdown.',
-  splitName:
-    'KNOWN FAILURE on main: a value read across two PDF lines keeps its line break, so the ' +
-    'restored name takes two lines and stands on its own line. Remove this marker when restored ' +
-    'values render inline.',
   favicon:
     'KNOWN FAILURE on main and on the live site: /favicon.ico answers 404, an error in the ' +
     'console. Remove this marker when the page has an icon.',
@@ -119,7 +112,6 @@ function readAnswer() {
     const turn = turns.at(-1);
     if (!turn) return null;
     const text = turn.querySelector('.answer .text');
-    const box = text.getBoundingClientRect();
     const lineHeight = parseFloat(getComputedStyle(text).lineHeight) || 24;
     // The answer as a list of atoms in reading order: characters, restored values, block edges.
     const atoms = [];
@@ -128,6 +120,10 @@ function readAnswer() {
         if (child.nodeType === Node.TEXT_NODE) {
           for (let i = 0; i < child.data.length; i++) atoms.push({ kind: 'char', node: child, offset: i, ch: child.data[i] });
         } else if (child.nodeType === Node.ELEMENT_NODE) {
+          if (child.tagName === 'BR') {
+            atoms.push({ kind: 'break' });
+            continue;
+          }
           if (child.classList.contains('pii')) {
             atoms.push({ kind: 'pii', el: child });
             continue;
@@ -151,6 +147,14 @@ function readAnswer() {
       range.setStart(a.node, a.offset);
       range.setEnd(a.node, a.offset + 1);
       return range.getClientRects()[0] ?? range.getBoundingClientRect();
+    };
+    // The content box of the block that holds a node: where its lines start and end.
+    const lineBox = (node) => {
+      let block = node.parentElement;
+      while (block !== text && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+      const r = block.getBoundingClientRect();
+      const style = getComputedStyle(block);
+      return { left: r.left + parseFloat(style.paddingLeft), right: r.right - parseFloat(style.paddingRight) };
     };
     const sameLine = (a, b) => {
       const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
@@ -193,6 +197,7 @@ function readAnswer() {
       const value = valueOf(atom.el);
       values.push([chip, value]);
       const own = atom.el.getBoundingClientRect();
+      const box = lineBox(atom.el);
       const valueBox = atom.el.querySelector('.pii-v')?.getBoundingClientRect() ?? own;
       if (valueBox.height > lineHeight * 1.5) {
         problems.push(`${chip} (${JSON.stringify(value)}) takes ${Math.round(valueBox.height / lineHeight)} lines`);
@@ -246,7 +251,10 @@ async function send({ prompt = '', files = [], newChat = true }) {
   if (files.length) await page.setFiles('#fileInput', files.map((name) => join(FIXTURES, name)));
   if (prompt) await page.type('#ta', prompt);
   const sentBefore = site.answers.length;
-  await page.waitFor(() => !document.querySelector('#send').disabled, { what: 'Send to be enabled' });
+  await page.waitFor(
+    () => !document.querySelector('#send').disabled && document.querySelector('#send').getAttribute('aria-disabled') !== 'true',
+    { what: 'Send to be enabled' },
+  );
   await page.click('#send');
   await page.waitFor(
     () => {
@@ -267,7 +275,7 @@ async function send({ prompt = '', files = [], newChat = true }) {
 }
 
 /** The checks of every answered message. */
-async function checkMessage(t, { sent, answer }, values, { layoutKnown = false } = {}) {
+async function checkMessage(t, { sent, answer }, values) {
   await t.test('only placeholders are sent', () => {
     for (const value of values) assert.ok(!sent.includes(value), `${JSON.stringify(value)} was sent to /api/answer`);
     assert.match(sent, PLACEHOLDER);
@@ -285,21 +293,17 @@ async function checkMessage(t, { sent, answer }, values, { layoutKnown = false }
     }
     assert.doesNotMatch(answer.visible, PLACEHOLDER, 'no placeholder left in the answer');
   });
-  const layout = () => assert.deepEqual(answer.problems, [], 'restored values sit inline with their text');
-  await t.test('restored values sit on the line of their neighbours', async (t) => {
-    if (layoutKnown) await knownFailure(t, KNOWN.splitName, layout);
-    else layout();
+  await t.test('restored values sit on the line of their neighbours', () => {
+    assert.deepEqual(answer.problems, [], 'restored values sit inline with their text');
   });
-  await t.test('no raw Markdown markers in the answer', async (t) => {
-    await knownFailure(t, KNOWN.markdown, () => {
-      assert.doesNotMatch(answer.visible, /\*\*|__/, `raw markers in: ${JSON.stringify(answer.visible.slice(0, 160))}`);
-    });
+  await t.test('no raw Markdown markers in the answer', () => {
+    assert.doesNotMatch(answer.visible, /\*\*|__/, `raw markers in: ${JSON.stringify(answer.visible.slice(0, 160))}`);
   });
 }
 
 // ---------- scenarios, in order: they share one tab and its stored model ----------
 
-test('first visit: no model, Send sends nothing', { timeout: 60_000 }, async (t) => {
+test('first visit: no model, Send points at the model card and sends nothing', { timeout: 60_000 }, async () => {
   site.answer = scriptedAnswer;
   await page.goto(`${site.url}/`);
   await page.waitFor(() => ['failed', 'ready'].includes(document.querySelector('#app').dataset.s), { what: 'the first screen' });
@@ -312,7 +316,23 @@ test('first visit: no model, Send sends nothing', { timeout: 60_000 }, async (t)
   assert.deepEqual([install.hidden, install.disabled], [false, false], 'the install button is offered');
 
   await page.type('#ta', 'Please write to Anna Keller about her visit.');
+  // Send stays pressable without a model: it points at the model card instead of sending.
+  assert.equal(await page.eval(() => document.querySelector('#send').getAttribute('aria-disabled')), 'true', 'Send is marked unavailable');
+  await page.eval(() => {
+    window.__e2eNudged = false;
+    const card = document.querySelector('#modelCard');
+    new MutationObserver(() => { if (card.classList.contains('nudge')) window.__e2eNudged = true; })
+      .observe(card, { attributes: true, attributeFilter: ['class'] });
+  });
   await page.click('#send');
+  const hint = await page.waitFor(
+    () => /install the detection model first/i.test(document.querySelector('#hint').textContent) && document.querySelector('#hint').textContent,
+    { timeout: 5000, what: 'the hint to point at the model' },
+  );
+  assert.match(hint, /your message stays here/i);
+  await page.waitFor(() => window.__e2eNudged, { timeout: 5000, what: 'the model card to be nudged' });
+  // The nudge moves focus to Install. Enter from the message box must not send either.
+  await page.eval(() => document.querySelector('#ta').focus());
   await page.press('Enter');
   await new Promise((done) => setTimeout(done, 500));
   assert.equal(site.answers.length, 0, 'nothing reached /api/answer');
@@ -322,20 +342,7 @@ test('first visit: no model, Send sends nothing', { timeout: 60_000 }, async (t)
   }));
   assert.equal(after.draft, 'Please write to Anna Keller about her visit.', 'the draft is kept');
   assert.equal(after.turns, 0, 'no message was shown as sent');
-
-  await t.test('Send points at the model card', async (t) => {
-    // PENDING until the Send nudge lands: it adds #sendNote and the "nudge" class.
-    if (!(await page.eval(() => Boolean(document.querySelector('#sendNote'))))) {
-      t.skip('PENDING: no #sendNote on this page yet (the Send nudge pull request adds it).');
-      return;
-    }
-    await page.click('#send');
-    await page.waitFor(
-      () => document.querySelector('#sendNote').textContent.trim() || document.querySelector('#modelCard').classList.contains('nudge'),
-      { timeout: 5000, what: 'the nudge' },
-    );
-    assert.equal(site.answers.length, 0, 'still nothing sent');
-  });
+  assert.equal(await appState(), 'failed', 'still no model');
   await page.eval(() => {
     const ta = document.querySelector('#ta');
     ta.value = '';
@@ -412,8 +419,9 @@ for (const name of ['notes.txt', 'contacts.csv', 'letter.docx', 'referral.pdf'])
   test(`attached ${name}`, { timeout: 300_000 }, async (t) => {
     site.answer = scriptedAnswer;
     const result = await send({ prompt: 'Summarise the attached file in three lines.', files: [name] });
-    // The PDF splits "Zoé" and "Exemple" across two lines: the bug the demo showed.
-    await checkMessage(t, result, VALUES[name], { layoutKnown: name === 'referral.pdf' });
+    // The PDF splits "Zoé" and "Exemple" across two lines: the demo showed the restored name
+    // on two lines, above the next name.
+    await checkMessage(t, result, VALUES[name]);
   });
 }
 
