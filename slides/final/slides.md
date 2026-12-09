@@ -84,6 +84,10 @@ src: ./pages/13-questions.md
 ---
 
 ---
+src: ./pages/appendix-architecture.md
+---
+
+---
 src: ./pages/appendix-backup-app.md
 ---
 

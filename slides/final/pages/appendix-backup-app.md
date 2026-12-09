@@ -31,7 +31,7 @@ source: 'Screenshot of https://poyamask.web.app on December 9th, 2026, in a Chro
 </style>
 
 <!--
-Backup for slide 2 (the demo), shown only if the live demo fails. In the presenter view: G, 12, Enter.
+Backup for slide 2 (the demo), shown only if the live demo fails. In the presenter view: G, type backup, Enter.
 
 This is our app in the browser after one answer, with our student model. The red values did not leave the device. The masking panel on the right lists each value and its placeholder. The answer came back with placeholders, and the browser put the real values back.
 If asked about the times in the Pilot panel: one message only, in a Chromium browser on an Apple silicon laptop. It is not a benchmark. This browser shows no CPU or memory figure.
