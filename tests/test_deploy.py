@@ -499,28 +499,27 @@ def test_one_commit_supplies_everything_a_deploy_runs():
 def test_both_hosting_writers_share_one_concurrency_group():
     deploy = load(".github/workflows/deploy.yml")["jobs"]["site"]
     publish = load(".github/workflows/demo-publish.yml")["jobs"]["publish-web"]
+    rollback = load(".github/workflows/rollback.yml")["jobs"]["rollback-web"]
     assert (
         deploy["concurrency"]
         == publish["concurrency"]
+        == rollback["concurrency"]
         == {
             "group": "hosting-poyamask",
             "cancel-in-progress": "false",
         }
     )
-    # The gate job, before the gate and the approval, requires CI on DEMO_REV and, for a web
-    # release, the deploy steps that publish-web takes from DEMO_REV.
-    gate = load(".github/workflows/demo-publish.yml")["jobs"]["gate"]
+    # The revision job, before any gate, requires CI on DEMO_REV and, for a web release, the
+    # deploy steps that publish-web takes from DEMO_REV. It gets no cloud credentials.
+    gate = load(".github/workflows/demo-publish.yml")["jobs"]["revision"]
     names = [step.get("name", "") for step in gate["steps"]]
     check = gate["steps"][
         names.index(
             "Require CI, a merged pull request or the owner's dispatch, and the deploy steps"
         )
     ]
-    assert (
-        names.index("Validate the deployed revision")
-        < names.index(check["name"])
-        < min(i for i, step in enumerate(gate["steps"]) if "auth" in step.get("uses", ""))
-    )
+    assert names.index("Validate the deployed revision") < names.index(check["name"])
+    assert not any("auth" in step.get("uses", "") for step in gate["steps"])
     assert "ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success" in check["run"]
     assert "$REVISION:.github/actions/deploy-site/action.yml" in check["run"]
     assert "/commits/$REVISION/pulls" in check["run"] and "ACTOR_ID" in check["run"]
@@ -529,7 +528,6 @@ def test_both_hosting_writers_share_one_concurrency_group():
         "contents": "read",
         "actions": "read",
         "pull-requests": "read",
-        "id-token": "write",
     }
     assert publish["permissions"] == {"contents": "read", "id-token": "write"}
     # The deployment helpers run from the verified DEMO_REV checkout, never the dispatch head.
@@ -1028,7 +1026,13 @@ def demo_rev(tmp_path):
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
-        "--allow-empty", "-m", "before")  # fmt: skip
+        "--allow-empty", "-m", "bare")  # fmt: skip
+    bare = git(repo, "rev-parse", "HEAD")
+    gate_code = repo / "src/pii_pseudonymizer/champion.py"
+    gate_code.parent.mkdir(parents=True)
+    gate_code.write_text("")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "before")
     before = git(repo, "rev-parse", "HEAD")
     action = repo / ".github/actions/deploy-site/action.yml"
     action.parent.mkdir(parents=True)
@@ -1036,7 +1040,7 @@ def demo_rev(tmp_path):
     git(repo, "add", ".")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "a")
     after = git(repo, "rev-parse", "HEAD")
-    gate = load(".github/workflows/demo-publish.yml")["jobs"]["gate"]
+    gate = load(".github/workflows/demo-publish.yml")["jobs"]["revision"]
     names = [step.get("name", "") for step in gate["steps"]]
     step = gate["steps"][
         names.index(
@@ -1062,7 +1066,7 @@ def demo_rev(tmp_path):
         )  # fmt: skip
         return result.returncode, result.stdout + result.stderr
 
-    return SimpleNamespace(run=run, before=before, after=after)
+    return SimpleNamespace(run=run, bare=bare, before=before, after=after)
 
 
 def test_demo_rev_needs_ci_provenance_and_the_deploy_steps(demo_rev):
@@ -1082,6 +1086,28 @@ def test_demo_rev_needs_ci_provenance_and_the_deploy_steps(demo_rev):
     code, log = demo_rev.run(demo_rev.before)
     assert code == 1 and "includes the code deployment" in log
     assert demo_rev.run(demo_rev.before, WEB_RELEASE="false")[0] == 0
+    code, log = demo_rev.run(demo_rev.bare, WEB_RELEASE="false")
+    assert code == 1 and "includes the champion gate" in log
+
+
+def test_rollback_checks_its_revision_like_the_model_workflow():
+    demo = load(".github/workflows/demo-publish.yml")["jobs"]["revision"]
+    rollback = load(".github/workflows/rollback.yml")["jobs"]["revision"]
+    name = "Require CI, a merged pull request or the owner's dispatch, and the deploy steps"
+    steps = [
+        next(step for step in job["steps"] if step.get("name") == name) for job in (demo, rollback)
+    ]
+    assert steps[0]["run"] == steps[1]["run"]
+    assert steps[1]["env"]["WEB_RELEASE"] == "${{ inputs.channel == 'web' }}"
+    assert (
+        demo["permissions"]
+        == rollback["permissions"]
+        == {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "read",
+        }
+    )
 
 
 # The operator scripts, against stand-ins that record their calls, on a PATH with only the
@@ -1375,3 +1401,142 @@ def test_operator_scripts_are_what_the_docs_run():
     section = docs[docs.index("## Code deployment from GitHub Actions") :]
     section = section[: section.index("## Backend on Cloud Run")]
     assert "set -e" not in section and "branches/main/protection" not in section
+
+
+# The champion-aware delivery a code target must have
+
+
+@pytest.fixture
+def delivery_targets(tmp_path):
+    """Commits without the code deployment, before and with the champion-aware delivery."""
+    if not all(shutil.which(tool) for tool in ("bash", "git")):
+        pytest.skip("needs bash and git")
+    repo = tmp_path / "code"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+
+    def commit(files, message):
+        for name, text in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
+            "--allow-empty", "-m", message)  # fmt: skip
+        return git(repo, "rev-parse", "HEAD")
+
+    service = "src/pii_pseudonymizer/delivery_service.py"
+    return SimpleNamespace(
+        repo=repo,
+        bare=commit({}, "bare"),
+        deploy_only=commit(
+            {"scripts/deploy/plan.py": "", service: "ARTIFACT_BUCKET = 'b'\n"}, "cd"
+        ),
+        champion=commit(
+            {"src/pii_pseudonymizer/champion.py": "", service: "DELIVERY_PROTOCOL = 2\n"}, "aware"
+        ),
+    )
+
+
+def test_code_targets_without_the_champion_aware_delivery_are_refused(delivery_targets, tmp_path):
+    steps = load(".github/workflows/deploy.yml")["jobs"]["changes"]["steps"]
+    step = next(s for s in steps if s.get("name", "").startswith("Require the code deployment"))
+    # Before any credential and any traffic change.
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    assert names.index(step["name"]) < next(
+        i for i, s in enumerate(steps) if "auth" in s.get("uses", "")
+    )
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"])
+
+    def run(commit):
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            cwd=delivery_targets.repo.parent,
+            env=os.environ | {"COMMIT": commit},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    code, log = run(delivery_targets.bare)
+    assert code == 1 and "predates the code deployment" in log
+    code, log = run(delivery_targets.deploy_only)
+    assert code == 1 and "predates the champion-aware delivery" in log
+    assert run(delivery_targets.champion) == (0, "")
+
+
+def test_the_delivery_protocol_marker_is_the_one_deploy_yml_requires():
+    from pii_pseudonymizer import delivery_service
+
+    assert delivery_service.DELIVERY_PROTOCOL == 2
+    text = (ROOT / "src/pii_pseudonymizer/delivery_service.py").read_text().splitlines()
+    assert "DELIVERY_PROTOCOL = 2" in text
+
+
+# The rollback target's own provenance, against the same stand-in for the GitHub API
+
+WEB_V1_GATE = "6ee7b7bae41b746a8854626b71f397a187361636"  # pii-student-web v1, PR 181
+
+
+@pytest.mark.parametrize("job", ["rollback-desktop", "rollback-web"])
+def test_a_rollback_target_needs_ci_and_a_merged_pull_request_for_its_gate(job, tmp_path):
+    if not shutil.which("bash") or not shutil.which("jq"):
+        pytest.skip("needs bash and jq")
+    steps = load(".github/workflows/rollback.yml")["jobs"][job]["steps"]
+    names = [step.get("name", "") for step in steps]
+    check = steps[names.index("Require CI and a merged pull request for the target's gate commit")]
+    runs = [step.get("run", "") for step in steps]
+    # After the target's record is verified, before any alias or Hosting change.
+    first_change = min(
+        i
+        for i, step in enumerate(steps)
+        if "champion move" in step.get("run", "")
+        or "--live-out" in step.get("run", "")
+        or "deploy-site" in step.get("uses", "")
+    )
+    assert (
+        next(i for i, run in enumerate(runs) if "rollback-check" in run)
+        < names.index(check["name"])
+        < first_change
+    )
+    bin_dir = stub_bin(tmp_path, "gh")
+    record = tmp_path / check["env"]["RECORD"]
+    record.parent.mkdir(parents=True)
+    script = tmp_path / "step.sh"
+    script.write_text(check["run"])
+
+    def run(gate=WEB_V1_GATE, **env):
+        record.write_text(json.dumps({"gate_git_sha": gate}))
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            cwd=tmp_path,
+            env=os.environ | {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "NoeBerdoz/poyamask", "ACTOR_ID": "5", "OWNER_ID": "44669187",
+                "RECORD": check["env"]["RECORD"],
+            } | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )  # fmt: skip
+        return result.returncode, result.stdout + result.stderr
+
+    # Web v1's gate ran at 6ee7b7b, the merge of #181 with a successful CI push run.
+    code, log = run()
+    assert code == 0 and f"{WEB_V1_GATE} is the merge of pull request #181" in log, log
+    for env, message in (
+        ({"GH_FAIL": "ci"}, "Cannot read the CI runs"),
+        ({"CI_RUNS": "0"}, "has no successful CI push run"),
+        ({"CI_RUNS": "Not Found"}, "has no successful CI push run"),
+        ({"PULL": ""}, "did not come from a merged pull request"),
+    ):
+        code, log = run(**env)
+        assert code == 1 and message in log, log
+    code, log = run(PULL="", ACTOR_ID="44669187")
+    assert code == 0 and "The owner dispatched this rollback" in log
+    code, log = run(gate="")
+    assert code == 1 and "does not record its gate commit" in log

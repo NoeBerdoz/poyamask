@@ -404,14 +404,7 @@ def _evaluate_gate(
                 raise GateInputError(f"{missing} latency evidence is missing {key}")
             if not student.get(key) or student[key] != teacher.get(key):
                 raise GateInputError(f"teacher and candidate latency measurements differ in {key}")
-        calls = LATENCY_INPUTS * RUNS_PER_INPUT
-        if (student["latency_inputs"], student["latency_calls"]) != (
-            str(LATENCY_INPUTS),
-            str(calls),
-        ):
-            raise GateInputError(
-                f"latency protocol requires {LATENCY_INPUTS} inputs and {calls} calls"
-            )
+        latency_protocol(student)
         actual = _ratio(student.get("latency_p95_ms_raw"), "candidate p95")
         reference = _ratio(teacher.get("latency_p95_ms_raw"), "teacher p95")
         if actual <= 0 or reference <= 0:
@@ -442,6 +435,13 @@ def _evaluate_gate(
         _check("model size", size),
         _check("p95 latency", latency),
     ]
+
+
+def latency_protocol(row: dict[str, str]) -> None:
+    """Require the release latency protocol: LATENCY_INPUTS texts, RUNS_PER_INPUT calls each."""
+    calls = LATENCY_INPUTS * RUNS_PER_INPUT
+    if (row.get("latency_inputs"), row.get("latency_calls")) != (str(LATENCY_INPUTS), str(calls)):
+        raise GateInputError(f"latency protocol requires {LATENCY_INPUTS} inputs and {calls} calls")
 
 
 def _numeric(values: dict[str, str]) -> dict[str, float]:

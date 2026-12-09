@@ -74,6 +74,8 @@ def delivery(monkeypatch):
     monkeypatch.delenv("PII_OFFER_STALE_SECONDS", raising=False)
     monkeypatch.delenv("PII_OFFER_BUDGET_SECONDS", raising=False)
     delivery_service.forget_offers()
+    # Generated fixture archives stand in for the locked students: no release pin by default.
+    monkeypatch.setattr(delivery_service, "_bootstrap", lambda channel: None)
     mlflow = Mock(spec=MlflowClient)
     bucket = Mock()
     credentials = Mock(token="cloud-run-access-token", service_account_email="backend@example.com")
@@ -83,7 +85,7 @@ def delivery(monkeypatch):
     )
     monkeypatch.setattr(delivery_service.storage, "Client", Mock())
     delivery_service.storage.Client.return_value.bucket.return_value = bucket
-    versions, runs, objects, downloads = {}, {}, {}, {}
+    versions, runs, objects, downloads, aliases = {}, {}, {}, {}, {}
     api = TestClient(backend.app)
 
     def list_versions(filter_string, *, order_by, page_token):
@@ -98,6 +100,12 @@ def delivery(monkeypatch):
         return Page(sorted_versions[offset : offset + 1])
 
     mlflow.search_model_versions.side_effect = list_versions
+    mlflow.get_registered_model.side_effect = lambda name: SimpleNamespace(
+        name=name, aliases=dict(aliases.get(name, {}))
+    )
+    mlflow.get_model_version.side_effect = lambda name, version: next(
+        model for model in versions[name] if model.version == str(version)
+    )
     mlflow.get_experiment_by_name.side_effect = lambda name: SimpleNamespace(
         lifecycle_stage="active", experiment_id=name
     )
@@ -219,6 +227,7 @@ def delivery(monkeypatch):
         mlflow=mlflow,
         bucket=bucket,
         credentials=credentials,
+        aliases=aliases,
     )
 
 
@@ -341,6 +350,36 @@ def test_route_requires_the_token_and_uses_only_the_configured_channel(delivery,
     assert (reply.json()["model"], reply.json()["version"]) == ("pii-student-demo", 20)
 
 
+def test_route_offers_the_champion_alias_even_when_it_is_an_earlier_version(delivery):
+    delivery.publish("release", 1)
+    delivery.publish("release", 2)
+    path = "/models/release/latest"
+    assert delivery.api.get(path, headers=AUTH).json()["version"] == 2
+    # A rollback moves the alias back: the offer follows it, not the newest version.
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    reply = delivery.api.get(path, headers=AUTH)
+    assert reply.status_code == 200
+    assert reply.json()["version"] == 1
+    delivery.mlflow.search_model_versions.assert_called()
+    searches = delivery.mlflow.search_model_versions.call_count
+    delivery.api.get(path, headers=AUTH)
+    assert delivery.mlflow.search_model_versions.call_count == searches
+
+
+@pytest.mark.parametrize("problem", ["FAIL", "wrong generation"])
+def test_a_champion_that_fails_its_checks_is_not_replaced_by_another_version(delivery, problem):
+    champion_offer = delivery.publish("release", 1)
+    newer = delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    if problem == "FAIL":
+        champion_offer.gate.data.params["gate_status"] = "FAIL"
+    else:
+        champion_offer.blob.generation += 1
+    reply = delivery.api.get("/models/release/latest", headers=AUTH)
+    assert reply.status_code == 404
+    newer.blob.generate_signed_url.assert_not_called()
+
+
 def test_route_authenticates_before_rejecting_unknown_channels(delivery, monkeypatch):
     monkeypatch.setenv("PII_MODEL_CHANNEL", "unknown")
     path = "/models/unknown/latest"
@@ -415,6 +454,92 @@ def test_fresh_offer_is_served_from_memory_and_a_new_version_appears_after_it(
     assert first.blob.generate_signed_url.call_count == 2
     clock[0] += 2
     assert offered(delivery) == (200, 2)
+
+
+def test_a_rollback_reaches_the_next_request_with_the_production_cache(
+    delivery, clock, monkeypatch
+):
+    monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
+    assert delivery_service.FRESH_SECONDS == 60
+    delivery.publish("release", 1)
+    delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "2"}
+    assert offered(delivery) == (200, 2)
+    clock[0] += 1
+    assert offered(delivery) == (200, 2)
+    # The rollback workflow moves the alias back. The next request, inside the fresh window,
+    # sees it and offers the earlier version.
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    clock[0] += 1
+    assert offered(delivery) == (200, 1)
+    # A promotion is picked up the same way.
+    delivery.aliases["pii-student"] = {"champion": "2"}
+    assert offered(delivery) == (200, 2)
+
+
+def test_a_changed_alias_drops_the_memory_before_reading_the_version(delivery, clock, monkeypatch):
+    monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
+    delivery.publish("release", 1)
+    second = delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "2"}
+    assert offered(delivery) == (200, 2)
+    # 61 s later the memory is stale; MLflow answers the alias (now v1) but not the version.
+    clock[0] += 61
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    details = delivery.mlflow.get_model_version.side_effect
+    delivery.mlflow.get_model_version.side_effect = ConnectionError("down")
+    signed = second.blob.generate_signed_url.call_count
+    status, _ = offered(delivery)
+    assert status == 503
+    assert second.blob.generate_signed_url.call_count == signed
+    delivery.mlflow.get_model_version.side_effect = details
+    assert offered(delivery) == (200, 1)
+
+
+def test_the_first_alias_replaces_a_bootstrap_offer_at_once(delivery, clock, monkeypatch):
+    monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
+    delivery.publish("release", 1)
+    delivery.publish("release", 2)
+    assert offered(delivery) == (200, 2)
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    assert offered(delivery) == (200, 1)
+
+
+def test_an_unreachable_mlflow_keeps_the_remembered_offer_until_it_answers(
+    delivery, clock, monkeypatch
+):
+    monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
+    monkeypatch.setenv("PII_OFFER_BUDGET_SECONDS", "0.05")
+    delivery.publish("release", 1)
+    delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "2"}
+    assert offered(delivery) == (200, 2)
+    lookup = delivery.mlflow.get_registered_model.side_effect
+    delivery.mlflow.get_registered_model.side_effect = ConnectionError("down")
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    # The documented outage policy: the remembered offer, until MLflow answers again.
+    assert offered(delivery) == (200, 2)
+    delivery.mlflow.get_registered_model.side_effect = lookup
+    assert offered(delivery) == (200, 1)
+
+
+def test_without_an_alias_the_demo_offer_is_the_pinned_archive(delivery, monkeypatch):
+    monkeypatch.setenv("PII_MODEL_CHANNEL", "demo")
+    pinned = delivery.publish("demo", 4)
+    delivery.publish("demo", 5)
+    digest = pinned.tags["model_sha256"]
+    monkeypatch.setattr(delivery_service, "_bootstrap", lambda channel: digest)
+    # v5, another archive, is newer but is not the gate's bootstrap champion: v4 is offered.
+    assert offered(delivery, "/models/demo/latest") == (200, 4)
+    delivery.aliases["pii-student-demo"] = {"champion": "5"}
+    assert offered(delivery, "/models/demo/latest") == (200, 5)
+
+
+def test_the_backend_bootstrap_is_the_gate_bootstrap():
+    from pii_pseudonymizer import champion
+
+    assert delivery_service._bootstrap("demo") == champion.bootstrap_sha256("desktop")
+    assert delivery_service._bootstrap("release") is None
 
 
 @pytest.mark.parametrize("problem", ["slow", "failing"])

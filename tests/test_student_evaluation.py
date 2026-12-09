@@ -895,6 +895,8 @@ def test_only_the_release_evaluation_forces_an_activation_range():
                     forced.add((path.stem, function.name, name))
     assert forced == {
         ("training_pipeline", "load_release_int8", "Gliner2Detector"),
+        # The demo desktop gate applies the release rule, so it loads with the release runtime.
+        ("demo_publish", "_load", "Gliner2Detector"),
         ("baselines", "__init__", "load_int8_model"),
         ("quantize_gliner2", "load_int8_model", "load_quantized_weights"),
     }
