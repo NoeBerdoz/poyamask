@@ -214,3 +214,80 @@ def test_reader_check_reads_the_four_permissions_only(monkeypatch):
     assert missing == ["registered_model pii-student-web: NO_PERMISSIONS"]
     assert all(data is None and method is None for _, data, method in calls)
     assert sum("permissions/get" in path for path, _, _ in calls) == 4
+
+
+CONTROL_SCRIPT = ROOT / "scripts/deploy/operator/champion-web-control.sh"
+CONTROL_OBJECT = "pipeline/outputs/2046728e83a5557051cec2b618f63bcd/model.tar.gz"
+GCLOUD = r"""#!/usr/bin/env bash
+printf 'gcloud %s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+  *"objects describe"*) echo "$STUB_GENERATION" ;;
+  *remove-iam-policy-binding*)
+    if [ -n "${STUB_NO_BINDING:-}" ]; then
+      echo 'ERROR: Policy binding with the specified principal, role, and condition not found!' >&2
+      exit 1
+    fi ;;
+  *get-iam-policy*) echo '{"bindings": []}' ;;
+esac
+"""
+
+
+@pytest.fixture
+def control_grant(tmp_path):
+    log = tmp_path / "calls.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gcloud").write_text(GCLOUD)
+    (bin_dir / "gcloud").chmod(0o755)
+
+    def run(*args, generation="1796316536068179", **env):
+        log.write_text("")
+        result = subprocess.run(
+            ["bash", str(CONTROL_SCRIPT), *args],
+            env=os.environ
+            | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_LOG": str(log)}
+            | {"STUB_GENERATION": generation}
+            | env,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, log.read_text()
+
+    return run
+
+
+def test_control_grant_reads_one_pinned_object_for_the_gate_identity(control_grant):
+    from pii_pseudonymizer import web_delivery
+
+    pin = web_delivery.source_for("publish-control-student")
+    assert (pin.object, pin.generation) == (CONTROL_OBJECT, 1796316536068179)
+    result, calls = control_grant("setup")
+    assert result.returncode == 0, result.stderr
+    added = [line for line in calls.splitlines() if "add-iam-policy-binding" in line]
+    assert len(added) == 1
+    assert "gs://tsm-machledata-anonymizer-training" in added[0]
+    assert "--member=serviceAccount:github-demo-gate@tsmmachledata-projet" in added[0]
+    assert "--role=projects/tsmmachledata-projet/roles/piiModelArchiveReader" in added[0]
+    assert (
+        "title=web-source-checkpoint-control,expression=resource.name == "
+        f"'projects/_/buckets/tsm-machledata-anonymizer-training/objects/{CONTROL_OBJECT}'"
+    ) in added[0]
+    assert "startsWith" not in calls
+
+
+def test_control_grant_stops_before_any_change_on_another_generation(control_grant):
+    result, calls = control_grant("setup", generation="1")
+    assert result.returncode == 1
+    assert "Nothing was changed" in result.stderr
+    assert "iam-policy-binding" not in calls
+
+
+@pytest.mark.parametrize("absent", ["", "1"])
+def test_control_grant_undo_removes_only_its_binding(control_grant, absent):
+    result, calls = control_grant("undo", STUB_NO_BINDING=absent)
+    assert result.returncode == 0, result.stderr
+    removed = [line for line in calls.splitlines() if "remove-iam-policy-binding" in line]
+    assert len(removed) == 1 and "title=web-source-checkpoint-control" in removed[0]
+    assert "add-iam-policy-binding" not in calls
