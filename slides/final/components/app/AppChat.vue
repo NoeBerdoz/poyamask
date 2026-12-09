@@ -189,10 +189,14 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   flex-direction: column;
   align-items: flex-end;
 }
+/* The prompt keeps the same two lines with its values and with its placeholders, so the bubble
+   never jumps while the values fold into their narrower chips (AppVal.vue). At 456 px the first
+   line holds "...to Marie Dupont, AVS" (about 405 px of text) but not the AVS chip after it (the
+   masked line runs about 495 px). */
 .ad-bubble {
   position: relative;
   overflow: hidden;
-  max-width: 100%;
+  max-width: min(100%, 456px);
   background: var(--ui);
   border-radius: 14px 14px 4px 14px;
   padding: 11px 12px 8px;

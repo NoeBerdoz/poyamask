@@ -23,12 +23,12 @@ Target time 0:35. [speaker] Block 1 continues. This simulation is the demo insid
 
 This is a simulated replay of our app in the browser, at poyamask.web.app. Our small model is already downloaded and stored in the browser.
 [click] We type a made-up name and AVS number, the Swiss social security number. In the browser, our model finds the name, and a rule finds the number.
-[click] The app replaces them with placeholders. Only this text leaves the device, so the cloud AI never sees the real values.
+[click] The app replaces them with placeholders. Only this masked text goes to the cloud AI, so it does not see these two values.
 [click] The answer comes back with placeholders, and the browser puts the real values back.
 
 If asked: with the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum, and phones and e-mails, found by pattern. A missed value can still go through, so use made-up data.
 If asked: how fast is it in the browser? The real app shows its own time for each message. This replay shows no time, because we did not measure the file the site serves. Our speed result, 1.7 times faster than the teacher, was measured in PyTorch on our reference laptop.
-If asked: which cloud AI? Gemini 3.5 Flash-Lite from Google, through our backend on Google Cloud in Europe. The backend does not log prompts or answers.
+If asked: which cloud AI? Gemini 3.5 Flash-Lite from Google, through our backend on Google Cloud in Europe. Only the masked text goes to Gemini. We use the free tier, where Google may use what it receives to improve its products. That is why we ask for made-up data. Our backend does not log prompts or answers.
 If asked: is there still a laptop app? Yes. The same page also runs as a local app, with the PyTorch file of the same student.
 
 Facts behind the slide, not to read aloud:
@@ -40,6 +40,8 @@ Facts behind the slide, not to read aloud:
 - No speed or memory figure on the slide: the browser was timed only with an earlier prototype file, 199 ms median in headless Chrome on an Apple silicon laptop (results/browser/browser-latency.json). That is not the file the site serves, so the slide does not use it. The real app shows its own figures.
 - Illustration, not a measurement: the grey lines stand for the rest of the app's text, the Pilot panel at the bottom right included.
 - If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real web app is the first appendix page, "Backup still of the app in the browser" (slide 12 today). In the presenter view, press G, type its number, press Enter.
+
+Free tier: docs/gcp-setup.md, "Data" ("On the free tier, Google may use the prompts and responses to improve its products").
 
 Sources: A simulation of our web app (the window bar says "Simulated replay"). The texts "Stored in this browser" and "Values put back on this device" are the web app's own words (web/live/browser-api.js). Real: the model files (data/web.ts) and the web gate's score (data/gate.ts).
 -->

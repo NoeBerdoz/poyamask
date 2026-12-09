@@ -22,9 +22,11 @@ export const MLFLOW_PARTS = [
   {
     id: 'registry',
     title: 'Model registry',
-    tool: 'pii-student-demo',
-    what: 'The numbered versions the app may install.',
-    // NoeBerdoz/poyamask#67 comment: published as pii-student-demo v1 (a450a8ca), control as v2
+    tool: 'pii-student-web, pii-student-demo',
+    what: "The numbered versions of each app's model.",
+    // docs/model-registry.md:21-25: pii-student-web for the web site, pii-student-demo for the
+    // laptop app. NoeBerdoz/poyamask#67 comment: published as pii-student-demo v1 (a450a8ca),
+    // control as v2; run 48298624542 published pii-student-web v2 (data/gate.ts WEB_DUEL).
     example: 'v1, file a450a8ca',
   },
 ]
