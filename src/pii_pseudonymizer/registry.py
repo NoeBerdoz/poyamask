@@ -21,7 +21,7 @@ from mlflow.entities.model_registry import ModelVersion
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from pii_pseudonymizer import operating_points
+from pii_pseudonymizer import champion, operating_points
 from pii_pseudonymizer.demo_students import BY_ARCHIVE, REGISTRY_MODEL
 from pii_pseudonymizer.model_identity import ModelArchiveError, ModelIdentity, verify_archive
 from pii_pseudonymizer.results import sha256_file
@@ -177,12 +177,18 @@ def _evidence(
     digest: str,
     *,
     identity: ModelIdentity | None = None,
+    require_rule: bool = False,
 ) -> tuple[str, str, dict[str, str]]:
-    """Check the gate record, comparing it with the archive contents during publication."""
+    """Check the gate record, comparing it with the archive contents during publication.
+
+    A new demo publication needs a champion/challenger PASS (`require_rule`). Versions published
+    under the 7 December demonstration floor stay verifiable, so a rollback can return to them.
+    """
     gate = _finished_run(client, gate_run_id, policy.experiments["gate"], "gate")
     params = gate.data.params
     if params.get("gate_status") != "PASS":
         raise PublicationError("The gate run did not record PASS")
+    rule = params.get("gate_rule")
     if params.get("gate_profile") != policy.profile:
         raise PublicationError(f"Publication requires the {policy.profile} gate profile")
     if params.get("model_sha256") != digest:
@@ -221,6 +227,8 @@ def _evidence(
         if student:
             raise PublicationError("The locked training run did not record the source checkpoint")
         raise PublicationError("The linked training run did not record this archive SHA-256")
+    if require_rule and (rule != champion.RULE or params.get("gate_channel") != "desktop"):
+        raise PublicationError("Publication requires a champion/challenger desktop gate run")
 
     return (
         training.info.artifact_uri,
@@ -232,6 +240,7 @@ def _evidence(
             "benchmark_job": params["benchmark_job"],
             "model_sha256": digest,
             "training_run_id": training_run_id,
+            **({"gate_rule": rule} if rule else {}),
             **export_tags,
             **gate_tags,
             **_provenance(training, "training"),
@@ -401,7 +410,11 @@ def _publish(
             raise PublicationError(str(exc)) from None
         digest = identity.archive_sha256
         _check_registry_archive(name, digest)
-        evidence = _evidence(client, policy, gate_run_id, digest, identity=identity)
+        # The demo channel publishes only what beat its champion (champion.py).
+        required = target == "demo"
+        evidence = _evidence(
+            client, policy, gate_run_id, digest, identity=identity, require_rule=required
+        )
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(name)
@@ -422,7 +435,10 @@ def _publish(
             else _stage_archive(bucket, object_name, snapshot)
         )
         _verify_archive(bucket, object_name, generation, verified, digest)
-        if _evidence(client, policy, gate_run_id, digest, identity=identity) != evidence:
+        if (
+            _evidence(client, policy, gate_run_id, digest, identity=identity, require_rule=required)
+            != evidence
+        ):
             raise PublicationError("Run provenance changed during publication")
         version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
 

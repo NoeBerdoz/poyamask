@@ -1,10 +1,10 @@
 import hashlib
 import json
-import subprocess
 import sys
 from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -23,268 +23,308 @@ REVISION = "2" * 40
 DATASET = b"example dataset"
 
 
-def report_for(scenario):
-    missing = scenario.protected is None
-    point = operating_points.MAPPING[scenario.sha256]
-    return {
-        "profile": "demonstration",
-        "synthetic_proof": False,
-        "verdict": scenario.verdict,
-        "model_sha256": scenario.sha256,
-        "dataset_sha256": None if missing else demo.sha256_file(demo.DATA_POINTER.with_suffix("")),
-        "run_id": RUN_ID,
-        "git_sha": REVISION,
-        "metrics": {}
-        if missing
-        else {
-            "n_protected": str(scenario.protected),
-            "n_entities": "1080",
-            "strict_recall": "0.75",
-        },
-        "operating_point": None
-        if missing
-        else operating_points.resolve(
-            scenario.sha256, point.prompts, files_sha256=point.files_sha256
-        ).provenance(),
-        "checks": [
-            {
-                "name": "T2-dev evaluation" if missing else "demonstration recall",
-                "passed": scenario.verdict == "PASS",
-                "detail": demo.MISSING if missing else f"{scenario.protected}/1080 >= 31/40",
-            }
-        ],
-        "unknown_field": "https://signed.example/hidden",
+CHAMPION = {
+    "channel": "desktop",
+    "registered_model": "pii-student-demo",
+    "version": 4,
+    "archive_sha256": demo.DELIVERED.archive_sha256,
+    "archive_uri": f"gs://bucket/{demo.DELIVERED.object_name}",
+    "archive_generation": "1796431177793180",
+    "gate_run_id": "f" * 32,
+    "source": "alias",
+}
+COUNTS = {
+    "degraded-epoch-1": 806,
+    "missing-evaluation": None,
+    "publish-delivered-student": 951,
+    "publish-control-student": 893,
+}
+JOB = "benchmark-job"
+INT8 = {
+    "precision": "int8",
+    "quantized_engine": "onednn",
+    "activation_range": "reduced",
+    "float_activation_layers": "()",
+    "torch_version": "2.15.0+cpu",
+}
+
+
+def point_of(digest):
+    mapped = operating_points.MAPPING[digest]
+    point = operating_points.resolve(digest, mapped.prompts, files_sha256=mapped.files_sha256)
+    return json.dumps(point.provenance())
+
+
+def write_rows(path, rows):
+    import csv
+
+    columns = sorted({key for row in rows for key in row})
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def stage_results(name, dataset_sha256, *, champion_count=951, recall=None):
+    """Write the rows the paired evaluation writes, with the counts of this scenario."""
+    scenario = demo.SCENARIOS[name]
+    results = training_pipeline.RESULTS
+    results.mkdir(parents=True, exist_ok=True)
+    count = COUNTS[name] if recall is None else recall
+    if count is None:
+        (results / "results.csv").write_text("model,dataset,benchmark_job\n")
+        return
+    common = {
+        "dataset": "t2-dev",
+        "dataset_sha256": dataset_sha256,
+        "cpu": "AMD EPYC",
+        "threads": "4",
+        "n_entities": "1080",
+        "benchmark_job": JOB,
     }
+    latency = {
+        "latency_inputs": "30",
+        "latency_calls": "90",
+        "latency_ids_sha256": "e" * 64,
+    }
+    size = "154172538" if scenario.student else "1244444426"
+    rows = [
+        common
+        | latency
+        | {
+            "model": "checkpoint",
+            "n_protected": str(count),
+            "correct_chars": "12050",
+            "predicted_chars": "12754",
+            "size_bytes": size,
+            "latency_p95_ms_raw": "90",
+            "model_sha256": scenario.sha256,
+            "operating_point": point_of(scenario.sha256),
+        },
+        common
+        | {
+            "model": "champion",
+            "n_protected": str(champion_count),
+            "correct_chars": "12050",
+            "predicted_chars": "12754",
+            "size_bytes": "154172538",
+            "model_sha256": CHAMPION["archive_sha256"],
+        },
+        common
+        | latency
+        | {
+            "model": "teacher",
+            "n_protected": "990",
+            "correct_chars": "12000",
+            "predicted_chars": "12500",
+            "size_bytes": "1244444426",
+            "latency_p95_ms_raw": "150",
+            "model_sha256": operating_points.TEACHER_V1_SHA256,
+        },
+    ]
+    write_rows(results / "results.csv", rows)
+    per_type = [
+        {
+            "model": "regex+checkpoint",
+            "dataset": "t2-dev",
+            "label": label,
+            "n_protected": "40",
+            "n_entities": "40",
+            "dataset_sha256": dataset_sha256,
+            "benchmark_job": JOB,
+            "model_sha256": scenario.sha256,
+        }
+        for label in ("AVS", "IBAN", "PHONE")
+    ]
+    write_rows(results / "recall_per_type.csv", per_type)
+    candidate = INT8 if scenario.student else {"precision": "fp32", "torch_version": "2.15.0"}
+    runtime = {"benchmark_job": JOB, "models": {"checkpoint": candidate, "champion": INT8}}
+    (results / "runtime.json").write_text(json.dumps(runtime))
+    (results / "origin.json").write_text(json.dumps({"git_sha": REVISION, "benchmark_job": JOB}))
+
+
+@pytest.fixture
+def gate_dir(tmp_path, monkeypatch):
+    """A checkout with frozen T2-dev, the champion record and a recording MLflow."""
+    import yaml
+
+    from pii_pseudonymizer import tracking
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("GITHUB_SHA", REVISION)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
+    monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
+    dataset_sha256 = hashlib.sha256(DATASET).hexdigest()
+    config = yaml.safe_load((ROOT / "params.yaml").read_text())
+    config["quality_gate"]["t2_dev_sha256"] = dataset_sha256
+    Path("params.yaml").write_text(yaml.safe_dump(config))
+    write_pointer(demo.DATA_POINTER.with_suffix(""), DATASET)
+    demo.DATA_POINTER.with_suffix("").write_bytes(DATASET)
+    demo.PIPELINE.mkdir()
+    demo.CHAMPION_RECORD.write_text(json.dumps(CHAMPION))
+    Path("dvc.yaml").write_text(demo.DVC_PIPELINE)
+    Path("dvc.lock").write_text("stages: {}\n")
+    logged = {"params": {}, "tags": {}, "metrics": {}}
+
+    class Run:
+        info = SimpleNamespace(run_id=RUN_ID)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(tracking, "tracked_run", lambda *args, **kwargs: Run())
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "set_tags", lambda tags, **_: logged["tags"].update(tags))
+    monkeypatch.setattr(mlflow, "log_params", lambda values, **_: logged["params"].update(values))
+    monkeypatch.setattr(
+        mlflow, "log_param", lambda key, value, **_: logged["params"].update({key: value})
+    )
+    monkeypatch.setattr(mlflow, "log_metrics", lambda values, **_: logged["metrics"].update(values))
+    return SimpleNamespace(path=tmp_path, dataset_sha256=dataset_sha256, logged=logged)
+
+
+def prepare(name):
+    scenario = demo.SCENARIOS[name]
+    if not scenario.student:
+        record = scenario.archive.with_name("training.json")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_bytes((ROOT / record).read_bytes())
+    return scenario
+
+
+EXPECTED = {
+    "degraded-epoch-1": ("FAIL", "challenger 806/1080 < champion 951/1080"),
+    "missing-evaluation": ("FAIL", None),
+    "publish-delivered-student": ("PASS", "challenger 951/1080 >= champion 951/1080"),
+    "publish-control-student": ("FAIL", "challenger 893/1080 < champion 951/1080"),
+}
 
 
 @pytest.mark.parametrize("name", demo.SCENARIOS)
-def test_record_uses_the_expected_gate_and_sanitizes_evidence(name, tmp_path, monkeypatch):
-    scenario = demo.SCENARIOS[name]
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    monkeypatch.setenv("GITHUB_SHA", REVISION)
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
-    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
-    monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
-    monkeypatch.setattr(demo, "T2_DEV_SHA256", hashlib.sha256(DATASET).hexdigest())
-    demo.PIPELINE.mkdir()
-    if not scenario.student:
-        record = scenario.archive.with_name("training.json")
-        record.parent.mkdir(parents=True)
-        record.write_bytes((ROOT / record).read_bytes())
-    demo.DATA_POINTER.parent.mkdir(parents=True)
-    demo.DATA_POINTER.with_suffix("").write_bytes(DATASET)
-    Path("dvc.yaml").write_text(demo.DVC_PIPELINE)
-    Path("dvc.lock").write_text("stages: {}\n")
-    report = report_for(scenario)
-    commands = []
-
-    def run(command, **kwargs):
-        commands.append(command)
-        if command[-1] != "verdict":
-            training_pipeline.REPORT.write_text(json.dumps(report))
-            return subprocess.CompletedProcess(command, 0, "private", "")
-        passed = scenario.verdict == "PASS"
-        return subprocess.CompletedProcess(
-            command, int(not passed), "", "" if passed else demo.REFUSAL
-        )
-
-    monkeypatch.setattr(demo.subprocess, "run", run)
+def test_each_scenario_records_its_champion_verdict(name, gate_dir):
+    scenario = prepare(name)
+    stage_results(name, gate_dir.dataset_sha256)
     demo.record(scenario)
-    expected_module = (
-        "pii_pseudonymizer.gate"
-        if scenario.protected is None
-        else "pii_pseudonymizer.training_pipeline"
-    )
-    assert commands[0][2] == expected_module
-    assert commands[1][-1] == "verdict"
-    assert set(path.name for path in demo.EVIDENCE.iterdir()) == {
-        "gate.json",
-        "gate.log",
-        "verdict.log",
-        "dvc.yaml",
-        "dvc.lock",
-    }
+    verdict, detail = EXPECTED[name]
+    assert scenario.verdict == verdict
+    evidence = json.loads((demo.EVIDENCE / "gate.json").read_text())
+    assert evidence["verdict"] == verdict
+    assert evidence["champion"]["version"] == 4
+    if detail:
+        assert evidence["checks"][0]["detail"] == detail
+        assert evidence["fractions"]["champion recall"]["champion"] == "951/1080"
+    else:
+        assert evidence["checks"] == [
+            {"name": "T2-dev evaluation", "passed": False, "detail": demo.MISSING}
+        ]
+    params = gate_dir.logged["params"]
+    assert params["gate_status"] == verdict
+    assert params["gate_rule"] == "champion-challenger"
+    assert params["gate_channel"] == "desktop"
+    assert params["gate_profile"] == "demonstration"
+    assert params["champion.version"] == "4"
+    assert params["champion.archive_sha256"] == CHAMPION["archive_sha256"]
+    assert params["model_sha256"] == scenario.sha256
+    if scenario.student:
+        assert gate_dir.logged["tags"]["training_run_id"] == scenario.student.training_run_id
+        assert gate_dir.logged["tags"]["operating_point"]
+    output = Path("output").read_text()
+    assert f"verdict={verdict}" in output and f"gate_run_id={RUN_ID}" in output
+    summary = Path("summary").read_text()
+    for text in (RUN_ID, scenario.sha256, demo.PARAMS_SHA256, verdict, "| Champion |"):
+        assert text in summary
     for path in demo.EVIDENCE.iterdir():
         assert "private" not in path.read_text()
-        assert "signed.example" not in path.read_text()
-    assert ("gate_run_id=" in Path("output").read_text()) == (scenario.verdict == "PASS")
-    summary = Path("summary").read_text()
-    assert RUN_ID in summary
-    assert scenario.sha256 in summary
-    assert demo.PARAMS_SHA256 in summary
-    assert scenario.verdict in summary
 
 
-STUDENTS = ["publish-delivered-student", "publish-control-student"]
+def test_the_control_student_passed_the_old_floor_but_fails_against_the_champion(gate_dir):
+    scenario = prepare("publish-control-student")
+    # On 7 December the control protected 895/1080 on a laptop, above the 837/1080 floor.
+    assert scenario.protected == 895 and Fraction(895, 1080) >= Fraction(837, 1080)
+    stage_results("publish-control-student", gate_dir.dataset_sha256)
+    demo.record(scenario)
+    assert json.loads((demo.EVIDENCE / "gate.json").read_text())["verdict"] == "FAIL"
 
 
-def student_report(name, count):
-    scenario = demo.SCENARIOS[name]
-    point = operating_points.MAPPING[scenario.sha256]
-    return {
-        "profile": "demonstration",
-        "synthetic_proof": False,
-        "verdict": "PASS",
-        "model_sha256": scenario.sha256,
-        "dataset_sha256": demo.T2_DEV_SHA256,
-        "run_id": RUN_ID,
-        "git_sha": REVISION,
-        "metrics": {"n_protected": str(count), "n_entities": "1080", "strict_recall": "0.8"},
-        "operating_point": operating_points.resolve(
-            scenario.sha256, point.prompts, files_sha256=point.files_sha256
-        ).provenance(),
-        "checks": [
-            {
-                "name": "demonstration recall",
-                "passed": True,
-                "detail": f"{count}/1080 >= 31/40",
-            }
-        ],
-    }
-
-
-@pytest.mark.parametrize("name", STUDENTS)
-@pytest.mark.parametrize("count", [837, 889, 951, 1080])
-def test_student_pass_is_accepted_at_any_count_above_the_floor(name, count):
-    scenario = demo.SCENARIOS[name]
-    check = demo.check_outcome(scenario, student_report(name, count), 0, 0, "")
-    assert check == f"demonstration recall: PASS - {count}/1080 >= 31/40"
-
-
-@pytest.mark.parametrize("name", STUDENTS)
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("name", "changes", "message"),
     [
-        (lambda r: r["metrics"].pop("n_protected"), "missing or invalid"),
-        (lambda r: r["metrics"].update(n_protected=""), "missing or invalid"),
-        (lambda r: r["metrics"].update(n_entities="1079"), "missing or invalid"),
-        (lambda r: r["metrics"].update(n_protected="836"), "below the demonstration floor"),
-        (lambda r: r["metrics"].update(n_protected="1081"), "below the demonstration floor"),
-        (lambda r: r.update(dataset_sha256="f" * 64), "frozen T2-dev"),
-        (lambda r: r.update(dataset_sha256=None), "frozen T2-dev"),
-        (lambda r: r.update(model_sha256="f" * 64), "identity or verdict"),
-        (lambda r: r.update(verdict="FAIL"), "identity or verdict"),
-        (lambda r: r["checks"][0].update(passed=False), "expected check"),
-        (lambda r: r["checks"][0].update(detail="836/1080 >= 31/40"), "expected check"),
-        (lambda r: r["checks"].append(r["checks"][0]), "expected check"),
+        ("publish-control-student", {"recall": 951}, "scenario expects FAIL"),
+        ("publish-delivered-student", {"recall": 950}, "scenario expects PASS"),
+        ("degraded-epoch-1", {"recall": 805}, "expected counts"),
     ],
 )
-def test_student_without_complete_pass_evidence_is_refused(name, change, message):
-    report = student_report(name, 889)
-    change(report)
+def test_an_unexpected_verdict_stops_the_job_after_recording_it(name, changes, message, gate_dir):
+    scenario = prepare(name)
+    stage_results(name, gate_dir.dataset_sha256, **changes)
     with pytest.raises(demo.DemoError, match=message):
-        demo.check_outcome(demo.SCENARIOS[name], report, 0, 0, "")
+        demo.record(scenario)
+    assert (demo.EVIDENCE / "gate.json").is_file()
+    assert "verdict=" in Path("output").read_text()
 
 
-@pytest.mark.parametrize("name", STUDENTS)
-def test_student_gate_failure_or_refusal_is_not_a_success(name):
-    scenario = demo.SCENARIOS[name]
-    report = student_report(name, 889)
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL)
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 1, 0, "")
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 0, 0, "could not record the gate")
+def test_a_challenger_that_beats_the_champion_passes(gate_dir):
+    scenario = prepare("publish-delivered-student")
+    stage_results("publish-delivered-student", gate_dir.dataset_sha256, recall=960)
+    demo.record(scenario)
+    assert gate_dir.logged["params"]["gate_status"] == "PASS"
 
 
-def test_degraded_refusal_still_needs_its_exact_count(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    dataset = demo.DATA_POINTER.with_suffix("")
-    dataset.parent.mkdir(parents=True)
-    dataset.write_bytes(DATASET)
-    scenario = demo.SCENARIOS["degraded-epoch-1"]
-    report = report_for(scenario)
-    assert demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL) == (
-        "demonstration recall: FAIL - 806/1080 >= 31/40"
-    )
-    report["metrics"]["n_protected"] = "805"
-    report["checks"][0]["detail"] = "805/1080 >= 31/40"
-    with pytest.raises(demo.DemoError, match="differ from the expected counts"):
-        demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL)
+def test_evaluation_from_another_checkout_is_refused(gate_dir):
+    scenario = prepare("publish-delivered-student")
+    stage_results("publish-delivered-student", gate_dir.dataset_sha256)
+    origin = training_pipeline.RESULTS / "origin.json"
+    origin.write_text(json.dumps({"git_sha": "3" * 40, "benchmark_job": JOB}))
+    with pytest.raises(demo.DemoError, match="different checkout"):
+        demo.record(scenario)
 
 
-def test_floor_and_dataset_match_params():
+@pytest.mark.parametrize("name", ["publish-control-student", "degraded-epoch-1"])
+def test_stage_names_the_champion_archive_and_teacher_as_dependencies(name, gate_dir, monkeypatch):
+    import shutil
+
     import yaml
 
-    settings = yaml.safe_load((ROOT / "params.yaml").read_bytes())["quality_gate"]
-    assert demo.T2_DEV_SHA256 == settings["t2_dev_sha256"]
-    assert demo.FLOOR == Fraction(settings["demonstration"]["min_recall"])
+    scenario = prepare(name)
+    scenario.archive.parent.mkdir(parents=True, exist_ok=True)
+    scenario.archive.write_bytes(b"archive fixture")
+    monkeypatch.setattr(demo, "verify_archive", lambda *_: None)
+    record = Path(".champion.json")
+    record.write_text(json.dumps(CHAMPION))
+    shutil.rmtree(demo.PIPELINE)
+    demo.stage(scenario, record)
+    evaluate = yaml.safe_load(Path("dvc.yaml").read_text())["stages"]["evaluate"]
+    assert evaluate["cmd"] == f"python -m pii_pseudonymizer.demo_publish {name} evaluate"
+    for dependency in (
+        str(demo.DELIVERED.archive),
+        str(demo.DELIVERED.selection),
+        "models/teacher-v1/model.tar.gz",
+        ".pipeline/champion.json",
+        ".pipeline/model.tar.gz",
+    ):
+        assert dependency in evaluate["deps"]
+    assert json.loads(demo.CHAMPION_RECORD.read_text()) == CHAMPION
 
 
-@pytest.mark.parametrize(
-    ("runtime", "engine"),
-    [
-        ("torch 2.9.1 int8 onednn activation_range=reduced", "onednn"),
-        ("torch 2.9.1 int8 qnnpack activation_range=full", "qnnpack"),
-        ("torch 2.9.1 int8 `unknown` activation_range=full", "not recorded"),
-        (None, "not recorded"),
-    ],
-)
-def test_student_record_writes_measured_count_and_engine(runtime, engine, tmp_path, monkeypatch):
-    name = "publish-control-student"
-    scenario = demo.SCENARIOS[name]
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
-    monkeypatch.setenv("GITHUB_SHA", REVISION)
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", "https://mlflow.example")
-    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "private")
-    monkeypatch.setattr(training_pipeline, "git_sha", lambda: REVISION)
-    monkeypatch.setattr(demo, "T2_DEV_SHA256", hashlib.sha256(DATASET).hexdigest())
-    demo.DATA_POINTER.parent.mkdir(parents=True)
-    demo.DATA_POINTER.with_suffix("").write_bytes(DATASET)
-    training_pipeline.RESULTS.mkdir(parents=True)
-    if runtime:
-        (training_pipeline.RESULTS / "results.csv").write_text(
-            "model,model_sha256,runtime\n"
-            f"teacher,{scenario.sha256},torch int8 fbgemm x\n"
-            f"checkpoint,{scenario.sha256},{runtime}\n"
-        )
-    Path("dvc.yaml").write_text(demo.DVC_PIPELINE)
-    Path("dvc.lock").write_text("stages: {}\n")
-    report = student_report(name, 889)
+def test_stage_refuses_a_champion_that_is_not_a_locked_student(gate_dir, monkeypatch):
+    import shutil
 
-    def run(command, **kwargs):
-        if command[-1] != "verdict":
-            training_pipeline.REPORT.write_text(json.dumps(report))
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(demo.subprocess, "run", run)
-    demo.record(scenario)
-
-    summary = Path("summary").read_text()
-    assert "Measured recall on this runner: `889/1080`" in summary
-    assert "floor `837/1080`" in summary
-    assert "Apple silicon reference `895/1080`" in summary
-    assert f"int8 quantized engine: `{engine}`" in summary
-    evidence = json.loads((demo.EVIDENCE / "gate.json").read_text())
-    assert evidence["measured_recall"] == "889/1080"
-    assert evidence["demonstration_floor"] == "837/1080"
-    assert evidence["quantized_engine"] == engine
-    log = (demo.EVIDENCE / "gate.log").read_text()
-    assert "demonstration recall: PASS - 889/1080 >= 31/40" in log
-
-
-@pytest.mark.parametrize("name", ["degraded-epoch-1", "missing-evaluation"])
-def test_infrastructure_errors_and_wrong_refusals_fail(name, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    dataset = demo.DATA_POINTER.with_suffix("")
-    dataset.parent.mkdir(parents=True)
-    dataset.write_bytes(DATASET)
-    scenario = demo.SCENARIOS[name]
-    report = report_for(scenario)
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 1, 1, demo.REFUSAL)
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 0, 2, demo.REFUSAL)
-    with pytest.raises(demo.DemoError, match="unexpected exit"):
-        demo.check_outcome(scenario, report, 0, 1, "could not record the gate")
-    report["checks"][0]["detail"] = "wrong failure"
-    with pytest.raises(demo.DemoError, match="expected check"):
-        demo.check_outcome(scenario, report, 0, 1, demo.REFUSAL)
+    scenario = prepare("publish-control-student")
+    scenario.archive.parent.mkdir(parents=True, exist_ok=True)
+    scenario.archive.write_bytes(b"archive fixture")
+    monkeypatch.setattr(demo, "verify_archive", lambda *_: None)
+    record = Path(".champion.json")
+    record.write_text(json.dumps(CHAMPION | {"archive_sha256": "9" * 64}))
+    shutil.rmtree(demo.PIPELINE)
+    with pytest.raises(demo.DemoError, match="not a locked demonstration student"):
+        demo.stage(scenario, record)
 
 
 @pytest.mark.parametrize("name", demo.SCENARIOS)
@@ -303,6 +343,13 @@ def test_scenarios_match_committed_pointers_and_training_records(name, monkeypat
     else:
         assert scenario.sha256 == expected
     assert demo.sha256_file(ROOT / "params.yaml") == demo.PARAMS_SHA256
+
+
+def test_dataset_matches_params():
+    import yaml
+
+    settings = yaml.safe_load((ROOT / "params.yaml").read_bytes())["quality_gate"]
+    assert demo.T2_DEV_SHA256 == settings["t2_dev_sha256"]
 
 
 def test_verify_archive_checks_both_expected_digest_and_bytes(tmp_path):

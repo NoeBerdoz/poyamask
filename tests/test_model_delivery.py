@@ -83,7 +83,7 @@ def delivery(monkeypatch):
     )
     monkeypatch.setattr(delivery_service.storage, "Client", Mock())
     delivery_service.storage.Client.return_value.bucket.return_value = bucket
-    versions, runs, objects, downloads = {}, {}, {}, {}
+    versions, runs, objects, downloads, aliases = {}, {}, {}, {}, {}
     api = TestClient(backend.app)
 
     def list_versions(filter_string, *, order_by, page_token):
@@ -98,6 +98,12 @@ def delivery(monkeypatch):
         return Page(sorted_versions[offset : offset + 1])
 
     mlflow.search_model_versions.side_effect = list_versions
+    mlflow.get_registered_model.side_effect = lambda name: SimpleNamespace(
+        name=name, aliases=dict(aliases.get(name, {}))
+    )
+    mlflow.get_model_version.side_effect = lambda name, version: next(
+        model for model in versions[name] if model.version == str(version)
+    )
     mlflow.get_experiment_by_name.side_effect = lambda name: SimpleNamespace(
         lifecycle_stage="active", experiment_id=name
     )
@@ -219,6 +225,7 @@ def delivery(monkeypatch):
         mlflow=mlflow,
         bucket=bucket,
         credentials=credentials,
+        aliases=aliases,
     )
 
 
@@ -339,6 +346,36 @@ def test_route_requires_the_token_and_uses_only_the_configured_channel(delivery,
     assert delivery.api.get("/models/release/latest", headers=AUTH).status_code == 404
     reply = delivery.api.get("/models/demo/latest", headers=AUTH)
     assert (reply.json()["model"], reply.json()["version"]) == ("pii-student-demo", 20)
+
+
+def test_route_offers_the_champion_alias_even_when_it_is_an_earlier_version(delivery):
+    delivery.publish("release", 1)
+    delivery.publish("release", 2)
+    path = "/models/release/latest"
+    assert delivery.api.get(path, headers=AUTH).json()["version"] == 2
+    # A rollback moves the alias back: the offer follows it, not the newest version.
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    reply = delivery.api.get(path, headers=AUTH)
+    assert reply.status_code == 200
+    assert reply.json()["version"] == 1
+    delivery.mlflow.search_model_versions.assert_called()
+    searches = delivery.mlflow.search_model_versions.call_count
+    delivery.api.get(path, headers=AUTH)
+    assert delivery.mlflow.search_model_versions.call_count == searches
+
+
+@pytest.mark.parametrize("problem", ["FAIL", "wrong generation"])
+def test_a_champion_that_fails_its_checks_is_not_replaced_by_another_version(delivery, problem):
+    champion_offer = delivery.publish("release", 1)
+    newer = delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    if problem == "FAIL":
+        champion_offer.gate.data.params["gate_status"] = "FAIL"
+    else:
+        champion_offer.blob.generation += 1
+    reply = delivery.api.get("/models/release/latest", headers=AUTH)
+    assert reply.status_code == 404
+    newer.blob.generate_signed_url.assert_not_called()
 
 
 def test_route_authenticates_before_rejecting_unknown_channels(delivery, monkeypatch):

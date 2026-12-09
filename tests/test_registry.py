@@ -196,6 +196,12 @@ def publication(tmp_path, monkeypatch):
                 f"quality_gate.{profile}.{key}": value
                 for key, value in config["quality_gate"][profile].items()
             },
+            # The demo channel's gate is the champion/challenger rule (champion.py).
+            **(
+                {"gate_rule": "champion-challenger", "gate_channel": "desktop"}
+                if profile == "demonstration"
+                else {}
+            ),
             **(extra_params or {}),
         }.items():
             client.log_param(run_id, key, value)
@@ -408,6 +414,16 @@ def test_demo_cli_refuses_teacher_with_an_actual_gate_pass(
             "gate T2-dev SHA-256 differs",
         ),
         ({"extra_tags": {"params_sha256": "b" * 64}}, "release", "differs from the approved file"),
+        (
+            {"profile": "demonstration", "extra_params": {"gate_rule": "floor"}},
+            "demo",
+            "requires a champion/challenger desktop gate run",
+        ),
+        (
+            {"profile": "demonstration", "extra_params": {"gate_channel": "web"}},
+            "demo",
+            "requires a champion/challenger desktop gate run",
+        ),
     ],
 )
 def test_refuses_unsuitable_gate_without_creating_version(publication, options, target, message):

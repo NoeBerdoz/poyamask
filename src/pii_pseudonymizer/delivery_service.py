@@ -1,4 +1,8 @@
-"""Find the latest approved publication and sign its exact GCS generation.
+"""Find the channel's approved publication and sign its exact GCS generation.
+
+The offer follows the registered model's `champion` alias when it is set (champion.py): the
+demo workflow moves it after an automatic champion/challenger PASS and a person moves it back
+with the rollback workflow. Without an alias, the newest approved version is offered, as before.
 
 MLflow runs on a small VM and can take several seconds per call when it is busy. The backend
 keeps the last publication it confirmed in memory, per process: it answers from it without
@@ -22,6 +26,7 @@ from google.auth.transport.requests import Request
 from google.cloud import storage
 
 from pii_pseudonymizer import registry
+from pii_pseudonymizer.champion import ALIAS
 from pii_pseudonymizer.model_delivery import (
     CHANNEL_MODELS,
     MAX_ARCHIVE_BYTES,
@@ -157,8 +162,17 @@ def _examine(channel: Channel, client, policy, version, opened: dict):
     return publication, blob, opened["credentials"]
 
 
+def _champion_version(client, name: str):
+    """The version the `champion` alias names, or None when the alias is not set."""
+    number = (client.get_registered_model(name).aliases or {}).get(ALIAS)
+    return None if number is None else client.get_model_version(name, str(number))
+
+
 def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
-    """Ask MLflow for the newest deliverable version and remember it.
+    """Ask MLflow for the champion, or the newest deliverable version, and remember it.
+
+    When the alias is set, only its version is offered: a version that fails its checks is not
+    replaced by another one, so a rollback cannot be undone by a newer version.
 
     Runs on the lookup thread. Versions come newest first, so once the scan has passed the
     remembered version without offering it, MLflow no longer confirms that version: the memory
@@ -178,6 +192,21 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
         policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
         name = CHANNEL_MODELS[channel]
         opened = {"name": os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)}
+        aliased = _champion_version(client, name)
+        if aliased is not None:
+            if remembered is not None and int(aliased.version) != remembered.publication.version:
+                forget()
+            found = _examine(channel, client, policy, aliased, opened)
+            if isinstance(found, tuple):
+                publication, blob, credentials = found
+                entry = _Confirmed(publication, _clock())
+                with _lock:
+                    _confirmed[channel] = entry
+                return entry, blob, credentials
+            forget()
+            if found == "unreadable":
+                raise OSError("The champion's model archive is not readable")
+            raise NoApprovedModel
         token = None
         archive_unavailable = False
         while True:

@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tarfile
 from dataclasses import replace
-from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,14 +16,13 @@ import yaml
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from mlflow.tracking import MlflowClient
 
-from pii_pseudonymizer import onnx_student, registry
+from pii_pseudonymizer import champion, onnx_student, registry
 from pii_pseudonymizer import web_delivery as web
 from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET_SHA = "e" * 64
-FLOOR = Fraction(837, 1080)
 
 
 def build(tmp_path: Path, *, variant=web.VARIANT, model=b"graph", name="web.tar.gz") -> Path:
@@ -107,21 +105,21 @@ def test_object_names_are_content_addressed():
         web.object_name("../x")
 
 
-def test_demonstration_floor_is_the_committed_params_floor():
-    floor, dataset = web.demonstration_floor(ROOT / "params.yaml")
-    assert floor == FLOOR
+def test_frozen_t2_dev_is_the_committed_params_dataset():
     assert (
-        dataset
+        web.frozen_t2_dev(ROOT / "params.yaml")
         == yaml.safe_load((ROOT / "params.yaml").read_text())["quality_gate"]["t2_dev_sha256"]
     )
 
 
 ARCHIVE_SHA = "a" * 64
+CHAMPION_SHA = "b" * 64
+RUNTIME = "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 graph_optimization=basic"
 
 
-def score(protected=952, entities=1080, **changes):
+def score(protected=952, entities=1080, sha256=ARCHIVE_SHA, **changes):
     return {
-        "archive_sha256": ARCHIVE_SHA,
+        "archive_sha256": sha256,
         "dataset_sha256": DATASET_SHA,
         "graph_optimization": "basic",
         "counts": {
@@ -130,6 +128,10 @@ def score(protected=952, entities=1080, **changes):
             "correct_chars": 1,
             "predicted_chars": 2,
         },
+        "runtime": f"{RUNTIME} onnx@{sha256}",
+        "cpu": "CPU",
+        "machine": "x86_64",
+        "size_bytes": 154729303,
     } | changes
 
 
@@ -144,28 +146,48 @@ def parity(matched=105, **changes):
     } | changes
 
 
+@pytest.fixture
+def params(tmp_path):
+    config = yaml.safe_load((ROOT / "params.yaml").read_text())
+    config["quality_gate"]["t2_dev_sha256"] = DATASET_SHA
+    path = tmp_path / "params.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return path
+
+
+def decide(scored, parity_record, params, champion_protected=952):
+    champion_score = score(champion_protected, sha256=CHAMPION_SHA)
+    record = {"archive_sha256": CHAMPION_SHA, "version": 1}
+    return web.decide(scored, champion_score, parity_record, ARCHIVE_SHA, record, params)
+
+
 @pytest.mark.parametrize(
     ("protected", "verdict", "detail"),
-    [(836, "FAIL", "836/1080 < 837/1080"), (837, "PASS", "837/1080 >= 837/1080")],
+    [
+        (951, "FAIL", "challenger 951/1080 < champion 952/1080"),
+        (952, "PASS", "challenger 952/1080 >= champion 952/1080"),
+    ],
 )
-def test_the_floor_is_the_demonstration_floor_with_equality_passing(protected, verdict, detail):
-    result, checks = web.decide(score(protected), parity(), ARCHIVE_SHA, FLOOR, DATASET_SHA)
+def test_the_web_rule_compares_with_the_champion_and_equality_passes(
+    protected, verdict, detail, params
+):
+    result, checks = decide(score(protected), parity(), params)
     assert result == verdict
     assert checks[0] == {
-        "name": "web demonstration recall",
+        "name": "web champion recall",
         "passed": verdict == "PASS",
         "detail": detail,
     }
-    assert checks[1]["passed"]
+    assert checks[-1]["name"] == "browser parity" and checks[-1]["passed"]
 
 
 @pytest.mark.parametrize(
     ("scored", "parity_record", "failed"),
     [
-        (score(entities=1079), parity(), "web demonstration recall"),
-        (score(archive_sha256="b" * 64), parity(), "web demonstration recall"),
-        (score(dataset_sha256="d" * 64), parity(), "web demonstration recall"),
-        (score(graph_optimization="all"), parity(), "web demonstration recall"),
+        (score(entities=1079), parity(), "web champion recall"),
+        (score(sha256="c" * 64), parity(), "web champion recall"),
+        (score(dataset_sha256="d" * 64), parity(), "web champion recall"),
+        (score(graph_optimization="all"), parity(), "web champion recall"),
         (score(), parity(matched=104), "browser parity"),
         (score(), parity(archive_sha256="b" * 64), "browser parity"),
         (
@@ -181,10 +203,10 @@ def test_the_floor_is_the_demonstration_floor_with_equality_passing(protected, v
         (score(), parity(text_ids={"invented": [], "t2_dev": ["t"] * 100}), "browser parity"),
     ],
 )
-def test_any_failed_check_fails_the_verdict(scored, parity_record, failed):
-    verdict, checks = web.decide(scored, parity_record, ARCHIVE_SHA, FLOOR, DATASET_SHA)
+def test_any_failed_check_fails_the_verdict(scored, parity_record, failed, params):
+    verdict, checks = decide(scored, parity_record, params)
     assert verdict == "FAIL"
-    assert [check["name"] for check in checks if not check["passed"]] == [failed]
+    assert failed in [check["name"] for check in checks if not check["passed"]]
 
 
 def test_export_refuses_another_checkpoint_before_running_anything(tmp_path, monkeypatch):
@@ -304,7 +326,6 @@ def setup(tmp_path, monkeypatch):
             "web.graph_optimization": "basic",
             "web.browser_parity": "105/105",
             "web.pytorch_archive_sha256": DELIVERED.archive_sha256,
-            "web.pytorch_gate_run_id": "9" * 32,
         } | (tags or {})
         run_id = client.create_run(gate_id, tags=run_tags).info.run_id
         for key, value in (
@@ -316,6 +337,10 @@ def setup(tmp_path, monkeypatch):
                 "benchmark_job": "web-gate-job",
                 "quality_gate.t2_dev_sha256": DATASET_SHA,
                 "quality_gate.demonstration.min_recall": "837/1080",
+                "gate_rule": "champion-challenger",
+                "champion.registered_model": "pii-student-web",
+                "champion.version": "1",
+                "champion.archive_sha256": digest,
             }
             | (params_ or {})
         ).items():
@@ -350,7 +375,8 @@ def test_a_web_pass_is_published_once_with_its_evidence(setup):
     assert tags["archive_uri"] == f"gs://test-bucket/{name}"
     assert tags["archive_generation"] == "7"
     assert tags["web.browser_parity"] == "105/105"
-    assert tags["web.pytorch_gate_run_id"] == "9" * 32
+    assert tags["gate_rule"] == "champion-challenger"
+    assert "web.pytorch_gate_run_id" not in tags
     assert record["archive_sha256"] == setup.digest
     assert record["version"] == int(version.version)
     assert sorted(record["files"]) == ["labels.json", "model.onnx", "tokenizer.json"]
@@ -370,7 +396,9 @@ def test_a_web_pass_is_published_once_with_its_evidence(setup):
         ({"params_": {"quality_gate.demonstration.min_recall": "836/1080"}}, "thresholds differ"),
         ({"tags": {"web.browser_parity": "104/105"}}, "delivered student's export"),
         ({"tags": {"web.variant": "weight-only-per-tensor"}}, "delivered student's export"),
-        ({"tags": {"web.pytorch_gate_run_id": ""}}, "desktop gate run"),
+        ({"params_": {"gate_rule": None}}, "champion/challenger web gate run"),
+        ({"params_": {"champion.version": None}}, "champion/challenger web gate run"),
+        ({"tags": {"web.pytorch_gate_run_id": "not-a-run"}}, "invalid desktop gate run"),
         ({"status": "FAILED"}, "active and FINISHED"),
     ],
 )
@@ -414,24 +442,26 @@ def test_fetch_published_returns_the_recorded_bytes_only(setup, tmp_path):
 # The workflow
 
 
-def test_workflow_gates_publishes_and_deploys_the_web_archive_after_one_approval():
+def test_workflow_gates_publishes_and_deploys_the_web_archive_without_approval():
     workflow = yaml.load(
         (ROOT / ".github/workflows/demo-publish.yml").read_bytes(), Loader=yaml.BaseLoader
     )
     jobs = workflow["jobs"]
-    web_gate, publish, deliver = jobs["web-gate"], jobs["publish"], jobs["publish-web"]
+    web_gate, deliver = jobs["web-gate"], jobs["publish-web"]
     assert web_gate["environment"] == "training-gate"
-    assert web_gate["needs"] == "gate"
-    assert "needs.gate.outputs.verdict == 'PASS'" in web_gate["if"]
+    assert web_gate["needs"] == ["revision", "web-champion"]
     assert "inputs.scenario == 'publish-delivered-student'" in web_gate["if"]
     runs = "\n".join(step.get("run", "") for step in web_gate["steps"])
-    for command in ("web_delivery fetch", "web_delivery export", "web_delivery score"):
+    for command in (
+        "web_delivery fetch",
+        "web_delivery export",
+        "web_delivery score",
+        "web_delivery score --champion",
+    ):
         assert command in runs
     assert "browser-parity.mjs" in runs and "web_delivery record" in runs
-    # Both publishing jobs wait in demo-publish at the same time: one approval covers both.
-    assert publish["environment"] == deliver["environment"] == "demo-publish"
-    assert publish["needs"] == ["gate", "web-gate"] == deliver["needs"]
-    assert "needs.gate.result == 'success'" in publish["if"]
+    assert deliver["environment"] == "demo-publish"
+    assert deliver["needs"] == ["revision", "web-champion", "web-gate"]
     assert "needs.web-gate.outputs.web_verdict == 'PASS'" in deliver["if"]
     deliver_runs = "\n".join(step.get("run", "") for step in deliver["steps"])
     for command in (
@@ -440,6 +470,7 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_after_one_approval
         "stage-hosting.mjs",
         "deploy-hosting.mjs",
         "--dry-run",
+        "champion promote",
     ):
         assert command in deliver_runs
     accounts = [
@@ -451,6 +482,66 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_after_one_approval
         "${{ vars[env.PUBLISH_ACCOUNT_VAR] }}",
         "${{ vars[env.WEB_DEPLOY_ACCOUNT_VAR] }}",
     ]
+
+
+# The web champion in a real (file) registry
+
+
+def publish_version(setup, client=None):
+    _, record = setup.publish(setup.record_gate())
+    return record
+
+
+def test_web_champion_bootstraps_moves_and_rolls_back_in_the_registry(setup, tmp_path, monkeypatch):
+    first = publish_version(setup)
+    assert first["version"] == 1
+    monkeypatch.setenv("WEB_MODEL_SHA256", setup.digest)
+    bootstrap = champion.resolve(
+        setup.client, "web", champion.bootstrap_sha256("web"), setup.params
+    )
+    assert (bootstrap["version"], bootstrap["source"]) == (1, "bootstrap")
+    assert bootstrap["archive_uri"] == first["archive_uri"]
+
+    gate = setup.record_gate(params_={"champion.version": "1"})
+    version, _ = setup.publish(gate)
+    moved = champion.promote(
+        setup.client, "web", int(version.version), gate, bootstrap, setup.params
+    )
+    assert (moved["version"], moved["previous"]) == (2, None)
+    current = champion.resolve(setup.client, "web", None, setup.params)
+    assert (current["version"], current["source"]) == (2, "alias")
+
+    record = champion.prepare_rollback(
+        setup.client, "web", 1, setup.digest, tmp_path / "rollback.tar.gz", setup.params
+    )
+    assert web.sha256_file(tmp_path / "rollback.tar.gz") == setup.digest
+    assert sorted(record["files"]) == ["labels.json", "model.onnx", "tokenizer.json"]
+    assert champion.current_alias(setup.client, "web") == 2
+    assert champion.move(setup.client, record) == 2
+    assert champion.current_alias(setup.client, "web") == 1
+
+
+def test_web_rollback_refuses_an_archive_that_does_not_verify(setup, tmp_path):
+    publish_version(setup)
+    publish_version(setup)
+    setup.client.set_registered_model_alias(web.REGISTRY_MODEL, champion.ALIAS, "2")
+    setup.bucket.generation += 1
+    with pytest.raises(NotFound):
+        champion.prepare_rollback(
+            setup.client, "web", 1, setup.digest, tmp_path / "gone.tar.gz", setup.params
+        )
+    assert champion.current_alias(setup.client, "web") == 2
+    assert not (tmp_path / "gone.tar.gz").exists()
+
+
+def test_web_promotion_refuses_a_gate_against_another_champion(setup):
+    publish_version(setup)
+    bootstrap = champion.resolve(setup.client, "web", setup.digest, setup.params)
+    gate = setup.record_gate(params_={"champion.version": "7"})
+    version, _ = setup.publish(gate)
+    with pytest.raises(champion.ChampionError, match="champion/challenger PASS"):
+        champion.promote(setup.client, "web", int(version.version), gate, bootstrap, setup.params)
+    assert champion.current_alias(setup.client, "web") is None
 
 
 def test_node_staging_and_deploy_checks_when_node_is_available():

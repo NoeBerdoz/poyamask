@@ -8,19 +8,22 @@ this order:
     python -m pii_pseudonymizer.web_delivery fetch
     python -m pii_pseudonymizer.web_delivery export
     python -m pii_pseudonymizer.web_delivery score
+    python -m pii_pseudonymizer.web_delivery score --champion
     python -m pii_pseudonymizer.web_delivery parity-reference
     node web/browser/test/browser-parity.mjs ...        (ORT Web in headless Chrome)
-    python -m pii_pseudonymizer.web_delivery record --pytorch-gate-run-id <id>
+    python -m pii_pseudonymizer.web_delivery record
     python -m pii_pseudonymizer.web_delivery publish --archive <a> --gate-run-id <id> ...
     python -m pii_pseudonymizer.web_delivery fetch-published <record> <out>
 
 `export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
 the committed export code and the documented variant (int8 weights, one scale per output
 column, float compute). `score` scores that exact archive on frozen T2-dev with native ONNX
-Runtime at graph optimization `basic`, the path the browser runs. `record` applies WEB_RULE
-and records the verdict in the gate experiment. `publish` registers a PASS archive in
-`pii-student-web` after the human approval, and `fetch-published` gives the deploy job the
-exact registered bytes. docs/browser-detection.md explains the rule.
+Runtime at graph optimization `basic`, the path the browser runs, and `score --champion`
+scores the web champion (`python -m pii_pseudonymizer.champion fetch` downloaded it from the
+registry) in the same job. `record` applies WEB_RULE, the champion/challenger rule of
+champion.py, and records the verdict in the gate experiment. `publish` registers a PASS
+archive in `pii-student-web` without a human approval, and `fetch-published` gives the deploy
+job the exact registered bytes. docs/browser-detection.md explains the rule.
 """
 
 from __future__ import annotations
@@ -36,16 +39,16 @@ import subprocess
 import sys
 import tarfile
 import uuid
-from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
 
+from pii_pseudonymizer import champion
 from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
-REGISTRY_MODEL = "pii-student-web"
+REGISTRY_MODEL = champion.WEB_MODEL
 CHANNEL = "web"
 PROFILE = "demonstration"
 STUDENT = DELIVERED
@@ -82,6 +85,10 @@ EXPORT_RECORD = WORK / "export.json"
 SCORE_RECORD = WORK / "score.json"
 NATIVE_REFERENCE = WORK / "native-reference.json"
 BROWSER_PARITY = WORK / "browser-parity.json"
+# The web champion, resolved and downloaded by champion.py in the champion job.
+CHAMPION_RECORD = WORK / "champion.json"
+CHAMPION_ARCHIVE = WORK / "champion.tar.gz"
+CHAMPION_SCORE = WORK / "champion-score.json"
 EVIDENCE = Path(".pipeline/web-evidence")
 
 # The files of the archive, as onnx_student defines them (checked by the tests). They are
@@ -93,17 +100,14 @@ MANIFEST_FILE = "onnx-student.json"
 ARCHIVE_FILES = (LABELS_FILE, MODEL_FILE, MANIFEST_FILE, TOKENIZER_FILE)
 MANIFEST_FORMAT = "onnx-student-1"
 
-WEB_RULE = (
-    "Web delivery, 8 December 2026. The browser archive exported in CI from the delivered "
-    "student is held to the same demonstration rule as the PyTorch archive: its model-only "
-    "strict recall on frozen T2-dev, as an exact fraction, must be at least "
-    "quality_gate.demonstration.min_recall in params.yaml (837/1080); equality passes. It is "
-    "scored with native ONNX Runtime 1.32.0 at graph optimization level basic, the float path "
-    "that ONNX Runtime Web runs. The demonstration rule has no champion comparison, so none "
-    "is applied. The verdict also requires browser parity for the same archive SHA-256: ONNX "
-    "Runtime Web 1.31.1 (WebAssembly, in headless Chrome) must give exactly the labelled "
-    "spans of the native basic session on all 105 parity texts (5 invented, 100 T2-dev)."
-)
+WEB_RULE = champion.WEB_RULE
+VERSIONS = {
+    "graph_optimization": GRAPH_OPTIMIZATION,
+    "native_ort": NATIVE_ORT_VERSION,
+    "ort_web": ORT_WEB_VERSION,
+    "parity_invented": PARITY_INVENTED,
+    "parity_t2_dev": PARITY_T2_DEV,
+}
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -201,72 +205,31 @@ def read_manifest(archive: Path, expected_sha256: str) -> dict:
 # The rule
 
 
-def demonstration_floor(params: Path = PARAMS) -> tuple[Fraction, str]:
-    """The demonstration floor and the frozen T2-dev SHA-256 of params.yaml."""
-    config = yaml.safe_load(params.read_bytes())["quality_gate"]
-    try:
-        floor = Fraction(str(config[PROFILE]["min_recall"]))
-    except (KeyError, ValueError, ZeroDivisionError):
-        raise WebDeliveryError("params.yaml needs quality_gate.demonstration.min_recall") from None
-    if not 0 <= floor <= 1:
-        raise WebDeliveryError("The demonstration floor must lie between 0 and 1")
-    return floor, str(config["t2_dev_sha256"])
-
-
-def _over_entities(value: Fraction) -> str:
-    scaled = value * T2_DEV_ENTITIES
-    return f"{scaled}/{T2_DEV_ENTITIES}" if scaled.denominator == 1 else str(value)
+def frozen_t2_dev(params: Path = PARAMS) -> str:
+    """The frozen T2-dev SHA-256 of params.yaml."""
+    return str(yaml.safe_load(params.read_bytes())["quality_gate"]["t2_dev_sha256"])
 
 
 def decide(
     score: dict,
+    champion_score: dict,
     parity: dict,
     archive_sha256: str,
-    floor: Fraction,
-    t2_dev_sha256: str,
+    champion_record: dict,
+    params: Path = PARAMS,
 ) -> tuple[str, list[dict]]:
-    """Apply WEB_RULE to a score record and a browser parity record. Pure."""
-    counts = score["counts"]
-    protected, entities = int(counts["n_protected"]), int(counts["n_entities"])
-    recall_ok = (
-        score.get("archive_sha256") == archive_sha256
-        and score.get("dataset_sha256") == t2_dev_sha256
-        and score.get("graph_optimization") == GRAPH_OPTIMIZATION
-        and entities == T2_DEV_ENTITIES
-        and 0 <= protected <= entities
-        and Fraction(protected, entities) >= floor
+    """Apply WEB_RULE to the two same-job scores and the browser parity record. Pure."""
+    config = yaml.safe_load(params.read_bytes())["quality_gate"]
+    return champion.decide_web(
+        score,
+        champion_score,
+        parity,
+        archive_sha256,
+        champion_record,
+        config["release"],
+        str(config["t2_dev_sha256"]),
+        VERSIONS,
     )
-    comparison = ">=" if entities and Fraction(protected, entities) >= floor else "<"
-    agreement = parity.get("span_agreement", {})
-    native = parity.get("native_ort", {})
-    web = parity.get("ort_web", {})
-    ids = parity.get("text_ids", {})
-    parity_ok = (
-        parity.get("archive_sha256") == archive_sha256
-        and parity.get("t2_dev_sha256") == t2_dev_sha256
-        and native.get("version") == NATIVE_ORT_VERSION
-        and native.get("graph_optimization") == GRAPH_OPTIMIZATION
-        and web.get("version") == ORT_WEB_VERSION
-        and web.get("execution_provider") == "wasm"
-        and len(ids.get("invented", [])) == PARITY_INVENTED
-        and len(ids.get("t2_dev", [])) == PARITY_T2_DEV
-        and agreement == {"matched": PARITY_TEXTS, "total": PARITY_TEXTS}
-    )
-    checks = [
-        {
-            "name": "web demonstration recall",
-            "passed": recall_ok,
-            "detail": f"{protected}/{entities} {comparison} {_over_entities(floor)}",
-        },
-        {
-            "name": "browser parity",
-            "passed": parity_ok,
-            "detail": f"{agreement.get('matched')}/{agreement.get('total')} texts with equal "
-            f"labelled spans, ORT Web {web.get('version')} vs native {native.get('version')} "
-            f"at {native.get('graph_optimization')}",
-        },
-    ]
-    return ("PASS" if all(check["passed"] for check in checks) else "FAIL"), checks
 
 
 # fetch, export, score, parity-reference
@@ -383,19 +346,19 @@ def export(source: Path, out: Path) -> dict:
 def _verified_t2_dev() -> str:
     from pii_pseudonymizer import onnx_gate
 
-    _, expected = demonstration_floor()
+    expected = frozen_t2_dev()
     dataset_sha256 = onnx_gate._verified_dataset(T2_DEV)
     if dataset_sha256 != expected:
         raise WebDeliveryError("T2-dev differs from quality_gate.t2_dev_sha256")
     return dataset_sha256
 
 
-def score(archive: Path, archive_sha256: str) -> dict:
+def score(archive: Path, archive_sha256: str, out: Path = SCORE_RECORD) -> dict:
     """Score the exact archive on frozen T2-dev with native ONNX Runtime at basic."""
     from pii_pseudonymizer import evaluate, onnx_student
     from pii_pseudonymizer.benchmark import THREADS, set_thread_variables
 
-    _new_file(SCORE_RECORD)
+    _new_file(out)
     set_thread_variables()
     job = f"web-gate-{uuid.uuid4()}"
     with TemporaryDirectory(prefix=".web-score-", dir=WORK) as temporary:
@@ -430,7 +393,7 @@ def score(archive: Path, archive_sha256: str) -> dict:
         "size_bytes": int(row["size_bytes"]) if row.get("size_bytes") else None,
         "benchmark_job": job,
     }
-    _write_json(SCORE_RECORD, record)
+    _write_json(out, record)
     return record
 
 
@@ -496,35 +459,43 @@ def parity_reference(archive: Path, archive_sha256: str, out: Path) -> None:
 
 
 def _evidence_summary(record: dict) -> list[str]:
+    paired = champion.fractions(record["checks"])
+    recall = paired.get("web champion recall", {})
+    precision = paired.get("web champion character precision", {})
     lines = [
-        "## Web delivery gate",
+        "## Web delivery gate (champion/challenger)",
         "",
         f"**Verdict** {record['verdict']}",
+        "",
+        "| | Challenger | Champion |",
+        "| --- | --- | --- |",
+        f"| Registry | this run | `models:/{REGISTRY_MODEL}/{record['champion']['version']}` "
+        f"({record['champion']['source']}) |",
+        f"| Archive SHA-256 | `{record['archive_sha256']}` "
+        f"| `{record['champion']['archive_sha256']}` |",
+        f"| Recall on T2-dev | `{recall.get('challenger', '-')}` "
+        f"| `{recall.get('champion', '-')}` |",
+        f"| Character precision | `{precision.get('challenger', '-')}` "
+        f"| `{precision.get('champion', '-')}` |",
         "",
         *[
             f"- {check['name']}: {'PASS' if check['passed'] else 'FAIL'} - {check['detail']}"
             for check in record["checks"]
         ],
         f"- MLflow gate run: `{record['run_id']}`",
-        f"- Web archive SHA-256: `{record['archive_sha256']}`",
-        f"- Same bytes as the 7 December laptop archive: `{record['same_bytes_as_reference']}`",
+        f"- Same bytes as the champion: `{record['same_bytes_as_champion']}`",
         f"- Native runtime: `{record['runtime']}` on `{record['cpu']}`",
-        f"- Desktop gate run: `{record['pytorch_gate_run_id']}`",
-        f"- Desktop archive SHA-256: `{record['pytorch_archive_sha256']}`",
+        f"- Source student archive (desktop): `{record['pytorch_archive_sha256']}`",
     ]
     return lines
 
 
-def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) -> dict:
+def record(git_sha: str) -> dict:
     """Apply WEB_RULE and record the verdict as a gate run in MLflow."""
     import mlflow
 
     from pii_pseudonymizer.tracking import tracked_run
 
-    if not _RUN_ID.fullmatch(pytorch_gate_run_id):
-        raise WebDeliveryError("Pass the desktop gate run ID of this workflow run")
-    if pytorch_archive_sha256 != STUDENT.archive_sha256:
-        raise WebDeliveryError("The web channel delivers the delivered student only")
     exported = json.loads(EXPORT_RECORD.read_bytes())
     scored = json.loads(SCORE_RECORD.read_bytes())
     parity = json.loads(BROWSER_PARITY.read_bytes())
@@ -532,8 +503,15 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
     if sha256_file(ARCHIVE) != archive_sha256:
         raise WebDeliveryError("The web archive changed after its export")
     read_manifest(ARCHIVE, archive_sha256)
-    floor, t2_dev_sha256 = demonstration_floor()
-    verdict, checks = decide(scored, parity, archive_sha256, floor, t2_dev_sha256)
+    try:
+        resolved = champion.read_record(CHAMPION_RECORD, CHANNEL)
+        champion_score = json.loads(CHAMPION_SCORE.read_bytes())
+        if sha256_file(CHAMPION_ARCHIVE) != resolved["archive_sha256"]:
+            raise WebDeliveryError("The champion archive differs from its record")
+    except (OSError, ValueError):
+        # No champion: the paired checks record the missing evidence and the verdict is FAIL.
+        resolved, champion_score = {"version": None, "source": None, "archive_sha256": None}, {}
+    verdict, checks = decide(scored, champion_score, parity, archive_sha256, resolved)
     counts = scored["counts"]
     tags = {
         "training_run_id": STUDENT.training_run_id,
@@ -546,20 +524,32 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
         f"{parity['span_agreement']['total']}",
         "web.ort_web": parity["ort_web"]["version"],
         "web.chrome": str(parity.get("chrome", "")),
-        "web.pytorch_gate_run_id": pytorch_gate_run_id,
-        "web.pytorch_archive_sha256": pytorch_archive_sha256,
+        "web.pytorch_archive_sha256": STUDENT.archive_sha256,
         "web.same_bytes_as_reference": str(exported["same_bytes_as_reference"]).lower(),
         "dataset_sha256": scored["dataset_sha256"],
     }
+    champion_params = {
+        "champion.registered_model": REGISTRY_MODEL,
+        "champion.version": str(resolved["version"]),
+        "champion.archive_sha256": str(resolved["archive_sha256"]),
+        "champion.source": str(resolved["source"]),
+    }
     with tracked_run("gate", T2_DEV.with_name(T2_DEV.name + ".dvc"), PARAMS, git_sha) as run:
         mlflow.set_tags(tags, synchronous=True)
-        mlflow.log_metrics({key: float(value) for key, value in counts.items()}, synchronous=True)
+        metrics = {key: float(value) for key, value in counts.items()}
+        metrics |= {
+            f"champion_{key}": float(value)
+            for key, value in champion_score.get("counts", {}).items()
+        }
+        mlflow.log_metrics(metrics, synchronous=True)
         mlflow.log_params(
             {
                 "model_sha256": archive_sha256,
                 "gate_profile": PROFILE,
                 "gate_channel": CHANNEL,
+                "gate_rule": champion.RULE,
                 "benchmark_job": scored["benchmark_job"],
+                **champion_params,
                 **{
                     "gate_check." + check["name"].replace(" ", "_"): (
                         f"{'PASS' if check['passed'] else 'FAIL'} - {check['detail']}"
@@ -574,6 +564,13 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
         "verdict": verdict,
         "rule": WEB_RULE,
         "checks": checks,
+        "fractions": champion.fractions(checks),
+        "champion": {
+            key: resolved.get(key)
+            for key in ("version", "source", "archive_sha256", "archive_generation", "gate_run_id")
+        },
+        "champion_counts": champion_score.get("counts"),
+        "same_bytes_as_champion": archive_sha256 == resolved["archive_sha256"],
         "run_id": run.info.run_id,
         "archive_sha256": archive_sha256,
         "archive_bytes": exported["archive_bytes"],
@@ -600,14 +597,14 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
             )
             if key in parity
         },
-        "pytorch_gate_run_id": pytorch_gate_run_id,
-        "pytorch_archive_sha256": pytorch_archive_sha256,
+        "pytorch_archive_sha256": STUDENT.archive_sha256,
         "git_sha": git_sha,
     }
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     _write_json(EVIDENCE / "web-gate.json", result)
-    for path in (EXPORT_RECORD, SCORE_RECORD, BROWSER_PARITY):
-        shutil.copyfile(path, EVIDENCE / path.name)
+    for path in (EXPORT_RECORD, SCORE_RECORD, BROWSER_PARITY, CHAMPION_RECORD, CHAMPION_SCORE):
+        if path.is_file():
+            shutil.copyfile(path, EVIDENCE / path.name)
     _append("GITHUB_STEP_SUMMARY", "\n".join(_evidence_summary(result)))
     _append(
         "GITHUB_OUTPUT",
@@ -615,7 +612,7 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
         f"web_gate_run_id={run.info.run_id}",
     )
     if verdict != "PASS":
-        print("::warning::The web gate recorded FAIL. The web site is not published or deployed.")
+        print("::warning::The web gate recorded FAIL. The web site keeps its champion.")
     print(f"{verdict} (web delivery), MLflow run {run.info.run_id}")
     return result
 
@@ -623,8 +620,15 @@ def record(pytorch_gate_run_id: str, pytorch_archive_sha256: str, git_sha: str) 
 # publish
 
 
-def _web_evidence(client, policy, gate_run_id: str, digest: str) -> tuple[str, str, dict]:
-    """Check the web gate run and its linked training run. Returns roots and version tags."""
+def _web_evidence(
+    client, policy, gate_run_id: str, digest: str, *, require_rule: bool = False
+) -> tuple[str, str, dict]:
+    """Check the web gate run and its linked training run. Returns roots and version tags.
+
+    A new publication needs a champion/challenger PASS (`require_rule`). Versions published
+    before 9 December 2026 under the demonstration floor stay verifiable, so a rollback can
+    return to them.
+    """
     from pii_pseudonymizer import registry
 
     try:
@@ -660,8 +664,14 @@ def _web_evidence(client, policy, gate_run_id: str, digest: str) -> tuple[str, s
     }
     if any(tags.get(key) != value for key, value in expected.items()):
         raise WebDeliveryError("The web gate does not identify the delivered student's export")
-    if not _RUN_ID.fullmatch(tags.get("web.pytorch_gate_run_id", "")):
-        raise WebDeliveryError("The web gate does not name its desktop gate run")
+    rule = params.get("gate_rule")
+    if require_rule and (
+        rule != champion.RULE or not str(params.get("champion.version", "")).isdigit()
+    ):
+        raise WebDeliveryError("Publication requires a champion/challenger web gate run")
+    linked = {key: tags[key] for key in ("web.pytorch_gate_run_id",) if key in tags}
+    if any(not _RUN_ID.fullmatch(value) for value in linked.values()):
+        raise WebDeliveryError("The web gate names an invalid desktop gate run")
     try:
         training = registry._finished_run(
             client, STUDENT.training_run_id, policy.experiments["training"], "training"
@@ -682,7 +692,8 @@ def _web_evidence(client, policy, gate_run_id: str, digest: str) -> tuple[str, s
         "benchmark_job": params["benchmark_job"],
         "model_sha256": digest,
         **{key: tags[key] for key in expected},
-        "web.pytorch_gate_run_id": tags["web.pytorch_gate_run_id"],
+        **linked,
+        **({"gate_rule": rule} if rule else {}),
         **gate_tags,
         **training_tags,
     }
@@ -707,7 +718,7 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
         shutil.copyfile(archive, snapshot)
         digest = sha256_file(snapshot)
         manifest = read_manifest(snapshot, digest)
-        evidence = _web_evidence(client, policy, gate_run_id, digest)
+        evidence = _web_evidence(client, policy, gate_run_id, digest, require_rule=True)
         training_root, gate_root, tags = evidence
         try:
             client.get_registered_model(REGISTRY_MODEL)
@@ -736,7 +747,7 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
                 else registry._stage_archive(bucket, name, snapshot)
             )
             registry._verify_archive(bucket, name, generation, verified, digest)
-            if _web_evidence(client, policy, gate_run_id, digest) != evidence:
+            if _web_evidence(client, policy, gate_run_id, digest, require_rule=True) != evidence:
                 raise WebDeliveryError("Run provenance changed during publication")
             version_tags = tags | {"archive_uri": archive_uri, "archive_generation": generation}
             if existing is not None:
@@ -826,12 +837,11 @@ def main(argv: list[str] | None = None) -> None:
     exporting.add_argument("--out", type=Path, default=ARCHIVE)
     scoring = commands.add_parser("score", help="score the archive on frozen T2-dev")
     scoring.add_argument("--archive", type=Path, default=ARCHIVE)
+    scoring.add_argument("--champion", action="store_true", help="score the fetched champion")
     reference = commands.add_parser("parity-reference", help="native spans for the browser")
     reference.add_argument("--archive", type=Path, default=ARCHIVE)
     reference.add_argument("--out", type=Path, default=NATIVE_REFERENCE)
     recording = commands.add_parser("record", help="apply the rule and record the verdict")
-    recording.add_argument("--pytorch-gate-run-id", required=True)
-    recording.add_argument("--pytorch-archive-sha256", default=STUDENT.archive_sha256)
     recording.add_argument("--git-sha", required=True)
     publishing = commands.add_parser("publish", help="register a PASS archive")
     publishing.add_argument("--archive", type=Path, required=True)
@@ -848,6 +858,10 @@ def main(argv: list[str] | None = None) -> None:
                 fetch()
             case "export":
                 print(json.dumps(export(args.source, args.out), indent=2))
+            case "score" if args.champion:
+                digest = champion.read_record(CHAMPION_RECORD, CHANNEL)["archive_sha256"]
+                result = score(CHAMPION_ARCHIVE, digest, CHAMPION_SCORE)
+                print(json.dumps({k: result[k] for k in ("counts", "runtime", "cpu")}, indent=2))
             case "score":
                 digest = json.loads(EXPORT_RECORD.read_bytes())["archive_sha256"]
                 result = score(args.archive, digest)
@@ -856,7 +870,7 @@ def main(argv: list[str] | None = None) -> None:
                 digest = json.loads(EXPORT_RECORD.read_bytes())["archive_sha256"]
                 parity_reference(args.archive, digest, args.out)
             case "record":
-                record(args.pytorch_gate_run_id, args.pytorch_archive_sha256, args.git_sha)
+                record(args.git_sha)
             case "publish":
                 version, publication = publish(
                     _client(), args.archive, args.gate_run_id, args.params
@@ -880,7 +894,7 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"models:/{REGISTRY_MODEL}/{version.version}")
             case "fetch-published":
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
-    except WebDeliveryError as exc:
+    except (WebDeliveryError, champion.ChampionError) as exc:
         parser.exit(1, f"Web delivery failed. {exc}\n")
     except subprocess.CalledProcessError as exc:
         parser.exit(1, f"Web delivery failed. {Path(exc.cmd[1]).name} exited {exc.returncode}\n")
