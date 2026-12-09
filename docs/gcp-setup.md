@@ -1080,8 +1080,10 @@ The web jobs change nothing in the backend, so the existing demo backend keeps
 working. Follow the usual procedure if you redeploy it from the same revision.
 
 The deploy job records the served archive SHA-256 in the run's Summary, in the
-`web-deploy-evidence` artifact and in the Hosting release message, next to
-`commit <DEMO_REV>`. The code deployment reads that commit back. To keep the
+`web-deploy-evidence` artifact and in the Hosting release message, after
+`commit <DEMO_REV>. Actions run <run ID>`. The code deployment reads that commit back.
+Firebase Hosting refuses a release message over 255 characters (HTTP 400), so the
+deploy script puts the commit first, keeps it whole, and shortens the rest. To keep the
 SHA-256 next to `DEMO_REV`, copy it into an environment variable after a deploy:
 
 ```bash
