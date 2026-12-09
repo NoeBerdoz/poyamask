@@ -235,8 +235,13 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .file header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; transition: margin .55s var(--ease); }
 .doc { width: 26px; height: 32px; border: 1.5px solid var(--ink); border-radius: 2px; position: relative; flex: none; }
 .doc::after { content: "PDF"; position: absolute; left: -4px; bottom: 3px; font: 400 var(--fs-micro)/1 var(--mono); background: var(--ink); color: var(--paper); padding: 2px 2px 1px; }
-.file .nm { font-size: var(--fs-ui); font-weight: 500; }
-.file .mt, .file .sum { font: 400 var(--fs-caption) var(--mono); color: var(--muted); white-space: nowrap; }
+.file .fid { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.file .nm { display: block; font-size: var(--fs-ui); font-weight: 500; overflow-wrap: anywhere; }
+/* "PDF / 119 KB / 7 of 7 values": each part brings its "/" before it, and the row is pulled left
+   by one separator, so the "/" of a part that wraps to a new line is cut off by .fid. */
+.file .meta { display: flex; flex-wrap: wrap; margin-left: -3ch; font: 400 var(--fs-caption) var(--mono); color: var(--muted); }
+.file .mt, .file .sum { white-space: nowrap; }
+.file .meta > span::before { content: "/"; display: inline-block; width: 3ch; text-align: center; }
 .file .tx { font-size: var(--fs-small); line-height: 2.1; color: var(--muted); }
 .file .tx .pii-v { color: var(--red); }
 .file .not-sent { flex: none; white-space: nowrap; margin-left: auto; font: 400 var(--fs-label) var(--mono); color: var(--muted-2); border: 1px solid var(--hair); border-radius: 4px; padding: 3px 6px; }
@@ -245,16 +250,20 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .turn[data-s="waiting"] .file .fold, .turn[data-s="restored"] .file .fold { grid-template-rows: 0fr; opacity: 0; }
 .turn[data-s="waiting"] .file header, .turn[data-s="restored"] .file header { margin-bottom: 0; }
 .file .sum { display: none; }
-.turn[data-s="waiting"] .file .sum, .turn[data-s="restored"] .file .sum { display: inline; }
+.turn[data-s="waiting"] .file .sum, .turn[data-s="restored"] .file .sum { display: block; }
 .scan { position: absolute; top: 0; bottom: 0; left: 0; width: 70px; background: linear-gradient(90deg, transparent, var(--hair-2) 70%, var(--ink) 70%, var(--ink) calc(70% + 1.5px), transparent calc(70% + 1.5px)); opacity: 0; pointer-events: none; transform: translateX(-80px); }
 .turn[data-s="detecting"] .scan { animation: scan 1.5s var(--ease) var(--sd, 0s) both; }
 @keyframes scan { 0% { opacity: 1; transform: translateX(-80px); } 90% { opacity: 1; } 100% { opacity: 0; transform: translateX(var(--sw, 560px)); } }
 
 .as-sent { margin: 0; font-size: var(--fs-small); text-align: right; color: var(--muted); display: none; }
 .turn[data-s="masked"] .as-sent, .turn[data-s="waiting"] .as-sent { display: block; animation: fade-in .3s linear .9s both; }
-.trail { display: flex; gap: 4px 7px; align-items: center; font: 400 var(--fs-caption)/1.5 var(--mono); color: var(--muted-2); flex-wrap: wrap; justify-content: flex-end; }
+/* Each step carries its "/" after it (order: 1, after the red dot). The row reaches one "/" past
+   its right edge and that strip is clipped, so the "/" that ends a line is never seen, and no line
+   starts with one. The last step's "/" only keeps the widths equal. */
+.trail { display: flex; gap: 4px 7px; align-items: center; font: 400 var(--fs-caption)/1.5 var(--mono); color: var(--muted-2); flex-wrap: wrap; justify-content: flex-end; margin-right: calc(-6px - 1ch); clip-path: inset(0 calc(6px + 1ch) 0 0); }
 .trail span { display: inline-flex; align-items: center; gap: 6px; opacity: .35; transition: opacity .3s var(--ease), color .3s; }
-.trail span + span::before { content: "/"; color: var(--hair); }
+.trail span::before { content: "/"; order: 1; color: var(--hair); }
+.trail span:last-child::before { visibility: hidden; }
 .trail span.on, .trail span.cur { opacity: 1; color: var(--ink); }
 .trail span.cur::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
 
@@ -327,7 +336,7 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .composer .row { display: flex; align-items: center; gap: 10px; }
 .hint { font-size: var(--fs-small); line-height: 1.4; color: var(--muted-2); }
 .send { margin-left: auto; height: 40px; border-radius: 8px; background: var(--ink); color: var(--paper); padding: 0 18px; display: inline-flex; align-items: center; gap: 9px; font-weight: 500; font-size: var(--fs-ui); min-width: 200px; flex: none; justify-content: center; transition: background-color .25s, color .25s; }
-.send[disabled] { cursor: default; background: var(--ui); color: var(--muted); }
+.send[disabled], .send[aria-disabled="true"] { cursor: default; background: var(--ui); color: var(--muted); }
 
 /* Right panel: masking on top, pilot under it, no tabs */
 .panel { border-left: 1px solid var(--hair); background: var(--card); display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; position: relative; overflow: hidden; }
@@ -445,12 +454,29 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-steps { display: grid; gap: 3px; list-style: none; margin: 2px 0 0; padding: 7px 0 0; border-top: 1px solid var(--hair); }
 .install-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; color: var(--muted); font-size: var(--fs-small); line-height: 1.35; }
 .install-steps li > span:first-child { text-align: center; }
-.install-step-note { display: block; font-weight: 400; }
 .install-transfer[hidden] + .install-steps { border-top: 0; margin-top: 0; padding-top: 0; }
 .install-steps li[aria-current] { color: var(--ink); font-weight: 700; }
 .install-steps li[aria-current] > span:first-child { color: var(--red); }
 @media (prefers-reduced-motion: reduce) {
   .download-track span { transition: none; }
+}
+/* Send pressed without a model (app.js nudgeModelCard): the card shakes once and grows a little,
+   then rests. Transform and outline only, so nothing around it moves. The Install button, or the
+   install progress, gets a red ring. With reduced motion the card only pulses an outline. */
+.modelcard.nudge { animation: card-nudge .7s var(--ease) both; }
+.nudge-target { outline: 2px solid transparent; outline-offset: 3px; animation: target-ring 1.8s var(--ease) both; }
+@keyframes card-nudge {
+  0%, 100% { transform: none; }
+  14% { transform: translateX(-5px) scale(1.02); }
+  28% { transform: translateX(5px) scale(1.025); }
+  42% { transform: translateX(-4px) scale(1.025); }
+  56% { transform: translateX(3px) scale(1.02); }
+  72% { transform: translateX(-1px) scale(1.01); }
+}
+@keyframes target-ring { 0%, 100% { outline-color: transparent; } 12%, 72% { outline-color: var(--red); } }
+@keyframes card-ring { 0%, 100% { outline-color: transparent; } 15%, 65% { outline-color: var(--red); } }
+@media (prefers-reduced-motion: reduce) {
+  .modelcard.nudge { outline: 2px solid transparent; outline-offset: 3px; animation: card-ring 1.4s linear both; }
 }
 .loadline .track i { width: 30%; animation: indeterminate 1.8s var(--ease) infinite; transform: none; }
 .failed-only { color: var(--ink) !important; max-width: 460px; }
@@ -621,9 +647,9 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
   .file .not-sent { display: none; }
   .fb-row { flex-wrap: wrap; }
   /* The trail as a short list of steps, one per line. */
-  .trail { flex-direction: column; align-items: flex-end; gap: 1px; }
+  .trail { flex-direction: column; align-items: flex-end; gap: 1px; margin-right: 0; clip-path: none; }
   .trail span { display: block; text-align: right; }
-  .trail span + span::before { content: none; }
+  .trail span::before { content: none; }
   .trail span.cur::after { display: inline-block; margin-left: 6px; vertical-align: 1px; }
   .app[data-s="failed"] .hero .poya { max-width: 260px; }
 }
@@ -655,3 +681,21 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 @media (prefers-reduced-motion: reduce) {
   .side, .panel, .scrim { transition-duration: .01s !important; }
 }
+
+/* The answer's Markdown (answer.js): paragraphs, lists, code, headings and rules, in the answer's
+   own type. Restored values keep their red. */
+.answer .text { white-space: normal; }
+.answer .text > :first-child { margin-top: 0; }
+.answer .text > :last-child { margin-bottom: 0; }
+.answer .text p { margin: 0 0 .75em; white-space: pre-wrap; }
+.answer .text ul, .answer .text ol { margin: 0 0 .75em; padding-left: 1.5em; }
+.answer .text li { margin: .2em 0; padding-left: .15em; white-space: pre-wrap; }
+.answer .text li > ul, .answer .text li > ol { margin: .2em 0 .3em; }
+.answer .text li::marker { color: var(--muted); }
+.answer .text strong { font-weight: 600; }
+.answer .text code { font: 400 .875em var(--mono); background: var(--ui); border-radius: 4px; padding: .1em .35em; }
+.answer .text pre { margin: 0 0 .75em; padding: 10px 12px; background: var(--ui); border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+.answer .text pre code { background: none; padding: 0; white-space: pre; }
+.answer .text .md-h { font-weight: 600; margin: 1.1em 0 .4em; }
+.answer .text .md-h1 { font-size: var(--fs-title); }
+.answer .text hr { border: 0; border-top: 1px solid var(--hair); margin: 1em 0; }

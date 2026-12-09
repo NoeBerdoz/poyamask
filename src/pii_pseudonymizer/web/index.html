@@ -9,6 +9,7 @@
 <link rel="preload" href="/static/fonts/fragment-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
+<script src="/static/answer.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -20,7 +21,7 @@
     <button class="new" id="newChat" type="button">New chat</button>
     <h2 class="eyebrow side-label" id="histLabel">Conversations since the app started</h2>
     <ul class="hist" id="hist" aria-labelledby="histLabel"></ul>
-    <p class="hist-empty" id="histEmpty">None yet. They stay in memory and are gone when the app stops.</p>
+    <p class="hist-empty" id="histEmpty">None yet.</p>
     <section class="modelcard" id="modelCard" aria-label="Detection model">
       <span class="st" id="modelSt" role="status"><span class="tick"></span><span id="modelStText">Loading the model</span></span>
       <span class="bar" id="modelBar"><i></i></span>
@@ -36,7 +37,7 @@
         </div>
         <ol class="install-steps" aria-label="Model installation steps">
           <li data-phase="download"><span aria-hidden="true"></span><span>Download model</span></li>
-          <li data-phase="verify"><span aria-hidden="true"></span><span>Verify download<span class="install-step-note">The app automatically checks the file against the approved model.</span></span></li>
+          <li data-phase="verify"><span aria-hidden="true"></span><span>Verify download</span></li>
           <li data-phase="extract"><span aria-hidden="true"></span><span>Extract archive</span></li>
           <li data-phase="load"><span aria-hidden="true"></span><span>Load model</span></li>
           <li data-phase="installed"><span aria-hidden="true"></span><span>Installed</span></li>
@@ -127,6 +128,7 @@
     </div>
   </aside>
   <div class="scrim" id="scrim" aria-hidden="true"></div>
+  <p class="sr" id="sendNote" aria-live="polite"></p>
 </div>
 
 <template id="tTurn">
@@ -179,7 +181,7 @@
 <template id="tFile">
   <div class="file">
     <span class="scan"></span>
-    <header><span class="doc" aria-hidden="true"><b></b></span><span><span class="nm"></span><br><span class="mt"></span> <span class="sum"></span></span><span class="not-sent">File name not sent</span></header>
+    <header><span class="doc" aria-hidden="true"><b></b></span><span class="fid"><span class="nm"></span><span class="meta"><span class="mt"></span><span class="sum"></span></span></span><span class="not-sent">File name not sent</span></header>
     <div class="fold"><div><div class="tx"></div></div></div>
   </div>
 </template>
