@@ -5,7 +5,7 @@
 // The mapping table stays in the page. Same chunks, same merge, same numbering and the
 // same restoration as Python. Offsets are UTF-16 units.
 
-import { W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
+import { S, W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
 import * as rules from './rules.js';
 import { CHUNK_OVERLAP, CHUNK_WORDS, ENGINE_WORD } from './shell.js';
 import { SPACE } from './unicode.js';
@@ -87,6 +87,15 @@ const labelOf = (token) => {
   const cut = id.lastIndexOf('_');
   return cut < 0 ? id : id.slice(0, cut);
 };
+
+const SPACES = new RegExp(`${S}+`, 'gu');
+
+/**
+ * The key of a value in the mapping table (engine.same_value): each run of white space as
+ * one space, without white space at the ends. A name that a PDF breaks over two lines is
+ * then the same value as on one line. The case stays.
+ */
+export const sameValue = (value) => strip(value.replace(SPACES, ' '));
 
 /** Return the exact spellings recognized by restoration. */
 export const placeholdersIn = (text) => new Set([...text.matchAll(PLACEHOLDER_LIKE)].map((m) => m[0]));
@@ -224,10 +233,13 @@ export async function mask(
   }
   const taken = new Set([...reservedIds, ...[...knownTokens.keys()].map(tokenId)]);
 
-  const key = (label, value) => JSON.stringify([label, value]);
+  // [label, sameValue(value)] -> placeholder. The mapping keeps the form first seen, with its
+  // white space as one space, so the restored answer shows it on one line.
+  const key = (label, value) => JSON.stringify([label, sameValue(value)]);
   const placeholders = new Map(
     [...knownTokens].map(([token, value]) => [key(labelOf(token), value), token]),
   );
+  const mapping = Object.fromEntries(knownTokens);
   const counts = new Map();
   const results = [];
   const located = [];
@@ -249,12 +261,14 @@ export async function mask(
     const here = [];
     let position = 0;
     for (const { start, end, label } of spans) {
-      const k = key(label, text.slice(start, end));
+      const value = text.slice(start, end);
+      const k = key(label, value);
       if (!placeholders.has(k)) {
         let count = (counts.get(label) ?? 0) + 1;
         while (taken.has(`${label}_${count}`)) count += 1;
         counts.set(label, count);
         placeholders.set(k, `<${label}_${count}>`);
+        mapping[placeholders.get(k)] = sameValue(value);
       }
       const by = ruleSpans.some((r) => start < r.end && r.start < end) ? 'rule' : 'model';
       here.push({ start, end, label, placeholder: placeholders.get(k), by });
@@ -265,8 +279,6 @@ export async function mask(
     located.push(here);
   });
 
-  const mapping = {};
-  for (const [k, token] of placeholders) mapping[token] = JSON.parse(k)[1];
   return { texts: results, mapping, spans: located, modelCalls: calls.count, reserved: reservedIds };
 }
 

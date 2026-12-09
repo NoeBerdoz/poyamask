@@ -311,6 +311,14 @@ def _label_of(token: str) -> str:
     return _token_id(token).rsplit("_", 1)[0]
 
 
+def same_value(value: str) -> str:
+    """The key of a value in the mapping table: each run of white space (spaces, tabs, line
+    breaks, non-breaking spaces) as one space, without white space at the ends. A name that a
+    PDF breaks over two lines is then the same value as on one line. The case stays.
+    """
+    return " ".join(value.split())
+
+
 def placeholders_in(text: str) -> set[str]:
     """Return the exact spellings recognized by restoration."""
     return {match.group() for match in _PLACEHOLDER_LIKE.finditer(text)}
@@ -382,9 +390,12 @@ def mask(
     }
     taken = reserved | {_token_id(token) for token in known}
 
+    # (label, same_value(value)) -> placeholder. The mapping keeps the form first seen,
+    # with its white space as one space, so the restored answer shows it on one line.
     placeholders: dict[tuple[str, str], str] = {
-        (_label_of(token), value): token for token, value in known.items()
+        (_label_of(token), same_value(value)): token for token, value in known.items()
     }
+    mapping = dict(known)
     counts: Counter[str] = Counter()
     results, located = [], []
     for text, spans in zip(texts, detected, strict=True):
@@ -402,12 +413,13 @@ def mask(
         parts, position, here = [], 0, []
         for span in spans:
             start, end, label = span.start, span.end, span.label
-            key = (label, text[start:end])
+            key = (label, same_value(text[start:end]))
             if key not in placeholders:
                 counts[label] += 1
                 while f"{label}_{counts[label]}" in taken:
                     counts[label] += 1
                 placeholders[key] = f"<{label}_{counts[label]}>"
+                mapping[placeholders[key]] = key[1]
             by = "rule" if any(start < e and b < end for b, e in rule_spans) else "model"
             here.append(MaskedSpan(start, end, label, placeholders[key], by))
             parts += [text[position:start], placeholders[key]]
@@ -417,7 +429,7 @@ def mask(
 
     return Masked(
         results,
-        {token: value for (_, value), token in placeholders.items()},
+        mapping,
         located,
         calls[0],
         reserved,
@@ -429,8 +441,9 @@ def pseudonymize(texts: list[str], *, model=None) -> tuple[list[str], dict[str, 
 
     The texts share one mapping, so a value gets the same placeholder in all of them, and a
     value that the model finds in one text is also hidden in the others. The key of a value is
-    its label and its exact text, so restore() writes back exactly what was replaced: "Marie
-    Dupont" and "MARIE DUPONT", or a name broken over two lines, get placeholders of their own.
+    its label and its text with each run of white space as one space (same_value): "Marie
+    Dupont" and a name broken over two lines get one placeholder, and restore() writes back
+    "Marie Dupont". The case counts: "MARIE DUPONT" gets a placeholder of its own.
     """
     masked = mask(texts, model=model)
     return masked.texts, masked.mapping
