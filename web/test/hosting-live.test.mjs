@@ -1,5 +1,5 @@
-// The live-release reader and the release-again command of web/hosting-release.mjs, against a
-// local stand-in for the Hosting API. Run: node --test web/test/hosting-release.test.mjs
+// The live-release reader and the release-again mode of web/deploy-hosting.mjs, against a local
+// stand-in for the Hosting API. Run: node --test web/test/hosting-live.test.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -13,10 +13,15 @@ const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ECHO = 'ECHOED-INPUT-MUST-NOT-BE-PRINTED';
 const V1 = 'sites/poyamask/versions/v1';
 const V2 = 'sites/poyamask/versions/v2';
+const COMMIT = 'c'.repeat(40);
+const MESSAGES = {
+  [V1]: `commit ${COMMIT}. Actions run 1. pii-student-web v1. Replaces sites/poyamask/versions/v0`,
+  [V2]: `commit ${COMMIT}. Actions run 2. pii-student-web v2. Replaces ${V1}`,
+};
 
 function run(args, env = { HOSTING_ACCESS_TOKEN: 'test-token' }) {
   return new Promise((done) => {
-    const child = spawn('node', [join(web, 'hosting-release.mjs'), ...args], { env: { ...process.env, ...env } });
+    const child = spawn('node', [join(web, 'deploy-hosting.mjs'), ...args], { env: { ...process.env, ...env } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (part) => (stdout += part));
@@ -40,9 +45,13 @@ async function hosting({ live = V2, stuck = false, status = 200 } = {}) {
         const release = state.live && {
           name: 'sites/poyamask/channels/live/releases/r1',
           version: { name: state.live },
-          message: `pii-student-web v2, archive ${'d'.repeat(64)}, gate g. Replaces ${V1}`,
+          message: MESSAGES[state.live] ?? '',
         };
         return response.end(JSON.stringify(release ? { release } : {}));
+      }
+      if (request.method === 'GET' && url.pathname.endsWith('/releases')) {
+        const releases = Object.entries(MESSAGES).map(([name, message]) => ({ version: { name }, message }));
+        return response.end(JSON.stringify({ releases }));
       }
       if (request.method === 'POST' && url.pathname.endsWith('/releases')) {
         state.message = JSON.parse(body).message;
@@ -58,53 +67,61 @@ async function hosting({ live = V2, stuck = false, status = 200 } = {}) {
   return state;
 }
 
-test('live writes the live release with its version and message', async () => {
+test('--live-out writes the live release with its version and message, and changes nothing', async () => {
   const api = await hosting();
   const out = join(mkdtempSync(join(tmpdir(), 'release-')), 'live.json');
-  const result = await run(['live', '--out', out, '--api', api.origin]);
+  const result = await run(['--live-out', out, '--api', api.origin]);
   api.close();
   assert.equal(result.status, 0, result.stderr);
   const live = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(live.version, V2);
   assert.match(live.message, /Replaces sites\/poyamask\/versions\/v1/);
+  assert.deepEqual(api.calls, ['GET /sites/poyamask/channels/live']);
 });
 
-test('live writes null for a site without a release', async () => {
+test('--live-out writes null for a site without a release', async () => {
   const api = await hosting({ live: null });
   const out = join(mkdtempSync(join(tmpdir(), 'release-')), 'live.json');
-  const result = await run(['live', '--out', out, '--api', api.origin]);
+  const result = await run(['--live-out', out, '--api', api.origin]);
   api.close();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(readFileSync(out, 'utf8')), null);
 });
 
-test('release puts an earlier version back and checks the live channel', async () => {
+test('--release-version puts an earlier version back with its own message and checks it', async () => {
   const api = await hosting();
-  const result = await run(['release', '--version', V1, '--message', 'Restored', '--api', api.origin, '--attempts', '1']);
+  const result = await run(['--release-version', V1, '--reason', 'Restored: alias not moved.', '--api', api.origin, '--attempts', '1']);
   api.close();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(api.live, V1);
-  assert.equal(api.message, 'Restored');
+  // The release keeps the message that names the model version and the code it serves.
+  assert.equal(api.message, `Restored: alias not moved. ${MESSAGES[V1]}`);
+  assert.ok(api.message.length <= 255);
 });
 
-test('release fails when the live channel does not serve the version afterwards', async () => {
+test('--release-version fails when the live channel does not serve the version afterwards', async () => {
   const api = await hosting({ stuck: true });
-  const result = await run(['release', '--version', V1, '--api', api.origin, '--attempts', '2', '--retry-ms', '1']);
+  const result = await run(['--release-version', V1, '--api', api.origin, '--attempts', '2', '--retry-ms', '1']);
   api.close();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /the live channel serves another version/);
 });
 
-test('release refuses a version of another site, and errors never print a response body', async () => {
-  const api = await hosting({ status: 500 });
-  const other = await run(['release', '--version', 'sites/other/versions/v1', '--api', api.origin]);
+test('--release-version refuses an unknown or foreign version; errors never print a body', async () => {
+  const api = await hosting();
+  const unknown = await run(['--release-version', 'sites/poyamask/versions/v9', '--api', api.origin]);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /not among the site's last 100 releases/);
+  const other = await run(['--release-version', 'sites/other/versions/v1', '--api', api.origin]);
+  api.close();
   assert.equal(other.status, 1);
   assert.match(other.stderr, /of this site/);
-  const failed = await run(['live', '--out', join(tmpdir(), 'unused.json'), '--api', api.origin]);
-  api.close();
+  const failing = await hosting({ status: 500 });
+  const failed = await run(['--live-out', join(tmpdir(), 'unused.json'), '--api', failing.origin]);
+  failing.close();
   assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /Hosting release failed: get live channel: HTTP 500\n$/);
+  assert.match(failed.stderr, /Deploy failed: get live channel: HTTP 500\n$/);
   assert.ok(!failed.stderr.includes(ECHO) && !failed.stderr.includes('test-token'));
-  const missing = await run(['live', '--out', 'x'], { HOSTING_ACCESS_TOKEN: '' });
+  const missing = await run(['--live-out', 'x'], { HOSTING_ACCESS_TOKEN: '' });
   assert.match(missing.stderr, /Set HOSTING_ACCESS_TOKEN/);
 });

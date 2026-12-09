@@ -793,9 +793,15 @@ def test_hosting_writers_share_one_lock_and_put_the_release_back_on_failure(work
     recover = next(step for step in definition["steps"] if "web-recover" in step.get("run", ""))
     assert recover["if"] == "(failure() || cancelled()) && steps.plan.outcome == 'success'"
     plan = next(step for step in definition["steps"] if step.get("id") == "plan")
-    assert (
-        "hosting-release.mjs live" in plan["run"] and "hosting-release.mjs release" in plan["run"]
-    )
+    assert "deploy-hosting.mjs --live-out" in plan["run"]
+    assert "deploy-hosting.mjs --release-version" in plan["run"]
+    deploy = next(step for step in definition["steps"] if "deploy-site" in step.get("uses", ""))
+    assert deploy["uses"] == "./approved/.github/actions/deploy-site"
+    assert deploy["if"] == "steps.plan.outputs.action == 'deploy'"
+    # The parsed part of the release message is in the note, which is never cut.
+    assert deploy["with"]["note"].startswith("pii-student-web v")
+    assert "Replaces ${{ steps.plan.outputs.previous }}" in deploy["with"]["note"]
+    assert deploy["with"]["expect-release"] == "${{ steps.plan.outputs.release }}"
 
 
 def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
@@ -812,14 +818,14 @@ def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
     assert index(web_steps, '--commit "$(git rev-parse HEAD)"') == index(
         web_steps, "rollback-check"
     )
-    deploy = index(web_steps, "deploy-hosting.mjs --publication .rollback", exclude="--dry-run")
-    assert deploy < index(web_steps, "champion move")
-    assert any("stage-hosting.mjs" in run for run in web_steps)
+    uses = [step.get("uses", "") for step in jobs["rollback-web"]["steps"]]
+    assert uses.index("./approved/.github/actions/deploy-site") < index(web_steps, "champion move")
     assert jobs["rollback-web"]["steps"][0]["with"]["fetch-depth"] == "0"
     assert any("champion check-offer" in run for run in runs(jobs["rollback-desktop"]))
     # Inputs reach the shell through the environment only.
-    text = (ROOT / ".github/workflows/rollback.yml").read_text()
-    assert "${{ inputs.version }}" not in text.split("env:", 1)[1].split("jobs:", 1)[1]
+    for job in jobs.values():
+        for run in runs(job):
+            assert "${{ inputs." not in run
 
 
 def test_web_plan_command_writes_the_plan_and_refuses_an_unreadable_site(tmp_path):

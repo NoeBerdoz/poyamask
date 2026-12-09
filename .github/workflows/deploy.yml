@@ -1,0 +1,364 @@
+name: Deploy code
+run-name: >-
+  Deploy code (${{ github.event_name == 'workflow_dispatch' && 'dispatch' ||
+  github.event.workflow_run.name }})
+
+# Deploys the code of a main commit that passed CI: the two Cloud Run backends and the web
+# site. Models are not deployed here: the site keeps serving the web model it serves, after a
+# check that the gate approved it. docs/gcp-setup.md, "Code deployment from GitHub Actions".
+#
+# One commit supplies everything a run executes. GitHub takes this file from the head of main
+# when the run starts (GITHUB_SHA), and the provider of the deploy identities accepts only this
+# file on main. The first step uses nothing but this file and the GitHub API: it requires a
+# successful CI push run on main and a merged pull request (or the owner's dispatch) for
+# GITHUB_SHA and for the commit to deploy, which a run started by another workflow requires to
+# be GITHUB_SHA. Only then are the commit's scripts checked out, run and given credentials.
+on:
+  workflow_run:
+    # CI on a push to main deploys that commit. After a model publication, the site gets the
+    # code of main again (publish-web stages it with the code of DEMO_REV).
+    workflows: [CI, Demo gate and publish]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of a main commit to deploy (default, the head of main). An older one rolls back
+        type: string
+        default: ''
+      force:
+        description: Deploy every target, even if nothing changed
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: deploy-code
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: tsmmachledata-projet
+  GCP_REGION: europe-west4
+  GCLOUD_VERSION: 591.0.0
+  SITE: poyamask
+  BUILD_SERVICE_ACCOUNT: pii-backend-build@tsmmachledata-projet.iam.gserviceaccount.com
+  PROVIDER_VAR: DEPLOY_WIF_PROVIDER
+  BACKEND_ACCOUNT_VAR: BACKEND_DEPLOY_SERVICE_ACCOUNT
+  WEB_ACCOUNT_VAR: WEB_DEPLOY_SERVICE_ACCOUNT
+  TRACKING_URI_SECRET: MLFLOW_TRACKING_URI
+  WEB_DEPLOY_PASSWORD_SECRET: MLFLOW_WEB_DEPLOY_PASSWORD
+  WEB_DEPLOY_LOGIN: actions-web-deploy
+  MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
+  MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
+
+defaults:
+  run:
+    shell: time bash --noprofile --norc -eo pipefail {0}
+
+jobs:
+  # Which commit, and which targets run something older that it changes.
+  changes:
+    # A pull request's CI run, even from a fork branch named main, is skipped here and
+    # refused again in the first step.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: web-site
+    permissions:
+      contents: read
+      actions: read
+      # GET /repos/{owner}/{repo}/commits/{sha}/pulls, for the merged pull request.
+      pull-requests: read
+      id-token: write
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+      backends: ${{ steps.plan.outputs.backends }}
+      site: ${{ steps.plan.outputs.site }}
+    steps:
+      # Nothing from the repository runs before this step passes.
+      - name: Check the commit, its CI run and its pull request
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          # The account that started the run: on a re-run, still the original dispatcher.
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          skip() { echo "::notice::$1"; exit 0; }
+          refuse() { echo "::error::$1"; exit 1; }
+          # The number of successful CI push runs on main for a commit. Fails on an API error
+          # or anything but a non-negative integer: no CI evidence is never a pass.
+          ci_runs() {
+            local count
+            count=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+              return 1
+            [[ $count =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+            printf '%s' "$count"
+          }
+          merged_pr() {
+            gh api "$api/commits/$1/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$1\") | .number][0] // empty"
+          }
+          owner_dispatch() {
+            [ "$EVENT" = workflow_dispatch ] && [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]
+          }
+          if [ "$EVENT" = workflow_dispatch ]; then
+            sha=${INPUT_COMMIT:-$GITHUB_SHA}
+          else
+            if [ "$RUN_BRANCH" != main ] || [ "$RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              refuse "Only a run of $RUN_NAME on main of this repository deploys."
+            fi
+            # CI started by hand, or another event: nothing to deploy, and nothing wrong.
+            expected=push; [ "$RUN_NAME" = CI ] || expected=workflow_dispatch
+            [ "$RUN_EVENT" = "$expected" ] ||
+              skip "A $RUN_EVENT run of $RUN_NAME deploys nothing. Only a $expected run does."
+            # One commit for the workflow file and the code: a CI run that finishes after a
+            # newer push leaves the deploy to the newer commit's own run.
+            if [ "$RUN_NAME" = CI ] && [ "$RUN_SHA" != "$GITHUB_SHA" ]; then
+              skip "A newer commit $GITHUB_SHA is on main. Its own CI run deploys it."
+            fi
+            sha=$GITHUB_SHA
+          fi
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || refuse "Pass the full SHA of a commit on main."
+          status=$(gh api "$api/compare/$sha...$GITHUB_SHA" --jq .status) ||
+            refuse "Cannot compare $sha with the head of main."
+          [[ $status == ahead || $status == identical ]] || refuse "$sha is not on main."
+          head_runs=$(ci_runs "$GITHUB_SHA") || refuse "Cannot read the CI runs of $GITHUB_SHA."
+          if [ "$head_runs" -lt 1 ]; then
+            [ "$EVENT" = workflow_dispatch ] && refuse "CI has not passed on the head of main, $GITHUB_SHA."
+            skip "CI has not passed on the head of main, $GITHUB_SHA, yet. Its own CI run deploys it."
+          fi
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            runs=$(ci_runs "$sha") || refuse "Cannot read the CI runs of $sha."
+            [ "$runs" -ge 1 ] || refuse "$sha has no successful CI run on main."
+          fi
+          for commit in $(printf '%s\n' "$sha" "$GITHUB_SHA" | sort -u); do
+            if pr=$(merged_pr "$commit") && [ -n "$pr" ]; then
+              echo "$commit is the merge of pull request #$pr."
+            elif owner_dispatch; then
+              echo "::notice::$commit has no merged pull request. The owner dispatched this run."
+            else
+              refuse "$commit did not come from a merged pull request. The owner can deploy it with a dispatch."
+            fi
+          done
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.commit.outputs.sha != ''
+        with:
+          ref: ${{ steps.commit.outputs.sha }}
+          path: code
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the code deployment at the commit
+        if: steps.commit.outputs.sha != ''
+        run: |
+          test -f code/scripts/deploy/plan.py ||
+            { echo "::error::This commit predates the code deployment. Deploy a later one."; exit 1; }
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.commit.outputs.sha != ''
+        id: web-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Read the commit the site runs
+        if: steps.commit.outputs.sha != ''
+        env:
+          HOSTING_ACCESS_TOKEN: ${{ steps.web-auth.outputs.access_token }}
+        run: python3 code/scripts/deploy/plan.py live-release "$SITE" "$RUNNER_TEMP/site.json"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.commit.outputs.sha != ''
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.BACKEND_ACCOUNT_VAR] }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.commit.outputs.sha != ''
+        with:
+          version: ${{ env.GCLOUD_VERSION }}
+      - name: Read the commit each backend serves
+        if: steps.commit.outputs.sha != ''
+        run: |
+          for service in pii-backend-public pii-backend-demo; do
+            gcloud run services describe "$service" --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" --format=json > "$RUNNER_TEMP/$service.service.json"
+            if revision=$(python3 code/scripts/deploy/plan.py serving-revision \
+                "$RUNNER_TEMP/$service.service.json"); then
+              gcloud run revisions describe "$revision" --project="$GCP_PROJECT" \
+                --region="$GCP_REGION" --format=json > "$RUNNER_TEMP/$service.revision.json"
+            else
+              echo '{}' > "$RUNNER_TEMP/$service.revision.json"
+            fi
+          done
+      - name: Decide what to deploy
+        id: plan
+        if: steps.commit.outputs.sha != ''
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          # The newest main, so that a newer deployed commit is known.
+          git -C code fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          force=(); [ "$FORCE" = true ] && force=(--force)
+          python3 code/scripts/deploy/plan.py decide --repo code --commit "$COMMIT" \
+            --event "$EVENT" --main origin/main "${force[@]}" \
+            --revision "pii-backend-public=$RUNNER_TEMP/pii-backend-public.revision.json" \
+            --revision "pii-backend-demo=$RUNNER_TEMP/pii-backend-demo.revision.json" \
+            --release "$RUNNER_TEMP/site.json" | tee -a "$GITHUB_OUTPUT"
+
+  # Public first: the site's /api/ rewrite and the browser's timings go to it.
+  backends:
+    needs: changes
+    if: needs.changes.outputs.backends != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment: web-site
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.commit }}
+          path: code
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.BACKEND_ACCOUNT_VAR] }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ${{ env.GCLOUD_VERSION }}
+      - name: Deploy, probe and promote each backend
+        # Shorter than the job, so that a timeout leaves time for the restore step.
+        timeout-minutes: 40
+        env:
+          COMMIT: ${{ needs.changes.outputs.commit }}
+          SERVICES: ${{ needs.changes.outputs.backends }}
+          DEPLOY_STATE_DIR: ${{ runner.temp }}/backend-state
+        run: |
+          echo "## Backends" >> "$GITHUB_STEP_SUMMARY"
+          for service in pii-backend-public pii-backend-demo; do
+            [[ " $SERVICES " == *" $service "* ]] || continue
+            code/scripts/deploy/deploy-backend.sh "$service" "$COMMIT" code
+          done
+      # A cancellation or a timeout signals the step's root process, so the deploy script's
+      # own trap may not run. This step reads what the deploy step recorded and puts the
+      # traffic back on the revision that served before, then reads the traffic back.
+      - name: Restore the old revisions after a failed, cancelled or timed-out deploy
+        if: cancelled() || failure()
+        timeout-minutes: 10
+        env:
+          DEPLOY_STATE_DIR: ${{ runner.temp }}/backend-state
+        run: |
+          # Without the checkout, nothing was deployed.
+          [ -x code/scripts/deploy/restore-backend.sh ] || exit 0
+          status=0
+          for service in pii-backend-public pii-backend-demo; do
+            code/scripts/deploy/restore-backend.sh "$service" "$DEPLOY_STATE_DIR" || status=1
+          done
+          exit "$status"
+
+  # The commit's site code with the web model the site serves now, checked against the
+  # registry. publish-web in demo-publish.yml writes to Hosting in the same group.
+  site:
+    needs: [changes, backends]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.site == 'true' &&
+      (needs.backends.result == 'success' || needs.backends.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: web-site
+    concurrency:
+      group: hosting-poyamask
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.commit }}
+          path: code
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: code
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        working-directory: code
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        id: deploy-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 1800s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      # The release first: the deploy refuses to start if it is no longer the live one.
+      - name: Read the live release and the model it serves
+        id: live
+        env:
+          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
+        run: |
+          python3 code/scripts/deploy/plan.py live-release "$SITE" "$RUNNER_TEMP/live.json"
+          release=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("name", ""))' \
+            "$RUNNER_TEMP/live.json")
+          served=$(python3 code/scripts/deploy/plan.py served-archive "https://$SITE.web.app")
+          printf 'release=%s\nserved=%s\n' "$release" "$served" >> "$GITHUB_OUTPUT"
+          echo "The live release $release serves archive $served."
+      - name: Check the served model against the registry and fetch it
+        id: model
+        working-directory: code
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.WEB_DEPLOY_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.WEB_DEPLOY_PASSWORD_SECRET] }}
+          SERVED: ${{ steps.live.outputs.served }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-current \
+            --served-sha256 "$SERVED" --live "$RUNNER_TEMP/live.json" \
+            --record "$RUNNER_TEMP/web-publication.json" \
+            --out .pipeline/web-published/student-web.tar.gz
+          gate=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["gate_git_sha"])' \
+            "$RUNNER_TEMP/web-publication.json")
+          printf 'gate_commit=%s\n' "$gate" >> "$GITHUB_OUTPUT"
+      - name: Require the browser runtime the web gate checked
+        env:
+          COMMIT: ${{ needs.changes.outputs.commit }}
+          GATE_COMMIT: ${{ steps.model.outputs.gate_commit }}
+        run: |
+          python3 code/scripts/deploy/plan.py same-runtime --repo code \
+            --gate "$GATE_COMMIT" --commit "$COMMIT"
+      - name: Stage, deploy and check the site
+        uses: ./code/.github/actions/deploy-site
+        with:
+          directory: code
+          record: ${{ runner.temp }}/web-publication.json
+          archive: .pipeline/web-published/student-web.tar.gz
+          commit: ${{ needs.changes.outputs.commit }}
+          access-token: ${{ steps.deploy-auth.outputs.access_token }}
+          expect-release: ${{ steps.live.outputs.release }}
+          evidence-name: site-deploy-evidence

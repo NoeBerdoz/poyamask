@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""A stand-in for the `gh api` calls of the first step of deploy.yml and demo-publish.yml.
+
+It prints what `--jq` would print. Environment: GH_FAIL names the calls that fail (compare, ci,
+pulls), CI_RUNS_<sha prefix> or CI_RUNS the count of successful CI push runs (any text, to
+model an error body), PULL_<sha prefix> or PULL the merged pull request number ("" for none),
+COMPARE_STATUS the compare status.
+"""
+
+import os
+import re
+import sys
+
+path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "api" else ""
+failing = os.environ.get("GH_FAIL", "").split(",")
+
+
+def per_commit(name, sha, default):
+    return os.environ.get(f"{name}_{sha[:7]}", os.environ.get(name, default))
+
+
+if "/compare/" in path:
+    if "compare" in failing:
+        sys.exit(1)
+    print(os.environ.get("COMPARE_STATUS", "identical"))
+elif "/actions/workflows/ci.yml/runs" in path:
+    if "ci" in failing:
+        sys.exit(1)
+    sha = re.search(r"head_sha=([0-9a-f]+)", path)[1]
+    print(per_commit("CI_RUNS", sha, "1"))
+elif re.search(r"/commits/[0-9a-f]+/pulls$", path):
+    if "pulls" in failing:
+        sys.exit(1)
+    sha = re.search(r"/commits/([0-9a-f]+)/pulls", path)[1]
+    pull = per_commit("PULL", sha, "181")
+    if pull:
+        print(pull)
+else:
+    sys.exit(f"unexpected gh call: {sys.argv[1:]}")

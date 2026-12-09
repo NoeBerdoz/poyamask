@@ -75,6 +75,8 @@ jobs:
     environment: training-gate
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.revision.outputs.sha }}
     steps:
@@ -99,6 +101,38 @@ jobs:
             exit 1
           fi
           printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+      # The rollback stages and releases the site with DEMO_REV's code and deploy steps: the
+      # same checks as demo-publish.yml, so a revision that cannot be released stops here.
+      - name: Require CI, a merged pull request or the owner's dispatch, and the deploy steps
+        working-directory: workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.revision.outputs.sha }}
+          WEB_RELEASE: ${{ inputs.channel == 'web' }}
+          # The account that started the run: on a re-run, still the original dispatcher.
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          refuse() { echo "::error::$1"; exit 1; }
+          runs=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+            refuse "Cannot read the CI runs of DEMO_REV $REVISION."
+          [[ $runs =~ ^[1-9][0-9]*$ ]] ||
+            refuse "DEMO_REV $REVISION has no successful CI push run on main."
+          if pr=$(gh api "$api/commits/$REVISION/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$REVISION\") | .number][0] // empty") &&
+              [ -n "$pr" ]; then
+            echo "DEMO_REV $REVISION is the merge of pull request #$pr."
+          elif [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]; then
+            echo "::notice::DEMO_REV $REVISION has no merged pull request. The owner dispatched this run."
+          else
+            refuse "DEMO_REV $REVISION did not come from a merged pull request. The owner can dispatch this run."
+          fi
+          git cat-file -e "$REVISION:src/pii_pseudonymizer/champion.py" 2>/dev/null ||
+            refuse "Set DEMO_REV to a main commit that includes the champion gate (champion.py)."
+          if [ "$WEB_RELEASE" = true ] &&
+              ! git cat-file -e "$REVISION:.github/actions/deploy-site/action.yml" 2>/dev/null; then
+            refuse "Set DEMO_REV to a main commit that includes the code deployment (.github/actions/deploy-site)."
+          fi
 
   rollback-desktop:
     needs: revision
@@ -173,8 +207,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     defaults:
       run:
         working-directory: approved
@@ -220,23 +252,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
-          cache: npm
-          cache-dependency-path: approved/web/browser/package-lock.json
-      - name: Install the pinned browser runtime
-        working-directory: approved/web/browser
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage the site from the earlier version's archive
-        run: |
-          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
-            --publication .rollback/web.json
-          node web/deploy-hosting.mjs --publication .rollback/web.json --dry-run
       - name: Read the live release and repair what an interrupted attempt left
         id: plan
         env:
           HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
         run: |
           plan() {
-            node web/hosting-release.mjs live --out "$RUNNER_TEMP/live-before.json" >&2
+            node web/deploy-hosting.mjs --live-out "$RUNNER_TEMP/live-before.json" >&2
             uv run --locked --no-sync python -m pii_pseudonymizer.champion web-plan \
               --live "$RUNNER_TEMP/live-before.json" --target "$VERSION" \
               --rollback .rollback/web.json --out "$RUNNER_TEMP/web-plan.json" >&2
@@ -244,27 +266,39 @@ jobs:
           }
           action=$(plan)
           if [[ "$action" == restore ]]; then
-            node web/hosting-release.mjs release --version "$(jq -r .version "$RUNNER_TEMP/web-plan.json")" \
-              --message "Restored the champion's release before a rollback. Actions run $RUN_URL"
+            node web/deploy-hosting.mjs --release-version "$(jq -r .version "$RUNNER_TEMP/web-plan.json")" \
+              --reason "Restored before a rollback."
             action=$(plan)
           fi
           [[ "$action" == deploy || "$action" == finish ]] ||
             { echo "::error::The live site and the web champion disagree. Nothing was released."; exit 1; }
-          printf 'action=%s\nprevious=%s\n' "$action" \
-            "$(jq -r '.previous // ""' "$RUNNER_TEMP/web-plan.json")" >> "$GITHUB_OUTPUT"
-      - name: Deploy to Firebase Hosting and check the live site
-        if: steps.plan.outputs.action == 'deploy'
-        env:
-          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
-          PREVIOUS: ${{ steps.plan.outputs.previous }}
-        run: |
           cp "$RUNNER_TEMP/live-before.json" .rollback/
-          node web/deploy-hosting.mjs --publication .rollback/web.json \
-            --message "Rollback. Replaces $PREVIOUS. Actions run $RUN_URL" \
-            --served-out .rollback/served.json
+          release=$(jq -r '.name // ""' "$RUNNER_TEMP/live-before.json")
+          printf 'action=%s\nprevious=%s\nrelease=%s\n' "$action" \
+            "$(jq -r '.previous // ""' "$RUNNER_TEMP/web-plan.json")" "$release" >> "$GITHUB_OUTPUT"
+      # The approved revision's own deploy steps, as in demo-publish.yml and deploy.yml.
+      - name: Stage, deploy and check the site
+        if: steps.plan.outputs.action == 'deploy'
+        uses: ./approved/.github/actions/deploy-site
+        with:
+          directory: approved
+          record: .rollback/web.json
+          archive: .pipeline/web-published/student-web.tar.gz
+          commit: ${{ needs.revision.outputs.sha }}
+          access-token: ${{ steps.deploy-auth.outputs.access_token }}
+          expect-release: ${{ steps.plan.outputs.release }}
+          note: pii-student-web v${{ inputs.version }}. Replaces ${{ steps.plan.outputs.previous }}
+          evidence-name: rollback-deploy-evidence
+      - name: Install the pinned browser runtime for the live check
+        if: steps.plan.outputs.action == 'finish'
+        working-directory: approved/web/browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check the live site an interrupted attempt already released
         if: steps.plan.outputs.action == 'finish'
-        run: node web/deploy-hosting.mjs --publication .rollback/web.json --verify-only
+        run: |
+          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
+            --publication .rollback/web.json
+          node web/deploy-hosting.mjs --publication .rollback/web.json --verify-only
       - name: Move the web champion alias to the version the site serves
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
@@ -281,27 +315,16 @@ jobs:
           MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
         run: |
-          node web/hosting-release.mjs live --out "$RUNNER_TEMP/live-now.json"
+          node web/deploy-hosting.mjs --live-out "$RUNNER_TEMP/live-now.json"
           uv run --locked --no-sync python -m pii_pseudonymizer.champion web-recover \
             --before "$RUNNER_TEMP/live-before.json" --now "$RUNNER_TEMP/live-now.json" \
             --target "$VERSION" --out "$RUNNER_TEMP/web-recover.txt"
           version=$(cat "$RUNNER_TEMP/web-recover.txt")
           if [[ -n "$version" ]]; then
-            node web/hosting-release.mjs release --version "$version" \
-              --message "Restored: the web alias did not move. Actions run $RUN_URL"
+            node web/deploy-hosting.mjs --release-version "$version" \
+              --reason "Restored: the web alias did not move."
             echo "::warning::The earlier web release is live again; the web champion is unchanged."
           fi
-      - name: Summarize the rollback
-        if: success()
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os
-          path = ".rollback/served.json"
-          if os.path.exists(path):
-              served = json.load(open(path))
-              print(f"- Site: `{served['live']['origin']}` serves `{served['live']['archive_sha256']}`")
-              print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
-          PY
       - name: Upload the rollback evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

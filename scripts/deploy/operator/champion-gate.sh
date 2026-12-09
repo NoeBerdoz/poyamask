@@ -27,6 +27,9 @@
 # publish-web job: `retire` downloads its artifacts to retired-runs/<id>/ and deletes the run.
 set -euo pipefail
 set +x
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/deploy/operator/lib.sh
+source "$HERE/lib.sh"
 gc() { gcloud --configuration=tsm-machledata "$@"; }
 P=tsmmachledata-projet PN=517094606847
 REPO=NoeBerdoz/poyamask POOL=github-demo PROVIDER=github
@@ -40,12 +43,14 @@ TEACHER_V1_OBJECT=dvcstore/files/md5/91/c273c657759469077982e11433d87c
 WEB_PREFIX="projects/_/buckets/$ARCHIVE_BUCKET/objects/runs/web-students/models/"
 OWNER_ID=44669187
 
+# add, or remove where only a binding confirmed absent is skipped (lib.sh, unbind).
 gate_bindings() {
   local action=$1
-  gc storage buckets "${action}-iam-policy-binding" "gs://$CACHE_BUCKET" --project="$P" \
+  binding() { if [ "$action" = remove ]; then unbind "$@"; else "$@"; fi; }
+  binding gc storage buckets "${action}-iam-policy-binding" "gs://$CACHE_BUCKET" --project="$P" \
     --member="serviceAccount:$GATE" --role="$READER" \
     --condition="title=champion-gate-teacher-v1,expression=resource.name == 'projects/_/buckets/$CACHE_BUCKET/objects/$TEACHER_V1_OBJECT'"
-  gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
+  binding gc storage buckets "${action}-iam-policy-binding" "gs://$ARCHIVE_BUCKET" --project="$P" \
     --member="serviceAccount:$GATE" --role="$READER" \
     --condition="title=champion-gate-web-archives,expression=resource.name.startsWith('$WEB_PREFIX')"
 }
@@ -117,6 +122,10 @@ retire() {
   done
 }
 
+case "${1:-}" in
+  setup | undo | check) require_tools gcloud gh jq ;;
+  runs | retire) require_tools gh ;;
+esac
 case "${1:-}" in
   setup)
     conditions

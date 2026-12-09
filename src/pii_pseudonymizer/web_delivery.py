@@ -15,6 +15,12 @@ this order:
     python -m pii_pseudonymizer.web_delivery publish --archive <a> --gate-run-id <id> ...
     python -m pii_pseudonymizer.web_delivery fetch-published <record> <out>
 
+The code deployment (.github/workflows/deploy.yml) redeploys the site with new code and the
+model that is already published:
+
+    python -m pii_pseudonymizer.web_delivery fetch-current --served-sha256 <live archive>
+        --live <live release> --record <out> --out <archive>
+
 `export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
 the committed export code and the documented variant (int8 weights, one scale per output
 column, float compute). `score` scores that exact archive on frozen T2-dev with native ONNX
@@ -23,7 +29,10 @@ scores the web champion (`python -m pii_pseudonymizer.champion fetch` downloaded
 registry) in the same job. `record` applies WEB_RULE, the champion/challenger rule of
 champion.py, and records the verdict in the gate experiment. `publish` registers a PASS
 archive in `pii-student-web` without a human approval, and `fetch-published` gives the deploy
-job the exact registered bytes. docs/browser-detection.md explains the rule.
+job the exact registered bytes. `fetch-current` gives the code deployment the web champion
+(the `champion` alias, or before the first promotion the bootstrap version, as champion.py
+resolves it), after checking that the live site serves that very version.
+docs/browser-detection.md explains the rule.
 """
 
 from __future__ import annotations
@@ -49,6 +58,8 @@ from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 REGISTRY_MODEL = champion.WEB_MODEL
+# The alias the model workflow points at the version a channel must serve.
+CHAMPION_ALIAS = champion.ALIAS
 CHANNEL = "web"
 PROFILE = "demonstration"
 STUDENT = DELIVERED
@@ -790,8 +801,8 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
     return version, publication
 
 
-def fetch_published(publication: dict, out: Path) -> None:
-    """Download the registered generation and check it against the registry record."""
+def _download(publication: dict, out: Path) -> dict:
+    """Download the recorded generation, check it against its SHA-256 and return its manifest."""
     from google.cloud import storage
 
     digest = publication.get("archive_sha256", "")
@@ -815,9 +826,83 @@ def fetch_published(publication: dict, out: Path) -> None:
             str(downloaded), raw_download=True, if_generation_match=number
         )
         manifest = read_manifest(downloaded, digest)
-        if manifest["files"] != publication.get("files"):
+        if "files" in publication and manifest["files"] != publication["files"]:
             raise WebDeliveryError("The registered archive's files differ from the record")
         downloaded.replace(out)
+    return manifest
+
+
+def fetch_published(publication: dict, out: Path) -> None:
+    """Download the registered generation and check it against the registry record."""
+    if not isinstance(publication.get("files"), dict):
+        raise WebDeliveryError("The publication record does not list the archive's files")
+    _download(publication, out)
+
+
+# The published version, for the code deployment
+
+
+def served_publication(
+    client, served_sha256: str, params: Path = PARAMS, *, live: dict | None = None
+) -> dict:
+    """The web champion, when the live site serves exactly that version.
+
+    A code deployment never chooses a model: it keeps the champion the site serves. The
+    champion is the `champion` alias of pii-student-web, or before the first promotion the
+    bootstrap version, resolved and rechecked as the gates and `publish` do (champion.py). The
+    archive the site serves must be the champion's, and when the live release names a
+    pii-student-web version (`live`, its release record), it must be the champion's version:
+    two versions can hold the same bytes. Anything else stops the deployment.
+    """
+    if not _SHA256.fullmatch(served_sha256 or ""):
+        raise WebDeliveryError("Pass the SHA-256 of the archive the live site serves")
+    try:
+        current = champion.resolve(client, CHANNEL, champion.bootstrap_sha256(CHANNEL), params)
+    except champion.ChampionError as exc:
+        raise WebDeliveryError(f"{exc}. Nothing was deployed") from None
+    if current["archive_sha256"] != served_sha256:
+        raise WebDeliveryError(
+            f"The live site serves archive {served_sha256}, but the {REGISTRY_MODEL} champion is "
+            f"version {current['version']} ({current['archive_sha256']}). Nothing was deployed. "
+            "Deliver the champion to the site with the model workflow first"
+        )
+    serving = champion.serving_version(live)
+    if serving is not None and serving != current["version"]:
+        raise WebDeliveryError(
+            f"The live release names {REGISTRY_MODEL} version {serving}, but the champion is "
+            f"version {current['version']}. Nothing was deployed. Roll back or promote first"
+        )
+    version = client.get_model_version(REGISTRY_MODEL, str(current["version"]))
+    return {
+        "registered_model": REGISTRY_MODEL,
+        "version": current["version"],
+        "archive_sha256": current["archive_sha256"],
+        "archive_uri": current["archive_uri"],
+        "archive_generation": current["archive_generation"],
+        "gate_run_id": current["gate_run_id"],
+        "gate_git_sha": version.tags.get("gate.git_sha", ""),
+        "source": current["source"],
+    }
+
+
+def fetch_current(
+    client,
+    out: Path,
+    record: Path,
+    served_sha256: str,
+    params: Path = PARAMS,
+    *,
+    live: Path | None = None,
+) -> dict:
+    """Download the version the site serves and write its publication record, files included."""
+    _new_file(record)
+    release = json.loads(live.read_bytes()) if live else None
+    publication = served_publication(client, served_sha256, params, live=release)
+    manifest = _download(publication, out)
+    publication["files"] = manifest["files"]
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(publication, indent=2) + "\n", encoding="utf-8")
+    return publication
 
 
 def _client():
@@ -851,6 +936,11 @@ def main(argv: list[str] | None = None) -> None:
     fetching = commands.add_parser("fetch-published", help="download the registered archive")
     fetching.add_argument("record", type=Path)
     fetching.add_argument("out", type=Path)
+    current = commands.add_parser("fetch-current", help="download the version the site serves")
+    current.add_argument("--record", type=Path, required=True)
+    current.add_argument("--out", type=Path, required=True)
+    current.add_argument("--served-sha256", required=True, help="the archive the site serves")
+    current.add_argument("--live", type=Path, help="the live release record (plan.py live-release)")
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -894,6 +984,26 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"models:/{REGISTRY_MODEL}/{version.version}")
             case "fetch-published":
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
+            case "fetch-current":
+                publication = fetch_current(
+                    _client(), args.out, args.record, args.served_sha256, live=args.live
+                )
+                _append(
+                    "GITHUB_STEP_SUMMARY",
+                    "\n".join(
+                        [
+                            "## Web model the site keeps serving",
+                            "",
+                            f"- Version: `models:/{REGISTRY_MODEL}/{publication['version']}`",
+                            f"- Archive SHA-256: `{publication['archive_sha256']}`",
+                            f"- Web gate run: `{publication['gate_run_id']}`",
+                            f"- Web gate commit: `{publication['gate_git_sha']}`",
+                            f"- Champion: `{publication['source']}` "
+                            "(the alias, or the bootstrap version before the first promotion)",
+                        ]
+                    ),
+                )
+                print(json.dumps({k: v for k, v in publication.items() if k != "files"}))
     except (WebDeliveryError, champion.ChampionError) as exc:
         parser.exit(1, f"Web delivery failed. {exc}\n")
     except subprocess.CalledProcessError as exc:
