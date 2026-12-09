@@ -327,7 +327,7 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .composer .row { display: flex; align-items: center; gap: 10px; }
 .hint { font-size: var(--fs-small); line-height: 1.4; color: var(--muted-2); }
 .send { margin-left: auto; height: 40px; border-radius: 8px; background: var(--ink); color: var(--paper); padding: 0 18px; display: inline-flex; align-items: center; gap: 9px; font-weight: 500; font-size: var(--fs-ui); min-width: 200px; flex: none; justify-content: center; transition: background-color .25s, color .25s; }
-.send[disabled] { cursor: default; background: var(--ui); color: var(--muted); }
+.send[disabled], .send[aria-disabled="true"] { cursor: default; background: var(--ui); color: var(--muted); }
 
 /* Right panel: masking on top, pilot under it, no tabs */
 .panel { border-left: 1px solid var(--hair); background: var(--card); display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; position: relative; overflow: hidden; }
@@ -451,6 +451,24 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-steps li[aria-current] > span:first-child { color: var(--red); }
 @media (prefers-reduced-motion: reduce) {
   .download-track span { transition: none; }
+}
+/* Send pressed without a model (app.js nudgeModelCard): the card shakes once and grows a little,
+   then rests. Transform and outline only, so nothing around it moves. The Install button, or the
+   install progress, gets a red ring. With reduced motion the card only pulses an outline. */
+.modelcard.nudge { animation: card-nudge .7s var(--ease) both; }
+.nudge-target { outline: 2px solid transparent; outline-offset: 3px; animation: target-ring 1.8s var(--ease) both; }
+@keyframes card-nudge {
+  0%, 100% { transform: none; }
+  14% { transform: translateX(-5px) scale(1.02); }
+  28% { transform: translateX(5px) scale(1.025); }
+  42% { transform: translateX(-4px) scale(1.025); }
+  56% { transform: translateX(3px) scale(1.02); }
+  72% { transform: translateX(-1px) scale(1.01); }
+}
+@keyframes target-ring { 0%, 100% { outline-color: transparent; } 12%, 72% { outline-color: var(--red); } }
+@keyframes card-ring { 0%, 100% { outline-color: transparent; } 15%, 65% { outline-color: var(--red); } }
+@media (prefers-reduced-motion: reduce) {
+  .modelcard.nudge { outline: 2px solid transparent; outline-offset: 3px; animation: card-ring 1.4s linear both; }
 }
 .loadline .track i { width: 30%; animation: indeterminate 1.8s var(--ease) infinite; transform: none; }
 .failed-only { color: var(--ink) !important; max-width: 460px; }
