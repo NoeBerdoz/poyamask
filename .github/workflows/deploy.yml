@@ -73,6 +73,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # GET /repos/{owner}/{repo}/commits/{sha}/pulls, for the merged pull request.
+      pull-requests: read
       id-token: write
     outputs:
       commit: ${{ steps.commit.outputs.sha }}
@@ -106,11 +108,13 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ]; then
             sha=${INPUT_COMMIT:-$GITHUB_SHA}
           else
-            expected=push; [ "$RUN_NAME" = CI ] || expected=workflow_dispatch
-            if [ "$RUN_BRANCH" != main ] || [ "$RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ] ||
-                [ "$RUN_EVENT" != "$expected" ]; then
-              refuse "Only a $expected run of $RUN_NAME on main of this repository deploys."
+            if [ "$RUN_BRANCH" != main ] || [ "$RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              refuse "Only a run of $RUN_NAME on main of this repository deploys."
             fi
+            # CI started by hand, or another event: nothing to deploy, and nothing wrong.
+            expected=push; [ "$RUN_NAME" = CI ] || expected=workflow_dispatch
+            [ "$RUN_EVENT" = "$expected" ] ||
+              skip "A $RUN_EVENT run of $RUN_NAME deploys nothing. Only a $expected run does."
             # One commit for the workflow file and the code: a CI run that finishes after a
             # newer push leaves the deploy to the newer commit's own run.
             if [ "$RUN_NAME" = CI ] && [ "$RUN_SHA" != "$GITHUB_SHA" ]; then
@@ -210,7 +214,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backends != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     environment: web-site
     permissions:
       contents: read
@@ -230,15 +234,34 @@ jobs:
         with:
           version: ${{ env.GCLOUD_VERSION }}
       - name: Deploy, probe and promote each backend
+        # Shorter than the job, so that a timeout leaves time for the restore step.
+        timeout-minutes: 40
         env:
           COMMIT: ${{ needs.changes.outputs.commit }}
           SERVICES: ${{ needs.changes.outputs.backends }}
+          DEPLOY_STATE_DIR: ${{ runner.temp }}/backend-state
         run: |
           echo "## Backends" >> "$GITHUB_STEP_SUMMARY"
           for service in pii-backend-public pii-backend-demo; do
             [[ " $SERVICES " == *" $service "* ]] || continue
             code/scripts/deploy/deploy-backend.sh "$service" "$COMMIT" code
           done
+      # A cancellation or a timeout signals the step's root process, so the deploy script's
+      # own trap may not run. This step reads what the deploy step recorded and puts the
+      # traffic back on the revision that served before, then reads the traffic back.
+      - name: Restore the old revisions after a failed, cancelled or timed-out deploy
+        if: cancelled() || failure()
+        timeout-minutes: 10
+        env:
+          DEPLOY_STATE_DIR: ${{ runner.temp }}/backend-state
+        run: |
+          # Without the checkout, nothing was deployed.
+          [ -x code/scripts/deploy/restore-backend.sh ] || exit 0
+          status=0
+          for service in pii-backend-public pii-backend-demo; do
+            code/scripts/deploy/restore-backend.sh "$service" "$DEPLOY_STATE_DIR" || status=1
+          done
+          exit "$status"
 
   # The commit's site code with the web model the site serves now, checked against the
   # registry. publish-web in demo-publish.yml writes to Hosting in the same group.

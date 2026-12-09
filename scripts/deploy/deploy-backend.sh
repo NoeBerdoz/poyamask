@@ -17,10 +17,11 @@
 #      the same as in step 1.
 #   4. Send all traffic to CANDIDATE by name and remove the tag, check that CANDIDATE serves
 #      100 %, then probe the live URL again.
-# On any failure, cancellation or timeout after step 1, the exit trap puts the traffic back on
-# OLD, retries, reads the traffic back, and reports a recovery only when OLD serves 100 %.
+# On any failure after step 1, the exit trap runs restore-backend.sh: it puts the traffic back
+# on OLD, retries, reads the traffic back, and reports a recovery only when OLD serves 100 %.
 # Otherwise it prints the observed traffic and the command that restores OLD. The job fails in
-# every case. The demo token is read from Secret Manager into memory, masked, and passed to
+# every case. The state files in $DEPLOY_STATE_DIR let deploy.yml's restore step do the same
+# after a cancellation or a timeout, when this script may be stopped before its trap runs. The demo token is read from Secret Manager into memory, masked, and passed to
 # curl on stdin.
 set -euo pipefail
 
@@ -108,47 +109,22 @@ probe_demo() {
 probe() { if [ "$SERVICE" = pii-backend-public ]; then probe_public "$@"; else probe_demo "$@"; fi; }
 
 # Recovery. PHASE says what may have changed: nothing yet (read), a candidate revision and its
-# tag (deploy), or the traffic (promoted). The exit trap runs it on every non-zero exit,
-# including a cancellation or a timeout (SIGINT, SIGTERM).
+# tag (deploy), or the traffic (promoted). The state files let restore-backend.sh undo it, from
+# the exit trap here or from the restore step of deploy.yml when the runner stops this script
+# before its trap can run (a cancellation or a timeout signals the step's root process).
+STATE=${DEPLOY_STATE_DIR:-$(mktemp -d)}
+mkdir -p "$STATE"
+rm -f "$STATE/$SERVICE.old" "$STATE/$SERVICE.candidate" "$STATE/$SERVICE.done"
 PHASE=read
 OLD=
-traffic() {
-  describe | jq -c '[.status.traffic[]? | {revisionName, percent, tag, latestRevision}]' ||
-    echo unreadable
-}
-restore_old() {
-  local attempt
-  for attempt in $(seq 1 "$RESTORE_ATTEMPTS"); do
-    if [ "$(serving 2>/dev/null || true)" = "$OLD" ]; then
-      if describe | jq -e --arg tag "$TAG" '.status.traffic[]? | select(.tag == $tag)' \
-        >/dev/null 2>&1; then
-        run services update-traffic "$SERVICE" --remove-tags="$TAG" >/dev/null 2>&1 ||
-          echo "::warning::$SERVICE: the '$TAG' tag is still there. It gets no traffic."
-      fi
-      echo "::error::$SERVICE: checked: $OLD serves 100 % of the traffic."
-      return 0
-    fi
-    run services update-traffic "$SERVICE" --to-revisions="$OLD=100" >/dev/null 2>&1 ||
-      echo "::warning::$SERVICE: the traffic update to $OLD failed (attempt $attempt)."
-    sleep $((attempt * RETRY_SECONDS))
-  done
-  if [ "$(serving 2>/dev/null || true)" = "$OLD" ]; then
-    echo "::error::$SERVICE: checked: $OLD serves 100 % of the traffic."
-    return 0
-  fi
-  echo "::error::$SERVICE: the traffic could not be put back on $OLD. Observed: $(traffic)"
-  echo "::error::Restore it by hand: gcloud run services update-traffic $SERVICE" \
-    "--project=$GCP_PROJECT --region=$GCP_REGION --to-revisions=$OLD=100"
-  return 1
-}
 on_exit() {
   local status=$?
   trap - EXIT INT TERM
   # A signal can arrive inside a call whose output goes to /dev/null: write to the job log.
   exec 1>&3 2>&4
   [ "$PHASE" = done ] && exit 0
-  if [ -n "$OLD" ] && [ "$PHASE" != read ]; then
-    restore_old || true
+  if [ "$PHASE" != read ]; then
+    "$HERE/restore-backend.sh" "$SERVICE" "$STATE" || true
   fi
   exit $((status == 0 ? 1 : status))
 }
@@ -179,6 +155,7 @@ if [ "$SERVICE" = pii-backend-demo ]; then
 fi
 
 # 2. The candidate revision, without traffic.
+printf '%s\n' "$OLD" >"$STATE/$SERVICE.old"
 PHASE=deploy
 run deploy "$SERVICE" --source "$SOURCE" --no-traffic --tag "$TAG" \
   --service-account="$RUNTIME_ACCOUNT" --update-labels="commit-sha=$COMMIT" \
@@ -190,6 +167,7 @@ CANDIDATE=$(jq -er --arg tag "$TAG" '.status.traffic[] | select(.tag == $tag) | 
 CANDIDATE_URL=$(jq -er --arg tag "$TAG" '.status.traffic[] | select(.tag == $tag) | .url' \
   <<<"$after_json") || fail "no '$TAG' URL after the deploy."
 [ "$CANDIDATE" != "$OLD" ] || fail "the deploy created no new revision."
+printf '%s\n' "$CANDIDATE" >"$STATE/$SERVICE.candidate"
 [ "$(python3 "$HERE/plan.py" serving-revision <(printf '%s' "$after_json"))" = "$OLD" ] ||
   fail "the deploy moved traffic."
 label=$(run revisions describe "$CANDIDATE" --format=json |
@@ -209,6 +187,7 @@ run services update-traffic "$SERVICE" --to-revisions="$CANDIDATE=100" --remove-
 [ "$(serving)" = "$CANDIDATE" ] || fail "$CANDIDATE does not serve all the traffic."
 probe "$URL" "$CANDIDATE (live)" || fail "the live service failed its probe."
 PHASE=done
+: >"$STATE/$SERVICE.done"
 echo "$SERVICE serves $CANDIDATE, commit $COMMIT"
 echo "- \`$SERVICE\`: \`$CANDIDATE\` (was \`$OLD\`), commit \`$COMMIT\`, probed before and" \
   "after the traffic moved" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"

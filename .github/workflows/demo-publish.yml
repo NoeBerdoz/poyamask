@@ -65,6 +65,7 @@ jobs:
     environment: training-gate
     permissions:
       contents: read
+      actions: read
       id-token: write
     outputs:
       revision: ${{ steps.revision.outputs.sha }}
@@ -95,6 +96,23 @@ jobs:
             exit 1
           fi
           printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+      # Before the gate and the approval: publish-web releases the site with DEMO_REV's code
+      # and its shared deploy steps, so a revision that cannot be released stops here.
+      - name: Require a successful CI push run on main and the shared deploy steps
+        working-directory: workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.revision.outputs.sha }}
+          WEB_RELEASE: ${{ inputs.scenario == 'publish-delivered-student' && inputs.web }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count)
+          [ "$passed" != 0 ] ||
+            { echo "::error::DEMO_REV $REVISION has no successful CI push run on main."; exit 1; }
+          if [ "$WEB_RELEASE" = true ] &&
+              ! git cat-file -e "$REVISION:.github/actions/deploy-site/action.yml" 2>/dev/null; then
+            echo "::error::Set DEMO_REV to a main commit that includes the code deployment (.github/actions/deploy-site)."
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.revision.outputs.sha }}
@@ -337,30 +355,17 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      actions: read
       id-token: write
     defaults:
       run:
         working-directory: approved
     steps:
-      - name: Require a successful CI push run on main for the approved revision
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVISION: ${{ needs.gate.outputs.revision }}
-        run: |
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count)
-          [ "$passed" != 0 ] ||
-            { echo "::error::DEMO_REV $REVISION has no successful CI run on main."; exit 1; }
+      # The gate job checked that CI passed on this revision and that it has the deploy steps.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.gate.outputs.revision }}
           path: approved
           persist-credentials: false
-      - name: Require the shared site deploy at the approved revision
-        run: |
-          test -f .github/actions/deploy-site/action.yml ||
-            { echo "::error::Set DEMO_REV to a main commit that includes the code deployment."; exit 1; }
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved

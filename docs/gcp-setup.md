@@ -1144,12 +1144,10 @@ does the run check out that commit, run its scripts and authenticate. Every late
 job checks out the same commit: the backend deploy script, the registry checks,
 `params.yaml`, the shared site action and the site itself.
 
-This holds only if `main` cannot change without review. Protect `main` first
-([Protect main](#protect-main)): every change then needs a pull request with the
-`lint-and-test` check passing on an up-to-date branch, and nobody can force-push or
-delete `main`. The owner keeps the administrator bypass, so a direct push of his
-stays possible. The code deployment refuses such a commit until he dispatches it
-himself.
+`main` is not protected, by the owner's choice. GitHub therefore does not enforce
+a review. The workflow's own check is the gate: an automatic run deploys only a
+commit that is the merge of a pull request into `main` with green CI. A direct push
+to `main` deploys only if the owner dispatches the run himself.
 
 ### What each job checks
 
@@ -1160,12 +1158,28 @@ himself.
 | `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Finds the version of `pii-student-web` that registered that archive and that the gate still approves, with the same checks as the publication: a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered. If the registry has a `champion` alias on `pii-student-web`, it must name that same archive. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Refuses the deploy if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
 
 **When a backend deploy fails.** Before the traffic moves, the candidate gets no
-traffic and its tag is removed. After it moved, or when the run is cancelled or
-times out, an exit trap sends the traffic back to the old revision, retries, and
-reads the traffic back. The log says that the old revision serves 100 % only after
-it has read so. Otherwise the log shows the traffic it observed and the
-`gcloud run services update-traffic … --to-revisions=<old>=100` command that
-restores it. The job fails in every case and the site is not deployed.
+traffic and its tag is removed. After it moved, the script's exit trap sends the
+traffic back to the old revision, retries, and reads the traffic back. The log says
+that the old revision serves 100 % only after it has read so. Otherwise the log
+shows the traffic it observed and the
+`gcloud run services update-traffic … --to-revisions=<old>=100 --remove-tags=candidate`
+command that restores it. The job fails in every case and the site is not
+deployed.
+
+**When a run is cancelled or times out.** GitHub stops the deploy step by signalling
+its root process, so the script's own trap may not run. Before it changes anything,
+the script records the revision that served (and then the candidate it created) in
+the runner's temporary folder. The next step, *Restore the old revisions after a
+failed, cancelled or timed-out deploy*, runs when the deploy step failed or the run
+was cancelled. For each backend it does nothing if the deploy finished or never
+started. If the old revision still serves, it only removes a `candidate` tag left
+behind. If this run's candidate serves, it sends 100 % back to the old revision. If
+a revision this run did not deploy serves, it changes nothing and fails. It reads
+the traffic back after every attempt and fails with the observed traffic and the
+command above if the old revision does not serve 100 %. The deploy step has a
+40-minute limit inside the job's 55, so a timeout leaves time for this step. A
+second cancellation can stop the restore step too: then nothing in the log says
+"checked", and the command above restores the service by hand.
 
 **When a site deploy fails.** Any failure before the release leaves the live site
 as it was. The live check runs after Firebase Hosting has released the new
@@ -1212,8 +1226,8 @@ workflow is by account, not by job. Nothing here creates a key.
 
 `web-site` restricts deployments to the `main` branch, has no reviewer and does
 not let administrators bypass that rule. The approval stays where a model is
-published: in `demo-publish`. The review of code happens in the pull request that
-the protected `main` requires.
+published: in `demo-publish`. Code reaches the deploy accounts through a merged
+pull request with green CI, or through the owner's dispatch.
 
 **Builds.** Cloud Build has no per-resource roles, so Cloud Build Editor applies to
 the whole project. A build runs as an account its caller may act as. The deploy
@@ -1230,11 +1244,13 @@ after the first successful run.
 
 ### Set it up (operator)
 
-Run these blocks once, as an operator, from a clone of the repository, in one
-shell and in this order. They change branch protection, IAM, Workload Identity
-Federation, the GitHub environment and MLflow, so read them before running them.
-Run them before the pull request merges: otherwise the first run after the merge
-fails at authentication, deploys nothing, and needs a manual run afterwards.
+The setup is in scripts under `scripts/deploy/operator/`. Run each one in bash, as
+an operator, from a clone of the repository at the merged revision, and in this
+order. They change IAM, Workload Identity Federation, the GitHub environment and
+MLflow, so read them before running them. Run them before the pull request
+merges: otherwise the first run after the merge fails at authentication, deploys
+nothing, and needs a manual run afterwards. Each script stops at the first
+command that fails.
 
 What each flag does: `create-oidc --attribute-condition` sets the claims a GitHub
 token must have before Google accepts it; `--attribute-mapping` copies the
@@ -1246,227 +1262,67 @@ project binding without a condition; `run services … --region` scopes a bindin
 one Cloud Run service; `artifacts repositories … --location` to one repository;
 `storage buckets` to one bucket; `secrets` to one secret.
 
-#### Protect main
-
-Read the current state first. On 9 December 2026 `main` was not protected and had
-no ruleset. If the second command shows a protection, compare it with the body
-below before replacing it: the `PUT` replaces every setting.
-
-```bash
-gh api repos/NoeBerdoz/poyamask/branches/main --jq '{protected}'
-gh api repos/NoeBerdoz/poyamask/branches/main/protection
-gh api repos/NoeBerdoz/poyamask/rules/branches/main
-```
-
-`required_status_checks` requires the `lint-and-test` job of CI, from GitHub
-Actions (app ID 15368), on a branch that is up to date with `main` (`strict`).
-`required_pull_request_reviews` with zero approvals requires a pull request
-without requiring a second person. `enforce_admins: false` keeps the owner's
-administrator bypass, so he can still merge. `allow_force_pushes` and
-`allow_deletions` are off. `restrictions: null` lets everyone with write access
-open and merge pull requests.
-
-```bash
-gh api --method PUT repos/NoeBerdoz/poyamask/branches/main/protection --input - <<'JSON'
-{
-  "required_status_checks": {"strict": true, "checks": [{"context": "lint-and-test", "app_id": 15368}]},
-  "enforce_admins": false,
-  "required_pull_request_reviews": {"required_approving_review_count": 0},
-  "restrictions": null,
-  "allow_force_pushes": false,
-  "allow_deletions": false
-}
-JSON
-gh api repos/NoeBerdoz/poyamask/branches/main/protection --jq '{
-  checks: [.required_status_checks.checks[] | .context], strict: .required_status_checks.strict,
-  approvals: .required_pull_request_reviews.required_approving_review_count,
-  enforce_admins: .enforce_admins.enabled, force_pushes: .allow_force_pushes.enabled,
-  deletions: .allow_deletions.enabled}'
-```
-
-The last read must show `["lint-and-test"]`, `strict: true`, `approvals: 0`,
-`enforce_admins: false`, and `false` for force pushes and deletions. To undo:
-`gh api --method DELETE repos/NoeBerdoz/poyamask/branches/main/protection`.
-
 #### Identities, federation and the environment
 
+Run in bash:
+
 ```bash
-set -euo pipefail
-set +x
-gc() { gcloud --configuration=tsm-machledata "$@"; }
-P=tsmmachledata-projet PN=517094606847 R=europe-west4
-REPO=NoeBerdoz/poyamask POOL=github-demo PROVIDER=github-deploy ENVIRONMENT=web-site
-POOL_PATH="projects/$PN/locations/global/workloadIdentityPools/$POOL"
-DEPLOYER="pii-backend-deploy@$P.iam.gserviceaccount.com"
-WEB="pii-web-deploy@$P.iam.gserviceaccount.com"
-RUNTIME="pii-backend-demo@$P.iam.gserviceaccount.com"
-BUILDER="pii-backend-build@$P.iam.gserviceaccount.com"
-SOURCES="run-sources-$P-$R" IMAGES=cloud-run-source-deploy
-RID=$(gh api "repos/$REPO" --jq .id)
-OID=$(gh api "repos/$REPO" --jq .owner.id)
-REF="$REPO/.github/workflows/deploy.yml@refs/heads/main"
-CONDITION="assertion.repository_owner_id=='$OID' && assertion.repository_id=='$RID' && assertion.ref=='refs/heads/main' && assertion.workflow_ref=='$REF' && assertion.event_name in ['workflow_run','workflow_dispatch'] && assertion.environment=='$ENVIRONMENT'"
-MEMBER="principalSet://iam.googleapis.com/$POOL_PATH/attribute.environment/$ENVIRONMENT"
-
-deploy_bindings() {
-  local action=$1 service account role
-  for service in pii-backend-public pii-backend-demo; do
-    gc run services "${action}-iam-policy-binding" "$service" --project="$P" --region="$R" \
-      --member="serviceAccount:$DEPLOYER" --role=roles/run.developer
-  done
-  for account in "$RUNTIME" "$BUILDER"; do
-    gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
-      --member="serviceAccount:$DEPLOYER" --role=roles/iam.serviceAccountUser
-  done
-  for role in roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer \
-      "projects/$P/roles/piiSourceBucketLister"; do
-    gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$DEPLOYER" \
-      --role="$role" --condition=None
-  done
-  for role in roles/storage.objectCreator roles/storage.legacyBucketReader; do
-    gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
-      --member="serviceAccount:$DEPLOYER" --role="$role"
-  done
-  gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
-    --location="$R" --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.reader
-  gc secrets "${action}-iam-policy-binding" pii-backend-demo-token --project="$P" \
-    --member="serviceAccount:$DEPLOYER" --role=roles/secretmanager.secretAccessor
-  for account in "$DEPLOYER" "$WEB"; do
-    gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
-      --role=roles/iam.workloadIdentityUser --member="$MEMBER"
-  done
-}
-
-# The build account: the source bucket, the image repository and the logs, instead of the
-# project-wide Cloud Run Builder role.
-builder_bindings() {
-  local action=$1
-  gc storage buckets "${action}-iam-policy-binding" "gs://$SOURCES" --project="$P" \
-    --member="serviceAccount:$BUILDER" --role=roles/storage.objectViewer
-  gc artifacts repositories "${action}-iam-policy-binding" "$IMAGES" --project="$P" \
-    --location="$R" --member="serviceAccount:$BUILDER" --role=roles/artifactregistry.writer
-  gc projects "${action}-iam-policy-binding" "$P" --member="serviceAccount:$BUILDER" \
-    --role=roles/logging.logWriter --condition=None
-}
-
-# Once: the provider, the account and the custom role.
-gc iam workload-identity-pools providers create-oidc "$PROVIDER" --project="$P" \
-  --location=global --workload-identity-pool="$POOL" \
-  --issuer-uri=https://token.actions.githubusercontent.com \
-  --attribute-mapping="google.subject=assertion.sub,attribute.environment=assertion.environment" \
-  --attribute-condition="$CONDITION"
-gc iam service-accounts create pii-backend-deploy --project="$P" \
-  --display-name="Backend deploy from deploy.yml"
-gc iam roles create piiSourceBucketLister --project="$P" --stage=GA \
-  --title='Bucket lister for source deploys' --permissions=storage.buckets.list
-deploy_bindings add
-builder_bindings add
-gc projects remove-iam-policy-binding "$P" --member="serviceAccount:$BUILDER" \
-  --role=roles/run.builder --condition=None
-
-# The environment: main only, no reviewer, no administrator bypass. The PUT creates it or
-# replaces its settings. The branch rule is a separate resource.
-gh api --method PUT "repos/$REPO/environments/$ENVIRONMENT" --input - <<'JSON'
-{
-  "wait_timer": 0,
-  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
-  "can_admins_bypass": false
-}
-JSON
-gh api --method POST "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" \
-  -f name=main -f type=branch
-gh variable set DEPLOY_WIF_PROVIDER --repo "$REPO" --env "$ENVIRONMENT" \
-  --body "$POOL_PATH/providers/$PROVIDER"
-gh variable set BACKEND_DEPLOY_SERVICE_ACCOUNT --repo "$REPO" --env "$ENVIRONMENT" --body "$DEPLOYER"
-gh variable set WEB_DEPLOY_SERVICE_ACCOUNT --repo "$REPO" --env "$ENVIRONMENT" --body "$WEB"
+bash scripts/deploy/operator/identities.sh setup
 ```
+
+It does, in order:
+
+1. Create the provider `github-deploy` in the pool `github-demo`, with the
+   condition of [What each identity can do](#what-each-identity-can-do). It reads
+   the repository and owner IDs from GitHub.
+2. Create the account `pii-backend-deploy` and the custom role
+   `piiSourceBucketLister` (`storage.buckets.list` only).
+3. Grant `pii-backend-deploy`: Cloud Run Developer on `pii-backend-public` and
+   `pii-backend-demo`; Service Account User on `pii-backend-demo` and
+   `pii-backend-build`; Cloud Build Editor, Service Usage Consumer and
+   `piiSourceBucketLister` on the project; Storage Object Creator and Storage
+   Legacy Bucket Reader on the source bucket; Artifact Registry Reader on
+   `cloud-run-source-deploy`; Secret Manager Secret Accessor on
+   `pii-backend-demo-token`.
+4. Let the jobs of `web-site` act as `pii-backend-deploy` and `pii-web-deploy`
+   (Workload Identity User for the `web-site` principal set).
+5. Narrow `pii-backend-build`: Storage Object Viewer on the source bucket,
+   Artifact Registry Writer on `cloud-run-source-deploy`, Logs Writer on the
+   project, then remove its project-wide Cloud Run Builder role.
+6. Create or replace the environment `web-site` (no wait, no reviewer,
+   administrators cannot bypass it), add its branch rule `main`, and set its
+   variables `DEPLOY_WIF_PROVIDER`, `BACKEND_DEPLOY_SERVICE_ACCOUNT` and
+   `WEB_DEPLOY_SERVICE_ACCOUNT`.
 
 The narrowed build account also builds the release backend `pii-backend`, deployed
 by hand. Cloud Run Builder held object read on every bucket, Artifact Registry
 upload, download and delete on every repository, and log writing. A source build
 needs only the first two on the source bucket and the image repository, and the
 logs. If a build then fails for a permission, the deploy stops before any traffic
-moves. Put the old role back with the undo block below and tell the reviewer.
+moves. Put the old role back with the last two commands of the undo below and tell
+the reviewer.
 
 #### MLflow login
 
-Create the MLflow login `actions-web-deploy` with READ on `pii-student-web`,
-`tsm-gates` and `tsm-training`. Set `MLFLOW_URI` to the HTTPS tracking origin.
-The block asks for the admin password and for a new password for the login. Save
-the new password in the password manager, then paste it once more when `gh`
-asks for the secret's value.
+Run in bash, with the HTTPS origin of the tracking server:
 
 ```bash
-python3 - "$MLFLOW_URI" <<'PY'
-import base64
-import getpass
-import json
-import sys
-from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
-
-origin = urlsplit(sys.argv[1])
-if origin.scheme != "https" or not origin.hostname or origin.username is not None:
-    raise SystemExit("Set MLFLOW_URI to the tracking server's HTTPS origin.")
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-opener = build_opener(NoRedirect())
-admin = getpass.getpass("MLflow admin password: ")
-password = getpass.getpass("New MLflow password for actions-web-deploy: ")
-auth = "Basic " + base64.b64encode(f"admin:{admin}".encode()).decode()
-
-
-def call(path, data=None):
-    body = None if data is None else json.dumps(data).encode()
-    request = Request(f"https://{origin.netloc}/api/{path}", body, {"Content-Type": "application/json"})
-    request.add_unredirected_header("Authorization", auth)
-    with opener.open(request, timeout=20) as reply:
-        payload = reply.read()
-        return json.loads(payload) if payload else {}
-
-
-call("2.0/mlflow/users/create", {"username": "actions-web-deploy", "password": password})
-resources = [("registered_model", "pii-student-web")]
-for name in ("tsm-gates", "tsm-training"):
-    experiment = call("2.0/mlflow/experiments/get-by-name?" + urlencode({"experiment_name": name}))
-    resources.append(("experiment", experiment["experiment"]["experiment_id"]))
-for kind, identifier in resources:
-    call("3.0/mlflow/users/permissions/grant", {
-        "username": "actions-web-deploy", "resource_type": kind,
-        "resource_id": identifier, "permission": "READ",
-    })
-print("actions-web-deploy: READ on pii-student-web, tsm-gates and tsm-training")
-PY
-gh secret set MLFLOW_WEB_DEPLOY_PASSWORD --repo NoeBerdoz/poyamask --env web-site
+bash scripts/deploy/operator/mlflow-login.sh 'https://<tracking host>'
 ```
 
-The workflow reuses the repository secret `MLFLOW_TRACKING_URI`.
+It creates the MLflow login `actions-web-deploy` with READ on `pii-student-web`,
+`tsm-gates` and `tsm-training`. It asks for the admin password and for a new
+password for the login. Save the new password in the password manager, then paste
+it once more when `gh` asks for the value of the secret
+`MLFLOW_WEB_DEPLOY_PASSWORD` of `web-site`. The workflow reuses the repository
+secret `MLFLOW_TRACKING_URI`.
 
 #### Check before the first run
 
-These commands only read.
+Run in bash. It only reads.
 
 ```bash
-gc iam workload-identity-pools providers describe "$PROVIDER" --project="$P" \
-  --location=global --workload-identity-pool="$POOL" --format='value(attributeCondition)'
-gc iam workload-identity-pools providers describe github --project="$P" \
-  --location=global --workload-identity-pool="$POOL" --format='value(attributeCondition)'
-gc iam service-accounts get-iam-policy "$DEPLOYER" --project="$P" --format=json
-gc iam service-accounts get-iam-policy "$WEB" --project="$P" --format=json
-gc run services get-iam-policy pii-backend-public --project="$P" --region="$R" --format=json
-gc run services get-iam-policy pii-backend-demo --project="$P" --region="$R" --format=json
-gc projects get-iam-policy "$P" --format=json |
-  jq '[.bindings[] | select(any(.members[]; test("pii-backend-(deploy|build)@"))) | .role]'
-gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '{can_admins_bypass, protection_rules}'
-gh api "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" \
-  --jq '[.branch_policies[] | {name, type}]'
-gh variable list --repo "$REPO" --env "$ENVIRONMENT"
-gh secret list --repo "$REPO" --env "$ENVIRONMENT"
+bash scripts/deploy/operator/identities.sh check
 ```
 
 The new condition must name `deploy.yml`, the two events and `web-site`. The
@@ -1480,49 +1336,37 @@ branch rule `main`.
 
 #### Remove it (undo)
 
-In the same shell, with the variables and functions of the setup block:
+Run in bash:
 
 ```bash
-gh workflow disable deploy.yml --repo "$REPO"
-deploy_bindings remove
-gc iam service-accounts delete "$DEPLOYER" --project="$P"
-gc iam roles delete piiSourceBucketLister --project="$P"
-gc iam workload-identity-pools providers delete "$PROVIDER" --project="$P" \
-  --location=global --workload-identity-pool="$POOL"
-gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT"
-# The build account as it was: the project-wide Cloud Run Builder role.
-gc projects add-iam-policy-binding "$P" --member="serviceAccount:$BUILDER" \
-  --role=roles/run.builder --condition=None
-builder_bindings remove
+bash scripts/deploy/operator/identities.sh undo
 ```
 
-`deploy_bindings remove` removes only the `web-site` member of `pii-web-deploy`:
-its `demo-publish` member and its Hosting and archive grants stay for
-`publish-web`. Delete the MLflow login `actions-web-deploy` with the admin API
+It disables `deploy.yml`, removes every grant of step 3 and the `web-site` members
+of step 4, deletes `pii-backend-deploy`, `piiSourceBucketLister`, the provider and
+the environment, then gives `pii-backend-build` its project-wide Cloud Run Builder
+role back and removes its three narrow grants. The `demo-publish` member of
+`pii-web-deploy` and its Hosting and archive grants stay for `publish-web`.
+Delete the MLflow login `actions-web-deploy` with the admin API
 (`POST /api/2.0/mlflow/users/delete`). The revisions, the `commit-sha` labels and
-the Hosting releases stay as history. Branch protection has its own undo above.
+the Hosting releases stay as history.
 
 #### Retire the legacy build account
 
 After the first successful run, remove the project role of the legacy Cloud Build
 account. Nothing used it on 9 December 2026 (see [Builds](#what-each-identity-can-do)).
-Check again first: the first command must list only `pii-backend-build`, and the
-second no build.
+Run in bash, and check first: the first list must show only `pii-backend-build`,
+the second no build.
 
 ```bash
-gc builds list --project="$P" --region="$R" --limit=50 --format='value(serviceAccount)' | sort | uniq -c
-gc builds list --project="$P" --limit=50 --format='value(id,serviceAccount)'
-gc projects remove-iam-policy-binding "$P" \
-  --member="serviceAccount:$PN@cloudbuild.gserviceaccount.com" \
-  --role=roles/cloudbuild.builds.builder --condition=None
+bash scripts/deploy/operator/legacy-build-account.sh check
+bash scripts/deploy/operator/legacy-build-account.sh retire
 ```
 
-To undo:
+To undo, run in bash:
 
 ```bash
-gc projects add-iam-policy-binding "$P" \
-  --member="serviceAccount:$PN@cloudbuild.gserviceaccount.com" \
-  --role=roles/cloudbuild.builds.builder --condition=None
+bash scripts/deploy/operator/legacy-build-account.sh restore
 ```
 
 ### Roll back
@@ -1551,9 +1395,10 @@ one, so the code deployment never breaks `demo-publish.yml`. The demo backend th
 runs newer code than `DEMO_REV`, which its probe checks: it must offer the same
 model as before.
 
-`publish-web` now releases the site only if CI passed on `DEMO_REV` as a push to
-`main`, and only if `DEMO_REV` includes the shared deploy steps of this pull
-request. After the merge, set `DEMO_REV` to the merge commit before the next model
+The `gate` job of `demo-publish.yml` now stops at once, before the gate and the
+approval, if CI did not pass on `DEMO_REV` as a push to `main`, or, for a web
+release, if `DEMO_REV` lacks the shared deploy steps of this pull request. After
+the merge, set `DEMO_REV` to the merge commit before the next model
 publication. Setting it needs a token that can write environment variables, which
 the workflow does not have and should not have:
 
