@@ -64,12 +64,20 @@ def _auth(admin_password: str) -> str:
     return "Basic " + base64.b64encode(f"admin:{admin_password}".encode()).decode()
 
 
-def create(netloc: str, admin_password: str, password: str, opener) -> None:
+def create(
+    netloc: str,
+    admin_password: str,
+    password: str,
+    opener,
+    *,
+    login: str = LOGIN,
+    models: tuple[str, ...] = (MODEL,),
+) -> None:
     auth = _auth(admin_password)
     _call(
-        opener, netloc, auth, "2.0/mlflow/users/create", {"username": LOGIN, "password": password}
+        opener, netloc, auth, "2.0/mlflow/users/create", {"username": login, "password": password}
     )
-    resources = [("registered_model", MODEL)]
+    resources = [("registered_model", model) for model in models]
     for name in READ_ON:
         query = urlencode({"experiment_name": name})
         experiment = _call(opener, netloc, auth, f"2.0/mlflow/experiments/get-by-name?{query}")
@@ -81,7 +89,7 @@ def create(netloc: str, admin_password: str, password: str, opener) -> None:
             auth,
             "3.0/mlflow/users/permissions/grant",
             {
-                "username": LOGIN,
+                "username": login,
                 "resource_type": kind,
                 "resource_id": identifier,
                 "permission": "READ",
@@ -89,7 +97,7 @@ def create(netloc: str, admin_password: str, password: str, opener) -> None:
         )
 
 
-def _confirms_absence(error: HTTPError) -> bool:
+def _confirms_absence(error: HTTPError, login: str = LOGIN) -> bool:
     """Whether MLflow's own error says that this login does not exist."""
     if error.code != 404:
         return False
@@ -100,43 +108,43 @@ def _confirms_absence(error: HTTPError) -> bool:
     return (
         isinstance(parsed, dict)
         and parsed.get("error_code") == "RESOURCE_DOES_NOT_EXIST"
-        and f"username={LOGIN}" in str(parsed.get("message", ""))
+        and f"username={login}" in str(parsed.get("message", ""))
     )
 
 
-def delete(netloc: str, admin_password: str, opener) -> str:
+def delete(netloc: str, admin_password: str, opener, *, login: str = LOGIN) -> str:
     """Delete the login. Returns "deleted" or "absent"; raises LoginError otherwise."""
     try:
         _call(
             opener, netloc, _auth(admin_password), "2.0/mlflow/users/delete",
-            {"username": LOGIN}, method="DELETE",
+            {"username": login}, method="DELETE",
         )  # fmt: skip
     except HTTPError as error:
-        if _confirms_absence(error):
+        if _confirms_absence(error, login):
             return "absent"
         raise LoginError(
-            f"Deleting {LOGIN} was not confirmed (HTTP {error.code}, not MLflow's "
+            f"Deleting {login} was not confirmed (HTTP {error.code}, not MLflow's "
             "RESOURCE_DOES_NOT_EXIST for this login). The GitHub secret was left in place."
         ) from None
     return "deleted"
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, login: str = LOGIN, models: tuple[str, ...] = (MODEL,)) -> int:
     if len(argv) != 2 or argv[0] not in ("setup", "undo"):
-        print("Usage: mlflow_login.py setup|undo https://<tracking host>", file=sys.stderr)
+        print("Usage: setup|undo https://<tracking host>", file=sys.stderr)
         return 2
     try:
         netloc = https_origin(argv[1])
         opener = build_opener(NoRedirect())
         admin = getpass.getpass("MLflow admin password: ")
         if argv[0] == "setup":
-            password = getpass.getpass(f"New MLflow password for {LOGIN}: ")
-            create(netloc, admin, password, opener)
-            print(f"{LOGIN}: READ on {MODEL}, {', '.join(READ_ON)}")
+            password = getpass.getpass(f"New MLflow password for {login}: ")
+            create(netloc, admin, password, opener, login=login, models=models)
+            print(f"{login}: READ on {', '.join(models)}, {', '.join(READ_ON)}")
         else:
-            result = delete(netloc, admin, opener)
+            result = delete(netloc, admin, opener, login=login)
             print(
-                f"{LOGIN}: deleted" if result == "deleted" else f"notice: {LOGIN} is already absent"
+                f"{login}: deleted" if result == "deleted" else f"notice: {login} is already absent"
             )
     except LoginError as exc:
         print(str(exc), file=sys.stderr)

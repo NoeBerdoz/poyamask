@@ -51,9 +51,9 @@ export function releaseMessage(label, extra = '') {
   return message.length <= RELEASE_MESSAGE_LIMIT ? message : message.slice(0, RELEASE_MESSAGE_LIMIT);
 }
 
-/** The message of a restore: the earlier one, prefixed when it still fits. */
-export function restoreMessage(previous = '') {
-  const prefixed = `Restored after a failed live check. ${previous}`;
+/** The message of a restore: the earlier one, prefixed with the reason when it still fits. */
+export function restoreMessage(previous = '', reason = 'Restored after a failed live check.') {
+  const prefixed = `${reason} ${previous}`;
   return prefixed.length <= RELEASE_MESSAGE_LIMIT ? prefixed : previous.slice(0, RELEASE_MESSAGE_LIMIT);
 }
 

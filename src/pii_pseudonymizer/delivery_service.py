@@ -1,4 +1,13 @@
-"""Find the latest approved publication and sign its exact GCS generation.
+"""Find the channel's approved publication and sign its exact GCS generation.
+
+The offer follows the registered model's `champion` alias when it is set (champion.py): the
+demo workflow moves it after an automatic champion/challenger PASS and a person moves it back
+with the rollback workflow. Every request confirms the alias with MLflow before it signs a
+remembered offer, within the same short budget; when MLflow does not answer in time, the
+outage policy below applies, so a rollback takes effect as soon as MLflow answers. Without an
+alias, the demo channel offers the newest approved version of the archive pinned in
+quality_gate.release, as the gate resolves its champion, and the release channel the newest
+approved version.
 
 MLflow runs on a small VM and can take several seconds per call when it is busy. The backend
 keeps the last publication it confirmed in memory, per process: it answers from it without
@@ -21,7 +30,8 @@ from google.api_core.exceptions import Forbidden, NotFound
 from google.auth.transport.requests import Request
 from google.cloud import storage
 
-from pii_pseudonymizer import registry
+from pii_pseudonymizer import champion, registry
+from pii_pseudonymizer.champion import ALIAS
 from pii_pseudonymizer.model_delivery import (
     CHANNEL_MODELS,
     MAX_ARCHIVE_BYTES,
@@ -30,6 +40,11 @@ from pii_pseudonymizer.model_delivery import (
 )
 
 ARTIFACT_BUCKET = "tsmmachledata-projet-mlflow"
+# The delivery this code implements. 2: the offer follows the `champion` alias, with the
+# gate's bootstrap resolver before the first promotion, and the site's code deployment keeps
+# the exact web champion (web_delivery fetch-current --live). deploy.yml refuses to deploy a
+# commit without it, so a code rollback cannot bring back a backend that ignores the alias.
+DELIVERY_PROTOCOL = 2
 URL_LIFETIME = timedelta(minutes=15)
 
 # Defaults of the offer cache, in seconds. Each one can be changed with its environment variable.
@@ -62,6 +77,7 @@ class Publication:
 class _Confirmed:
     publication: Publication
     at: float  # time.monotonic() of the MLflow answer
+    alias: int | None = None  # the champion alias when MLflow confirmed it, None if not set
 
 
 _clock = time.monotonic
@@ -69,6 +85,13 @@ _lock = threading.Lock()
 _confirmed: dict[Channel, _Confirmed] = {}
 _lookups: dict[Channel, Future] = {}
 _executor = ThreadPoolExecutor(max_workers=len(CHANNEL_MODELS), thread_name_prefix="offer")
+_alias_executor = ThreadPoolExecutor(max_workers=len(CHANNEL_MODELS), thread_name_prefix="alias")
+_UNKNOWN = object()
+
+
+def _bootstrap(channel: Channel) -> str | None:
+    """The archive the gate takes as champion while no alias exists, or None for any version."""
+    return champion.bootstrap_sha256("desktop", Path("params.yaml")) if channel == "demo" else None
 
 
 def _seconds(name: str, default: float) -> float:
@@ -157,8 +180,25 @@ def _examine(channel: Channel, client, policy, version, opened: dict):
     return publication, blob, opened["credentials"]
 
 
+def _alias(client, name: str) -> int | None:
+    number = (client.get_registered_model(name).aliases or {}).get(ALIAS)
+    return None if number is None else int(number)
+
+
+def _alias_now(channel: Channel):
+    """The alias as MLflow says it now, or _UNKNOWN when MLflow does not answer in the budget."""
+    future = _alias_executor.submit(lambda: _alias(registry._client(), CHANNEL_MODELS[channel]))
+    try:
+        return future.result(timeout=_seconds("PII_OFFER_BUDGET_SECONDS", BUDGET_SECONDS))
+    except Exception:
+        return _UNKNOWN
+
+
 def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
-    """Ask MLflow for the newest deliverable version and remember it.
+    """Ask MLflow for the champion, or the newest deliverable version, and remember it.
+
+    When the alias is set, only its version is offered: a version that fails its checks is not
+    replaced by another one, so a rollback cannot be undone by a newer version.
 
     Runs on the lookup thread. Versions come newest first, so once the scan has passed the
     remembered version without offering it, MLflow no longer confirms that version: the memory
@@ -178,6 +218,24 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
         policy = registry._approved_policy(Path("params.yaml"), registry._PROFILES[channel])
         name = CHANNEL_MODELS[channel]
         opened = {"name": os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)}
+        alias = _alias(client, name)
+        # A changed alias drops the memory at once, before any other call that may fail.
+        if remembered is not None and alias != remembered.alias:
+            forget()
+        if alias is not None:
+            aliased = client.get_model_version(name, str(alias))
+            found = _examine(channel, client, policy, aliased, opened)
+            if isinstance(found, tuple):
+                publication, blob, credentials = found
+                entry = _Confirmed(publication, _clock(), alias)
+                with _lock:
+                    _confirmed[channel] = entry
+                return entry, blob, credentials
+            forget()
+            if found == "unreadable":
+                raise OSError("The champion's model archive is not readable")
+            raise NoApprovedModel
+        pinned = _bootstrap(channel)
         token = None
         archive_unavailable = False
         while True:
@@ -190,6 +248,8 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
                 number = int(version.version)
                 if remembered is not None and number < remembered.publication.version:
                     forget()  # before any call for this version, which may fail
+                if pinned and version.tags.get("model_sha256") != pinned:
+                    continue  # not the gate's bootstrap champion
                 found = _examine(channel, client, policy, version, opened)
                 if isinstance(found, tuple):
                     publication, blob, credentials = found
@@ -268,6 +328,13 @@ def _offer(channel: Channel) -> ApprovedModel:
     stale_limit = _seconds("PII_OFFER_STALE_SECONDS", STALE_SECONDS)
     remembered, age = _remembered(channel)
     if age is not None and age < _seconds("PII_OFFER_FRESH_SECONDS", FRESH_SECONDS):
+        alias = _alias_now(channel)
+        if alias is not _UNKNOWN and alias != remembered.alias:
+            # The champion moved (a promotion or a rollback): forget, and ask MLflow again.
+            with _lock:
+                if _confirmed.get(channel) is remembered:
+                    _confirmed.pop(channel, None)
+            return _offer(channel)
         offer = _sign_again(remembered.publication)
         if not _still_current(channel, remembered, stale_limit):
             raise _Superseded

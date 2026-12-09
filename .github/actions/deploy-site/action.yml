@@ -30,6 +30,13 @@ inputs:
       another release is live. Empty for no check.
     required: false
     default: ''
+  note:
+    description: >-
+      Written into the release message after "commit <sha>. Actions run <id>", in the part that
+      is never cut: the model workflow writes "pii-student-web vN. Replaces <Hosting version>"
+      there and reads it back (python -m pii_pseudonymizer.champion web-plan). Empty for none.
+    required: false
+    default: ''
   evidence-name:
     description: Name of the uploaded evidence artifact
     required: true
@@ -72,6 +79,7 @@ runs:
         COMMIT: ${{ inputs.commit }}
         HOSTING_ACCESS_TOKEN: ${{ inputs.access-token }}
         EXPECT_RELEASE: ${{ inputs.expect-release }}
+        NOTE: ${{ inputs.note }}
         # The run ID, not its URL: Hosting keeps release messages to 255 characters.
         RUN_ID: ${{ github.run_id }}
       run: |
@@ -80,8 +88,10 @@ runs:
         expect=(); [ -z "$EXPECT_RELEASE" ] || expect=(--expect-release "$EXPECT_RELEASE")
         # "commit <sha>" records the code the site runs: deploy.yml reads it back. If the live
         # check fails, the command releases the earlier version again and fails.
+        message="commit $COMMIT. Actions run $RUN_ID"
+        [ -z "$NOTE" ] || message="$message. $NOTE"
         node web/deploy-hosting.mjs --publication "$RECORD" "${expect[@]}" \
-          --message "commit $COMMIT. Actions run $RUN_ID" \
+          --message "$message" \
           --served-out .pipeline/web-deploy-evidence/served.json
         python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
         import json

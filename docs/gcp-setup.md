@@ -775,38 +775,13 @@ PY
 demo_model_acl grant pii-student-demo
 ```
 
-Restrict both GitHub environments to the `main` branch with no tag rules. Require a
-deployment approval on `demo-publish`, set the repository owner as the required
-reviewer, and turn off **Prevent self-review** so the owner can explicitly approve
-their own dispatch. Turn off **Allow administrators to bypass configured
-protection rules** on `demo-publish`, so that no job in it, desktop or web, starts
-without the approval. The repository API calls this setting `can_admins_bypass`.
-Read the current settings first, then send them back unchanged with only the
-bypass turned off. The `PUT` replaces the environment's settings, so its body
-repeats the required reviewer (the owner, user ID `44669187`), self-review
-allowed, no wait timer, and the custom branch policy. The existing `main` branch
-rule is a separate resource and stays.
-
-```bash
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
-  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish/deployment-branch-policies \
-  --jq '[.branch_policies[] | {name, type}]'
-gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input - <<'JSON'
-{
-  "wait_timer": 0,
-  "prevent_self_review": false,
-  "reviewers": [{"type": "User", "id": 44669187}],
-  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
-  "can_admins_bypass": false
-}
-JSON
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
-  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
-```
-
-The last read must show `can_admins_bypass: false`, the same reviewer with
-`prevent_self_review: false`, and the branch policy list must still be `main`.
+Restrict both GitHub environments to the `main` branch with no tag rules. Turn
+off **Allow administrators to bypass configured protection rules** on
+`demo-publish` (`can_admins_bypass`). `demo-publish` requires the owner's
+approval before each publication, and it keeps that reviewer after the champion
+gate: the new publishing and rollback jobs run in a separate environment,
+`model-publish`, without a reviewer
+([Automatic promotion and rollback](#automatic-promotion-and-rollback)).
 Reuse the existing repository `MLFLOW_TRACKING_URI` secret shared with
 `training.yml`. Set the demo-specific entries below.
 
@@ -888,8 +863,7 @@ publisher or backend access to the teacher delivery objects, or the publisher
 CREATE under the old reservation prefix. Check inherited grants for the same
 permissions. Verify that the gate can still read the three refusal inputs
 and both new student DVC archives.
-Run the two refusal dispatches, then approve and publish both students in
-order. Each publication exercises the publisher's exact archive permissions,
+Run the two refusal dispatches, then publish the delivered student. Each publication exercises the publisher's exact archive permissions,
 the reservation grant and the backend's read and signing path. Check that each
 offer matches the new version, gate run and archive digest.
 
@@ -954,10 +928,12 @@ project. That role is broader than one deploy: it can create, change and delete
 every Hosting site of the project, not only `poyamask`. It has no Cloud Storage
 or Cloud Run permission. We accept it because the identity is dedicated to this
 one job, has no key, and only workflow jobs that the `github-demo` provider
-accepts can impersonate it: `demo-publish.yml` on `main`, dispatched by hand,
-in the `demo-publish` environment, which waits for the owner's approval with
-administrator bypass turned off
-([Demo publication from GitHub Actions](#demo-publication-from-github-actions)). The `/api/**` rewrite targets the
+accepts can impersonate it: `demo-publish.yml` on `main`, dispatched by hand, in
+the `demo-publish` environment, which waits for the owner's approval, and, after
+the champion gate's cutover, `demo-publish.yml` or `rollback.yml` in
+`model-publish`, without a reviewer: a deploy there follows a champion/challenger
+PASS or a person's rollback dispatch. Administrator bypass is off in both
+([Automatic promotion and rollback](#automatic-promotion-and-rollback)). The `/api/**` rewrite targets the
 public Cloud Run service by name, and the deploy only calls the Hosting API.
 
 What each flag does: `--condition` limits a bucket binding to one object
@@ -1098,13 +1074,137 @@ archive from the live site and never from this variable.
 `pii-web-deploy`, the two GitHub variables and the MLflow grant. Keep the registered versions, the archive objects and the
 reservations with the evidence.
 
+### Automatic promotion and rollback
+
+Code is reviewed by people and deployed after CI; models are promoted by the
+champion/challenger gate without a click; people can roll back
+([the rules](demonstration.md#how-a-model-reaches-production-9-december-2026)).
+Run these steps once, as an operator, after the pull request merges and before
+the first dispatch. Two scripts do them. Nothing creates a key, and no run or
+evidence is deleted.
+
+**Two environments.** The new `publish`, `publish-web`, `rollback-desktop` and
+`rollback-web` jobs run in a new environment, `model-publish`: `main` only, no
+required reviewer, administrator bypass off. `demo-publish` is not changed and
+keeps the owner as required reviewer. A job rerun runs the workflow file and the
+inputs of its original run, up to 30 days after it, so a rerun of a `publish` or
+`publish-web` job from before the cutover still names `demo-publish`, runs the
+floor-based code, and still waits for the owner's approval. The provider keeps
+accepting `demo-publish` for `demo-publish.yml`, so such a rerun, once approved,
+behaves exactly as before; an unapproved one never starts. Nothing has to be
+retired, and the evidence of the earlier runs stays.
+
+| What | Change | Why |
+| --- | --- | --- |
+| `model-publish` environment (new) | `main` only, no reviewer, no administrator bypass; variables `DEMO_PUBLISH_SERVICE_ACCOUNT`, `DEMO_BACKEND_URL`, `WEB_DEPLOY_SERVICE_ACCOUNT` copied from `demo-publish`; secrets `MLFLOW_DEMO_PUBLISH_PASSWORD`, `DEMO_BACKEND_TOKEN` set from their sources | the four new jobs publish and roll back after a PASS or a person's dispatch, without a click |
+| `demo-publish` environment | none: the owner stays the required reviewer | earlier floor-based publish jobs, if rerun, still wait for the owner |
+| MLflow login `actions-champion-reader` (new), secret `MLFLOW_CHAMPION_READER_PASSWORD` in `training-gate` | `READ` on `pii-student-demo`, `pii-student-web`, `tsm-gates`, `tsm-training` | the gates resolve the champion without the publishing credentials |
+| `github-demo-gate` (`training-gate`) | GET on the teacher v1 DVC object again, GET under `runs/web-students/models/` | the desktop rule compares with teacher v1's same-job recall and p95; the web gate downloads the web champion by its generation |
+| `github-demo-publisher`, `pii-web-deploy` | `roles/iam.workloadIdentityUser` for `attribute.environment/model-publish`, in addition to `demo-publish` | the new jobs use the same identities from the new environment |
+| WIF provider `github` of `github-demo` | `demo-publish.yml` in `training-gate`, `demo-publish` or `model-publish`; `rollback.yml` in `model-publish` only | the new jobs run in `model-publish`; earlier runs still match in `demo-publish` |
+| `actions-demo-publisher` | none | its `EDIT` on both registered models lets it set aliases in MLflow 3.18 |
+
+**1. Create the read-only login.** Run as the MLflow admin. `setup` asks for the
+admin password, a new password for the login, and then the same password for the
+GitHub secret. `check` only reads: it asks for the admin password, prints the
+login's permission on the two registered models and the two experiments (each
+must be `READ`) and checks that `training-gate` has the secret.
+
+```bash
+bash scripts/deploy/operator/champion-reader.sh setup "$MLFLOW_URI"
+bash scripts/deploy/operator/champion-reader.sh check "$MLFLOW_URI"
+```
+
+**2. Create `model-publish` and set its secrets.** The first `setup` creates the
+environment with its `main` rule and copies the three variables from
+`demo-publish`. Secret values cannot be read back, so it then stops and prints
+the two commands that set them from their sources: the publisher password from
+`~/.config/tsm-mlflow/actions-demo-publisher.pass` and the demo backend token
+from Secret Manager's `pii-backend-demo-token`, both without a trailing newline.
+Run them, then run `setup` again: every step is safe to repeat.
+
+```bash
+bash scripts/deploy/operator/champion-gate.sh setup
+printf %s "$(cat ~/.config/tsm-mlflow/actions-demo-publisher.pass)" |
+  gh secret set MLFLOW_DEMO_PUBLISH_PASSWORD --repo NoeBerdoz/poyamask --env model-publish
+printf %s "$(gcloud --configuration=tsm-machledata secrets versions access latest \
+  --project=tsmmachledata-projet --secret=pii-backend-demo-token)" |
+  gh secret set DEMO_BACKEND_TOKEN --repo NoeBerdoz/poyamask --env model-publish
+```
+
+**3. Grants and provider.** The second `setup` finds both secrets, then adds the
+two gate bindings and the two `model-publish` identity bindings, replaces the
+provider condition with the paired one below, and prints the `check` reads. It
+ends with `Done: model-publish is ready and demo-publish keeps its reviewer.`
+
+```bash
+bash scripts/deploy/operator/champion-gate.sh setup
+```
+
+The provider condition becomes:
+
+```text
+assertion.repository_owner_id=='<owner id>' && assertion.repository_id=='<repository id>'
+&& assertion.ref=='refs/heads/main' && assertion.event_name=='workflow_dispatch'
+&& ((assertion.workflow_ref=='NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main'
+     && assertion.environment in ['training-gate','demo-publish','model-publish'])
+    || (assertion.workflow_ref=='NoeBerdoz/poyamask/.github/workflows/rollback.yml@refs/heads/main'
+        && assertion.environment=='model-publish'))
+```
+
+The environment `PUT` the script sends for `model-publish` is:
+
+```bash
+gh api --method PUT repos/NoeBerdoz/poyamask/environments/model-publish --input - <<'JSON'
+{
+  "wait_timer": 0,
+  "prevent_self_review": false,
+  "reviewers": null,
+  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
+  "can_admins_bypass": false
+}
+JSON
+```
+
+The `check` reads must show the paired provider condition, the two bindings
+titled `champion-gate-teacher-v1` and `champion-gate-web-archives`, the
+`model-publish` member on both identities, `model-publish` with
+`can_admins_bypass: false`, a `branch_policy` rule and no `required_reviewers`
+rule, and `demo-publish` still with its `required_reviewers` rule. `runs` lists,
+for the record, the runs of the last 30 days and marks the floor-based ones
+whose publish jobs could still be rerun behind the reviewer. `undo` deletes
+`model-publish`, removes the four bindings and restores the 9 December condition;
+it does not touch `demo-publish`. `TEACHER_V1_OBJECT` in the script is the MD5
+of `models/teacher-v1/model.tar.gz.dvc`.
+
+**4. Pin the merged revision.** The merge deploys `pii-backend-demo` after CI
+([Code deployment from GitHub Actions](#code-deployment-from-github-actions)), so
+its offer follows the `champion` alias. Check that the **Deploy code** run of the
+merge succeeded, then set `DEMO_REV` in `training-gate` to the merge commit.
+The web bootstrap is `WEB_BOOTSTRAP_SHA256` in `champion.py`; the
+`WEB_MODEL_SHA256` variable is no longer read by the gate.
+
+**Check.** No alias exists before the first promotion. Dispatch
+`publish-delivered-student`: the gates should name `pii-student-demo` v4 and
+`pii-student-web` v1 as `bootstrap` champions and record PASS with equal
+fractions, and both publishing jobs should start in `model-publish` without a review request,
+pass their champion check and end with the `champion` alias on the new versions.
+Then dispatch `publish-control-student` and check the desktop FAIL and that
+nothing was published.
+
+**Roll back.** Open **Actions → Roll back a model channel**, choose the channel,
+and give the earlier version and its archive SHA-256. Run it from `main`. The
+desktop job checks that the demo backend then offers that version; the web job
+redeploys https://poyamask.web.app from it and checks the live files.
+
 ## Code deployment from GitHub Actions
 
 Code is deployed automatically after CI passes on `main`. Models are published
-only through the gate and the owner's approval in `demo-publish.yml`. The two
-never mix: the code deployment never registers, approves or chooses a model. It
-redeploys the site with the model the site already serves, after checking that
-the gate approved it, and stops if it cannot check it.
+only through the champion/challenger gate of `demo-publish.yml`, without
+approval ([Automatic promotion and rollback](#automatic-promotion-and-rollback)).
+The two never mix: the code deployment never registers, promotes or chooses a
+model. It redeploys the site with the web champion the site already serves,
+after checking it, and stops if it cannot check it.
 
 `.github/workflows/deploy.yml` deploys the two Cloud Run backends of the web
 version, `pii-backend-public` and `pii-backend-demo`, and the site
@@ -1160,7 +1260,7 @@ to `main` deploys only if the owner dispatches the run himself.
 | --- | --- |
 | `changes` | Runs the checks above, then reads the commit each target runs: the `commit-sha` label of the Cloud Run revision that serves all the traffic, and `commit <sha>` in the message of the live Hosting release. It fetches `main` again, so that a newer deployed commit is always known. A target is deployed when the files it is built from changed since that commit, or when no commit is recorded. The site is built from `web/**` and `src/pii_pseudonymizer/web/**`. The backends are built from `src/pii_pseudonymizer/**` except `web/`, `Dockerfile`, `.gcloudignore`, `pyproject.toml`, `uv.lock` and `params.yaml`, which the backend reads at run time. A run started by another workflow never deploys a commit older than the one a target runs, and stops if a target runs a commit that is not on `main`. A dispatch may do both: that is how a rollback works. The plan is in the run's Summary. |
 | `backends` | For `pii-backend-public`, then `pii-backend-demo`. Reads the revision that serves all the traffic (the old one) and its settings. `gcloud run deploy --source` builds the commit's `Dockerfile` and creates a revision with no traffic, labelled `commit-sha=<sha>`, whose name suffix `r<run id>-<attempt>` and traffic tag `c-<run id>-<attempt>` are unique to the run. It refuses to start if any traffic tag is already on the service. The new revision must have the old revision's service account, environment variables and secret references: the script compares the two revisions, not the service template. It probes the candidate URL. On the public backend, `POST /api/timings` with valid times must answer 204 and with invalid times 422. The probe never calls `/api/answer`, whose Gemini quota is shared. On the demo backend, `GET /models/demo/latest` with the token from Secret Manager must answer 200 with a positive version and a 64-hex SHA-256, the same as the live service before the deploy. Only then does all the traffic move to that exact revision, by name, and the live URL gets the same probe again. |
-| `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Finds the version of `pii-student-web` that registered that archive and that the gate still approves, with the same checks as the publication: a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered. If the registry has a `champion` alias on `pii-student-web`, it must name that same archive. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Refuses the deploy if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
+| `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Resolves the web champion as the gates do (`champion.py`): the exact version the `champion` alias of `pii-student-web` names, or before the first promotion the newest verified version of `WEB_BOOTSTRAP_SHA256`, rechecked with the publication's checks (a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered). The served archive must be the champion's, and when the live release message names a `pii-student-web` version it must be the champion's version, since two versions can hold the same bytes. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Refuses the deploy if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
 
 **When a backend deploy fails.** Before it changes anything, the script records,
 in the runner's temporary folder, the revision that serves, the name of the
