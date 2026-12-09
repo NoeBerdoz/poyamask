@@ -44,7 +44,7 @@ const weakerCase = GATE_CASES.find((c) => c.id === 'degraded')!
 const weaker = { label: weakerCase.model.split(' (')[0], value: fmtCount(weakerCase.recall!) } // Weaker model, 806/1'080
 const student = { label: 'Our student', value: fmtCount(DESKTOP_DUEL.challenger) } // 956/1'080
 const champion = { label: 'Model in use', value: fmtCount(DESKTOP_DUEL.champion) } // 956/1'080
-const roles = { challenger: 'New model', champion: 'Champion', before: 'Version before' }
+const roles = { challenger: 'New model', champion: 'Champion', before: `Version before, v${DESKTOP_DUEL.from}` }
 const registry = {
   title: 'MLflow registry',
   model: DESKTOP_DUEL.model, // pii-student-demo
@@ -77,10 +77,10 @@ Target time 1:10. [speaker] Block 3 starts here: a new speaker.
 Our MLOps workflow. DVC keeps one exact version of each data set and model.
 [click] Training runs as a Vertex AI job on one cloud GPU.
 [click] MLflow records each run: settings, scores and model files.
-[click] Then the gate, in GitHub Actions. A new model meets the champion, the model in use, in the same run, on our 1,080 test values. This weaker model hides 806, the champion 956: refused.
+[click] Then the gate, in GitHub Actions. A new model meets the champion, the model in use, in the same run, on our 1,080 test values. This weaker model, our teacher stopped after one epoch, hides 806, the champion 956: refused.
 [click] Our student hides 956, as many as the champion. A tie is enough: equal passes.
 [click] MLflow gives the winner the champion label. No one clicks to approve. The old champion stays as the version before.
-[click] Then two places. The laptop app checks the SHA-256 of a signed download. The web version gets the ONNX model, gated again: same results on 105 of 105 texts. A script then checks the live site.
+[click] Then two places. The laptop app checks the SHA-256 of a signed download. The web version gets the ONNX model: it passed its own gate, and the browser finds the same values on all 105 texts, our 100 and 5 made up. A script then checks the live site.
 [click] So models need no click. People review the code in pull requests, and after the tests the code deploys by itself. If something goes wrong, a person starts a rollback to the version before.
 
 As shares of the 1,080 test values: 806 is 74.6 percent, 956 is 88.5 percent.
@@ -94,6 +94,7 @@ If asked: the weaker model is our teacher after one epoch. Its 806 comes from it
 If asked: each channel has its own champion. The ONNX model is compared with the web champion, 952 against 952 in the same run, never with the PyTorch one.
 If asked: until December 9th, the gate used a fixed floor, 837 of 1,080, and a person approved each publication. The control student, 895 on our laptop, passed that floor. Now it would be refused: it is worse than the champion, 954 on the laptop.
 If asked: Sentry gets timings, tagged desktop or web, and errors. It never gets prompt or answer content.
+If asked: how do we know something went wrong? Sentry alerts when masking gets slow, and the errors reach Sentry too. Then a person decides to roll back.
 If asked: the old champion stays in the registry. A rollback moves the champion label back to it: the site goes back to it, and the backend offers it to new installs. An app that already has a newer version keeps it.
 
 Sources: docs/demonstration.md (How a model reaches production, 9 December 2026), docs/model-registry.md (The champion alias), docs/gcp-setup.md (Code deployment, Automatic promotion and rollback), docs/browser-detection.md (The web delivery), demo-publish.yml, deploy.yml, rollback.yml, params.yaml. Runs: 48298624542, and the floor runs in NoeBerdoz/poyamask#67. Pull requests: NoeBerdoz/poyamask#183 and #184.

@@ -24,7 +24,7 @@
 //      crown flies from the old champion to our student, whose tag now says champion, and the
 //      old champion pales, turns and steps back: it is the version before, kept in the registry
 //   6  delivery: the line forks and runs to both outputs at once; the card shows what each
-//      checks, the ticks drawn one by one; the new champion walks a few steps down the road
+//      checks, the ticks drawn one by one
 //   7  the sum: one card under the whole trail says who decides what (the gate for models,
 //      people for the code, a person for a rollback); a person walks in from the village and
 //      stops by the version before
@@ -74,12 +74,12 @@ const X0 = G - sx(3) / S // the gate stands right under GATE
 const TOP = 186 // the band is cropped above this line, in band units
 const BACK = GY - 12 // the lane behind the road, where a cow that steps aside stands
 // middles of the cows: at the gate (Q1), waiting (Q2), on the meadow (F1), through the gate (P),
-// the champion on the road (C0) and where it steps back to (CB), a few steps down the road (D).
+// the champion on the road (C0) and where it steps back to (CB).
 // The person who comes in on the last click walks from M0, off the slide, to M1, by the version
-// before. P keeps the tag over our student clear of the gate's roof, C0 keeps the champion's tag
-// clear of our student's, and D and C0 stay short of the far hill, whose crest would cut through
-// the labels over a cow.
-const Q1 = G - 168, Q2 = G - 294, F1 = G - 546, P = G + 190, C0 = G + 360, CB = G + 410, D = G + 220
+// before. P keeps the tag over our student clear of the gate's roof, and C0 keeps the champion's
+// tag clear of our student's and short of the far hill, whose crest would cut through it. The
+// version before has a lower, one-line label, under that crest.
+const Q1 = G - 168, Q2 = G - 294, F1 = G - 546, P = G + 190, C0 = G + 368, CB = G + 410
 const M0 = G + 820, M1 = G + 515
 const HEAD_Y = 100 // a badge sits this far above a cow's ground
 const BADGE_R = 17
@@ -106,7 +106,7 @@ function target(n: number): Channels {
   if (n >= 3) Object.assign(c, { fill: 3, i0: 0, i1: 1, v1: 1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, t1: 1, tc: 1, x3: Q1, t3: 1 })
   if (n >= 4) Object.assign(c, { v2: 1, x3: P, b3: 1, t3v: 1, gate: 1 })
   if (n >= 5) Object.assign(c, { fill: 4, i1: 0, i2: 1, reg: 1, alias: 1, cf: 1, og: 1, tc: 0, tg: 1, gate: 0 })
-  if (n >= 6) Object.assign(c, { fill: MAIN, fork: 1, i2: 0, i3: 1, k1: 1, k2: 1, x3: D })
+  if (n >= 6) Object.assign(c, { fill: MAIN, fork: 1, i2: 0, i3: 1, k1: 1, k2: 1 })
   if (n >= 7) Object.assign(c, { i3: 0, i4: 1, xm: M1 })
   return c
 }
@@ -161,7 +161,6 @@ const beats: Record<number, Seg[]> = {
     { k: 'fork', to: 1, at: 0, dur: 650, ease: inOutCubic },
     { k: 'k1', to: 1, at: 720, dur: 500, ease: linear },
     { k: 'k2', to: 1, at: 900, dur: 1100, ease: linear },
-    { k: 'x3', to: D, at: 200, dur: 1200, ease: inOutCubic },
   ],
   7: [
     { k: 'i3', to: 0, at: 0, dur: 280 },
@@ -268,17 +267,20 @@ const crownT = computed(() => {
   const b = head(stu.value.x, 1)
   const t = ch.cf
   const x = a.x + (b.x - a.x) * t
-  const y = a.y + (b.y - a.y) * t - 54 * Math.sin(Math.PI * t)
+  const y = a.y + (b.y - a.y) * t - 36 * Math.sin(Math.PI * t)
   const turn = -Math.cos(Math.PI * t)
   const f = Math.abs(turn) < 0.06 ? 0.06 * Math.sign(turn || 1) : turn
   const s = CROWN * (1 + 0.14 * Math.sin(Math.PI * part(t, 0.78, 1)))
   return `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${(f * K * s).toFixed(3)} ${(K * s).toFixed(3)}) translate(-86 60)`
 })
-const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
 // the version before has a one-line label and no badge: it sits lower, just over the pale cow's
 // back, so it stays under the crest of the far hill
-// our student's role over its tag: new model, then champion once the crown has landed
-const crowned = computed(() => part(ch.cf, 0.6, 1))
+const labelBottom = (y: number) => y - HEAD_Y - BADGE_R - 8
+// our student's role over its tag: new model, then champion once the crown has landed (the
+// first word goes before the second comes, so they never print over each other); the crown
+// then takes the place of the check over its head
+const crowned = computed(() => part(ch.cf, 0.75, 1))
+const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 </script>
 
 <template>
@@ -374,7 +376,7 @@ const crowned = computed(() => part(ch.cf, 0.6, 1))
         <use href="#pb-crQ" :transform="crownT" stroke="var(--pa-hole)" stroke-width="2" stroke-linejoin="round" />
         <use href="#pb-crQ" :transform="crownT" />
         <ArtBadge :x="cow1.x" :y="cow1.y - HEAD_Y" kind="cross" colour="var(--red)" :v="ch.b1" :r="BADGE_R" />
-        <ArtBadge :x="stu.x" :y="GY - HEAD_Y" kind="check" :v="ch.b3" :r="BADGE_R" />
+        <g :opacity="1 - crowned"><ArtBadge :x="stu.x" :y="GY - HEAD_Y" kind="check" :v="ch.b3" :r="BADGE_R" /></g>
         <template #labels="{ px, py }">
           <div class="tag refused" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', ...on(ch.t1) }">
             <div class="eyebrow role">{{ roles.challenger }}</div>
@@ -391,7 +393,7 @@ const crowned = computed(() => part(ch.cf, 0.6, 1))
           </div>
           <div class="tag" :style="{ left: px(stu.x) + 'px', top: py(labelBottom(GY)) + 'px', ...on(ch.t3) }">
             <div class="roles">
-              <div class="eyebrow role" :style="{ opacity: ch.t3v * (1 - crowned) }">{{ roles.challenger }}</div>
+              <div class="eyebrow role" :style="{ opacity: ch.t3v * uncrowned }">{{ roles.challenger }}</div>
               <div class="eyebrow role ink" :style="{ opacity: crowned }">{{ roles.champion }}</div>
             </div>
             <div class="name">{{ student.label }}</div>
