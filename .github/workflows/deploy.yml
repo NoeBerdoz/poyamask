@@ -162,11 +162,21 @@ jobs:
           path: code
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the code deployment at the commit
+      # Before any traffic change: a commit whose backend ignores the champion alias, or whose
+      # site step cannot keep the exact web champion, is refused here, so a code rollback never
+      # leaves a promoted backend that a later model rollback cannot reach.
+      - name: Require the code deployment and the champion-aware delivery at the commit
         if: steps.commit.outputs.sha != ''
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
         run: |
-          test -f code/scripts/deploy/plan.py ||
-            { echo "::error::This commit predates the code deployment. Deploy a later one."; exit 1; }
+          refuse() { echo "::error::$1"; exit 1; }
+          git -C code cat-file -e "$COMMIT:scripts/deploy/plan.py" 2>/dev/null ||
+            refuse "This commit predates the code deployment. Deploy a later one."
+          git -C code cat-file -e "$COMMIT:src/pii_pseudonymizer/champion.py" 2>/dev/null &&
+            git -C code show "$COMMIT:src/pii_pseudonymizer/delivery_service.py" 2>/dev/null |
+              grep -qx 'DELIVERY_PROTOCOL = 2' ||
+            refuse "$COMMIT predates the champion-aware delivery (DELIVERY_PROTOCOL = 2 in delivery_service.py): its backend would not follow the champion alias. Deploy a later commit."
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         if: steps.commit.outputs.sha != ''
         id: web-auth

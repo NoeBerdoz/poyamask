@@ -477,6 +477,25 @@ def test_a_rollback_reaches_the_next_request_with_the_production_cache(
     assert offered(delivery) == (200, 2)
 
 
+def test_a_changed_alias_drops_the_memory_before_reading_the_version(delivery, clock, monkeypatch):
+    monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
+    delivery.publish("release", 1)
+    second = delivery.publish("release", 2)
+    delivery.aliases["pii-student"] = {"champion": "2"}
+    assert offered(delivery) == (200, 2)
+    # 61 s later the memory is stale; MLflow answers the alias (now v1) but not the version.
+    clock[0] += 61
+    delivery.aliases["pii-student"] = {"champion": "1"}
+    details = delivery.mlflow.get_model_version.side_effect
+    delivery.mlflow.get_model_version.side_effect = ConnectionError("down")
+    signed = second.blob.generate_signed_url.call_count
+    status, _ = offered(delivery)
+    assert status == 503
+    assert second.blob.generate_signed_url.call_count == signed
+    delivery.mlflow.get_model_version.side_effect = details
+    assert offered(delivery) == (200, 1)
+
+
 def test_the_first_alias_replaces_a_bootstrap_offer_at_once(delivery, clock, monkeypatch):
     monkeypatch.delenv("PII_OFFER_FRESH_SECONDS")
     delivery.publish("release", 1)

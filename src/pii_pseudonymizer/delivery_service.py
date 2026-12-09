@@ -40,6 +40,11 @@ from pii_pseudonymizer.model_delivery import (
 )
 
 ARTIFACT_BUCKET = "tsmmachledata-projet-mlflow"
+# The delivery this code implements. 2: the offer follows the `champion` alias, with the
+# gate's bootstrap resolver before the first promotion, and the site's code deployment keeps
+# the exact web champion (web_delivery fetch-current --live). deploy.yml refuses to deploy a
+# commit without it, so a code rollback cannot bring back a backend that ignores the alias.
+DELIVERY_PROTOCOL = 2
 URL_LIFETIME = timedelta(minutes=15)
 
 # Defaults of the offer cache, in seconds. Each one can be changed with its environment variable.
@@ -214,10 +219,11 @@ def _confirm(channel: Channel) -> tuple[_Confirmed, object, object]:
         name = CHANNEL_MODELS[channel]
         opened = {"name": os.environ.get("PII_DELIVERY_BUCKET", ARTIFACT_BUCKET)}
         alias = _alias(client, name)
+        # A changed alias drops the memory at once, before any other call that may fail.
+        if remembered is not None and alias != remembered.alias:
+            forget()
         if alias is not None:
             aliased = client.get_model_version(name, str(alias))
-            if remembered is not None and alias != remembered.publication.version:
-                forget()
             found = _examine(channel, client, policy, aliased, opened)
             if isinstance(found, tuple):
                 publication, blob, credentials = found

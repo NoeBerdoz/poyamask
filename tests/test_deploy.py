@@ -1401,3 +1401,76 @@ def test_operator_scripts_are_what_the_docs_run():
     section = docs[docs.index("## Code deployment from GitHub Actions") :]
     section = section[: section.index("## Backend on Cloud Run")]
     assert "set -e" not in section and "branches/main/protection" not in section
+
+
+# The champion-aware delivery a code target must have
+
+
+@pytest.fixture
+def delivery_targets(tmp_path):
+    """Commits without the code deployment, before and with the champion-aware delivery."""
+    if not all(shutil.which(tool) for tool in ("bash", "git")):
+        pytest.skip("needs bash and git")
+    repo = tmp_path / "code"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+
+    def commit(files, message):
+        for name, text in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
+            "--allow-empty", "-m", message)  # fmt: skip
+        return git(repo, "rev-parse", "HEAD")
+
+    service = "src/pii_pseudonymizer/delivery_service.py"
+    return SimpleNamespace(
+        repo=repo,
+        bare=commit({}, "bare"),
+        deploy_only=commit(
+            {"scripts/deploy/plan.py": "", service: "ARTIFACT_BUCKET = 'b'\n"}, "cd"
+        ),
+        champion=commit(
+            {"src/pii_pseudonymizer/champion.py": "", service: "DELIVERY_PROTOCOL = 2\n"}, "aware"
+        ),
+    )
+
+
+def test_code_targets_without_the_champion_aware_delivery_are_refused(delivery_targets, tmp_path):
+    steps = load(".github/workflows/deploy.yml")["jobs"]["changes"]["steps"]
+    step = next(s for s in steps if s.get("name", "").startswith("Require the code deployment"))
+    # Before any credential and any traffic change.
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    assert names.index(step["name"]) < next(
+        i for i, s in enumerate(steps) if "auth" in s.get("uses", "")
+    )
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"])
+
+    def run(commit):
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            cwd=delivery_targets.repo.parent,
+            env=os.environ | {"COMMIT": commit},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    code, log = run(delivery_targets.bare)
+    assert code == 1 and "predates the code deployment" in log
+    code, log = run(delivery_targets.deploy_only)
+    assert code == 1 and "predates the champion-aware delivery" in log
+    assert run(delivery_targets.champion) == (0, "")
+
+
+def test_the_delivery_protocol_marker_is_the_one_deploy_yml_requires():
+    from pii_pseudonymizer import delivery_service
+
+    assert delivery_service.DELIVERY_PROTOCOL == 2
+    text = (ROOT / "src/pii_pseudonymizer/delivery_service.py").read_text().splitlines()
+    assert "DELIVERY_PROTOCOL = 2" in text
