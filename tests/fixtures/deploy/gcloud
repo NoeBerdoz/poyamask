@@ -9,7 +9,12 @@ State in $STUB_STATE (JSON):
   stale_reads      reads left that still show the earlier traffic, with observedGeneration one
                    behind and Ready Unknown (an update Cloud Run has not reconciled yet);
   previous         the traffic those stale reads show;
-  restore_failures traffic updates to svc-1 that fail before one succeeds.
+  restore_failures traffic updates to svc-1 that fail before one succeeds;
+  spec             the requested route, when it differs from the observed traffic (same keys);
+  ready            Ready and RoutesReady ("True" or "False"), "True" by default.
+spec.traffic is the request: it shows a change at once, while stale reads still show the
+earlier status.traffic. A deploy or a traffic update sets ready to $READY_AFTER_UPDATE ("True"
+by default) and drops the spec override.
 Behaviour from environment variables set by tests/test_deploy.py. Every call is appended to
 $STUB_LOG. The old revision is svc-1.
 """
@@ -60,6 +65,8 @@ def revision_spec(name):
 def changed(previous):
     """A change Cloud Run accepted: the next STALE_AFTER_UPDATE reads do not show it yet."""
     state["generation"] += 1
+    state["spec"] = None
+    state["ready"] = os.environ.get("READY_AFTER_UPDATE", "True")
     if stale := int(os.environ.get("STALE_AFTER_UPDATE", "0")):
         state["stale_reads"], state["previous"] = stale, previous
 
@@ -76,10 +83,21 @@ if "run services describe" in joined:
         state["stale_reads"] -= 1
         view, observed, ready = state["previous"], generation - 1, "Unknown"
         save()
+    if ready == "True":
+        ready = state.get("ready") or "True"
     entries = [] if os.environ.get("EMPTY_TRAFFIC") else traffic(view)
+    requested = traffic(state.get("spec") or state)
+    requested = [{k: v for k, v in entry.items() if k != "url"} for entry in requested]
+    for entry in requested:
+        entry.setdefault("percent", 0)
     status = {"url": "https://live.test", "observedGeneration": observed, "traffic": entries}
-    status["conditions"] = [{"type": "Ready", "status": ready}]
-    print(json.dumps({"metadata": {"generation": generation}, "status": status}))
+    status["conditions"] = [
+        {"type": "Ready", "status": ready},
+        {"type": "RoutesReady", "status": ready},
+    ]
+    status["latestReadyRevisionName"] = state["serving"]
+    service = {"metadata": {"generation": generation}, "spec": {"traffic": requested}}
+    print(json.dumps(service | {"status": status}))
 elif "run revisions describe" in joined:
     name = args[args.index("describe") + 1]
     labels = {"commit-sha": os.environ.get("CANDIDATE_LABEL", "")} if name != "svc-1" else {}

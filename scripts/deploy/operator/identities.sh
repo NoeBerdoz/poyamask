@@ -6,10 +6,11 @@
 #   bash scripts/deploy/operator/identities.sh check   # read only
 #   bash scripts/deploy/operator/identities.sh undo
 #
-# setup stops at the first command that fails. A rerun then stops at the first resource that
-# already exists: continue from there by hand with the same commands. undo works before and
-# after the merge and after a partial setup: a workflow, resource or grant that is already
-# absent is skipped with a notice, and any other error, a denied permission for one, stops it.
+# Every action first checks that gh, gcloud and jq are there. setup stops at the first command
+# that fails. A rerun then stops at the first resource that already exists: continue from there
+# by hand with the same commands. undo works before and after the merge and after a partial
+# setup: it skips a step only when the target is confirmed absent (lib.sh), and any other
+# error, a denied permission for one, stops it.
 # check prints, for every grant the setup makes, the resource, the identity, the role and the
 # condition.
 set -euo pipefail
@@ -24,23 +25,11 @@ RUNTIME="pii-backend-demo@$P.iam.gserviceaccount.com"
 BUILDER="pii-backend-build@$P.iam.gserviceaccount.com"
 SOURCES="run-sources-$P-$R" IMAGES=cloud-run-source-deploy
 MEMBER="principalSet://iam.googleapis.com/$POOL_PATH/attribute.environment/$ENVIRONMENT"
-# Empty for setup; absent_ok for undo.
+# Empty for setup; unbind for undo.
 WRAP=
-
-# Runs a command; an error that says the target is already absent becomes a notice.
-absent_ok() {
-  local out
-  if out=$("$@" 2>&1); then
-    return 0
-  fi
-  if grep -qiE 'NOT_FOUND|not found|does not exist|could not find any workflows|HTTP 404|already deleted' \
-    <<<"$out"; then
-    echo "notice: already absent, skipped: ${*:1:6}"
-    return 0
-  fi
-  printf '%s\n' "$out" >&2
-  return 1
-}
+DEPLOYER_PRESENT=yes
+# shellcheck source=scripts/deploy/operator/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 deploy_bindings() {
   local action=$1 service account role
@@ -66,6 +55,10 @@ deploy_bindings() {
   $WRAP gc secrets "${action}-iam-policy-binding" pii-backend-demo-token --project="$P" \
     --member="serviceAccount:$DEPLOYER" --role=roles/secretmanager.secretAccessor
   for account in "$DEPLOYER" "$WEB"; do
+    if [ "$account" = "$DEPLOYER" ] && [ "$DEPLOYER_PRESENT" = no ]; then
+      echo "notice: $DEPLOYER does not exist, so it has no policy to change: skipped"
+      continue
+    fi
     $WRAP gc iam service-accounts "${action}-iam-policy-binding" "$account" --project="$P" \
       --role=roles/iam.workloadIdentityUser --member="$MEMBER"
   done
@@ -121,7 +114,7 @@ JSON
 
 # Prints "resource, identity, role, condition" for every grant of the code deployment in an
 # IAM policy read by the command given.
-WHO='pii-backend-deploy@|pii-backend-build@|pii-web-deploy@|attribute\.environment/web-site'
+WHO='pii-backend-deploy@|pii-backend-build@|pii-web-deploy@|attribute\.environment/(web-site|demo-publish)'
 grants() {
   local resource=$1
   shift
@@ -161,20 +154,52 @@ check() {
 }
 
 undo() {
-  WRAP=absent_ok
-  absent_ok gh workflow disable deploy.yml --repo "$REPO"
+  if gh_absent "repos/$REPO/actions/workflows/deploy.yml"; then
+    echo "notice: deploy.yml is not on main, nothing to disable"
+  else
+    state=$(gh api "repos/$REPO/actions/workflows/deploy.yml" --jq .state)
+    if [ "$state" = active ]; then
+      gh workflow disable deploy.yml --repo "$REPO"
+    else
+      echo "notice: deploy.yml is already $state"
+    fi
+  fi
+  if gc_absent gc iam service-accounts describe "$DEPLOYER" --project="$P"; then
+    DEPLOYER_PRESENT=no
+  fi
+  WRAP=unbind
   deploy_bindings remove
-  absent_ok gc iam service-accounts delete "$DEPLOYER" --project="$P" --quiet
-  absent_ok gc iam roles delete piiSourceBucketLister --project="$P" --quiet
-  absent_ok gc iam workload-identity-pools providers delete "$PROVIDER" --project="$P" \
-    --location=global --workload-identity-pool="$POOL" --quiet
-  absent_ok gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT"
+  if [ "$DEPLOYER_PRESENT" = yes ]; then
+    gc iam service-accounts delete "$DEPLOYER" --project="$P" --quiet
+  else
+    echo "notice: $DEPLOYER is already absent"
+  fi
+  if gc_absent gc iam roles describe piiSourceBucketLister --project="$P"; then
+    echo "notice: piiSourceBucketLister is already absent"
+  else
+    gc iam roles delete piiSourceBucketLister --project="$P" --quiet
+  fi
+  if gc_absent gc iam workload-identity-pools providers describe "$PROVIDER" --project="$P" \
+    --location=global --workload-identity-pool="$POOL"; then
+    echo "notice: the provider $PROVIDER is already absent"
+  else
+    gc iam workload-identity-pools providers delete "$PROVIDER" --project="$P" \
+      --location=global --workload-identity-pool="$POOL" --quiet
+  fi
+  if gh_absent "repos/$REPO/environments/$ENVIRONMENT"; then
+    echo "notice: the environment $ENVIRONMENT is already absent"
+  else
+    gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT"
+  fi
   # The build account as it was: the project-wide Cloud Run Builder role.
   gc projects add-iam-policy-binding "$P" --member="serviceAccount:$BUILDER" \
     --role=roles/run.builder --condition=None
   builder_bindings remove
 }
 
+case "${1:-}" in
+  setup | check | undo) require_tools gh gcloud jq ;;
+esac
 case "${1:-}" in
   setup) setup ;;
   check) check ;;

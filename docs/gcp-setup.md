@@ -1166,19 +1166,23 @@ revision it will create and its tag. On any failure its exit trap runs
 `scripts/deploy/restore-backend.sh`, which only ever changes this run's tag and
 this run's revision:
 
-- it first waits until Cloud Run has reconciled the service (`observedGeneration`
-  equals `generation`, and Ready is not in progress), because an update that was
-  interrupted may still be applying;
-- it leaves everything alone and fails if the traffic list is empty, if a revision
-  this run did not create has traffic, or if this run's tag names another revision;
+- it first waits until Cloud Run has finished reconciling the current generation
+  (`observedGeneration` equals `generation`, and Ready is not in progress), because
+  an update that was interrupted may still be applying;
+- it reads both the requested route (`spec.traffic`) and the observed traffic
+  (`status.traffic`). It leaves everything alone and fails if either list is empty,
+  if a revision this run did not create has traffic in either, or if this run's tag
+  names another revision. It then prints both routes and asks the operator to find
+  out who made the change, without a ready-made command;
 - otherwise it sends 100 % to the old revision and removes this run's tag, never
   another one, and checks again after the next reconciliation.
 
 The log says "checked at generation N" only when, at the current generation, the
-old revision serves 100 % and this run's tag is gone. Otherwise it shows the
-traffic it observed and the
+requested and the observed traffic both send 100 % to the old revision without this
+run's tag, and Ready (and RoutesReady, when Cloud Run lists it) is True. A failed
+reconciliation never counts as a recovery. Otherwise it shows both routes and the
 `gcloud run services update-traffic … --to-revisions=<old>=100 --remove-tags=c-<run id>-<attempt>`
-command that restores it. The job fails in every case and the site is not
+command that restores this run's own change. The job fails in every case and the site is not
 deployed.
 
 **When a run is cancelled or times out.** GitHub stops the deploy step by signalling
@@ -1266,7 +1270,8 @@ after the first successful run.
 
 The setup is in scripts under `scripts/deploy/operator/`. Run each one in bash, as
 an operator, from a clone of the repository at the merged revision, and in this
-order. They change IAM, Workload Identity Federation, the GitHub environment and
+order. Each script first checks that the tools it uses (`gh`, `gcloud`, `jq`,
+`python3`) are on the PATH, and stops before any change if one is missing. They change IAM, Workload Identity Federation, the GitHub environment and
 MLflow, so read them before running them. Run them before the pull request
 merges: otherwise the first run after the merge fails at authentication, deploys
 nothing, and needs a manual run afterwards. Each script stops at the first
@@ -1346,7 +1351,8 @@ bash scripts/deploy/operator/identities.sh check
 ```
 
 It prints both provider conditions, then one line per grant of the code
-deployment, with its resource, identity, role and condition: the project, the four
+deployment, with its resource, identity, role and condition, including both
+`workloadIdentityUser` principals of `pii-web-deploy`: the project, the four
 service accounts (`pii-backend-deploy`, `pii-web-deploy`, the runtime account
 `pii-backend-demo` and `pii-backend-build`), the two Cloud Run services, the source
 bucket, the image repository and the demo token secret. A resource with no such
@@ -1373,9 +1379,12 @@ It disables `deploy.yml`, removes every grant of step 3 and the `web-site` membe
 of step 4, deletes `pii-backend-deploy`, `piiSourceBucketLister`, the provider and
 the environment, then gives `pii-backend-build` its project-wide Cloud Run Builder
 role back and removes its three narrow grants. It works before the merge, when
-`deploy.yml` is not on `main` yet, and after a partial setup: a workflow, resource
-or grant that is already absent is skipped with a notice. Any other error, such as
-a denied permission, stops it. The `demo-publish` member of `pii-web-deploy` and its
+`deploy.yml` is not on `main` yet, and after a partial setup. It skips a step only
+when the target is confirmed absent: GitHub answers 404 on the exact workflow or
+environment, `gcloud` describes the exact account, role or provider as NOT_FOUND or
+deleted, or `gcloud` refuses to remove a binding because that member has no binding
+with that role. Any other error, such as a denied permission or a server error,
+stops it. The `demo-publish` member of `pii-web-deploy` and its
 Hosting and archive grants stay for `publish-web`. A deleted provider stays in the
 pool, deleted, for 30 days, and its ID cannot be reused in that time.
 
@@ -1386,8 +1395,11 @@ bash scripts/deploy/operator/mlflow-login.sh undo 'https://<tracking host>'
 ```
 
 It sends `DELETE /api/2.0/mlflow/users/delete` with `{"username": "actions-web-deploy"}`
-as the body, as MLflow 3.18 expects, then deletes the secret
-`MLFLOW_WEB_DEPLOY_PASSWORD` if the environment still has it. The revisions, the
+as the body, as MLflow 3.18 expects. The login counts as already absent only when
+MLflow answers 404 with its own error code `RESOURCE_DOES_NOT_EXIST` for this
+username; any other answer, such as a 404 page from a proxy, stops the script and
+keeps the secret. Once MLflow confirmed, it deletes the secret
+`MLFLOW_WEB_DEPLOY_PASSWORD`, unless GitHub answers 404 for it. The revisions, the
 `commit-sha` labels and the Hosting releases stay as history.
 
 #### Retire the legacy build account

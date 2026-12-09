@@ -676,7 +676,7 @@ def test_a_failure_before_promotion_leaves_the_old_revision(backend, env, messag
     assert f"--to-revisions={CANDIDATE}=100" not in result.log
     if "TAGGED_REVISION" in env:
         # The tag names a revision this run did not create: the restore leaves it alone.
-        assert "this run did not create: nothing was changed" in result.out
+        assert "this run did not create. Nothing was changed" in result.out
         assert result.state["tags"] == {TAG: "pii-backend-public-other"}
     else:
         assert "checked at generation" in result.out and result.state["tags"] == {}
@@ -710,9 +710,8 @@ def test_a_failed_restore_says_what_serves_and_how_to_restore(backend):
     assert result.code == 1
     assert result.state["serving"] == CANDIDATE
     assert "checked" not in result.out
-    assert f'could not be put back on svc-1. Observed traffic: [{{"revisionName":"{CANDIDATE}"' in (
-        result.out
-    )
+    assert "do not show svc-1 alone at 100 % and ready" in result.out
+    assert f'"observed":[{{"revisionName":"{CANDIDATE}","percent":100' in result.out
     assert f"--to-revisions=svc-1=100 --remove-tags={TAG}" in result.out.split("by hand:")[1]
 
 
@@ -767,13 +766,17 @@ def restore(tmp_path):
     states.mkdir()
     mine = {"old": "svc-1", "candidate": CANDIDATE, "tag": TAG}
 
-    def call(serving, tags=None, files=mine, split=None, stale=0, previous=None, **env):
+    def call(
+        serving, tags=None, files=mine, split=None, stale=0, previous=None, spec=None,
+        ready="True", **env,
+    ):  # fmt: skip
         for path in states.iterdir():
             path.unlink()
         for name, text in files.items():
             (states / f"pii-backend-public.{name}").write_text(text + "\n")
         state = tmp_path / "state.json"
         record = {"serving": serving, "split": split, "tags": tags or {}, "generation": 5}
+        record |= {"spec": spec, "ready": ready}
         record |= {"restore_failures": int(env.pop("restore_failures", 0))}
         if stale:
             record |= {"stale_reads": stale, "previous": previous}
@@ -810,7 +813,10 @@ def test_restore_sends_the_traffic_back_from_this_runs_candidate(restore):
     result = restore(CANDIDATE, tags={TAG: CANDIDATE})
     assert result.code == 0, result.out
     assert result.state["serving"] == "svc-1" and result.state["tags"] == {}
-    assert "checked at generation 6: svc-1 serves 100 %" in result.out
+    assert (
+        "checked at generation 6: the requested and the observed traffic both send 100 % to svc-1"
+        in result.out
+    )
     split = restore("svc-1", split=[["svc-1", 50], [CANDIDATE, 50]])
     assert split.code == 0 and split.state["serving"] == "svc-1"
 
@@ -831,15 +837,41 @@ def test_restore_only_removes_this_runs_tag_from_the_old_revision(restore):
             {"serving": CANDIDATE, "tags": {TAG: "svc-9"}},
             "names a revision this run did not create",
         ),
-        ({"serving": "svc-1", "EMPTY_TRAFFIC": "1"}, "lists no traffic"),
+        ({"serving": "svc-1", "EMPTY_TRAFFIC": "1"}, "lists no requested or no observed traffic"),
         ({"serving": CANDIDATE, "files": {"old": "svc-1"}}, "recorded state is incomplete"),
     ],
 )
 def test_restore_never_touches_what_this_run_does_not_own(restore, kwargs, message):
     result = restore(**kwargs)
     assert result.code == 1
-    assert message in result.out and "nothing was changed" in result.out
+    assert message in result.out and "Nothing was changed" in result.out
     assert "update-traffic" not in result.log
+    # The routes and a question, not a ready-made command that would change someone's work.
+    assert "Find out who made this change" in result.out and "Routes: {" in result.out
+    assert "Restore it by hand" not in result.out
+
+
+def test_restore_issues_the_update_when_the_request_still_tags_its_candidate(restore):
+    # The reviewer's snapshot: generations 5/5, Ready and RoutesReady False, the observed
+    # traffic already OLD at 100 % without the tag, but the request still tags the candidate.
+    snapshot = {"serving": "svc-1", "split": None, "tags": {TAG: CANDIDATE}}
+    result = restore("svc-1", spec=snapshot, ready="False")
+    assert result.code == 0, result.out
+    assert f"--to-revisions=svc-1=100 --remove-tags={TAG}" in result.log
+    assert "checked at generation 6" in result.out and "the route is ready" in result.out
+
+
+def test_a_failed_reconciliation_never_counts_as_restored(restore):
+    snapshot = {"serving": "svc-1", "split": None, "tags": {TAG: CANDIDATE}}
+    result = restore("svc-1", spec=snapshot, ready="False", READY_AFTER_UPDATE="False")
+    assert result.code == 1
+    assert "checked" not in result.out
+    assert "do not show svc-1 alone at 100 % and ready" in result.out
+    assert '"conditions":[{"type":"Ready","status":"False"}' in result.out
+    assert result.log.count("update-traffic") == 3
+    # Already on OLD and untagged everywhere, but the route failed: still not restored.
+    failed = restore("svc-1", ready="False", READY_AFTER_UPDATE="False")
+    assert failed.code == 1 and "checked" not in failed.out
 
 
 def test_restore_leaves_another_tag_alone(restore):
@@ -867,118 +899,13 @@ def test_restore_waits_for_an_update_cloud_run_has_not_reconciled(restore):
 def test_restore_reports_a_failure_with_the_command_to_run(restore):
     result = restore(CANDIDATE, restore_failures=10)
     assert result.code == 1
-    assert "could not be put back on svc-1" in result.out and "checked" not in result.out
+    assert (
+        "do not show svc-1 alone at 100 % and ready" in result.out and "checked" not in result.out
+    )
     assert f"--to-revisions=svc-1=100 --remove-tags={TAG}" in result.out
     assert result.log.count("--to-revisions=svc-1=100") == 3
     retried = restore(CANDIDATE, restore_failures=2)
     assert retried.code == 0 and retried.state["serving"] == "svc-1"
-
-
-# The operator scripts, against stand-ins that only record their calls
-
-
-@pytest.fixture
-def operator(tmp_path):
-    if not shutil.which("bash"):
-        pytest.skip("needs bash")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "calls.log"
-    stub = (
-        '#!/usr/bin/env bash\nprintf "%s\\n" "$(basename "$0") $*" >> "$STUB_LOG"\n'
-        'case "$*" in *"--input -"*) cat >> "$STUB_LOG" ;; esac\n'
-        'if [ -n "${STUB_ABSENT:-}" ] && [[ "$*" == *"$STUB_ABSENT"* ]]; then\n'
-        '  echo "ERROR: (gcloud) NOT_FOUND: gone" >&2; exit 1; fi\n'
-        'if [ -n "${STUB_DENIED:-}" ] && [[ "$*" == *"$STUB_DENIED"* ]]; then\n'
-        '  echo "ERROR: (gcloud) PERMISSION_DENIED: no" >&2; exit 1; fi\n'
-        'case "$*" in *"--jq .id"*) echo 1427192836 ;; *"--jq .owner.id"*) echo 44669187 ;; esac\n'
-    )
-    for name in ("gcloud", "gh"):
-        (bin_dir / name).write_text(stub)
-        (bin_dir / name).chmod(0o755)
-
-    def call(script, *args, **env):
-        log.write_text("")
-        result = subprocess.run(
-            ["bash", str(ROOT / "scripts/deploy/operator" / script), *args],
-            env=os.environ | {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                              "STUB_LOG": str(log)} | env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )  # fmt: skip
-        return result.returncode, log.read_text(), result.stdout + result.stderr
-
-    return call
-
-
-def test_identities_setup_pins_the_provider_and_narrows_the_builder(operator):
-    code, calls, _ = operator("identities.sh", "setup")
-    assert code == 0, calls
-    condition = (
-        "assertion.repository_owner_id=='44669187' && assertion.repository_id=='1427192836' && "
-        "assertion.ref=='refs/heads/main' && assertion.workflow_ref=="
-        "'NoeBerdoz/poyamask/.github/workflows/deploy.yml@refs/heads/main' && "
-        "assertion.event_name in ['workflow_run','workflow_dispatch'] && "
-        "assertion.environment=='web-site'"
-    )
-    assert f"--attribute-condition={condition}" in calls
-    lines = calls.splitlines()
-    added = [line for line in lines if "add-iam-policy-binding" in line]
-    assert len(added) == 13 + 3
-    member = (
-        "principalSet://iam.googleapis.com/projects/517094606847/locations/global/"
-        "workloadIdentityPools/github-demo/attribute.environment/web-site"
-    )
-    assert sum(f"--member={member}" in line for line in added) == 2
-    # The builder's narrow grants come before the removal of its project-wide role.
-    removal = next(i for i, line in enumerate(lines) if "--role=roles/run.builder" in line)
-    assert "remove-iam-policy-binding" in lines[removal]
-    assert removal > max(i for i, line in enumerate(lines) if "roles/logging.logWriter" in line)
-    assert '"can_admins_bypass": false' in calls
-    assert "set DEPLOY_WIF_PROVIDER" in calls and "--env web-site" in calls
-
-
-def test_identities_undo_reverses_the_setup(operator):
-    code, calls, _ = operator("identities.sh", "undo")
-    assert code == 0, calls
-    assert calls.splitlines()[0] == "gh workflow disable deploy.yml --repo NoeBerdoz/poyamask"
-    removed = [line for line in calls.splitlines() if "remove-iam-policy-binding" in line]
-    assert len(removed) == 13 + 3
-    assert any("add-iam-policy-binding" in line and "roles/run.builder" in line
-               for line in calls.splitlines())  # fmt: skip
-    assert "--method DELETE repos/NoeBerdoz/poyamask/environments/web-site" in calls
-
-
-def test_legacy_account_script_retires_and_restores_one_binding(operator):
-    for action, verb in (("retire", "remove"), ("restore", "add")):
-        code, calls, _ = operator("legacy-build-account.sh", action)
-        assert code == 0
-        assert calls.strip() == (
-            f"gcloud --configuration=tsm-machledata projects {verb}-iam-policy-binding "
-            "tsmmachledata-projet "
-            "--member=serviceAccount:517094606847@cloudbuild.gserviceaccount.com "
-            "--role=roles/cloudbuild.builds.builder --condition=None"
-        )
-    assert operator("legacy-build-account.sh")[0] == 2
-    assert operator("identities.sh", "other")[0] == 2
-
-
-def test_operator_scripts_are_what_the_docs_run():
-    docs = (ROOT / "docs/gcp-setup.md").read_text()
-    for command in (
-        "bash scripts/deploy/operator/identities.sh setup",
-        "bash scripts/deploy/operator/identities.sh check",
-        "bash scripts/deploy/operator/identities.sh undo",
-        "bash scripts/deploy/operator/mlflow-login.sh",
-        "bash scripts/deploy/operator/legacy-build-account.sh retire",
-        "bash scripts/deploy/operator/legacy-build-account.sh restore",
-    ):
-        assert command in docs
-    section = docs[docs.index("## Code deployment from GitHub Actions") :]
-    section = section[: section.index("## Backend on Cloud Run")]
-    assert "set -e" not in section and "branches/main/protection" not in section
 
 
 # The first step of deploy.yml, against a stand-in for the GitHub API
@@ -1157,24 +1084,159 @@ def test_demo_rev_needs_ci_provenance_and_the_deploy_steps(demo_rev):
     assert demo_rev.run(demo_rev.before, WEB_RELEASE="false")[0] == 0
 
 
-def test_identities_undo_skips_what_is_absent_and_stops_on_a_denial(operator):
-    # Before the merge: no workflow. After a partial setup: no provider, no environment.
+# The operator scripts, against stand-ins that record their calls, on a PATH with only the
+# tools the scripts need
+
+
+OPERATOR_TOOLS = ("bash", "env", "jq", "grep", "cat", "basename", "dirname", "sed", "python3")
+GH_STUB = """#!/usr/bin/env bash
+printf "%s\\n" "gh $*" >> "$STUB_LOG"
+case "$*" in *"--input -"*) cat >> "$STUB_LOG" ;; esac
+if [ "$1" = api ]; then
+  if [ -n "${STUB_GH_404:-}" ] && [[ "$2" == *"$STUB_GH_404"* ]]; then
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+  if [ -n "${STUB_GH_ERROR:-}" ] && [[ "$2" == *"$STUB_GH_ERROR"* ]]; then
+    echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
+fi
+case "$*" in
+  *"--jq .id"*) echo 1427192836 ;;
+  *"--jq .owner.id"*) echo 44669187 ;;
+  *"--jq .state"*) echo "${STUB_WORKFLOW_STATE:-active}" ;;
+esac
+"""
+GCLOUD_STUB = """#!/usr/bin/env bash
+printf "%s\\n" "gcloud $*" >> "$STUB_LOG"
+if [ -n "${STUB_ABSENT:-}" ] && [[ "$*" == *"$STUB_ABSENT"* ]]; then
+  echo "ERROR: (gcloud.stub) NOT_FOUND: Requested entity was not found." >&2; exit 1; fi
+if [ -n "${STUB_NO_BINDING:-}" ] && [[ "$*" == *"$STUB_NO_BINDING"* ]]; then
+  echo "ERROR: (gcloud.stub) Policy binding with the specified principal and role not found!" >&2
+  exit 1; fi
+if [ -n "${STUB_DENIED:-}" ] && [[ "$*" == *"$STUB_DENIED"* ]]; then
+  echo "ERROR: (gcloud.stub) PERMISSION_DENIED: no" >&2; exit 1; fi
+case "$*" in *" describe "*) echo '{}' ;; esac
+"""
+
+
+@pytest.fixture
+def operator(tmp_path):
+    if not all(shutil.which(tool) for tool in OPERATOR_TOOLS):
+        pytest.skip("needs " + ", ".join(OPERATOR_TOOLS))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in OPERATOR_TOOLS:
+        (bin_dir / tool).symlink_to(shutil.which(tool))
+    for name, text in (("gh", GH_STUB), ("gcloud", GCLOUD_STUB)):
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    log = tmp_path / "calls.log"
+
+    def call(script, *args, **env):
+        log.write_text("")
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "scripts/deploy/operator" / script), *args],
+            env={"PATH": str(bin_dir), "STUB_LOG": str(log), "HOME": str(tmp_path)} | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, log.read_text(), result.stdout + result.stderr
+
+    call.bin = bin_dir
+    return call
+
+
+def test_identities_setup_pins_the_provider_and_narrows_the_builder(operator):
+    code, calls, out = operator("identities.sh", "setup")
+    assert code == 0, out
+    condition = (
+        "assertion.repository_owner_id=='44669187' && assertion.repository_id=='1427192836' && "
+        "assertion.ref=='refs/heads/main' && assertion.workflow_ref=="
+        "'NoeBerdoz/poyamask/.github/workflows/deploy.yml@refs/heads/main' && "
+        "assertion.event_name in ['workflow_run','workflow_dispatch'] && "
+        "assertion.environment=='web-site'"
+    )
+    assert f"--attribute-condition={condition}" in calls
+    lines = calls.splitlines()
+    added = [line for line in lines if "add-iam-policy-binding" in line]
+    assert len(added) == 13 + 3
+    member = (
+        "principalSet://iam.googleapis.com/projects/517094606847/locations/global/"
+        "workloadIdentityPools/github-demo/attribute.environment/web-site"
+    )
+    assert sum(f"--member={member}" in line for line in added) == 2
+    # The builder's narrow grants come before the removal of its project-wide role.
+    removal = next(i for i, line in enumerate(lines) if "--role=roles/run.builder" in line)
+    assert "remove-iam-policy-binding" in lines[removal]
+    assert removal > max(i for i, line in enumerate(lines) if "roles/logging.logWriter" in line)
+    assert '"can_admins_bypass": false' in calls
+    assert "set DEPLOY_WIF_PROVIDER" in calls and "--env web-site" in calls
+
+
+def test_identities_undo_reverses_the_setup(operator):
+    code, calls, out = operator("identities.sh", "undo")
+    assert code == 0, out
+    lines = calls.splitlines()
+    assert lines[:3] == [
+        "gh api repos/NoeBerdoz/poyamask/actions/workflows/deploy.yml",
+        "gh api repos/NoeBerdoz/poyamask/actions/workflows/deploy.yml --jq .state",
+        "gh workflow disable deploy.yml --repo NoeBerdoz/poyamask",
+    ]
+    removed = [line for line in lines if "remove-iam-policy-binding" in line]
+    assert len(removed) == 13 + 3
+    assert any("add-iam-policy-binding" in line and "roles/run.builder" in line for line in lines)
+    assert "gh api --method DELETE repos/NoeBerdoz/poyamask/environments/web-site" in calls
+    for deleted in ("service-accounts delete", "roles delete", "providers delete"):
+        assert deleted in calls
+
+
+@pytest.mark.parametrize("script", ["identities.sh", "mlflow-login.sh"])
+def test_operator_scripts_stop_before_any_change_without_gh(operator, script):
+    (operator.bin / "gh").unlink()
+    args = ("undo",) if script == "identities.sh" else ("undo", "https://mlflow.example")
+    code, calls, out = operator(script, *args)
+    assert code == 1
+    assert "Missing gh: install it or put it on PATH. Nothing was changed." in out
+    assert calls == ""
+
+
+def test_identities_undo_skips_only_what_is_confirmed_absent(operator):
+    # Before the merge: GitHub answers 404 for deploy.yml. After a partial setup: no provider,
+    # no account, no environment, and a binding gcloud says this member does not have.
     code, calls, out = operator(
-        "identities.sh", "undo", STUB_ABSENT="workload-identity-pools providers delete"
+        "identities.sh",
+        "undo",
+        STUB_GH_404="workflows/deploy.yml",
+        STUB_ABSENT="describe",
+        STUB_NO_BINDING="secrets remove-iam-policy-binding",
     )
     assert code == 0, out
-    assert "already absent, skipped: gc iam workload-identity-pools providers delete" in out
-    assert "--role=roles/run.builder" in calls
-    code, calls, out = operator("identities.sh", "undo", STUB_ABSENT="workflow disable")
-    assert code == 0 and "already absent, skipped: gh workflow disable" in out
-    code, calls, out = operator("identities.sh", "undo", STUB_DENIED="secrets remove-iam")
-    assert code == 1 and "PERMISSION_DENIED" in out
+    assert "deploy.yml is not on main, nothing to disable" in out
+    assert "notice: no such binding, skipped: gcloud --configuration" not in out
+    assert "notice: no such binding, skipped:" in out
+    for absent in ("pii-backend-deploy@", "piiSourceBucketLister", "provider github-deploy"):
+        assert absent in out
+    assert "workflow disable" not in calls
+    assert "service-accounts delete" not in calls and "providers delete" not in calls
+    # The deploy account does not exist: its own policy is not touched.
+    assert "pii-backend-deploy@tsmmachledata-projet.iam.gserviceaccount.com does not exist" in out
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"STUB_GH_ERROR": "workflows/deploy.yml"}, "Server Error (HTTP 502)"),
+        ({"STUB_DENIED": "secrets remove-iam"}, "PERMISSION_DENIED"),
+        ({"STUB_DENIED": "service-accounts describe"}, "PERMISSION_DENIED"),
+    ],
+)
+def test_identities_undo_stops_on_anything_but_a_confirmed_absence(operator, env, message):
+    code, calls, out = operator("identities.sh", "undo", **env)
+    assert code == 1 and message in out
     assert "service-accounts delete" not in calls
 
 
 def test_identities_check_lists_every_grant_with_its_resource(operator):
-    if not shutil.which("jq"):
-        pytest.skip("needs jq")
     code, calls, out = operator("identities.sh", "check")
     assert code == 0, out
     for resource in (
@@ -1192,16 +1254,124 @@ def test_identities_check_lists_every_grant_with_its_resource(operator):
         assert resource in calls
     script = (ROOT / "scripts/deploy/operator/identities.sh").read_text()
     assert "[$resource, ., $role, $c] | @tsv" in script
+    # Both principals of pii-web-deploy: publish-web's and the code deployment's.
+    assert "attribute\\.environment/(web-site|demo-publish)" in script
 
 
-def test_mlflow_undo_deletes_the_login_with_the_documented_request():
-    script = (ROOT / "scripts/deploy/operator/mlflow-login.sh").read_text()
-    undo = script[script.index('if [ "$ACTION" = undo ]') : script.index("exit 0\nfi")]
-    assert (
-        '"/api/2.0/mlflow/users/delete"'
-        in undo.replace("{origin.netloc}", "").replace('f"https://', '"')
-        or "/api/2.0/mlflow/users/delete" in undo
-    )
-    assert 'method="DELETE"' in undo and '{"username": "actions-web-deploy"}' in undo
+def test_legacy_account_script_retires_and_restores_one_binding(operator):
+    for action, verb in (("retire", "remove"), ("restore", "add")):
+        code, calls, _ = operator("legacy-build-account.sh", action)
+        assert code == 0
+        assert calls.strip() == (
+            f"gcloud --configuration=tsm-machledata projects {verb}-iam-policy-binding "
+            "tsmmachledata-projet "
+            "--member=serviceAccount:517094606847@cloudbuild.gserviceaccount.com "
+            "--role=roles/cloudbuild.builds.builder --condition=None"
+        )
+    assert operator("legacy-build-account.sh")[0] == 2
+    assert operator("identities.sh", "other")[0] == 2
     legacy = (ROOT / "scripts/deploy/operator/legacy-build-account.sh").read_text()
     assert "--region=global --limit=50" in legacy
+
+
+def test_mlflow_undo_keeps_the_secret_when_the_deletion_is_not_confirmed(operator):
+    # mlflow_login.py exits 1 on anything but MLflow's own "does not exist" (tested below).
+    (operator.bin / "python3").unlink()
+    (operator.bin / "python3").write_text('#!/bin/sh\necho "python3 $*" >> "$STUB_LOG"\nexit 1\n')
+    (operator.bin / "python3").chmod(0o755)
+    code, calls, out = operator("mlflow-login.sh", "undo", "https://mlflow.example")
+    assert code == 1
+    assert "mlflow_login.py undo https://mlflow.example" in calls
+    assert "gh " not in calls
+
+
+def test_mlflow_undo_deletes_the_secret_after_a_confirmed_deletion(operator):
+    (operator.bin / "python3").unlink()
+    (operator.bin / "python3").write_text('#!/bin/sh\necho "python3 $*" >> "$STUB_LOG"\n')
+    (operator.bin / "python3").chmod(0o755)
+    code, calls, out = operator("mlflow-login.sh", "undo", "https://mlflow.example")
+    assert code == 0, out
+    assert (
+        "gh secret delete MLFLOW_WEB_DEPLOY_PASSWORD --repo NoeBerdoz/poyamask --env web-site"
+        in calls
+    )
+    code, calls, out = operator(
+        "mlflow-login.sh", "undo", "https://mlflow.example", STUB_GH_404="secrets/MLFLOW"
+    )
+    assert code == 0 and "already absent" in out and "secret delete" not in calls
+
+
+# The MLflow requests of mlflow_login.py
+
+
+_MLFLOW_SPEC = importlib.util.spec_from_file_location(
+    "mlflow_login", ROOT / "scripts/deploy/operator/mlflow_login.py"
+)
+mlflow_login = importlib.util.module_from_spec(_MLFLOW_SPEC)
+sys.modules["mlflow_login"] = mlflow_login
+_MLFLOW_SPEC.loader.exec_module(mlflow_login)
+
+
+class FakeOpener:
+    def __init__(self, status=200, body=b"", content_type="application/json"):
+        self.status, self.body, self.content_type = status, body, content_type
+        self.requests = []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        if self.status != 200:
+            raise urllib.error.HTTPError(
+                request.full_url, self.status, "x", {"Content-Type": self.content_type},
+                io.BytesIO(self.body),
+            )  # fmt: skip
+        return io.BytesIO(self.body)
+
+
+def test_mlflow_delete_sends_the_request_mlflow_3_18_expects():
+    opener = FakeOpener()
+    assert mlflow_login.delete("mlflow.example", "admin-pass", opener) == "deleted"
+    request = opener.requests[0]
+    assert request.full_url == "https://mlflow.example/api/2.0/mlflow/users/delete"
+    assert request.get_method() == "DELETE"
+    assert json.loads(request.data) == {"username": "actions-web-deploy"}
+    assert request.unredirected_hdrs["Authorization"].startswith("Basic ")
+
+
+def test_mlflow_delete_counts_only_mlflows_own_answer_as_absent():
+    missing = json.dumps(
+        {
+            "error_code": "RESOURCE_DOES_NOT_EXIST",
+            "message": "User with username=actions-web-deploy not found",
+        }
+    ).encode()
+    assert mlflow_login.delete("m", "a", FakeOpener(404, missing)) == "absent"
+    for opener in (
+        FakeOpener(404, b"<html><body>404 Not Found</body></html>", "text/html"),
+        FakeOpener(404, json.dumps({"error_code": "RESOURCE_DOES_NOT_EXIST",
+                                    "message": "User with username=someone not found"}).encode()),
+        FakeOpener(404, json.dumps({"error_code": "ENDPOINT_NOT_FOUND"}).encode()),
+        FakeOpener(500, missing),
+        FakeOpener(403, b"forbidden"),
+    ):  # fmt: skip
+        with pytest.raises(mlflow_login.LoginError, match="was not confirmed") as error:
+            mlflow_login.delete("m", "a", opener)
+        assert "html" not in str(error.value) and "someone" not in str(error.value)
+    with pytest.raises(mlflow_login.LoginError, match="HTTPS origin"):
+        mlflow_login.https_origin("http://mlflow.example")
+
+
+def test_operator_scripts_are_what_the_docs_run():
+    docs = (ROOT / "docs/gcp-setup.md").read_text()
+    for command in (
+        "bash scripts/deploy/operator/identities.sh setup",
+        "bash scripts/deploy/operator/identities.sh check",
+        "bash scripts/deploy/operator/identities.sh undo",
+        "bash scripts/deploy/operator/mlflow-login.sh setup",
+        "bash scripts/deploy/operator/mlflow-login.sh undo",
+        "bash scripts/deploy/operator/legacy-build-account.sh retire",
+        "bash scripts/deploy/operator/legacy-build-account.sh restore",
+    ):
+        assert command in docs
+    section = docs[docs.index("## Code deployment from GitHub Actions") :]
+    section = section[: section.index("## Backend on Cloud Run")]
+    assert "set -e" not in section and "branches/main/protection" not in section
