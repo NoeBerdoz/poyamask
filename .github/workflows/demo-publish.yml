@@ -332,7 +332,7 @@ jobs:
       (inputs.scenario == 'publish-delivered-student' || inputs.scenario == 'publish-control-student')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: demo-publish
+    environment: model-publish
     permissions:
       contents: read
       id-token: write
@@ -430,7 +430,7 @@ jobs:
       inputs.scenario == 'publish-delivered-student'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    environment: demo-publish
+    environment: model-publish
     concurrency:
       group: hosting-poyamask
       cancel-in-progress: false

@@ -491,7 +491,7 @@ def test_dispatch_choices_and_publisher_match_the_scenarios():
     assert options == list(demo.SCENARIOS)
     publish = workflow["jobs"]["publish"]
     assert "needs.gate.outputs.verdict == 'PASS'" in publish["if"]
-    assert publish["environment"] == "demo-publish"
+    assert publish["environment"] == "model-publish"
     for name, scenario in demo.SCENARIOS.items():
         assert (f"inputs.scenario == '{name}'" in publish["if"]) == (scenario.student is not None)
     assert any("--model student --target demo" in step.get("run", "") for step in publish["steps"])

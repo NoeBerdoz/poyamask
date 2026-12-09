@@ -11,28 +11,34 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/deploy/operator/champion-gate.sh"
 OWNER = "1001"
 REPOSITORY = "2002"
-
+DEMO = "NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main"
+ROLLBACK = "NoeBerdoz/poyamask/.github/workflows/rollback.yml@refs/heads/main"
 
 GH = r"""#!/usr/bin/env python3
 import json, os, sys
 log = os.environ["STUB_LOG"]
+args = " ".join(sys.argv[1:])
 with open(log, "a") as handle:
-    handle.write("gh " + " ".join(sys.argv[1:]) + "\n")
+    handle.write("gh " + args + "\n")
     if "--input" in sys.argv:
         handle.write(sys.stdin.read())
-args = " ".join(sys.argv[1:])
 fail = os.environ.get("STUB_FAIL", "")
 if fail and fail in args:
     sys.exit(1)
+for absent in filter(None, os.environ.get("STUB_ABSENT", "").split(",")):
+    if sys.argv[1] == "api" and sys.argv[2].endswith(absent):
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
 if "--jq .owner.id" in args:
     print(os.environ["STUB_OWNER"]); sys.exit()
 if "--jq .id" in args:
     print(os.environ["STUB_REPOSITORY"]); sys.exit()
-if "/artifacts" in args:
-    print(os.environ.get("STUB_ARTIFACTS", "1")); sys.exit()
+if sys.argv[1:3] == ["variable", "get"]:
+    print(f"value-of-{sys.argv[3]}"); sys.exit()
+if "deployment-branch-policies" in args and "--jq" in args:
+    print(os.environ.get("STUB_BRANCH", "")); sys.exit()
 runs = json.loads(os.environ.get("STUB_RUNS", "{}"))
 if "workflows/demo-publish.yml/runs" in args:
-    # Two pages, as gh api --paginate prints them.
     ids = list(runs)
     print(json.dumps({"workflow_runs": [{"id": int(i)} for i in ids[:1]]}))
     print(json.dumps({"workflow_runs": [{"id": int(i)} for i in ids[1:]]}))
@@ -91,106 +97,101 @@ def condition(calls: str) -> str:
 
 
 def test_setup_pairs_each_workflow_with_its_environments(stand_ins):
-    _, calls = stand_ins("setup")
+    result, calls = stand_ins("setup")
     text = condition(calls)
-    demo = "NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main"
-    rollback = "NoeBerdoz/poyamask/.github/workflows/rollback.yml@refs/heads/main"
     assert text.startswith(
         f"assertion.repository_owner_id=='{OWNER}' && assertion.repository_id=='{REPOSITORY}' "
         "&& assertion.ref=='refs/heads/main' && assertion.event_name=='workflow_dispatch' && ("
     )
+    # Earlier runs that name demo-publish still match, behind its reviewer.
     assert (
-        f"(assertion.workflow_ref=='{demo}' && assertion.environment in "
-        "['training-gate','demo-publish'])"
+        f"(assertion.workflow_ref=='{DEMO}' && assertion.environment in "
+        "['training-gate','demo-publish','model-publish'])"
     ) in text
     assert (
-        f"(assertion.workflow_ref=='{rollback}' && assertion.environment=='demo-publish')" in text
+        f"(assertion.workflow_ref=='{ROLLBACK}' && assertion.environment=='model-publish')" in text
     )
     assert "rollback.yml@refs/heads/main' && assertion.environment in" not in text
-    assert '"reviewers": null' in calls
-    assert '"can_admins_bypass": false' in calls
     grants = [line for line in calls.splitlines() if "add-iam-policy-binding" in line]
-    assert len(grants) == 2
+    assert len(grants) == 4
     assert "objects/dvcstore/files/md5/91/c273c657759469077982e11433d87c'" in grants[0]
-    assert (
-        "startsWith('projects/_/buckets/tsmmachledata-projet-mlflow/objects/runs/web-students/models/')"
-        in grants[1]
+    assert "runs/web-students/models/')" in grants[1]
+    member = (
+        "--member=principalSet://iam.googleapis.com/projects/517094606847/locations/global/"
+        "workloadIdentityPools/github-demo/attribute.environment/model-publish"
     )
-    assert all("github-demo-gate@" in line for line in grants)
+    for account, line in zip(
+        ("github-demo-publisher@", "pii-web-deploy@"), grants[2:], strict=True
+    ):
+        assert account in line and "roles/iam.workloadIdentityUser" in line and member in line
+    assert "Done: model-publish is ready and demo-publish keeps its reviewer" in result.stdout
 
 
-def test_undo_restores_the_reviewer_the_condition_and_removes_the_grants(stand_ins):
+def test_setup_creates_model_publish_and_never_touches_demo_publish(stand_ins):
+    _, calls = stand_ins("setup")
+    writes = [line for line in calls.splitlines() if "--method" in line or "variable set" in line]
+    assert all("demo-publish" not in line for line in writes)
+    put = calls[calls.index("environments/model-publish --input -") :]
+    assert '"reviewers": null' in put and '"can_admins_bypass": false' in put
+    assert "deployment-branch-policies -f name=main -f type=branch" in calls
+    for name in ("DEMO_PUBLISH_SERVICE_ACCOUNT", "DEMO_BACKEND_URL", "WEB_DEPLOY_SERVICE_ACCOUNT"):
+        assert f"variable get {name} --repo NoeBerdoz/poyamask --env demo-publish" in calls
+        assert (
+            f"variable set {name} --repo NoeBerdoz/poyamask --env model-publish "
+            f"--body value-of-{name}"
+        ) in calls
+    # An existing main rule is not added twice.
+    _, calls = stand_ins("setup", STUB_BRANCH="main")
+    assert "-f name=main" not in calls
+
+
+def test_setup_stops_until_the_secrets_are_set_and_prints_how(stand_ins):
+    result, calls = stand_ins(
+        "setup",
+        check=False,
+        STUB_ABSENT="secrets/MLFLOW_DEMO_PUBLISH_PASSWORD,secrets/DEMO_BACKEND_TOKEN",
+    )
+    assert result.returncode == 1
+    assert "~/.config/tsm-mlflow/actions-demo-publisher.pass" in result.stderr
+    assert "--secret=pii-backend-demo-token" in result.stderr
+    assert result.stderr.count("gh secret set") == 2 and "--env model-publish" in result.stderr
+    assert "update-oidc" not in calls and "add-iam-policy-binding" not in calls
+
+
+def test_undo_deletes_model_publish_restores_the_condition_and_removes_the_grants(stand_ins):
     _, calls = stand_ins("undo")
-    assert '"reviewers": [{"type": "User", "id": 44669187}]' in calls
     assert condition(calls) == (
         f"assertion.repository_owner_id=='{OWNER}' && assertion.repository_id=='{REPOSITORY}' "
-        "&& assertion.ref=='refs/heads/main' && assertion.workflow_ref=="
-        "'NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main' "
+        f"&& assertion.ref=='refs/heads/main' && assertion.workflow_ref=='{DEMO}' "
         "&& assertion.event_name=='workflow_dispatch' "
         "&& assertion.environment in ['training-gate','demo-publish']"
     )
-    assert len([line for line in calls.splitlines() if "remove-iam-policy-binding" in line]) == 2
+    assert len([line for line in calls.splitlines() if "remove-iam-policy-binding" in line]) == 4
+    assert "--method DELETE repos/NoeBerdoz/poyamask/environments/model-publish" in calls
+    assert "environments/demo-publish --input" not in calls
+    _, calls = stand_ins("undo", STUB_ABSENT="environments/model-publish")
+    assert "--method DELETE" not in calls
+
+
+def test_runs_lists_every_page_for_the_record(stand_ins):
+    result, calls = stand_ins("runs", STUB_RUNS=json.dumps({"11": CHAMPION, "12": FLOOR}))
+    assert result.stdout.splitlines() == [
+        "11 champion",
+        "12 floor",
+        "Complete: 1 floor-based run(s); their publish jobs wait for the reviewer of demo-publish.",
+    ]
+    assert "run delete" not in calls
+
+
+@pytest.mark.parametrize("failing", ["workflows/demo-publish.yml/runs", "/runs/11/jobs"])
+def test_runs_never_reports_an_incomplete_list(stand_ins, failing):
+    result, _ = stand_ins("runs", check=False, STUB_FAIL=failing)
+    assert result.returncode == 1 and "Complete" not in result.stdout
 
 
 def test_operator_scripts_parse():
     for script in sorted((ROOT / "scripts/deploy/operator").glob("champion-*.sh")):
         subprocess.run(["bash", "-n", str(script)], check=True)
-
-
-def changes(calls: str) -> list[str]:
-    return [
-        line
-        for line in calls.splitlines()
-        if "add-iam-policy-binding" in line or "update-oidc" in line or "--method PUT" in line
-    ]
-
-
-def test_setup_refuses_while_a_floor_based_publish_run_can_be_rerun(stand_ins):
-    result, calls = stand_ins(
-        "setup", check=False, STUB_RUNS=json.dumps({"11": CHAMPION, "12": FLOOR})
-    )
-    assert result.returncode == 1
-    assert "12 floor" in result.stderr and "Nothing was changed" in result.stderr
-    assert changes(calls) == []
-    # The second page was read: the floor run was on it.
-    assert "/runs/12/jobs" in calls
-
-
-@pytest.mark.parametrize("failing", ["workflows/demo-publish.yml/runs", "/runs/11/jobs"])
-def test_setup_refuses_when_the_inventory_cannot_be_read(stand_ins, failing):
-    result, calls = stand_ins("setup", check=False, STUB_FAIL=failing)
-    assert result.returncode == 1 and "Nothing was changed" in result.stderr
-    assert changes(calls) == []
-    result, _ = stand_ins("runs", check=False, STUB_FAIL=failing)
-    assert result.returncode == 1 and "Complete" not in result.stdout
-
-
-def test_setup_goes_on_after_retirement_or_with_the_acknowledgement(stand_ins):
-    _, calls = stand_ins("setup")
-    assert len(changes(calls)) == 4
-    _, calls = stand_ins(
-        "setup", "--acknowledge-retired", STUB_RUNS=json.dumps({"12": FLOOR}), STUB_FAIL="/runs"
-    )
-    assert len(changes(calls)) == 4
-
-
-def test_runs_lists_every_page_and_marks_floor_based_runs(stand_ins):
-    result, _ = stand_ins("runs", STUB_RUNS=json.dumps({"11": CHAMPION, "12": FLOOR}))
-    assert result.stdout.splitlines() == [
-        "11 champion",
-        "12 floor",
-        "Complete: 1 floor-based publish run(s) can still be rerun.",
-    ]
-
-
-def test_retire_deletes_a_run_only_after_its_artifacts_are_kept(stand_ins):
-    result, calls = stand_ins("retire", "12", check=False, STUB_FAIL="run download")
-    assert result.returncode == 1 and "It was not deleted" in result.stderr
-    assert "run delete" not in calls
-    _, calls = stand_ins("retire", "12")
-    assert "run download 12" in calls and "run delete 12" in calls
-    _, calls = stand_ins("retire", "12", STUB_ARTIFACTS="0")
-    assert "run download" not in calls and "run delete 12" in calls
 
 
 def test_reader_check_reads_the_four_permissions_only(monkeypatch):

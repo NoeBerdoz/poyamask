@@ -139,7 +139,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.channel == 'desktop'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: demo-publish
+    environment: model-publish
     permissions:
       contents: read
       actions: read
@@ -234,7 +234,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.channel == 'web'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    environment: demo-publish
+    environment: model-publish
     concurrency:
       group: hosting-poyamask
       cancel-in-progress: false

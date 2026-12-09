@@ -760,11 +760,15 @@ def test_demo_workflow_publishes_each_channel_on_its_own_pass_without_a_reviewer
     assert "needs.gate.outputs.verdict == 'PASS'" in jobs["publish"]["if"]
     assert "needs.gate.result == 'success'" in jobs["publish"]["if"]
     assert "needs.web-gate.outputs.web_verdict == 'PASS'" in jobs["publish-web"]["if"]
-    # Only the publish jobs enter demo-publish; the gates resolve with the read-only login.
+    # Only the publish jobs enter model-publish; the gates resolve with the read-only login.
+    # No job of the new workflows names demo-publish: it keeps its reviewer for older runs.
+    for workflow in ("demo-publish.yml", "rollback.yml"):
+        for job in load(workflow)["jobs"].values():
+            assert job.get("environment") != "demo-publish"
     for name in ("revision", "gate", "web-gate"):
         assert jobs[name]["environment"] == "training-gate"
     for name in ("publish", "publish-web"):
-        assert jobs[name]["environment"] == "demo-publish"
+        assert jobs[name]["environment"] == "model-publish"
     for name in ("gate", "web-gate"):
         text = json.dumps(jobs[name])
         assert "PUBLISH" not in text and "READER_LOGIN" in text
@@ -821,7 +825,7 @@ def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
     assert inputs["channel"]["options"] == ["desktop", "web"]
     jobs = workflow["jobs"]
     for name in ("rollback-desktop", "rollback-web"):
-        assert jobs[name]["environment"] == "demo-publish"
+        assert jobs[name]["environment"] == "model-publish"
         steps = runs(jobs[name])
         assert index(steps, "champion rollback-check") <= index(steps, "champion move")
     web_steps = runs(jobs["rollback-web"])

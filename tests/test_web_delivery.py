@@ -556,7 +556,7 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_without_approval()
     ):
         assert command in runs
     assert "browser-parity.mjs" in runs and "web_delivery record" in runs
-    assert deliver["environment"] == "demo-publish"
+    assert deliver["environment"] == "model-publish"
     assert deliver["needs"] == ["revision", "web-gate"]
     assert "needs.web-gate.outputs.web_verdict == 'PASS'" in deliver["if"]
     deliver_runs = "\n".join(step.get("run", "") for step in deliver["steps"])

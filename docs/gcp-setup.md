@@ -777,12 +777,11 @@ demo_model_acl grant pii-student-demo
 
 Restrict both GitHub environments to the `main` branch with no tag rules. Turn
 off **Allow administrators to bypass configured protection rules** on
-`demo-publish` (`can_admins_bypass`). From 7 to 9 December 2026 `demo-publish`
-also required the owner's approval before each publication. Since the champion
-gate it has no required reviewer: models are promoted by the champion/challenger
-gate without a click, and the branch rule, the bypass setting and the WIF
-bindings stay. The step that removes the reviewer is in
-[Automatic promotion and rollback](#automatic-promotion-and-rollback).
+`demo-publish` (`can_admins_bypass`). `demo-publish` requires the owner's
+approval before each publication, and it keeps that reviewer after the champion
+gate: the new publishing and rollback jobs run in a separate environment,
+`model-publish`, without a reviewer
+([Automatic promotion and rollback](#automatic-promotion-and-rollback)).
 Reuse the existing repository `MLFLOW_TRACKING_URI` secret shared with
 `training.yml`. Set the demo-specific entries below.
 
@@ -929,10 +928,11 @@ project. That role is broader than one deploy: it can create, change and delete
 every Hosting site of the project, not only `poyamask`. It has no Cloud Storage
 or Cloud Run permission. We accept it because the identity is dedicated to this
 one job, has no key, and only workflow jobs that the `github-demo` provider
-accepts can impersonate it: `demo-publish.yml` or `rollback.yml` on `main`,
-dispatched by hand, in the `demo-publish` environment, with administrator bypass
-turned off. Since 9 December 2026 that environment has no required reviewer: a
-deploy follows a champion/challenger PASS or a person's rollback dispatch
+accepts can impersonate it: `demo-publish.yml` on `main`, dispatched by hand, in
+the `demo-publish` environment, which waits for the owner's approval, and, after
+the champion gate's cutover, `demo-publish.yml` or `rollback.yml` in
+`model-publish`, without a reviewer: a deploy there follows a champion/challenger
+PASS or a person's rollback dispatch. Administrator bypass is off in both
 ([Automatic promotion and rollback](#automatic-promotion-and-rollback)). The `/api/**` rewrite targets the
 public Cloud Run service by name, and the deploy only calls the Hosting API.
 
@@ -1080,36 +1080,31 @@ Code is reviewed by people and deployed after CI; models are promoted by the
 champion/challenger gate without a click; people can roll back
 ([the rules](demonstration.md#how-a-model-reaches-production-9-december-2026)).
 Run these steps once, as an operator, after the pull request merges and before
-the first dispatch. Two scripts do them, each with `setup`, `check` (read only)
-and `undo`. Nothing creates a key.
+the first dispatch. Two scripts do them. Nothing creates a key, and no run or
+evidence is deleted.
+
+**Two environments.** The new `publish`, `publish-web`, `rollback-desktop` and
+`rollback-web` jobs run in a new environment, `model-publish`: `main` only, no
+required reviewer, administrator bypass off. `demo-publish` is not changed and
+keeps the owner as required reviewer. A job rerun runs the workflow file and the
+inputs of its original run, up to 30 days after it, so a rerun of a `publish` or
+`publish-web` job from before the cutover still names `demo-publish`, runs the
+floor-based code, and still waits for the owner's approval. The provider keeps
+accepting `demo-publish` for `demo-publish.yml`, so such a rerun, once approved,
+behaves exactly as before; an unapproved one never starts. Nothing has to be
+retired, and the evidence of the earlier runs stays.
 
 | What | Change | Why |
 | --- | --- | --- |
+| `model-publish` environment (new) | `main` only, no reviewer, no administrator bypass; variables `DEMO_PUBLISH_SERVICE_ACCOUNT`, `DEMO_BACKEND_URL`, `WEB_DEPLOY_SERVICE_ACCOUNT` copied from `demo-publish`; secrets `MLFLOW_DEMO_PUBLISH_PASSWORD`, `DEMO_BACKEND_TOKEN` set from their sources | the four new jobs publish and roll back after a PASS or a person's dispatch, without a click |
+| `demo-publish` environment | none: the owner stays the required reviewer | earlier floor-based publish jobs, if rerun, still wait for the owner |
 | MLflow login `actions-champion-reader` (new), secret `MLFLOW_CHAMPION_READER_PASSWORD` in `training-gate` | `READ` on `pii-student-demo`, `pii-student-web`, `tsm-gates`, `tsm-training` | the gates resolve the champion without the publishing credentials |
 | `github-demo-gate` (`training-gate`) | GET on the teacher v1 DVC object again, GET under `runs/web-students/models/` | the desktop rule compares with teacher v1's same-job recall and p95; the web gate downloads the web champion by its generation |
-| WIF provider `github` of `github-demo` | `demo-publish.yml` in `training-gate` or `demo-publish`, `rollback.yml` in `demo-publish` only | the rollback jobs use the publishing and deploy identities; nothing else changes |
-| `demo-publish` environment | required reviewer removed; `main` only and no administrator bypass, unchanged | publication follows the gate's PASS |
+| `github-demo-publisher`, `pii-web-deploy` | `roles/iam.workloadIdentityUser` for `attribute.environment/model-publish`, in addition to `demo-publish` | the new jobs use the same identities from the new environment |
+| WIF provider `github` of `github-demo` | `demo-publish.yml` in `training-gate`, `demo-publish` or `model-publish`; `rollback.yml` in `model-publish` only | the new jobs run in `model-publish`; earlier runs still match in `demo-publish` |
 | `actions-demo-publisher` | none | its `EDIT` on both registered models lets it set aliases in MLflow 3.18 |
 
-**1. Retire earlier publish jobs that could be rerun.** A job rerun runs the
-workflow file and the inputs of its original run, up to 30 days after it. A
-`publish` or `publish-web` job from before the cutover runs the floor-based code,
-which has no champion check, and once the reviewer is gone it would no longer
-wait. The new code also refuses to publish a gate run without
-`gate_rule=champion-challenger`, but an old job runs old code. `runs` lists every
-run of the last 30 days, page by page, and marks `floor` each one with a
-`publish` or `publish-web` job and no `revision` job (it predates the champion
-gate); any failed read stops it, so an incomplete list is never shown as empty.
-Retire each `floor` run. `retire` saves the run's job list and downloads its
-artifacts to `retired-runs/<id>/`, and deletes the run only if the download
-succeeded. Link the kept evidence from NoeBerdoz/poyamask#67 before deleting.
-
-```bash
-bash scripts/deploy/operator/champion-gate.sh runs
-bash scripts/deploy/operator/champion-gate.sh retire <run-id> [<run-id>...]
-```
-
-**2. Create the read-only login.** Run as the MLflow admin. `setup` asks for the
+**1. Create the read-only login.** Run as the MLflow admin. `setup` asks for the
 admin password, a new password for the login, and then the same password for the
 GitHub secret. `check` only reads: it asks for the admin password, prints the
 login's permission on the two registered models and the two experiments (each
@@ -1120,13 +1115,27 @@ bash scripts/deploy/operator/champion-reader.sh setup "$MLFLOW_URI"
 bash scripts/deploy/operator/champion-reader.sh check "$MLFLOW_URI"
 ```
 
-**3. Grants, provider and environment.** `setup` first runs the same complete
-inventory as `runs` and stops, before any change, while a `floor` run remains or
-a read fails; pass `--acknowledge-retired` only if you retired them and a read
-keeps failing. Then it adds the two gate bindings, replaces the provider
-condition with the paired one below and removes the required reviewer, and
-prints the `check` reads. `undo` restores the reviewer, the 9 December condition
-and removes the bindings (a binding already absent is skipped).
+**2. Create `model-publish` and set its secrets.** The first `setup` creates the
+environment with its `main` rule and copies the three variables from
+`demo-publish`. Secret values cannot be read back, so it then stops and prints
+the two commands that set them from their sources: the publisher password from
+`~/.config/tsm-mlflow/actions-demo-publisher.pass` and the demo backend token
+from Secret Manager's `pii-backend-demo-token`, both without a trailing newline.
+Run them, then run `setup` again: every step is safe to repeat.
+
+```bash
+bash scripts/deploy/operator/champion-gate.sh setup
+printf %s "$(cat ~/.config/tsm-mlflow/actions-demo-publisher.pass)" |
+  gh secret set MLFLOW_DEMO_PUBLISH_PASSWORD --repo NoeBerdoz/poyamask --env model-publish
+printf %s "$(gcloud --configuration=tsm-machledata secrets versions access latest \
+  --project=tsmmachledata-projet --secret=pii-backend-demo-token)" |
+  gh secret set DEMO_BACKEND_TOKEN --repo NoeBerdoz/poyamask --env model-publish
+```
+
+**3. Grants and provider.** The second `setup` finds both secrets, then adds the
+two gate bindings and the two `model-publish` identity bindings, replaces the
+provider condition with the paired one below, and prints the `check` reads. It
+ends with `Done: model-publish is ready and demo-publish keeps its reviewer.`
 
 ```bash
 bash scripts/deploy/operator/champion-gate.sh setup
@@ -1138,17 +1147,15 @@ The provider condition becomes:
 assertion.repository_owner_id=='<owner id>' && assertion.repository_id=='<repository id>'
 && assertion.ref=='refs/heads/main' && assertion.event_name=='workflow_dispatch'
 && ((assertion.workflow_ref=='NoeBerdoz/poyamask/.github/workflows/demo-publish.yml@refs/heads/main'
-     && assertion.environment in ['training-gate','demo-publish'])
+     && assertion.environment in ['training-gate','demo-publish','model-publish'])
     || (assertion.workflow_ref=='NoeBerdoz/poyamask/.github/workflows/rollback.yml@refs/heads/main'
-        && assertion.environment=='demo-publish'))
+        && assertion.environment=='model-publish'))
 ```
 
-The environment `PUT` the script sends replaces the environment's settings, so
-its body repeats everything except the reviewer. `reviewers: null` removes the
-required-reviewer rule. The `main` branch rule is a separate resource and stays.
+The environment `PUT` the script sends for `model-publish` is:
 
 ```bash
-gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input - <<'JSON'
+gh api --method PUT repos/NoeBerdoz/poyamask/environments/model-publish --input - <<'JSON'
 {
   "wait_timer": 0,
   "prevent_self_review": false,
@@ -1159,11 +1166,16 @@ gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input -
 JSON
 ```
 
-The `check` reads must show `can_admins_bypass: false`, a `branch_policy` rule
-and no `required_reviewers` rule, the branch policy list `main`, the paired
-provider condition, and the two bindings titled `champion-gate-teacher-v1` and
-`champion-gate-web-archives`. `TEACHER_V1_OBJECT` in the script is the MD5 of
-`models/teacher-v1/model.tar.gz.dvc`.
+The `check` reads must show the paired provider condition, the two bindings
+titled `champion-gate-teacher-v1` and `champion-gate-web-archives`, the
+`model-publish` member on both identities, `model-publish` with
+`can_admins_bypass: false`, a `branch_policy` rule and no `required_reviewers`
+rule, and `demo-publish` still with its `required_reviewers` rule. `runs` lists,
+for the record, the runs of the last 30 days and marks the floor-based ones
+whose publish jobs could still be rerun behind the reviewer. `undo` deletes
+`model-publish`, removes the four bindings and restores the 9 December condition;
+it does not touch `demo-publish`. `TEACHER_V1_OBJECT` in the script is the MD5
+of `models/teacher-v1/model.tar.gz.dvc`.
 
 **4. Pin the merged revision.** The merge deploys `pii-backend-demo` after CI
 ([Code deployment from GitHub Actions](#code-deployment-from-github-actions)), so
@@ -1175,7 +1187,7 @@ The web bootstrap is `WEB_BOOTSTRAP_SHA256` in `champion.py`; the
 **Check.** No alias exists before the first promotion. Dispatch
 `publish-delivered-student`: the gates should name `pii-student-demo` v4 and
 `pii-student-web` v1 as `bootstrap` champions and record PASS with equal
-fractions, and both publishing jobs should start without a review request,
+fractions, and both publishing jobs should start in `model-publish` without a review request,
 pass their champion check and end with the `champion` alias on the new versions.
 Then dispatch `publish-control-student` and check the desktop FAIL and that
 nothing was published.
