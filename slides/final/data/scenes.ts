@@ -2,8 +2,8 @@
 // pictures need that the other data files do not hold. Every measured number of those slides
 // comes from data/distillation.ts, data/size.ts and data/build.ts, each with its source line.
 
-// The distillation scene's example sentence: a made-up person and address, as on the demo and
-// workflow slides. Nothing here is real data.
+// The distillation scene's example sentence: a made-up person and address, as on the demo
+// slide. Nothing here is real data.
 // The bar heights (0 to 1, how sure a model is that a word is personal) are an ILLUSTRATION,
 // drawn by hand to show the idea: they are not scores from our models, and the slide prints no
 // number for them. Two things are true of the real runs and the drawing keeps them:
@@ -31,6 +31,4 @@ export const DISTILL_EXAMPLE: SceneWord[] = [
 //             scoresShort is what fits today in the bars' top label without touching a bar
 //   unit      the distillation counter counts training examples, not sentences: the 50,000
 //             rows include tables and document extracts (docs/teacher.md:7), over two epochs
-//   example   the workflow's example test text while the weaker model and our student are
-//             tested: the prompt and the two predictions are made up, only the totals are logged
-export const SCENE_TEXT = { scores: 'Illustrative word scores', scoresShort: 'Illustrative', unit: 'examples', example: 'Illustrative example' }
+export const SCENE_TEXT = { scores: 'Illustrative word scores', scoresShort: 'Illustrative', unit: 'examples' }

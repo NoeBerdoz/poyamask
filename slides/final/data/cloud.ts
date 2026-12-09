@@ -21,12 +21,14 @@ export const GPU_RUNS = [
 // log recorded 35.9 h of waiting, 22.2 h of computing and 27.6 h of waiting with no GPU job computing.
 export const GPU_TIME = { computeH: 22.2, waitH: 35.9, idleWaitH: 27.6, from: '23 Nov', to: '3 Dec' }
 
-// docs/distillation.md:543-546: billing export for 2 December 20:00 to 3 December 17:00 UTC:
-// USD 7.36 gross, USD 0 net after education credits.
+// docs/distillation.md:562-567: billing export queried on 3 December at 23:31 UTC, for 2 December
+// 20:00 to 3 December 17:00 UTC: USD 7.36 gross, USD 0 net after education credits. Billing for
+// the evening QAT run was still pending then.
 export const STUDENT_PHASE_BILL = { gross: '$7.36', net: '$0' }
 
-// docs/distillation.md:507-516: a placement failure (no GPU before the worker starts) uses one
-// submission; 12 submissions at most per run, of which 3 may start a worker. One screen needed
+// docs/distillation.md:531-534: for screens and full runs, a placement failure (no GPU before the
+// worker starts) uses one submission; 12 submissions at most per run, of which 3 may start a
+// worker. Only QAT counts placement failures and worker attempts separately. One screen needed
 // six placements, the sixth on Spot (docs/distillation.md:388).
 export const PLACEMENT = { maxSubmissions: 12, maxWorkerStarts: 3, worstCase: 6 }
 

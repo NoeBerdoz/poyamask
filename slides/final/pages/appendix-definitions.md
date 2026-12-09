@@ -30,7 +30,7 @@ int8 stores most weights in 1 byte instead of 4. Norms stay in floating point. P
 T1: 1’000 public texts in four languages. T2: our own snippets of what users send. T2-dev helps us develop and runs in the gate. T2-final is read once, at the end.
 
 ### Quality gate, champion
-The gate is the CI job that tests a model before it can be published. The champion is the model the app installs today. A new model must be at least as good.
+The gate is the CI job that tests a model before it can be published. The champion is the model in use today, one for the web app and one for the laptop app. A new model must be at least as good.
 
 ### DVC, Vertex AI, MLflow
 DVC versions the data and models. Vertex AI trains them on cloud GPUs. MLflow records every run and holds the registry of published versions.
