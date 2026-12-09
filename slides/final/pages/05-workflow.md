@@ -40,7 +40,7 @@ const testset = { count: T2_DEV.values.toLocaleString('de-CH'), unit: 'test valu
 const duel = {
   title: 'The rule',
   rule: 'Both are tested on the same machine. The new model must hide at least as many values, with no more text masked by mistake.',
-  runs: [`First run / champion v${DESKTOP_DUEL.from}`, `Later run / champion v${WEAKER_DUEL.championVersion}`] as [string, string],
+  runs: [`First run, a test / champion v${DESKTOP_DUEL.from}`, `Later run / champion v${WEAKER_DUEL.championVersion}`] as [string, string],
   verdicts: ['Same file, sent again: both scores tied, all checks passed.', 'Fewer values hidden: refused.'] as [string, string],
 }
 const weakerCase = GATE_CASES.find((c) => c.id === 'degraded')!
@@ -64,14 +64,14 @@ const registry = {
 // script that checks the served page and the model files after the deploy.
 const outputs = [
   { title: 'App, on the laptop', checks: ['Signed link, SHA-256 checked'] },
-  { title: 'Web, on Firebase', chip: SITE.host, checks: ['ONNX model passed the web gate', `Chrome matched the gate on ${WEB_DUEL.parity.n} texts`, 'Script checks the served page and model files'] },
+  { title: 'Web, on Firebase', chip: SITE.host, checks: ['ONNX model also passed the gate', `Chrome gave the same result as the gate on ${WEB_DUEL.parity.n} texts`, 'A script checks the page and model files on the site'] },
 ]
 // The last card says who decides what: the gate for models, a person for code and rollbacks.
 // main is not protected (docs/gcp-setup.md, "What a run trusts"), so the card says that a person
 // merges each pull request, not that someone else reviewed it.
 const people = [
   { title: 'Models', text: 'We start each run. App and web publish by themselves if their checks pass: no one approves.' },
-  { title: 'Code', text: 'A person merges every change through a pull request. After the tests (CI) on main, servers and web page deploy by themselves.' },
+  { title: 'Code', text: 'A person merges every change through a pull request. After the tests (CI) on main, our servers and web page deploy by themselves.' },
   { title: 'Rollback', text: 'If Sentry shows a problem, a person rolls back the app or the web to an earlier version.' },
 ]
 </script>
@@ -88,11 +88,11 @@ Target time 1:10. [speaker] Block 3 starts here: a new speaker.
 Our MLOps workflow. DVC records which data and model files we used.
 [click] We train on one cloud GPU, with Vertex AI.
 [click] MLflow keeps the settings, scores and model files.
-[click] Then the gate, on our 1,080 test values. In this first run, we sent the champion's own file again. Both scores tied, and all checks passed.
+[click] Then the gate, on our 1,080 test values. First, as a test, we sent the champion's own file again. Both scores tied, and all checks passed.
 [click] Version four was in use. MLflow set the champion label on version five, the same file. No one approved it.
-[click] The laptop checks the downloaded file. The web model passed the web gate, Chrome matched it on 105 texts, and a script checks the served files.
-[click] In a later run, a weaker model hid 806 values. The champion hid 956: refused.
-[click] So we start each run, but no one approves. A person merges every code change, and it deploys after the tests. If Sentry shows a problem, a person rolls back the app or the web.
+[click] The laptop checks the downloaded file. The web model also passed the gate, Chrome gave the same result on 105 texts, and a script checks the site.
+[click] In a later run, a weaker model hid 806 values. The champion hid 956, so the weaker model was refused.
+[click] So we start each run, but no one approves. A person merges every code change, and it deploys after the tests. If Sentry shows a problem, a person rolls back.
 
 As shares of the 1,080 test values: 806 is 74.6 percent, 956 is 88.5 percent.
 If asked: why no human approval? The gate compares the new model with the model in use, on the same machine, on recall and on precision. So it cannot pass with lower scores on this test. It can still miss different people than the champion does. People merge the code that defines the gate, and a person can roll back. An approval would only repeat what the gate checks.

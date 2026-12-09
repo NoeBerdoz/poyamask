@@ -204,7 +204,7 @@ const CARDS: Record<CardId, { left: number; width: number; stems: number[]; show
   i0: { left: 72, width: 560, stems: [0, 1, 2], shows: [0, 1, 2] },
   i1: { left: sx(3) - 430, width: 860, stems: [3], shows: [3, 6] },
   i2: { left: sx(4) - 380, width: 760, stems: [4], shows: [4] },
-  i3: { left: 1208 - 744, width: 744, stems: [5, 6], shows: [5] },
+  i3: { left: 1208 - 900, width: 900, stems: [5, 6], shows: [5] },
   i4: { left: 72, width: 1136, stems: [], shows: [7] },
 }
 // a card that comes in arrives from the right; a card that goes leaves to the left
@@ -604,7 +604,7 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 }
 /* which run a duel comes from: a little larger than an eyebrow */
 .eyebrow.run {
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 0.1em;
   white-space: nowrap;
 }
