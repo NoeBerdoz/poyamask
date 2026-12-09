@@ -36,6 +36,8 @@ Every number on a slide comes from `final/data/*.ts`. Each value has a comment t
 
 The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The pages after "Questions?" are a backup still for the live demo and an appendix for readers.
 
+The closing slide carries a QR code that opens the web version, https://poyamask.web.app. It is a static file, `final/public/qr-poyamask.svg`. To write it again, run `node final/scripts/qr.mjs` from `slides/`: it uses `uqr`, which `@slidev/cli` already depends on.
+
 ```sh
 npm run dev:final     # live preview
 npm run export:final  # PDF, each slide in its final state
