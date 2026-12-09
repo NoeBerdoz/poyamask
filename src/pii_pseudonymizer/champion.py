@@ -790,12 +790,18 @@ def web_recovery(
 ) -> str | None:
     """The Hosting version to release again after a failed or cancelled web step, or None.
 
-    When the alias reached the target, the site and the alias agree. Otherwise, if the live
-    release changed during the job, the release from before the job is put back.
+    When the alias reached the target, the site and the alias agree. Otherwise the site must
+    not serve the target: if the live release changed during the job, the release from before
+    the job is put back; if it was already the target's (a retry that could not finish), the
+    release it replaced is.
     """
-    if alias == target or not before or not now:
+    if alias == target or not now:
         return None
-    return before["version"] if now.get("version") != before.get("version") else None
+    if before and now.get("version") != before.get("version"):
+        return before["version"]
+    if serving_version(now) == target and (replaced := _REPLACES.search(now.get("message", ""))):
+        return replaced[1]
+    return None
 
 
 def check_offer(record: dict) -> None:

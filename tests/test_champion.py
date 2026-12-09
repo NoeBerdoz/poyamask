@@ -689,7 +689,14 @@ def test_web_plan_refuses_a_live_release_it_cannot_read(record):
         (live(1), live(2), 1, "sites/poyamask/versions/h1"),  # released, alias not moved
         (live(1), live(2), 2, None),  # promotion complete
         (live(1), live(1), 1, None),  # failed before the release
-        (None, live(2), 1, None),  # nothing recorded before
+        (None, live(1), 1, None),  # nothing recorded before, the champion is live
+        # A retry found the target live, then could not finish: the replaced release goes back.
+        (
+            live(2, replaces="sites/poyamask/versions/h1"),
+            live(2, replaces="sites/poyamask/versions/h1"),
+            1,
+            "sites/poyamask/versions/h1",
+        ),
     ],
 )
 def test_web_recovery_puts_back_the_release_only_when_the_alias_did_not_move(
@@ -813,3 +820,39 @@ def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
     # Inputs reach the shell through the environment only.
     text = (ROOT / ".github/workflows/rollback.yml").read_text()
     assert "${{ inputs.version }}" not in text.split("env:", 1)[1].split("jobs:", 1)[1]
+
+
+def test_web_plan_command_writes_the_plan_and_refuses_an_unreadable_site(tmp_path):
+    record = tmp_path / "rollback.json"
+    record.write_text(json.dumps({"rollback_from": 1}))
+    live_file = tmp_path / "live.json"
+    live_file.write_text(json.dumps(live(1)))
+    out = tmp_path / "plan.json"
+    args = ["web-plan", "--live", str(live_file), "--target", "2", "--rollback", str(record)]
+    champion.main([*args, "--out", str(out)])
+    assert json.loads(out.read_text())["action"] == "deploy"
+    live_file.write_text("null")
+    with pytest.raises(SystemExit) as stopped:
+        champion.main([*args, "--out", str(out)])
+    assert stopped.value.code == 1
+    assert json.loads(out.read_text())["action"] == "refuse"
+
+
+def test_check_offer_needs_the_backend_settings(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEMO_BACKEND_URL", raising=False)
+    path = tmp_path / "record.json"
+    path.write_text(
+        json.dumps(
+            {
+                "channel": "desktop",
+                "registered_model": "pii-student-demo",
+                "version": 4,
+                "archive_sha256": CHAMPION_SHA,
+                "archive_generation": "7",
+                "gate_run_id": "1" * 32,
+            }
+        )
+    )
+    with pytest.raises(SystemExit) as stopped:
+        champion.main(["check-offer", "--record", str(path)])
+    assert stopped.value.code == 1
