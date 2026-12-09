@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""A stand-in for the gcloud commands of scripts/deploy/deploy-backend.sh.
+
+State in $STUB_STATE (JSON): the serving revision, the candidate and its tag. Behaviour from
+environment variables set by tests/test_deploy.py. Every call is appended to $STUB_LOG.
+"""
+
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state_path = Path(os.environ["STUB_STATE"])
+state = json.loads(state_path.read_text())
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write("gcloud " + " ".join(args) + "\n")
+
+
+def save():
+    state_path.write_text(json.dumps(state))
+
+
+def revision_spec(name):
+    env = [{"name": "A", "value": "1"}, {"name": "T", "valueFrom": {"secretKeyRef": {"name": "s"}}}]
+    if name == "svc-2" and os.environ.get("CANDIDATE_ENV_DIFFERS"):
+        env = env[:1]
+    return {"serviceAccountName": "runtime@p", "containers": [{"env": env}]}
+
+
+def flag(name):
+    for arg in args:
+        if arg.startswith(f"--{name}="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+joined = " ".join(args)
+if "run services describe" in joined:
+    traffic = [{"percent": 100, "revisionName": state["serving"]}]
+    if state.get("tag"):
+        traffic.append({"tag": "candidate", "revisionName": state["tag"], "url": "https://cand.test"})
+    print(json.dumps({"status": {"url": "https://live.test", "traffic": traffic}}))
+elif "run revisions describe" in joined:
+    name = args[args.index("describe") + 1]
+    labels = {"commit-sha": os.environ.get("CANDIDATE_LABEL", "")} if name == "svc-2" else {}
+    print(json.dumps({"metadata": {"labels": labels}, "spec": revision_spec(name)}))
+elif "run deploy" in joined:
+    if os.environ.get("FAIL_DEPLOY"):
+        sys.exit(1)
+    state["tag"] = "svc-2"
+    save()
+elif "run services update-traffic" in joined:
+    target = flag("to-revisions")
+    if target == "svc-1=100" and int(state.get("restore_failures", 0)) > 0:
+        state["restore_failures"] -= 1
+        save()
+        sys.exit(1)
+    if target:
+        state["serving"] = target.removesuffix("=100")
+    if flag("remove-tags"):
+        state["tag"] = None
+    save()
+    if target == "svc-2=100" and os.environ.get("KILL_ON_PROMOTE"):
+        os.kill(os.getppid(), signal.SIGTERM)
+elif "secrets versions access" in joined:
+    print("stub-demo-token", end="")
+else:
+    sys.exit(f"unexpected gcloud call: {joined}")

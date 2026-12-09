@@ -9,13 +9,16 @@ between that commit and the commit to deploy, or when nothing is recorded.
     python3 scripts/deploy/plan.py serving-revision <service.json>
     python3 scripts/deploy/plan.py live-release <site> <out.json>       (HOSTING_ACCESS_TOKEN)
     python3 scripts/deploy/plan.py decide --repo <git dir> --commit <sha> --event <name>
-        [--force] --revision <service>=<revision.json> ... --release <release.json>
+        [--force] [--main <ref>] --revision <service>=<revision.json> ... --release <release.json>
+    python3 scripts/deploy/plan.py served-archive <site origin>
     python3 scripts/deploy/plan.py same-runtime --repo <git dir> --gate <sha> --commit <sha>
 
 `serving-revision` prints the revision that gets all the traffic of a `gcloud run services
 describe` JSON. `live-release` writes the live release of the site. `decide` prints the
-`key=value` lines of the job outputs. `same-runtime` refuses a site deploy whose browser
-runtime differs from the one the model's web gate ran with.
+`key=value` lines of the job outputs; `--main` is a freshly fetched `origin/main`.
+`served-archive` prints the SHA-256 of the web model the live site serves, from its
+`src/approved.js`. `same-runtime` refuses a site deploy whose browser runtime differs from the
+one the model's web gate ran with.
 """
 
 from __future__ import annotations
@@ -147,6 +150,35 @@ def live_release(site: str, token: str, api: str = HOSTING_API) -> dict:
     }
 
 
+# "archiveSha256: '<hex>'" in the src/approved.js that web/hosting.mjs writes.
+APPROVED_ARCHIVE = re.compile(r"^  archiveSha256: '([0-9a-f]{64})',$", re.MULTILINE)
+
+
+def approved_archive(module: str) -> str:
+    """The archive SHA-256 that a hosted src/approved.js names, exactly once."""
+    found = APPROVED_ARCHIVE.findall(module)
+    if len(found) != 1:
+        raise PlanError("The live src/approved.js does not name one archive SHA-256")
+    return found[0]
+
+
+def served_archive(origin: str) -> str:
+    """The archive SHA-256 of the web model the live site serves now."""
+    if not re.fullmatch(r"https://[a-z0-9.-]+", origin):
+        raise PlanError("Invalid site origin")
+    request = urllib.request.Request(
+        f"{origin}/src/approved.js", headers={"Cache-Control": "no-cache"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            module = reply.read(64 * 1024).decode("utf-8")
+    except urllib.error.HTTPError as error:
+        raise PlanError(f"get /src/approved.js: HTTP {error.code}") from None
+    except (OSError, ValueError):
+        raise PlanError("get /src/approved.js: request failed") from None
+    return approved_archive(module)
+
+
 # The decision
 
 
@@ -158,10 +190,12 @@ class Decision:
 
 
 class Git:
-    """The questions the decision asks the repository. HEAD is the head of main."""
+    """The questions the decision asks the repository. `main` names the head of main, fetched
+    just before the decision, so that a newer deployed commit is always known."""
 
-    def __init__(self, repo: Path):
+    def __init__(self, repo: Path, main: str = "origin/main"):
         self.repo = repo
+        self.main = main
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -172,8 +206,8 @@ class Git:
         return self._run("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
 
     def on_main(self, commit: str) -> bool:
-        """Whether the commit is the checked-out main head or one of its ancestors."""
-        return self.known(commit) and self.is_ancestor(commit, "HEAD")
+        """Whether the commit is the head of main or one of its ancestors."""
+        return self.known(commit) and self.is_ancestor(commit, self.main)
 
     def is_ancestor(self, older: str, newer: str) -> bool:
         result = self._run("merge-base", "--is-ancestor", older, newer)
@@ -193,15 +227,21 @@ def decide(
 ) -> Decision:
     """Whether to deploy `commit` to a target that runs `recorded`.
 
-    `rollback` (a dispatch) may deploy a commit older than the recorded one. A run started by
-    another workflow never does: CI runs can finish out of order.
+    `rollback` (a dispatch) may deploy a commit older than the recorded one, or replace a
+    recorded commit that is not on main. A run started by another workflow never does: CI runs
+    can finish out of order, and code that main does not know is a reason to stop.
     """
     if force:
         return Decision(True, "forced by the dispatch", recorded)
     if recorded is None:
         return Decision(True, "no deployed commit is recorded", None)
     if not git.on_main(recorded):
-        return Decision(True, f"the recorded commit {recorded} is not in main's history", recorded)
+        if not rollback:
+            raise PlanError(
+                f"{target} runs {recorded}, which is not on main. Deploy by hand with a "
+                "dispatch once you know what it runs"
+            )
+        return Decision(True, f"the recorded commit {recorded} is not on main", recorded)
     if recorded == commit:
         return Decision(False, "this commit is already deployed", recorded)
     if not rollback and git.is_ancestor(commit, recorded):
@@ -269,8 +309,11 @@ def main(argv: list[str] | None = None) -> None:
     deciding.add_argument("--commit", required=True)
     deciding.add_argument("--event", required=True)
     deciding.add_argument("--force", action="store_true")
+    deciding.add_argument("--main", default="origin/main")
     deciding.add_argument("--revision", action="append", default=[])
     deciding.add_argument("--release", type=Path, required=True)
+    served = commands.add_parser("served-archive")
+    served.add_argument("origin")
     runtime = commands.add_parser("same-runtime")
     runtime.add_argument("--repo", type=Path, required=True)
     runtime.add_argument("--gate", required=True)
@@ -299,7 +342,7 @@ def main(argv: list[str] | None = None) -> None:
                 decisions = plan(
                     args.commit,
                     recorded,
-                    Git(args.repo),
+                    Git(args.repo, args.main),
                     force=args.force,
                     rollback=args.event == "workflow_dispatch",
                 )
@@ -307,6 +350,8 @@ def main(argv: list[str] | None = None) -> None:
                 if target := os.environ.get("GITHUB_STEP_SUMMARY"):
                     with open(target, "a", encoding="utf-8") as handle:
                         handle.write(summary(args.commit, decisions))
+            case "served-archive":
+                print(served_archive(args.origin))
             case "same-runtime":
                 git = Git(args.repo)
                 for commit in (args.gate, args.commit):

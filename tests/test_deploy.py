@@ -3,10 +3,13 @@
 import importlib.util
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -233,9 +236,43 @@ def test_a_dispatch_rolls_back_to_an_older_commit():
     assert decide("pii-backend-public", C, changes, commit=B, rollback=True).deploy is False
 
 
-def test_a_recorded_commit_outside_main_counts_as_unknown():
-    unknown = decide("site", "d" * 40)
-    assert unknown.deploy is True and "not in main's history" in unknown.reason
+def test_a_recorded_commit_outside_main_stops_an_automatic_run():
+    with pytest.raises(plan.PlanError, match="not on main. Deploy by hand"):
+        decide("site", "d" * 40)
+    # A dispatch replaces it.
+    replaced = decide("site", "d" * 40, rollback=True)
+    assert replaced.deploy is True and "is not on main" in replaced.reason
+
+
+def test_the_git_questions_use_the_fetched_main(repo):
+    path, first, second, third = repo
+    git(path, "branch", "fetched-main", second)
+    fetched = plan.Git(path, "fetched-main")
+    assert fetched.on_main(first) and fetched.on_main(second)
+    assert not fetched.on_main(third)
+
+
+def test_the_served_archive_is_read_from_the_live_approved_module(monkeypatch):
+    digest = "c" * 64
+    module = (
+        "// The approved browser model, written by web/stage-hosting.mjs for the hosted site.\n\n"
+        f"export const APPROVED = {{\n  archiveSha256: '{digest}',\n  files: {{}},\n}};\n"
+    )
+    assert plan.approved_archive(module) == digest
+    for bad in ("", module + module, module.replace(digest, "abc")):
+        with pytest.raises(plan.PlanError, match="one archive SHA-256"):
+            plan.approved_archive(bad)
+    seen = {}
+
+    def answer(request, timeout):
+        seen["url"] = request.full_url
+        return io.BytesIO(module.encode())
+
+    monkeypatch.setattr(plan.urllib.request, "urlopen", answer)
+    assert plan.served_archive("https://poyamask.web.app") == digest
+    assert seen["url"] == "https://poyamask.web.app/src/approved.js"
+    with pytest.raises(plan.PlanError, match="Invalid site origin"):
+        plan.served_archive("http://poyamask.web.app")
 
 
 def test_the_plan_needs_a_full_commit_on_main():
@@ -294,6 +331,7 @@ def test_decide_reads_the_recorded_commits_and_prints_the_outputs(repo, tmp_path
     release.write_text(json.dumps({"message": f"pii-student-web v1. commit {second}. Run"}))
     code, out, err = run_cli(
         "decide", "--repo", str(path), "--commit", third, "--event", "workflow_run",
+        "--main", "main",
         "--revision", f"pii-backend-public={public}", "--revision", f"pii-backend-demo={demo}",
         "--release", str(release),
     )  # fmt: skip
@@ -303,13 +341,14 @@ def test_decide_reads_the_recorded_commits_and_prints_the_outputs(repo, tmp_path
     release.write_text("{}")
     code, out, _ = run_cli(
         "decide", "--repo", str(path), "--commit", third, "--event", "workflow_run", "--force",
+        "--main", "main",
         "--revision", f"pii-backend-public={public}", "--revision", f"pii-backend-demo={demo}",
         "--release", str(release),
     )  # fmt: skip
     assert out.splitlines() == ["backends=pii-backend-public pii-backend-demo", "site=true"]
     code, _, err = run_cli(
         "decide", "--repo", str(path), "--commit", "f" * 40, "--event", "workflow_run",
-        "--release", str(release),
+        "--main", "main", "--release", str(release),
     )  # fmt: skip
     assert code == 1 and "not on main" in err
 
@@ -401,8 +440,65 @@ def test_deploy_jobs_order_environment_and_permissions():
     assert runs.index("pii-backend-public") < runs.index("pii-backend-demo")
     assert "deploy-backend.sh" in runs
     site_steps = json.dumps(site["steps"])
-    for needed in ("fetch-current", "same-runtime", "./workflow/.github/actions/deploy-site"):
+    for needed in (
+        "live-release",
+        "served-archive",
+        "fetch-current",
+        "--served-sha256",
+        "same-runtime",
+        "./code/.github/actions/deploy-site",
+        "expect-release",
+    ):
         assert needed in site_steps
+    # A code deployment never chooses a model.
+    assert "WEB_MODEL_SHA256" not in (ROOT / ".github/workflows/deploy.yml").read_text()
+
+
+def test_one_commit_supplies_everything_a_deploy_runs():
+    jobs = load(".github/workflows/deploy.yml")["jobs"]
+    check = jobs["changes"]["steps"][0]
+    # The first step uses the workflow file and the GitHub API only.
+    assert "uses" not in check
+    for needed in (
+        "ci_passed",
+        "merged_pr",
+        "compare/$sha...$GITHUB_SHA",
+        '"$RUN_SHA" != "$GITHUB_SHA"',
+    ):
+        assert needed in check["run"]
+    expected = {
+        "changes": "${{ steps.commit.outputs.sha }}",
+        "backends": "${{ needs.changes.outputs.commit }}",
+        "site": "${{ needs.changes.outputs.commit }}",
+    }
+    for name, job in jobs.items():
+        checkouts = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout")]
+        assert [step["with"]["ref"] for step in checkouts] == [expected[name]], name
+        assert [step["with"]["path"] for step in checkouts] == ["code"], name
+        for step in job["steps"]:
+            assert not step.get("uses", "").startswith("./") or step["uses"].startswith("./code/")
+            assert "workflow/scripts" not in step.get("run", "")
+    # Nothing authenticates before the check and the checkout of that commit.
+    steps = jobs["changes"]["steps"]
+    first_auth = next(i for i, s in enumerate(steps) if "auth" in s.get("uses", ""))
+    assert first_auth > 1 and "python3 code/" not in json.dumps(steps[:first_auth])
+
+
+def test_both_hosting_writers_share_one_concurrency_group():
+    deploy = load(".github/workflows/deploy.yml")["jobs"]["site"]
+    publish = load(".github/workflows/demo-publish.yml")["jobs"]["publish-web"]
+    assert (
+        deploy["concurrency"]
+        == publish["concurrency"]
+        == {
+            "group": "hosting-poyamask",
+            "cancel-in-progress": "false",
+        }
+    )
+    # publish-web releases only a revision that passed CI on main, with its own deploy steps.
+    first = publish["steps"][0]
+    assert "ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success" in first["run"]
+    assert publish["permissions"] == {"contents": "read", "actions": "read", "id-token": "write"}
 
 
 def test_backend_deploy_is_staged_and_keeps_the_service_settings():
@@ -413,15 +509,175 @@ def test_backend_deploy_is_staged_and_keeps_the_service_settings():
     assert '--service-account="$RUNTIME_ACCOUNT"' in deploy
     for setting in ("--set-env-vars", "--update-env-vars", "--set-secrets", "--update-secrets"):
         assert setting not in script
-    # The candidate is probed before the traffic moves, and the live URL after it.
+    # The candidate is probed before the traffic moves to it by name, the live URL after.
     assert (
         script.index('probe "$CANDIDATE_URL"')
-        < script.index("--to-latest")
+        < script.index('--to-revisions="$CANDIDATE=100"')
         < script.index('probe "$URL"')
     )
+    assert "--to-latest" not in script
     assert "/api/answer" not in script.replace("never /api/answer", "")
     assert "/models/demo/latest" in script and "add-mask" in script
     assert "set -x" not in script
+
+
+# The backend deploy against stand-ins for gcloud and curl
+
+
+SCRIPT = ROOT / "scripts/deploy/deploy-backend.sh"
+STUBS = ROOT / "tests/fixtures/deploy"
+OFFER = '{"version": 3, "sha256": "' + "a" * 64 + '"}'
+
+
+@pytest.fixture
+def backend(tmp_path):
+    if not all(shutil.which(tool) for tool in ("bash", "jq", "git", "python3")):
+        pytest.skip("needs bash, jq, git and python3")
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
+        "--allow-empty", "-m", "x")  # fmt: skip
+    sha = git(source, "rev-parse", "HEAD")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for stub in ("gcloud", "curl"):
+        shutil.copy(STUBS / stub, bin_dir / stub)
+        (bin_dir / stub).chmod(0o755)
+
+    def deploy(service="pii-backend-public", restore_failures=0, **env):
+        state = tmp_path / "state.json"
+        state.write_text(
+            json.dumps({"serving": "svc-1", "tag": None, "restore_failures": restore_failures})
+        )
+        log = tmp_path / "calls.log"
+        log.write_text("")
+        summary = tmp_path / "summary.md"
+        summary.write_text("")
+        environment = (
+            os.environ
+            | {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "STUB_STATE": str(state),
+                "STUB_LOG": str(log),
+                "GCP_PROJECT": "p",
+                "GCP_REGION": "r",
+                "BUILD_SERVICE_ACCOUNT": "builder@p",
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "CANDIDATE_LABEL": sha,
+                "RETRY_SECONDS": "0",
+            }
+            | env
+        )
+        result = subprocess.run(
+            ["bash", str(SCRIPT), service, sha, str(source)],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return SimpleNamespace(
+            code=result.returncode,
+            out=result.stdout + result.stderr,
+            state=json.loads(state.read_text()),
+            log=log.read_text(),
+            summary=summary.read_text(),
+        )
+
+    return deploy
+
+
+def test_a_good_candidate_gets_all_the_traffic_by_name(backend):
+    result = backend()
+    assert result.code == 0, result.out
+    assert result.state["serving"] == "svc-2" and result.state["tag"] is None
+    assert "--to-revisions=svc-2=100 --remove-tags=candidate" in result.log
+    assert "--no-traffic --tag candidate" in result.log
+    assert "--service-account=runtime@p" in result.log
+    assert "`pii-backend-public`: `svc-2` (was `svc-1`)" in result.summary
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"CANDIDATE_TIMINGS": "404"}, "the candidate svc-2 failed its probe"),
+        ({"FAIL_DEPLOY": "1"}, "the build or the deploy failed"),
+        ({"CANDIDATE_LABEL": "b" * 40}, "does not carry commit-sha"),
+        ({"CANDIDATE_ENV_DIFFERS": "1"}, "environment or secrets differ"),
+    ],
+)
+def test_a_failure_before_promotion_leaves_the_old_revision(backend, env, message):
+    result = backend(**env)
+    assert result.code == 1
+    assert message in result.out
+    assert result.state == {"serving": "svc-1", "tag": None, "restore_failures": 0}
+    assert "checked: svc-1 serves 100 %" in result.out
+    assert "--to-revisions=svc-2=100" not in result.log
+
+
+def test_a_failed_live_probe_puts_the_traffic_back_and_checks_it(backend):
+    result = backend(LIVE_TIMINGS="404")
+    assert result.code == 1
+    assert "the live service failed its probe" in result.out
+    assert result.state["serving"] == "svc-1"
+    assert "checked: svc-1 serves 100 %" in result.out
+
+
+def test_a_restore_is_retried_until_the_old_revision_serves(backend):
+    result = backend(restore_failures=1, LIVE_TIMINGS="404")
+    assert result.code == 1
+    assert "the traffic update to svc-1 failed (attempt 1)" in result.out
+    assert result.state["serving"] == "svc-1"
+    assert "checked: svc-1 serves 100 %" in result.out
+
+
+def test_a_failed_restore_says_what_serves_and_how_to_restore(backend):
+    result = backend(restore_failures=10, LIVE_TIMINGS="404")
+    assert result.code == 1
+    assert result.state["serving"] == "svc-2"
+    assert "checked:" not in result.out
+    assert 'could not be put back on svc-1. Observed: [{"revisionName":"svc-2"' in result.out
+    assert "--to-revisions=svc-1=100" in result.out.split("Restore it by hand:")[1]
+
+
+def test_a_cancellation_after_promotion_restores_the_old_revision(backend):
+    result = backend(KILL_ON_PROMOTE="1")
+    assert result.code == 130
+    assert "cancelled or timed out during promoted" in result.out
+    assert result.state["serving"] == "svc-1"
+    assert "checked: svc-1 serves 100 %" in result.out
+
+
+def test_the_demo_offer_must_match_and_the_token_stays_out_of_the_logs(backend):
+    result = backend("pii-backend-demo")
+    assert result.code == 0, result.out
+    assert f"offer 200 3 {'a' * 64}" in result.out
+    lines = [line for line in result.out.splitlines() if "stub-demo-token" in line]
+    assert lines == ["::add-mask::stub-demo-token"]
+    assert "stub-demo-token" not in result.log and "(config on stdin)" in result.log
+    changed = backend(
+        "pii-backend-demo", CANDIDATE_OFFER='{"version": 4, "sha256": "' + "a" * 64 + '"}'
+    )
+    assert changed.code == 1 and changed.state["serving"] == "svc-1"
+
+
+@pytest.mark.parametrize(
+    "offer",
+    [
+        '{"version": null, "sha256": "<b>ECHO</b>"}',
+        '{"version": 0, "sha256": "' + "a" * 64 + '"}',
+        '{"version": 2.5, "sha256": "' + "a" * 64 + '"}',
+        '{"version": 3, "sha256": "ABC"}',
+        "not json ECHO",
+    ],
+)
+def test_an_invalid_demo_offer_stops_before_any_change(backend, offer):
+    result = backend("pii-backend-demo", OLD_OFFER=offer)
+    assert result.code == 1
+    assert "does not offer a valid model (got 200 invalid)" in result.out
+    assert "ECHO" not in result.out
+    assert "run deploy" not in result.log and "update-traffic" not in result.log
 
 
 def test_both_deploys_of_the_site_share_one_composite_action():
@@ -434,3 +690,5 @@ def test_both_deploys_of_the_site_share_one_composite_action():
     deliver = load(".github/workflows/demo-publish.yml")["jobs"]["publish-web"]
     used = [step for step in deliver["steps"] if "deploy-site" in step.get("uses", "")]
     assert len(used) == 1 and used[0]["with"]["commit"] == "${{ needs.gate.outputs.revision }}"
+    assert used[0]["uses"] == "./approved/.github/actions/deploy-site"
+    assert "--expect-release" in runs and "inputs.expect-release" in json.dumps(action)

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""A stand-in for the curl calls of scripts/deploy/deploy-backend.sh: the timings and the offer.
+
+The live URL answers as the serving revision of $STUB_STATE; the candidate URL as svc-2.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+url = args[-1]
+state = json.loads(Path(os.environ["STUB_STATE"]).read_text())
+config = sys.stdin.read() if "--config" in args else ""
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write("curl " + " ".join(args) + (" (config on stdin)" if config else "") + "\n")
+revision = "svc-2" if url.startswith("https://cand.test") else state["serving"]
+
+if url.endswith("/api/timings"):
+    body = args[args.index("--data") + 1]
+    status = "422" if '"x"' in body else "204"
+    if revision == "svc-2" and os.environ.get(f"{'CANDIDATE' if 'cand' in url else 'LIVE'}_TIMINGS"):
+        status = os.environ[f"{'CANDIDATE' if 'cand' in url else 'LIVE'}_TIMINGS"]
+    print(status, end="")
+elif url.endswith("/models/demo/latest"):
+    if "Bearer stub-demo-token" not in config:
+        print("\n401", end="")
+        sys.exit(0)
+    offers = {"svc-1": os.environ.get("OLD_OFFER", '{"version": 3, "sha256": "' + "a" * 64 + '"}')}
+    offers["svc-2"] = os.environ.get("CANDIDATE_OFFER", offers["svc-1"])
+    print(offers[revision] + "\n200", end="")
+else:
+    sys.exit(f"unexpected curl call: {args}")

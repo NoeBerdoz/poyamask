@@ -423,45 +423,60 @@ def publish_second(setup, tmp_path):
     return digest, run_id, version
 
 
-def test_current_publication_is_the_newest_version_the_gate_still_approves(setup, tmp_path):
+def test_a_code_deploy_keeps_the_served_model_and_never_chooses_one(setup, tmp_path):
     first_run = setup.record_gate()
     first, _ = setup.publish(first_run)
     digest, second_run, second = publish_second(setup, tmp_path)
-    current = web.current_publication(setup.client, params=setup.params)
-    assert current == {
+    # The site serves the first archive: a newer approved version does not replace it.
+    served = web.served_publication(setup.client, setup.digest, params=setup.params)
+    assert served == {
         "registered_model": "pii-student-web",
-        "version": int(second.version),
-        "archive_sha256": digest,
-        "archive_uri": f"gs://test-bucket/{web.object_name(digest)}",
+        "version": int(first.version),
+        "archive_sha256": setup.digest,
+        "archive_uri": f"gs://test-bucket/{web.object_name(setup.digest)}",
         "archive_generation": "7",
-        "gate_run_id": second_run,
+        "gate_run_id": first_run,
         "gate_git_sha": "a" * 40,
+        "champion": False,
     }
-    pinned = web.current_publication(setup.client, setup.digest, params=setup.params)
-    assert pinned["version"] == int(first.version)
-    # A web gate that no longer shows its evidence takes its version out of the choice.
+    assert web.served_publication(setup.client, digest, params=setup.params)["version"] == int(
+        second.version
+    )
+    # A web gate that no longer shows its evidence stops the deploy of the archive it gated.
     setup.client.set_tag(second_run, "web.browser_parity", "104/105")
-    current = web.current_publication(setup.client, params=setup.params)
-    assert current["version"] == int(first.version)
-    with pytest.raises(web.WebDeliveryError, match="WEB_MODEL_SHA256"):
-        web.current_publication(setup.client, digest, params=setup.params)
-    setup.client.set_tag(first_run, "web.browser_parity", "104/105")
-    with pytest.raises(web.WebDeliveryError, match="No approved pii-student-web version"):
-        web.current_publication(setup.client, params=setup.params)
-    with pytest.raises(web.WebDeliveryError, match="must be a SHA-256"):
-        web.current_publication(setup.client, "abc", params=setup.params)
+    with pytest.raises(web.WebDeliveryError, match="no approved pii-student-web version"):
+        web.served_publication(setup.client, digest, params=setup.params)
+    with pytest.raises(web.WebDeliveryError, match="no approved pii-student-web version"):
+        web.served_publication(setup.client, "b" * 64, params=setup.params)
+    with pytest.raises(web.WebDeliveryError, match="SHA-256 of the archive"):
+        web.served_publication(setup.client, "abc", params=setup.params)
+
+
+def test_the_champion_alias_must_name_the_served_archive(setup, tmp_path):
+    first, _ = setup.publish(setup.record_gate())
+    digest, _, second = publish_second(setup, tmp_path)
+    setup.client.set_registered_model_alias(web.REGISTRY_MODEL, "champion", first.version)
+    served = web.served_publication(setup.client, setup.digest, params=setup.params)
+    assert served["champion"] is True
+    with pytest.raises(web.WebDeliveryError, match=f"champion alias of pii-student-web names "
+                       f"version {first.version}. Nothing was deployed"):  # fmt: skip
+        web.served_publication(setup.client, digest, params=setup.params)
+    setup.client.set_registered_model_alias(web.REGISTRY_MODEL, "champion", second.version)
+    assert web.served_publication(setup.client, digest, params=setup.params)["champion"] is True
 
 
 def test_fetch_current_downloads_the_registered_bytes_and_records_their_files(setup, tmp_path):
     _, published = setup.publish(setup.record_gate())
     out, record = tmp_path / "site" / "web.tar.gz", tmp_path / "record.json"
-    written = web.fetch_current(setup.client, out, record, params=setup.params)
+    written = web.fetch_current(setup.client, out, record, setup.digest, params=setup.params)
     assert web.sha256_file(out) == setup.digest
     assert json.loads(record.read_text()) == written
     assert written["files"] == published["files"]
     assert {key: written[key] for key in published} == published
     with pytest.raises(web.WebDeliveryError, match="exists"):
-        web.fetch_current(setup.client, tmp_path / "other.tar.gz", record, params=setup.params)
+        web.fetch_current(
+            setup.client, tmp_path / "other.tar.gz", record, setup.digest, params=setup.params
+        )
 
 
 def test_fetch_published_still_needs_the_file_list(setup, tmp_path):
@@ -498,7 +513,7 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_after_one_approval
         assert command in deliver_runs
     # Staging, the dry run, the deploy and the live check: the action deploy.yml shares.
     assert any(
-        step.get("uses") == "./workflow/.github/actions/deploy-site" for step in deliver["steps"]
+        step.get("uses") == "./approved/.github/actions/deploy-site" for step in deliver["steps"]
     )
     accounts = [
         step["with"]["service_account"]

@@ -331,18 +331,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: demo-publish
+    # The site job of deploy.yml writes to Hosting in the same group: one writer at a time.
+    concurrency:
+      group: hosting-poyamask
+      cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
       id-token: write
     defaults:
       run:
         working-directory: approved
     steps:
+      - name: Require a successful CI push run on main for the approved revision
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.gate.outputs.revision }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISION&event=push&branch=main&status=success&per_page=1" --jq .total_count)
+          [ "$passed" != 0 ] ||
+            { echo "::error::DEMO_REV $REVISION has no successful CI run on main."; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.gate.outputs.revision }}
           path: approved
           persist-credentials: false
+      - name: Require the shared site deploy at the approved revision
+        run: |
+          test -f .github/actions/deploy-site/action.yml ||
+            { echo "::error::Set DEMO_REV to a main commit that includes the code deployment."; exit 1; }
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -386,14 +404,9 @@ jobs:
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-published \
             "$RUNNER_TEMP/web-publication.json" .pipeline/web-published/student-web.tar.gz
-      # The workflow's own copy of the shared deploy steps, run on the approved revision's code.
-      - uses: actions/checkout@v7
-        with:
-          path: workflow
-          persist-credentials: false
-          sparse-checkout: .github/actions
+      # The approved revision's own deploy steps: one commit for the code and the steps.
       - name: Stage, deploy and check the site
-        uses: ./workflow/.github/actions/deploy-site
+        uses: ./approved/.github/actions/deploy-site
         with:
           directory: approved
           record: ${{ runner.temp }}/web-publication.json

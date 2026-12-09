@@ -24,6 +24,12 @@ inputs:
   access-token:
     description: OAuth access token of the Hosting deploy identity
     required: true
+  expect-release:
+    description: >-
+      The live release the caller read the served model from. The deploy refuses to start if
+      another release is live. Empty for no check.
+    required: false
+    default: ''
   evidence-name:
     description: Name of the uploaded evidence artifact
     required: true
@@ -65,12 +71,15 @@ runs:
         RECORD: ${{ inputs.record }}
         COMMIT: ${{ inputs.commit }}
         HOSTING_ACCESS_TOKEN: ${{ inputs.access-token }}
+        EXPECT_RELEASE: ${{ inputs.expect-release }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         mkdir -p .pipeline/web-deploy-evidence
         cp "$RECORD" .pipeline/web-deploy-evidence/web-publication.json
-        # "commit <sha>" records the code the site runs: deploy.yml reads it back.
-        node web/deploy-hosting.mjs --publication "$RECORD" \
+        expect=(); [ -z "$EXPECT_RELEASE" ] || expect=(--expect-release "$EXPECT_RELEASE")
+        # "commit <sha>" records the code the site runs: deploy.yml reads it back. If the live
+        # check fails, the command releases the earlier version again and fails.
+        node web/deploy-hosting.mjs --publication "$RECORD" "${expect[@]}" \
           --message "commit $COMMIT. Actions run $RUN_URL" \
           --served-out .pipeline/web-deploy-evidence/served.json
         python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"

@@ -17,7 +17,8 @@ this order:
 The code deployment (.github/workflows/deploy.yml) redeploys the site with new code and the
 model that is already published:
 
-    python -m pii_pseudonymizer.web_delivery fetch-current --record <out> --out <archive>
+    python -m pii_pseudonymizer.web_delivery fetch-current --served-sha256 <live archive>
+        --record <out> --out <archive>
 
 `export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
 the committed export code and the documented variant (int8 weights, one scale per output
@@ -25,8 +26,8 @@ column, float compute). `score` scores that exact archive on frozen T2-dev with 
 Runtime at graph optimization `basic`, the path the browser runs. `record` applies WEB_RULE
 and records the verdict in the gate experiment. `publish` registers a PASS archive in
 `pii-student-web` after the human approval, and `fetch-published` gives the deploy job the
-exact registered bytes. `fetch-current` finds the newest version the gate still approves, with
-the same checks as `publish`, and downloads it. docs/browser-detection.md explains the rule.
+exact registered bytes. `fetch-current` finds the version of the archive the live site serves,
+rechecks it as `publish` does, and downloads it. docs/browser-detection.md explains the rule.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ from pii_pseudonymizer.demo_students import DELIVERED
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 REGISTRY_MODEL = "pii-student-web"
+# The alias the model workflow points at the version a channel must serve, when it exists.
+CHAMPION_ALIAS = "champion"
 CHANNEL = "web"
 PROFILE = "demonstration"
 STUDENT = DELIVERED
@@ -872,46 +875,73 @@ def _deliverable(client, policy, version) -> dict | None:
     }
 
 
-def current_publication(client, wanted_sha256: str | None = None, params: Path = PARAMS) -> dict:
-    """The newest approved version of pii-student-web, or the approved one with this SHA-256.
+def _champion(client):
+    """The version the `champion` alias of pii-student-web names, or None without the alias."""
+    from mlflow.exceptions import MlflowException
 
-    The site serves this version. A version that fails its checks is skipped and named in the
-    log by number only; when none passes, nothing is deployed.
+    try:
+        return client.get_model_version_by_alias(REGISTRY_MODEL, CHAMPION_ALIAS)
+    except MlflowException as exc:
+        # MLflow answers INVALID_PARAMETER_VALUE "Registered model alias ... not found."
+        if exc.error_code == "INVALID_PARAMETER_VALUE" and "not found" in str(exc.message):
+            return None
+        raise
+
+
+def served_publication(client, served_sha256: str, params: Path = PARAMS) -> dict:
+    """The approved pii-student-web version of the archive the live site serves.
+
+    A code deployment never chooses a model: it keeps the one the site serves, after checking
+    that a version of pii-student-web registered it and that its web gate still approves it,
+    with the checks of `publish`. When the registry has a `champion` alias, it must name that
+    same archive. Anything else stops the deployment.
     """
     from pii_pseudonymizer import registry
 
-    if wanted_sha256 is not None and not _SHA256.fullmatch(wanted_sha256):
-        raise WebDeliveryError("WEB_MODEL_SHA256 must be a SHA-256")
+    if not _SHA256.fullmatch(served_sha256 or ""):
+        raise WebDeliveryError("Pass the SHA-256 of the archive the live site serves")
     try:
         policy = registry._approved_policy(params, PROFILE)
     except registry.PublicationError as exc:
         raise WebDeliveryError(str(exc)) from None
+    found = None
     token = None
-    while True:
+    while found is None:
         versions = client.search_model_versions(
             f"name = '{REGISTRY_MODEL}'", order_by=["version_number DESC"], page_token=token
         )
         for version in versions:
-            if wanted_sha256 is not None and version.tags.get("model_sha256") != wanted_sha256:
+            if version.tags.get("model_sha256") != served_sha256:
                 continue
             if found := _deliverable(client, policy, version):
-                return found
+                break
             print(f"Skipped {REGISTRY_MODEL} version {version.version}: its checks failed.")
         token = versions.token
         if not token:
             break
-    pinned = " with the SHA-256 of WEB_MODEL_SHA256" if wanted_sha256 else ""
-    raise WebDeliveryError(
-        f"No approved {REGISTRY_MODEL} version{pinned}. Publish one with demo-publish.yml"
-    )
+    if found is None:
+        raise WebDeliveryError(
+            f"The live site serves archive {served_sha256}, which no approved "
+            f"{REGISTRY_MODEL} version registers. Nothing was deployed. Publish the model "
+            "with demo-publish.yml"
+        )
+    champion = _champion(client)
+    if champion is not None and champion.tags.get("model_sha256") != served_sha256:
+        raise WebDeliveryError(
+            f"The live site serves archive {served_sha256}, but the {CHAMPION_ALIAS} alias of "
+            f"{REGISTRY_MODEL} names version {champion.version}. Nothing was deployed. Deliver "
+            "the champion to the site with the model workflow first"
+        )
+    found["champion"] = champion is not None
+    return found
 
 
 def fetch_current(
-    client, out: Path, record: Path, wanted_sha256: str | None = None, params: Path = PARAMS
+    client, out: Path, record: Path, served_sha256: str, params: Path = PARAMS
 ) -> dict:
     """Download the version the site serves and write its publication record, files included."""
     _new_file(record)
-    publication = current_publication(client, wanted_sha256, params)
+    publication = served_publication(client, served_sha256, params)
     manifest = _download(publication, out)
     publication["files"] = manifest["files"]
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -954,7 +984,7 @@ def main(argv: list[str] | None = None) -> None:
     current = commands.add_parser("fetch-current", help="download the version the site serves")
     current.add_argument("--record", type=Path, required=True)
     current.add_argument("--out", type=Path, required=True)
-    current.add_argument("--sha256", default="", help="the approved archive to serve, if pinned")
+    current.add_argument("--served-sha256", required=True, help="the archive the site serves")
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -995,17 +1025,19 @@ def main(argv: list[str] | None = None) -> None:
             case "fetch-published":
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
             case "fetch-current":
-                publication = fetch_current(_client(), args.out, args.record, args.sha256 or None)
+                publication = fetch_current(_client(), args.out, args.record, args.served_sha256)
                 _append(
                     "GITHUB_STEP_SUMMARY",
                     "\n".join(
                         [
-                            "## Published web model",
+                            "## Web model the site keeps serving",
                             "",
                             f"- Version: `models:/{REGISTRY_MODEL}/{publication['version']}`",
                             f"- Archive SHA-256: `{publication['archive_sha256']}`",
                             f"- Web gate run: `{publication['gate_run_id']}`",
                             f"- Web gate commit: `{publication['gate_git_sha']}`",
+                            "- Champion alias: "
+                            + ("names this archive" if publication["champion"] else "not set"),
                         ]
                     ),
                 )
