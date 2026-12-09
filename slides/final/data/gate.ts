@@ -1,12 +1,18 @@
-// The MLOps workflow slide and the appendix: the quality gate in the demonstration (goal O5), rehearsed on 5 and 6 December.
-// Source: the public evidence comment on issue #67, "Rehearsal with the students, 5 and
-// 6 December" (github.com/NoeBerdoz/poyamask/issues/67#issuecomment-7461271732),
-// table rows 1 to 4 and its last two paragraphs. Each run is a public GitHub Actions run.
-// The same numbers: docs/demonstration.md lines 3, 69, 131 and 185.
+// The MLOps workflow slide and the appendix: the quality gate in the demonstration (goal O5).
+// Two rules, one after the other:
+//   - from 4 to 9 December, a fixed floor and a person's approval (rehearsed on 5 and 6
+//     December; GATE_CASES, DOWNLOAD_FAIL and DEMO_FLOOR below are that history);
+//   - since 9 December (NoeBerdoz/poyamask#184), the champion/challenger gate without approval
+//     (CHAMPION_RUN and the duels at the end of this file).
+// Source of the history: the public evidence comment on issue #67, "Rehearsal with the students,
+// 5 and 6 December" (github.com/NoeBerdoz/poyamask/issues/67#issuecomment-7461271732), table
+// rows 1 to 4 and its last two paragraphs. Each run is a public GitHub Actions run.
 import type { Count } from './util'
 
-// The frozen demonstration floor: params.yaml:190 min_recall "837/1080" (77.50 %,
-// docs/demonstration.md:3). A model passes when its exact T2-dev recall is at least this.
+// The frozen demonstration floor: params.yaml:190 min_recall "837/1080" (77.50 %). Until
+// 9 December a model passed when its exact T2-dev recall was at least this. It no longer decides
+// a publication; it stays in params.yaml for the training pipeline's own check
+// (docs/demonstration.md, "Why the floor was not enough").
 export const DEMO_FLOOR: Count = { n: 837, of: 1080 }
 
 export type GateCase = {
@@ -20,7 +26,9 @@ export type GateCase = {
 
 export const GATE_CASES: GateCase[] = [
   // Scenario 1, run 47454047655: "teacher v1 epoch 1, demonstration recall: FAIL - 806/1080,
-  // publication skipped". docs/demonstration.md:69.
+  // publication skipped". The same 806/1080 in its other floor runs: 47412169102 (4 December),
+  // 47699124064 (6 December) and 47905791906 (7 December), each gate.log "demonstration recall:
+  // FAIL - 806/1080". It has not run against the champion yet.
   { id: 'degraded', model: 'Weaker model (teacher, after 1 epoch)', result: 'refused', recall: { n: 806, of: 1080 }, why: 'recall under the floor', run: '47454047655' },
   // Scenario 2, run 47456065842: "T2-dev evaluation: FAIL - no T2-dev evaluation results for
   // checkpoint in this job, publication skipped".
@@ -39,3 +47,57 @@ export const ALERT_DONE = false
 
 // "Installed versions without a passing gate: 0 of 2." (same comment, paragraph after the table)
 export const INSTALLS_WITHOUT_PASS: Count = { n: 0, of: 2 }
+
+// ---------- since 9 December 2026: the champion/challenger gate, without approval ----------
+// docs/demonstration.md, "How a model reaches production (9 December 2026)": each channel
+// scores the challenger and its own champion (the MLflow alias `champion`) in the same job and
+// decides with exact fractions; equality passes; on PASS the publish job registers the
+// challenger and moves the alias, without a click. People review code and can roll back
+// (.github/workflows/rollback.yml).
+
+// The first publication without a click: Actions run 48298624542, 9 December 2026, on main
+// 116e95d (NoeBerdoz/poyamask#184), scenario publish-delivered-student. Evidence: the run's
+// artifacts demo-gate-evidence, web-gate-evidence and web-deploy-evidence.
+export const CHAMPION_RUN = '48298624542'
+
+// Desktop channel (pii-student-demo), demo-gate-evidence/gate.log of that run:
+//   "champion recall: PASS - challenger 956/1080 >= champion 956/1080"
+//   "champion character precision: PASS - challenger 12063/12754 >= champion 12063/12754"
+// on an AMD EPYC 7763 runner (onednn, reduced range; runtime.json). The challenger was the
+// delivered student published again, the very archive of the champion (a450a8ca...), so the
+// same-job counts are equal. Champion: version 4 (bootstrap, champion.json); the publish job
+// logged "pii-student-demo@champion -> 5". The same file finds 954/1,080 on an Apple silicon
+// laptop (data/champion.ts CHAMPION_ON_MAC): int8 counts move with the CPU, so both are scored
+// in one job.
+export const DESKTOP_DUEL = {
+  challenger: { n: 956, of: 1080 } as Count,
+  champion: { n: 956, of: 1080 } as Count,
+  charPrecision: { n: 12063, of: 12754 } as Count,
+  model: 'pii-student-demo',
+  from: 4,
+  to: 5,
+}
+
+// Web channel (pii-student-web), web-gate-evidence/web-gate.json of that run: the ONNX archive
+// exported in CI and the web champion (version 1, bootstrap, de0e0f83...) scored in the same job
+// with native ONNX Runtime 1.32.0 (basic): "challenger 952/1080 >= champion 952/1080",
+// "challenger 12019/12688 >= champion 12019/12688", "154729303 bytes <= 155555553 bytes",
+// "105/105 texts with equal labelled spans, ORT Web 1.31.1 vs native 1.32.0 at basic". Published
+// as models:/pii-student-web/2; web-deploy-evidence/served.json: the live site serves its four
+// model files with the recorded SHA-256. Never compared with the PyTorch champion.
+export const WEB_DUEL = {
+  challenger: { n: 952, of: 1080 } as Count,
+  champion: { n: 952, of: 1080 } as Count,
+  charPrecision: { n: 12019, of: 12688 } as Count,
+  parity: { n: 105, of: 105 } as Count,
+  sizeBytes: 154729303,
+  maxSizeBytes: 155555553,
+  model: 'pii-student-web',
+  from: 1,
+  to: 2,
+}
+
+// The control student under the new rule: not run yet. docs/demonstration.md, scenario 4: on
+// the laptop it finds 895/1,080 against the champion's 954/1,080, so it would be refused. On
+// 7 December it passed the 837 floor and was published.
+export const CONTROL_ON_MAC = { control: { n: 895, of: 1080 } as Count, champion: { n: 954, of: 1080 } as Count }
