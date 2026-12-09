@@ -14,7 +14,7 @@ const GREY = 'color-mix(in srgb, var(--ink) 30%, var(--paper))'
 const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status === 'met' ? 'var(--ink)' : GREY))
 </script>
 
-<p class="eyebrow">Keeping personal data on the laptop</p>
+<p class="eyebrow">Keeping personal data on your device</p>
 
 # Thank you. Questions?
 
@@ -88,5 +88,5 @@ Target time 0:05. [speaker] Block 4 ends here.
 
 The herd is home. Thank you. We are happy to take your questions.
 
-The QR code opens poyamask.web.app, the web version. The model runs in the browser. The browser replaces the values it finds and sends the resulting text. A missed value can still go through, so use made-up data. The model is about 155 MB: use Wi-Fi.
+The QR code opens poyamask.web.app, the app of the demo. The model runs in the browser. The browser replaces the values it finds and sends the resulting text. A missed value can still go through, so use made-up data. The model is about 155 MB: use Wi-Fi.
 -->
