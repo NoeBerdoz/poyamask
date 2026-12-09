@@ -23,6 +23,14 @@ export const ARCHIVE_FILES = ['labels.json', 'model.onnx', 'onnx-student.json', 
 export const PAGE_FILES = { model: 'model.onnx', tokenizer: 'tokenizer.json', labels: 'labels.json' };
 // The files served under /models/<archive SHA-256>/.
 export const SERVED_FILES = [...Object.values(PAGE_FILES), 'tokenizer_config.json'].sort();
+// pdf.js's worker as pdfjs-dist 6.5.438 ships it, and as stage-hosting.mjs serves it once
+// patched: an embedded TrueType font flagged symbolic, with no MacRoman, MacExpert or WinAnsi
+// base encoding, is read as WinAnsiEncoding (as files.read_text does) instead of MacRoman.
+export const PDFJS_WORKER = {
+  path: '/pdfjs/pdf.worker.min.mjs',
+  vendorSha256: '1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa',
+  servedSha256: 'fe8c147443ac33825b71b635865779ab0d2c401434d5502af4d3d74c246e1464',
+};
 const SHA256 = /^[0-9a-f]{64}$/;
 
 export class Refused extends Error {}

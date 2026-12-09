@@ -7,10 +7,12 @@ from pathlib import Path
 from docx import Document
 from docx.table import Table
 from pypdf import PdfReader
-from pypdf.generic import DictionaryObject, NameObject
+from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 
 FILE_TYPES = ["pdf", "txt", "docx", "csv"]
-SYMBOLIC = 4  # the Symbolic flag of a font descriptor
+SYMBOLIC = 4  # the Symbolic and Nonsymbolic flags of a font descriptor
+NONSYMBOLIC = 32
+PDFJS_BASE_ENCODINGS = {"/MacRomanEncoding", "/MacExpertEncoding", "/WinAnsiEncoding"}
 
 
 def _read_docx(data: bytes) -> str:
@@ -30,43 +32,88 @@ def _decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")  # what Excel writes on Windows
 
 
-def _symbolic_truetype_as_winansi(resources, seen: set[int]) -> None:
-    """Read the embedded TrueType fonts flagged symbolic, with no Encoding and no ToUnicode, as
-    WinAnsiEncoding, in these resources and those of their forms.
+def _resolved(value):
+    """The object a value refers to, or None for a missing or dangling reference."""
+    return value.get_object() if value is not None else None
+
+
+def _symbolic_truetype_as_winansi(font) -> None:
+    """Read an embedded TrueType font flagged symbolic, with no ToUnicode and no base encoding
+    that pdf.js uses for it, as WinAnsiEncoding, as the staged pdf.js does.
 
     Windows embeds a symbol-encoded subset of a font such as Arial this way: byte 0xE9 draws "é".
     pypdf would read it as StandardEncoding ("Ø") and pdf.js as MacRomanEncoding ("È"); the
-    browser version stages pdf.js to read it as WinAnsiEncoding too (web/stage-hosting.mjs).
+    browser version stages pdf.js to read it as WinAnsiEncoding (web/stage-hosting.mjs). pdf.js
+    takes a base encoding only if it is MacRomanEncoding, MacExpertEncoding or WinAnsiEncoding,
+    and reads a font flagged both symbolic and nonsymbolic that has Differences as nonsymbolic.
     """
-    resources = resources.get_object() if resources is not None else None
-    if not isinstance(resources, DictionaryObject) or id(resources) in seen:
+    font = _resolved(font)
+    if not isinstance(font, DictionaryObject) or font.get("/Subtype") != "/TrueType":
         return
-    seen.add(id(resources))
-    fonts = resources.get("/Font")
-    for font in fonts.get_object().values() if fonts is not None else []:
-        font = font.get_object()
-        descriptor = font.get("/FontDescriptor")
-        descriptor = descriptor.get_object() if descriptor is not None else {}
-        if (
-            font.get("/Subtype") == "/TrueType"
-            and "/Encoding" not in font
-            and "/ToUnicode" not in font
-            and int(descriptor.get("/Flags", 0)) & SYMBOLIC
-            and any(key in descriptor for key in ("/FontFile", "/FontFile2", "/FontFile3"))
-        ):
-            font[NameObject("/Encoding")] = NameObject("/WinAnsiEncoding")
-    xobjects = resources.get("/XObject")
-    for xobject in xobjects.get_object().values() if xobjects is not None else []:
-        xobject = xobject.get_object()
-        if xobject.get("/Subtype") == "/Form":
-            _symbolic_truetype_as_winansi(xobject.get("/Resources"), seen)
+    descriptor = _resolved(font.get("/FontDescriptor"))
+    if not isinstance(descriptor, DictionaryObject) or "/ToUnicode" in font:
+        return
+    flags = _resolved(descriptor.get("/Flags"))
+    if not isinstance(flags, (int, float)) or not int(flags) & SYMBOLIC:
+        return
+    if not any(key in descriptor for key in ("/FontFile", "/FontFile2", "/FontFile3")):
+        return
+    encoding = _resolved(font.get("/Encoding"))
+    has_differences = False
+    if isinstance(encoding, DictionaryObject):
+        base = _resolved(encoding.get("/BaseEncoding"))
+        differences = _resolved(encoding.get("/Differences"))
+        has_differences = isinstance(differences, ArrayObject) and any(
+            isinstance(_resolved(entry), NameObject) for entry in differences
+        )
+    else:
+        base = encoding
+    usable_base = isinstance(base, NameObject) and base in PDFJS_BASE_ENCODINGS
+    if usable_base or (int(flags) & NONSYMBOLIC and has_differences):
+        return
+    if isinstance(encoding, DictionaryObject):
+        encoding = DictionaryObject(encoding)  # a copy: other fonts may share the dictionary
+        encoding[NameObject("/BaseEncoding")] = NameObject("/WinAnsiEncoding")
+        font[NameObject("/Encoding")] = encoding
+    else:
+        font[NameObject("/Encoding")] = NameObject("/WinAnsiEncoding")
+
+
+def _fix_fonts(resources, seen: set[int]) -> None:
+    """Apply _symbolic_truetype_as_winansi to the fonts of these resources and of their forms.
+    A malformed font or resource is left as it is: this never makes the text unreadable."""
+    try:
+        resources = _resolved(resources)
+        if not isinstance(resources, DictionaryObject) or id(resources) in seen:
+            return
+        seen.add(id(resources))
+        fonts = _resolved(resources.get("/Font"))
+        xobjects = _resolved(resources.get("/XObject"))
+    except Exception:
+        return
+    for font in fonts.values() if isinstance(fonts, DictionaryObject) else []:
+        try:
+            _symbolic_truetype_as_winansi(font)
+        except Exception:
+            continue
+    for xobject in xobjects.values() if isinstance(xobjects, DictionaryObject) else []:
+        try:
+            xobject = _resolved(xobject)
+            if isinstance(xobject, DictionaryObject) and xobject.get("/Subtype") == "/Form":
+                _fix_fonts(xobject.get("/Resources"), seen)
+        except Exception:
+            continue
 
 
 def _read_pdf(data: bytes) -> str:
     pages = PdfReader(BytesIO(data)).pages
     seen: set[int] = set()
     for page in pages:
-        _symbolic_truetype_as_winansi(page.get("/Resources"), seen)
+        try:
+            resources = page.get("/Resources")
+        except Exception:
+            continue
+        _fix_fonts(resources, seen)
     # NFC composes an "e" and a combining accent into "é", as the prompt has it.
     return unicodedata.normalize("NFC", "\n".join(page.extract_text() for page in pages))
 

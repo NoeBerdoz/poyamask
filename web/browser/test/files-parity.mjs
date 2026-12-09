@@ -9,8 +9,8 @@
 // differs. The one tolerated difference is a space that pypdf keeps at the end of a PDF line.
 // The fixtures of the browser's own limits must fail with the expected error, the page must
 // be cross-origin isolated, and a PDF read with a 1 ms deadline must stop. The accented names
-// of the accent fixtures must read "Noé", composed, and never "È": pdf.js read the
-// symbol-encoded font of symbol-font-accents.pdf as MacRomanEncoding, "NoÈ".
+// of the accent fixtures must read "Zoé", composed, and never "È": pdf.js read the
+// symbol-encoded font of symbol-font-accents.pdf as MacRomanEncoding, "ZoÈ".
 //
 // Usage (from web/browser, after node ../stage-hosting.mjs ...):
 //   node test/files-parity.mjs [--site ../.hosting] [--fixtures fixtures/files] [--port 8742]
@@ -73,7 +73,7 @@ function firstDifference(a, b) {
   return `first difference at code point ${i}: python ${around(x)}, browser ${around(y)}`;
 }
 
-const ACCENT_FIXTURES = ['symbol-font-accents.pdf', 'decomposed-accents.pdf'];
+const ACCENT_FIXTURES = ['symbol-font-accents.pdf', 'symbol-font-differences.pdf', 'decomposed-accents.pdf'];
 
 // pypdf keeps the space before a line break that pdf.js drops.
 const withoutLineEndSpaces = (text) => text.replace(/ +\n/g, '\n');
@@ -92,8 +92,8 @@ function report(results) {
   else fail(`FAIL   deadline: ${deadline}`);
   for (const name of ACCENT_FIXTURES) {
     const text = results[name]?.text ?? '';
-    if (text.includes('Noé Exemple') && !text.includes('È')) console.log(`OK     ${name}: "Noé", not "NoÈ"`);
-    else fail(`FAIL   ${name}: expected "Noé Exemple" and no "È", got ${JSON.stringify(text.slice(0, 40))}`);
+    if (text.includes('Zoé Exemple') && !text.includes('È')) console.log(`OK     ${name}: "Zoé", not "ZoÈ"`);
+    else fail(`FAIL   ${name}: expected "Zoé Exemple" and no "È", got ${JSON.stringify(text.slice(0, 40))}`);
   }
   for (const [name, want] of Object.entries(expected)) {
     const got = results[name] ?? { error: 'no result' };

@@ -13,9 +13,10 @@
 // names them (hosting.mjs). Any difference stops the deploy. --dry-run stops after that check
 // and lists what would be uploaded. A deploy reads an OAuth access token from
 // HOSTING_ACCESS_TOKEN (the job's Workload Identity Federation token) and never prints it.
-// After the release, the command fetches the live page, src/approved.js and the four model
-// files, and checks them: index.html against the staged page, approved.js and the archive
-// files against the record, tokenizer_config.json against its pin. Errors name a fixed
+// After the release, the command fetches the live page, src/approved.js, the four model
+// files and pdf.js's worker, and checks them: index.html against the staged page, approved.js
+// and the archive files against the record, tokenizer_config.json and the worker against
+// their pins. Errors name a fixed
 // operation and an HTTP status, never a response body.
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
@@ -23,7 +24,7 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 import { APPROVED } from './browser/src/approved.js';
-import { approvedModule, checkRecord, Refused, sha256Bytes, verifyStaged, WEB } from './hosting.mjs';
+import { approvedModule, checkRecord, PDFJS_WORKER, Refused, sha256Bytes, verifyStaged, WEB } from './hosting.mjs';
 
 const API = 'https://firebasehosting.googleapis.com/v1beta1';
 
@@ -168,9 +169,10 @@ async function deploy(site, config, staged, message, apiBase) {
 }
 
 /**
- * Fetch the live page, src/approved.js and the four model files, and check them: index.html
- * byte for byte against the staged one, approved.js against the record, the three archive
- * files against the record and tokenizer_config.json against its pin.
+ * Fetch the live page, src/approved.js, the four model files and pdf.js's worker, and check
+ * them: index.html byte for byte against the staged one, approved.js against the record, the
+ * three archive files against the record, tokenizer_config.json and the worker against their
+ * pins.
  */
 async function verifyLive(origin, record, folder, attempts = 6) {
   const base = origin.replace(/\/$/, '');
@@ -205,7 +207,16 @@ async function verifyLive(origin, record, folder, attempts = 6) {
         }
         served[name] = digest;
       }
-      return { origin: base, archive_sha256: record.archive_sha256, index_sha256: stagedIndex, files: served, attempts: attempt };
+      const worker = sha256Bytes(await get(PDFJS_WORKER.path));
+      if (worker !== PDFJS_WORKER.servedSha256) throw new Refused(`${PDFJS_WORKER.path} differs from its pin.`);
+      return {
+        origin: base,
+        archive_sha256: record.archive_sha256,
+        index_sha256: stagedIndex,
+        files: served,
+        pdfjs_worker_sha256: worker,
+        attempts: attempt,
+      };
     } catch (error) {
       lastError = error;
       if (attempt < attempts) await new Promise((done) => setTimeout(done, Number(args['retry-ms']) * attempt));

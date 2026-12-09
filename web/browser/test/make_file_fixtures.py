@@ -14,7 +14,9 @@ It writes:
 - japanese-and-latin.pdf: Helvetica lines and a CJK font with the predefined UniJIS-UCS2-H CMap;
 - symbol-font-accents.pdf: accented names in an embedded TrueType font flagged symbolic, with no
   Encoding and no ToUnicode, as Windows embeds a symbol-encoded subset of Arial (pdf.js read
-  "Noé" as "NoÈ" before web/stage-hosting.mjs patched it);
+  "Zoé" as "ZoÈ" before web/stage-hosting.mjs patched it);
+- symbol-font-differences.pdf: the same with an Encoding that has only Differences, which
+  pdf.js also reads on WinAnsiEncoding;
 - decomposed-accents.pdf: names typed as a letter and a combining accent, rendered by typst;
 - lease-utf16.docx: lease.docx with its XML parts in UTF-16 (little- and big-endian);
 - the limits of the browser version, which the desktop app does not have: wide-span.docx,
@@ -86,7 +88,7 @@ HELVETICA_STREAM = (
 ).encode("latin-1")
 
 
-ACCENTS = ["Nom : Noé Exemple", "Accents : é è à ü ö ç É", "Ville : Genève, Zürich, Françoise"]
+ACCENTS = ["Nom : Zoé Exemple", "Accents : é è à ü ö ç É", "Ville : Genève, Zürich, Françoise"]
 
 
 def run(paragraph, text):
@@ -259,9 +261,9 @@ def symbol_font() -> bytes:
     return struct.pack(">IHHHH", 0x10000, len(tables), 0, 0, 0) + directory + body
 
 
-def symbol_font_accents() -> bytes:
-    """ACCENTS in symbol_font(), flagged symbolic, with no Encoding and no ToUnicode: the bytes
-    are WinAnsiEncoding, as the font's (3,0) cmap draws them."""
+def symbol_font_accents(encoding: bytes = b"") -> bytes:
+    """ACCENTS in symbol_font(), flagged symbolic, with this Encoding entry and no ToUnicode:
+    the bytes are WinAnsiEncoding, as the font's (3,0) cmap draws them."""
     content = b"\n".join(
         b"BT /F1 12 Tf 20 %d Td (%s) Tj ET" % (160 - 20 * i, line.encode("cp1252"))
         for i, line in enumerate(ACCENTS)
@@ -275,7 +277,8 @@ def symbol_font_accents() -> bytes:
             b"/Resources<</Font<</F1 5 0 R>>>>>>",
             stream(content),
             b"<</Type/Font/Subtype/TrueType/BaseFont/AAAAAA+ExempleSymbol/FirstChar 32"
-            b"/LastChar 255/Widths[%s]/FontDescriptor 6 0 R>>" % b" ".join([b"600"] * 224),
+            b"/LastChar 255/Widths[%s]%s/FontDescriptor 6 0 R>>"
+            % (b" ".join([b"600"] * 224), encoding),
             b"<</Type/FontDescriptor/FontName/AAAAAA+ExempleSymbol/Flags 4"
             b"/FontBBox[0 -200 1000 800]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700"
             b"/StemV 80/FontFile2 7 0 R>>",
@@ -367,6 +370,9 @@ def main(folder: Path) -> None:
         "lease.docx": lease(),
         "japanese-and-latin.pdf": japanese_and_latin(),
         "symbol-font-accents.pdf": symbol_font_accents(),
+        "symbol-font-differences.pdf": symbol_font_accents(
+            b"/Encoding<</Type/Encoding/Differences[65/A]>>"
+        ),
         "decomposed-accents.pdf": typst_pdf(unicodedata.normalize("NFD", "\n\n".join(ACCENTS))),
     }
     files["lease-utf16.docx"] = utf16(files["lease.docx"])

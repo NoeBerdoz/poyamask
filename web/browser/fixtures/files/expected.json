@@ -4,8 +4,9 @@
   "letter-with-table.docx": "Lausanne, le 2 décembre 2026\nMadame Élise Exemple\nChemin des Fictions 12\nRéférence :\tBX-2026-17\nÉcrivez à elise.exemple@example.ch avant le 15 janvier.\nPoste\tMontant\tPayé\nLoyer\t1 850 CHF\toui\nnon\nCharges\t220 CHF\toui\nnon\nTotal pour Paul Fictif\tTotal pour Paul Fictif\t2 070 CHF\nau 1er février\nFin de la page\nSignature : Marc Modèle",
   "lease.docx": "Contrat de bail\nLocataire\tPaul Fictif\nAVS\t756.9876.5432.10\n\nFin",
   "japanese-and-latin.pdf": "Locataire : Yamada Hanako\n山田 花子\n東京都港区 1-2-3\nLoyer : 1 850 CHF",
-  "symbol-font-accents.pdf": "Nom : Noé Exemple\nAccents : é è à ü ö ç É\nVille : Genève, Zürich, Françoise",
-  "decomposed-accents.pdf": "Nom : Noé Exemple\nAccents : é è à ü ö ç É\nVille : Genève, Zürich, Françoise",
+  "symbol-font-accents.pdf": "Nom : Zoé Exemple\nAccents : é è à ü ö ç É\nVille : Genève, Zürich, Françoise",
+  "symbol-font-differences.pdf": "Nom : Zoé Exemple\nAccents : é è à ü ö ç É\nVille : Genève, Zürich, Françoise",
+  "decomposed-accents.pdf": "Nom : Zoé Exemple\nAccents : é è à ü ö ç É\nVille : Genève, Zürich, Françoise",
   "lease-utf16.docx": "Contrat de bail\nLocataire\tPaul Fictif\nAVS\t756.9876.5432.10\n\nFin",
   "letter-with-table.pdf": "Lausanne, le 2 décembre 2026\nMadame Élise Exemple\nChemin des Fictions 12\nRéférence : BX-2026-17\nÉcrivez à elise.exemple@example.ch avant le 15 janvier.\nPoste Montant Payé\nLoyer 1 850 CHF oui\nnonCharges 220 CHF\nTotal pour Paul Fictif 2 070 CHF\nau 1er février\nFin de la page\nSignature : Marc Modèle",
   "wide-span.docx": {
