@@ -19,6 +19,9 @@ from pii_pseudonymizer import gate, operating_points, registry, tracking
 from pii_pseudonymizer.model_identity import verify_archive
 from pii_pseudonymizer.results import RESULT_COLUMNS, replace_rows
 
+# The publisher's current-champion check. The fixture stands it in; one test runs it.
+REQUIRE_CURRENT = registry._require_current_champion
+
 
 def _fixture_archive():
     target = io.BytesIO()
@@ -167,6 +170,8 @@ def publication(tmp_path, monkeypatch):
     registered_models = ("pii-student", "pii-student-demo")
     for name in registered_models:
         client.create_registered_model(name)
+    # The current-champion check has its own test below.
+    monkeypatch.setattr(registry, "_require_current_champion", lambda *args: None)
 
     def record_gate(
         profile="release",
@@ -196,6 +201,12 @@ def publication(tmp_path, monkeypatch):
                 f"quality_gate.{profile}.{key}": value
                 for key, value in config["quality_gate"][profile].items()
             },
+            # The demo channel's gate is the champion/challenger rule (champion.py).
+            **(
+                {"gate_rule": "champion-challenger", "gate_channel": "desktop"}
+                if profile == "demonstration"
+                else {}
+            ),
             **(extra_params or {}),
         }.items():
             client.log_param(run_id, key, value)
@@ -408,6 +419,16 @@ def test_demo_cli_refuses_teacher_with_an_actual_gate_pass(
             "gate T2-dev SHA-256 differs",
         ),
         ({"extra_tags": {"params_sha256": "b" * 64}}, "release", "differs from the approved file"),
+        (
+            {"profile": "demonstration", "extra_params": {"gate_rule": "floor"}},
+            "demo",
+            "requires a champion/challenger desktop gate run",
+        ),
+        (
+            {"profile": "demonstration", "extra_params": {"gate_channel": "web"}},
+            "demo",
+            "requires a champion/challenger desktop gate run",
+        ),
     ],
 )
 def test_refuses_unsuitable_gate_without_creating_version(publication, options, target, message):
@@ -683,3 +704,27 @@ def test_int8_publication_binds_archive_gate_selection_and_parent_run(publicatio
     p.client.set_tag(gate_id, "export.selection_sha256", "0" * 64)
     with pytest.raises(registry.PublicationError, match="locked export and training run"):
         registry._verify_published_version(p.client, version, policy)
+
+
+def test_every_demo_publication_checks_the_current_champion_first(publication, monkeypatch):
+    from pii_pseudonymizer import champion
+
+    p = publication
+    calls = []
+
+    def stale(client, channel, gate_run_id, params):
+        calls.append((channel, gate_run_id))
+        raise champion.ChampionError("this gate scored v4. Run the gate again")
+
+    monkeypatch.setattr(registry, "_require_current_champion", REQUIRE_CURRENT)
+    monkeypatch.setattr(champion, "check_current", stale)
+    gate = p.record_gate("demonstration")
+    with pytest.raises(registry.PublicationError, match="Run the gate again"):
+        p.publish(gate, "demo", model="teacher")
+    assert calls == [("desktop", gate)]
+    assert not p.client.search_model_versions()
+    assert not p.bucket.uploads
+    # The release target is not a demo channel and has no champion check.
+    calls.clear()
+    p.publish(p.record_gate(), "release")
+    assert calls == []
