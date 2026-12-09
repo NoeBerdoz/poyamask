@@ -257,9 +257,13 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 
 .as-sent { margin: 0; font-size: var(--fs-small); text-align: right; color: var(--muted); display: none; }
 .turn[data-s="masked"] .as-sent, .turn[data-s="waiting"] .as-sent { display: block; animation: fade-in .3s linear .9s both; }
-.trail { display: flex; gap: 4px 7px; align-items: center; font: 400 var(--fs-caption)/1.5 var(--mono); color: var(--muted-2); flex-wrap: wrap; justify-content: flex-end; }
+/* Each step carries its "/" after it (order: 1, after the red dot). The row reaches one "/" past
+   its right edge and that strip is clipped, so the "/" that ends a line is never seen, and no line
+   starts with one. The last step's "/" only keeps the widths equal. */
+.trail { display: flex; gap: 4px 7px; align-items: center; font: 400 var(--fs-caption)/1.5 var(--mono); color: var(--muted-2); flex-wrap: wrap; justify-content: flex-end; margin-right: calc(-6px - 1ch); clip-path: inset(0 calc(6px + 1ch) 0 0); }
 .trail span { display: inline-flex; align-items: center; gap: 6px; opacity: .35; transition: opacity .3s var(--ease), color .3s; }
-.trail span + span::before { content: "/"; color: var(--hair); }
+.trail span::before { content: "/"; order: 1; color: var(--hair); }
+.trail span:last-child::before { visibility: hidden; }
 .trail span.on, .trail span.cur { opacity: 1; color: var(--ink); }
 .trail span.cur::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
 
@@ -643,9 +647,9 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
   .file .not-sent { display: none; }
   .fb-row { flex-wrap: wrap; }
   /* The trail as a short list of steps, one per line. */
-  .trail { flex-direction: column; align-items: flex-end; gap: 1px; }
+  .trail { flex-direction: column; align-items: flex-end; gap: 1px; margin-right: 0; clip-path: none; }
   .trail span { display: block; text-align: right; }
-  .trail span + span::before { content: none; }
+  .trail span::before { content: none; }
   .trail span.cur::after { display: inline-block; margin-left: 6px; vertical-align: 1px; }
   .app[data-s="failed"] .hero .poya { max-width: 260px; }
 }

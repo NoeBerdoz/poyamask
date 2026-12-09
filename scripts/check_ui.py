@@ -698,13 +698,26 @@ def check_channel(browser: Browser, base: str, publish, shots: Path | None):
                 and step["label"] == "Verify download",
             )
             b.run("fill", "#ta", "A draft while the model installs")
+            waiting = b.js(
+                "return document.querySelector('#hint').textContent === "
+                "'You can write now. Send unlocks when the model is installed.'"
+                " && !document.querySelector('#ta').readOnly"
+                " && !document.querySelector('#send').disabled"
+                " && document.querySelector('#send').getAttribute('aria-disabled') === 'true'"
+            )
+            # Send stays pressable (#192): pressing it points at the model card and sends nothing.
+            turns = b.js("return document.querySelectorAll('.turn').length")
+            received = len(SCENARIO["received"])
+            b.run("click", "#send")
+            time.sleep(0.6)
             expect(
                 "channel: drafting is available while Send waits for installation",
-                b.js(
-                    "return document.querySelector('#hint').textContent === "
-                    "'You can write now. Send unlocks when the model is installed.'"
-                    " && !document.querySelector('#ta').readOnly && document.querySelector('#send').disabled"
-                ),
+                waiting
+                and b.js(
+                    f"return document.querySelectorAll('.turn').length === {turns}"
+                    " && document.querySelector('#ta').value === 'A draft while the model installs'"
+                )
+                and len(SCENARIO["received"]) == received,
             )
         finally:
             finish_verification.set()
