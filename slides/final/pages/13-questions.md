@@ -89,4 +89,6 @@ Target time 0:05. [speaker] Block 4 ends here.
 The herd is home. Thank you. We are happy to take your questions.
 
 The QR code opens poyamask.web.app, the app of the demo. The model runs in the browser. The browser replaces the values it finds and sends the resulting text. A missed value can still go through, so use made-up data. The model is about 155 MB: use Wi-Fi.
+
+Before the talk, not said: the morning of the talk, on the room's Wi-Fi, open https://poyamask.web.app once in a private window and press Install. The nearby CDN server then holds the 150 MB model, so people who scan the QR code get it at once (a cold server waits about 17 s before the first byte).
 -->
