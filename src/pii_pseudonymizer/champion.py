@@ -223,7 +223,8 @@ def decide_desktop(
             raise _Missing("teacher v1 protected nothing, so the ratio is undefined")
         minimum = _ratio(release.get("min_teacher_recall_ratio"), "min_teacher_recall_ratio")
         passed = Fraction(found, protected) >= minimum
-        detail = f"{found}/{protected} of teacher v1 {'>=' if passed else '<'} {minimum}"
+        shown = release.get("min_teacher_recall_ratio")
+        detail = f"{found}/{protected} of teacher v1 {'>=' if passed else '<'} {shown}"
         return _check("teacher recall", passed, detail)
 
     def swiss_recall() -> dict:
@@ -240,7 +241,7 @@ def decide_desktop(
             total += count
         minimum = _ratio(release.get("min_swiss_recall"), "min_swiss_recall")
         passed = Fraction(protected, total) >= minimum
-        detail = f"{protected}/{total} {'>=' if passed else '<'} {minimum}"
+        detail = f"{protected}/{total} {'>=' if passed else '<'} {release.get('min_swiss_recall')}"
         return _check("Swiss recall", passed, detail)
 
     def latency() -> dict:
@@ -260,7 +261,8 @@ def decide_desktop(
         maximum = _ratio(release.get("max_p95_ratio"), "max_p95_ratio")
         passed = measured <= reference * maximum
         detail = (
-            f"{float(measured):.2f} ms {'<=' if passed else '>'} {maximum} of teacher v1's "
+            f"{float(measured):.2f} ms {'<=' if passed else '>'} {release.get('max_p95_ratio')} "
+            f"of teacher v1's "
             f"{float(reference):.2f} ms"
         )
         return _check("p95 latency", passed, detail)
