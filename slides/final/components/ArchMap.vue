@@ -55,7 +55,7 @@ const g34 = (COL[2] + W + COL[3]) / 2 // 968
 // bands, top to bottom: GitHub, the cloud (two rows), the device
 const GH = { y: 220, h: 64 }
 const RA = { y: 336, h: 62 }
-const RB = { y: 456, h: 76 }
+const RB = { y: 460, h: 74 }
 const BT = { y: 574, h: 78 }
 const LANE_DEP = 294 // the deploy trunk, under GitHub
 const LANE_GH = 306 // the test set on its way up to the gate
@@ -77,7 +77,7 @@ const B: Record<NodeId, Box> = {
   mlflow: { x: COL[2], y: RA.y, w: W, h: RA.h },
   runDemo: { x: COL[0], y: RB.y, w: W, h: RB.h },
   gemini: { x: COL[1], y: RB.y, w: W, h: 32 },
-  sentry: { x: COL[1], y: RB.y + 44, w: W, h: 32 },
+  sentry: { x: COL[1], y: RB.y + 42, w: W, h: 32 },
   runPublic: { x: COL[2], y: RB.y, w: W, h: RB.h },
   hosting: { x: COL[3], y: RB.y, w: W, h: RB.h },
   laptop: { x: COL[0], y: BT.y, w: W, h: BT.h },
@@ -95,9 +95,10 @@ const mid = (b: Box) => b.y + b.h / 2
 // link, then placeholders), the browser and Hosting (model files, then placeholders).
 type P = [number, number]
 const GUT = 156 // the left edge of the map: the model file goes straight from Cloud Storage to the laptop
-const LAPTOP_X = 320
+const LAPTOP_X = 300
 const laptopLink: P[] = [[LAPTOP_X, Bm(B.runDemo)], [LAPTOP_X, B.laptop.y]]
-const browserLink: P[] = [[cx(3), Bm(B.hosting)], [cx(3), B.browser.y]]
+const BROWSER_X = cx(3) - 20
+const browserLink: P[] = [[BROWSER_X, Bm(B.hosting)], [BROWSER_X, B.browser.y]]
 const deployTrunk: P[] = [[600, Bm(B.deploy)], [600, LANE_DEP], [g23, LANE_DEP], [g23, LANE_CODE]]
 const rev = (p: P[]) => p.slice().reverse() as P[]
 const ROUTES: Record<string, P[]> = {
@@ -138,22 +139,21 @@ const STAGE: Record<string, number> = {
 }
 const STEP_S = 0.35 // seconds between two stages; the longest flow is drawn within about 1.4 s
 // Where the words of each arrow sit: x, y and the side of the point they start from (c: centred).
-type At = [number, number, 'c' | 'l']
+type At = [number, number, 'c' | 'l' | 'r']
 const LABEL_AT: Record<string, At> = {
   't-data': [g12, RA.y + 9, 'c'],
   't-model': [g12 + 2, RA.y + 59, 'c'],
-  't-run': [g23, mid(B.vertex), 'c'],
   'p-test': [484, LANE_GH, 'c'],
   'p-ask': [552, LANE_ASK, 'c'],
-  'p-link': [LAPTOP_X - 14, MID_BT, 'c'],
+  'p-link': [LAPTOP_X - 8, MID_BT, 'r'],
   'p-file': [GUT, (Bm(B.gcs) + RB.y) / 2, 'c'],
   'p-site': [SITE_X + 14, mid(B.mlflow) + 20, 'l'],
-  'p-onnx': [cx(3) - 8, MID_BT, 'c'],
+  'p-onnx': [BROWSER_X - 8, MID_BT, 'r'],
   'c-demo': [524, LANE_CODE, 'c'],
   'c-public': [(g23 + cx(2) + 30) / 2, LANE_CODE, 'c'],
   'c-site': [(cx(2) + cx(3)) / 2 + 34, LANE_CODE, 'c'],
-  'u-app': [LAPTOP_X - 14, MID_BT, 'c'],
-  'u-page': [cx(3) - 8, MID_BT, 'c'],
+  'u-app': [LAPTOP_X + 8, MID_BT, 'l'],
+  'u-page': [BROWSER_X + 8, MID_BT, 'l'],
   'u-api': [g34, RB.y + 38, 'c'],
   'u-times-app': [g12 + 10, mid(B.laptop) - 23, 'l'],
   'u-times-web': [g23, RB.y + RB.h + 13, 'c'],
@@ -182,7 +182,7 @@ function pathOf(pts: P[]) {
 function headOf(pts: P[], atStart = false) {
   const [a, b] = atStart ? [pts[1], pts[0]] : [pts[pts.length - 2], pts[pts.length - 1]]
   const dx = Math.sign(b[0] - a[0]), dy = Math.sign(b[1] - a[1])
-  const L = 8, H = 4.6
+  const L = 10, H = 5.4
   const bx = b[0] - dx * L, by = b[1] - dy * L
   return `M ${b[0]} ${b[1]} L ${bx - dy * H} ${by + dx * H} L ${bx + dy * H} ${by - dx * H} Z`
 }
@@ -254,8 +254,8 @@ watch(litFlow, (f) => f && !seen.value.has(f) && (seen.value = new Set([...seen.
 // talk); after a reader's pick, the flows not seen yet are available (rest)
 const legendState = (f: (typeof FLOWS)[number]) => {
   const s = sel.value
-  if (s?.kind === 'flow' && s.id === f.id) return 'now'
-  if (s) return seen.value.has(f.id) ? 'done' : 'rest'
+  if (s?.kind === 'flow') return s.id === f.id ? 'now' : seen.value.has(f.id) ? 'done' : 'rest'
+  if (s) return 'rest'
   if (overview.value) return 'done'
   if (f.n === clicks.value) return 'now'
   return f.n < clicks.value ? 'done' : 'todo'
@@ -273,7 +273,7 @@ const caption = computed(() => {
 })
 // the words on the lit arrows, one label per place: two arrows of one connection (the laptop link
 // carries the model link and the masked text) share their place, and their words join
-type Spot = { key: string; x: number; y: number; side: 'c' | 'l'; ids: string[] }
+type Spot = { key: string; x: number; y: number; side: 'c' | 'l' | 'r'; ids: string[] }
 const SPOTS: Spot[] = []
 for (const e of DRAWN) {
   if (!e.label || !e.at) continue
@@ -886,6 +886,9 @@ button {
 }
 .elabel.l {
   transform: translate(0, -50%);
+}
+.elabel.r {
+  transform: translate(-100%, -50%);
 }
 .elabel.on {
   opacity: 1;

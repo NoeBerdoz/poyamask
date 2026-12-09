@@ -44,19 +44,19 @@ export const FLOWS: { id: FlowId; n: number; name: string; caption: string }[] =
     id: 'train',
     n: 1,
     name: 'Train',
-    caption: 'In our runs a person starts the job. Vertex AI trains on one GPU. MLflow records it. Cloud Storage keeps the model.',
+    caption: 'We start the job by hand. Vertex AI trains on one GPU. MLflow records it. Cloud Storage keeps the model.',
   },
   {
     id: 'promote',
     n: 2,
     name: 'Promote',
-    caption: 'A person starts the gate. A model at least as good as the champion is published. Each channel decides on its own.',
+    caption: 'A person starts the gate. A model at least as good as the champion is published, for the app or the site.',
   },
   {
     id: 'code',
     n: 3,
     name: 'Deploy code',
-    caption: 'A person merges the pull request. After tests pass on main, GitHub deploys the parts that changed.',
+    caption: 'A person merges the pull request. After tests pass on main, GitHub deploys the changed backends and site.',
   },
   {
     id: 'ask',
@@ -102,7 +102,7 @@ export const NODES: Record<NodeId, { title: string; sub: string; card: string; h
   gate: {
     title: 'Gate, publish',
     sub: 'new model vs champion',
-    card: 'A person starts it. A model at least as good as the champion is published. Each channel decides on its own.',
+    card: 'A person starts it. A model at least as good as the champion is published.',
   },
   // .github/workflows/rollback.yml:1-30 (workflow_dispatch, a person chooses the channel and version);
   // a Sentry alert can prompt it (params.yaml:192-196: p95 masking time over 10 s in 10 minutes);
@@ -139,7 +139,7 @@ export const NODES: Record<NodeId, { title: string; sub: string; card: string; h
   runDemo: {
     title: 'Cloud Run',
     sub: 'backend for the app',
-    card: 'The laptop app\'s backend. It signs the model link, passes masked text to Gemini, and reports errors.',
+    card: 'The laptop app\'s backend. It signs the link to the champion file and passes masked text to Gemini.',
   },
   // docs/gcp-setup.md:1779-1782 (Gemini 3.5 Flash-Lite through the OpenAI-compatible endpoint);
   // docs/browser-detection.md:358-359 (the public service, with 3.1 Flash-Lite as fallback).
@@ -186,7 +186,7 @@ export const EDGES: Edge[] = [
   // docs/architecture.md:78 ("Training jobs upload model files directly to a private ... bucket").
   { id: 't-model', flow: 'train', from: 'vertex', to: 'gcs', label: 'model' },
   // The worker logs the recipe, the scores and the archive SHA-256 to MLflow: docs/teacher.md:195, README.md:65.
-  { id: 't-run', flow: 'train', from: 'vertex', to: 'mlflow', label: 'run' },
+  { id: 't-run', flow: 'train', from: 'vertex', to: 'mlflow' },
 
   // 2 Promote a model
   // The gate pulls T2-dev, the challenger and the champion by their DVC pointers:
@@ -244,13 +244,13 @@ export const EDGES: Edge[] = [
   { id: 'u-times-app', flow: 'ask', from: 'laptop', to: 'sentry', label: 'timings, errors' },
   // The page posts its times to /api/timings; the backend records them (channel=web):
   // docs/architecture.md:103, backend.py:251-282.
-  { id: 'u-times-web', flow: 'ask', from: 'runPublic', to: 'sentry', label: 'web timings' },
+  { id: 'u-times-web', flow: 'ask', from: 'runPublic', to: 'sentry', label: 'web timings, errors' },
 ]
 
 // In the request flow, a made-up value and its placeholder, as on the demo slide.
 // stay: only the values the detector finds stay; a missed value goes with the masked text
 // (docs/gcp-setup.md:1792). Marie Dupont is a detected name.
-export const EXAMPLE = { value: 'Marie Dupont', placeholder: '<PERSON_1>', stay: 'Values it finds stay on the device', stays: 'stays,', sent: 'is sent' }
+export const EXAMPLE = { value: 'Marie Dupont', placeholder: '<PERSON_1>', stay: 'Found values stay on the device', stays: 'stays,', sent: 'is sent' }
 // The button that clears a reader's pick (online).
 export const CLEAR = 'Clear'
 
