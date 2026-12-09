@@ -775,38 +775,14 @@ PY
 demo_model_acl grant pii-student-demo
 ```
 
-Restrict both GitHub environments to the `main` branch with no tag rules. Require a
-deployment approval on `demo-publish`, set the repository owner as the required
-reviewer, and turn off **Prevent self-review** so the owner can explicitly approve
-their own dispatch. Turn off **Allow administrators to bypass configured
-protection rules** on `demo-publish`, so that no job in it, desktop or web, starts
-without the approval. The repository API calls this setting `can_admins_bypass`.
-Read the current settings first, then send them back unchanged with only the
-bypass turned off. The `PUT` replaces the environment's settings, so its body
-repeats the required reviewer (the owner, user ID `44669187`), self-review
-allowed, no wait timer, and the custom branch policy. The existing `main` branch
-rule is a separate resource and stays.
-
-```bash
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
-  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish/deployment-branch-policies \
-  --jq '[.branch_policies[] | {name, type}]'
-gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input - <<'JSON'
-{
-  "wait_timer": 0,
-  "prevent_self_review": false,
-  "reviewers": [{"type": "User", "id": 44669187}],
-  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
-  "can_admins_bypass": false
-}
-JSON
-gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
-  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
-```
-
-The last read must show `can_admins_bypass: false`, the same reviewer with
-`prevent_self_review: false`, and the branch policy list must still be `main`.
+Restrict both GitHub environments to the `main` branch with no tag rules. Turn
+off **Allow administrators to bypass configured protection rules** on
+`demo-publish` (`can_admins_bypass`). From 7 to 9 December 2026 `demo-publish`
+also required the owner's approval before each publication. Since the champion
+gate it has no required reviewer: models are promoted by the champion/challenger
+gate without a click, and the branch rule, the bypass setting and the WIF
+bindings stay. The step that removes the reviewer is in
+[Automatic promotion and rollback](#automatic-promotion-and-rollback).
 Reuse the existing repository `MLFLOW_TRACKING_URI` secret shared with
 `training.yml`. Set the demo-specific entries below.
 
@@ -884,8 +860,7 @@ publisher or backend access to the teacher delivery objects, or the publisher
 CREATE under the old reservation prefix. Check inherited grants for the same
 permissions. Verify that the gate can still read the three refusal inputs
 and both new student DVC archives.
-Run the two refusal dispatches, then approve and publish both students in
-order. Each publication exercises the publisher's exact archive permissions,
+Run the two refusal dispatches, then publish the delivered student. Each publication exercises the publisher's exact archive permissions,
 the reservation grant and the backend's read and signing path. Check that each
 offer matches the new version, gate run and archive digest.
 
@@ -950,10 +925,11 @@ project. That role is broader than one deploy: it can create, change and delete
 every Hosting site of the project, not only `poyamask`. It has no Cloud Storage
 or Cloud Run permission. We accept it because the identity is dedicated to this
 one job, has no key, and only workflow jobs that the `github-demo` provider
-accepts can impersonate it: `demo-publish.yml` on `main`, dispatched by hand,
-in the `demo-publish` environment, which waits for the owner's approval with
-administrator bypass turned off
-([Demo publication from GitHub Actions](#demo-publication-from-github-actions)). The `/api/**` rewrite targets the
+accepts can impersonate it: `demo-publish.yml` or `rollback.yml` on `main`,
+dispatched by hand, in the `demo-publish` environment, with administrator bypass
+turned off. Since 9 December 2026 that environment has no required reviewer: a
+deploy follows a champion/challenger PASS or a person's rollback dispatch
+([Automatic promotion and rollback](#automatic-promotion-and-rollback)). The `/api/**` rewrite targets the
 public Cloud Run service by name, and the deploy only calls the Hosting API.
 
 What each flag does: `--condition` limits a bucket binding to one object
@@ -1087,6 +1063,118 @@ gh variable set WEB_MODEL_SHA256 --repo NoeBerdoz/poyamask --env demo-publish \
 **Remove access.** Run `web_bindings remove` from the same block, then delete
 `pii-web-deploy`, the two GitHub variables and the MLflow grant. Keep the registered versions, the archive objects and the
 reservations with the evidence.
+
+### Automatic promotion and rollback
+
+Code is reviewed by people and deployed after CI; models are promoted by the
+champion/challenger gate without a click; people can roll back
+([the rules](demonstration.md#how-a-model-reaches-production-9-december-2026)).
+Run these steps once, as an operator, after the pull request merges and before
+the first dispatch. Nothing here creates a key or a login.
+
+| What | Change | Why |
+| --- | --- | --- |
+| `demo-publish` environment | required reviewer removed; `main` only and no administrator bypass, unchanged | publication follows the gate's PASS |
+| `github-demo-gate` (`training-gate`) | GET on the teacher v1 DVC object again | the desktop rule compares with teacher v1's same-job recall and p95 |
+| WIF provider `github` of `github-demo` | `rollback.yml` accepted next to `demo-publish.yml` | the rollback jobs use the publishing and deploy identities |
+| MLflow | none | `actions-demo-publisher` has `EDIT` on both registered models, which lets it set aliases in MLflow 3.18 |
+
+**1. Remove the required reviewer.** Read the current settings first. The `PUT`
+replaces the environment's settings, so its body repeats everything except the
+reviewer: no wait timer, the custom branch policy and administrator bypass
+turned off. `reviewers: null` removes the required-reviewer rule. The `main`
+branch rule is a separate resource and stays.
+
+```bash
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish/deployment-branch-policies \
+  --jq '[.branch_policies[] | {name, type}]'
+gh api --method PUT repos/NoeBerdoz/poyamask/environments/demo-publish --input - <<'JSON'
+{
+  "wait_timer": 0,
+  "prevent_self_review": false,
+  "reviewers": null,
+  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true},
+  "can_admins_bypass": false
+}
+JSON
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+gh api repos/NoeBerdoz/poyamask/environments/demo-publish/deployment-branch-policies \
+  --jq '[.branch_policies[] | {name, type}]'
+```
+
+The reads after the `PUT` must show `can_admins_bypass: false`, a
+`branch_policy` rule and no `required_reviewers` rule, and the branch policy
+list must still be `main`.
+
+**2. Let the gate read teacher v1 again.** The desktop rule needs teacher v1's
+recall and p95 latency from the same job. The student migration above removed
+the gate's GET on that object, so add it back as its own binding on one object.
+
+```bash
+set -euo pipefail
+gc() { gcloud --configuration=tsm-machledata "$@"; }
+P=tsmmachledata-projet
+CACHE_BUCKET=tsm-machledata-anonymizer-dvc
+GATE="github-demo-gate@$P.iam.gserviceaccount.com"
+READER="projects/$P/roles/piiModelArchiveReader"
+TEACHER_V1_OBJECT=dvcstore/files/md5/91/c273c657759469077982e11433d87c
+gc storage buckets add-iam-policy-binding "gs://$CACHE_BUCKET" --project="$P" \
+  --member="serviceAccount:$GATE" --role="$READER" \
+  --condition="title=champion-gate-teacher-v1,expression=resource.name == 'projects/_/buckets/$CACHE_BUCKET/objects/$TEACHER_V1_OBJECT'"
+```
+
+`TEACHER_V1_OBJECT` is the MD5 of `models/teacher-v1/model.tar.gz.dvc`. To
+remove it, run the same command with `remove-iam-policy-binding`. The gate
+already reads both student archives, T2-dev and the delivered student's fp32
+checkpoint. The champion jobs use the publishing identity, which already reads
+both student archives in the registry bucket and everything under
+`runs/web-students/models/`, so no other grant is needed.
+
+**3. Accept the rollback workflow in the demo provider.** The provider's
+condition names one workflow file. Read it, then allow `rollback.yml` too, with
+the same repository, branch, event and environment checks.
+
+```bash
+set -euo pipefail
+gc() { gcloud --configuration=tsm-machledata "$@"; }
+P=tsmmachledata-projet
+REPO=NoeBerdoz/poyamask
+RID=$(gh api "repos/$REPO" --jq .id)
+OID=$(gh api "repos/$REPO" --jq .owner.id)
+gc iam workload-identity-pools providers describe github --project="$P" --location=global \
+  --workload-identity-pool=github-demo --format='value(attributeCondition)'
+DEMO="$REPO/.github/workflows/demo-publish.yml@refs/heads/main"
+ROLLBACK="$REPO/.github/workflows/rollback.yml@refs/heads/main"
+CONDITION="assertion.repository_owner_id=='$OID' && assertion.repository_id=='$RID' && assertion.ref=='refs/heads/main' && assertion.workflow_ref in ['$DEMO','$ROLLBACK'] && assertion.event_name=='workflow_dispatch' && assertion.environment in ['training-gate','demo-publish']"
+gc iam workload-identity-pools providers update-oidc github --project="$P" --location=global \
+  --workload-identity-pool=github-demo --attribute-condition="$CONDITION"
+```
+
+The rollback's `revision` job only reads `DEMO_REV` in `training-gate` and gets no
+token. Its `demo-publish` jobs impersonate `github-demo-publisher` and, for the
+web channel, `pii-web-deploy`, as the publishing jobs do.
+
+**4. Deploy and pin the merged revision.** Redeploy `pii-backend-demo` from the
+merged commit so its offer follows the `champion` alias, and set `DEMO_REV` in
+`training-gate` to it ([Deploy and pin the merged revision](#demo-publication-from-github-actions)).
+Keep `WEB_MODEL_SHA256` in `demo-publish`: before the first web promotion it
+names the web champion.
+
+**Check.** No alias exists before the first promotion. Dispatch
+`publish-delivered-student`: the `desktop-champion` and `web-champion` jobs
+should name `pii-student-demo` v4 and `pii-student-web` v1 as `bootstrap`
+champions, both gates should record PASS with equal fractions, and both
+publishing jobs should start without a review request and end with the
+`champion` alias on the new versions. Then dispatch `publish-control-student`
+and check the desktop FAIL and that nothing was published.
+
+**Roll back.** Open **Actions → Roll back a model channel**, choose the channel,
+and give the earlier version and its archive SHA-256. Run it from `main`. The
+desktop job checks that the demo backend then offers that version; the web job
+redeploys https://poyamask.web.app from it and checks the live files.
 
 ## Backend on Cloud Run
 

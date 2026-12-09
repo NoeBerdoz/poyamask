@@ -27,7 +27,43 @@ and `MLFLOW_TRACKING_PASSWORD`.
 The demo workflow publishes only the two locked student exports to
 `pii-student-demo`, and the browser export of the delivered student to
 `pii-student-web`. The registry CLI still accepts the teacher target for
-historical workflows.
+historical workflows. Since 9 December 2026 a demo publication needs a gate run
+that recorded `gate_rule=champion-challenger` and `gate_channel=desktop` (or
+`web`): the model beat its channel's champion. Versions published earlier under
+the demonstration floor stay verifiable, so a rollback can return to them.
+
+## The champion alias
+
+Code is reviewed by people and deployed after CI; models are promoted by the
+champion/challenger gate without a click; people can roll back. Each delivery
+channel's production model is the version that the registered-model alias
+`champion` names: `pii-student-demo@champion` for the desktop app and
+`pii-student-web@champion` for the web site. The MLflow server runs 3.18.0
+(`mlflow-server` group in `uv.lock`), which has registered-model aliases since
+2.3, so no tag stands in for them.
+
+| Who | Moves the alias | When |
+| --- | --- | --- |
+| `publish` and `publish-web` in `demo-publish.yml` | to the version they just registered | after a champion/challenger PASS against the version that is still the alias (`python -m pii_pseudonymizer.champion promote`) |
+| `rollback.yml`, dispatched by a person | to an earlier version | after checking that version's gate, its archive generation and the SHA-256 given (`champion rollback-check`, then `champion move`) |
+
+Nothing else writes the alias. Every move first checks that the alias still
+names the version the caller read, so two runs cannot overwrite each other, and
+both workflows share one concurrency group. Before the first promotion there is
+no alias: the desktop champion is the newest verified version of the archive
+pinned in `quality_gate.release` of `params.yaml`, and the web champion the
+newest verified version of the archive in the `WEB_MODEL_SHA256` variable of
+`demo-publish`. After it, the alias is the only source of truth. The release
+pins still serve the release job of `training.yml`, so the desktop gate fails
+while the desktop champion differs from them: a reviewed pull request then
+updates the pins to the new champion. Rules and evidence:
+[the demonstration](demonstration.md#how-a-model-reaches-production-9-december-2026).
+
+The publishing login needs `EDIT` on both registered models, which it already
+has: in MLflow 3.18 setting an alias needs the update permission on the
+registered model and read on its versions, and `EDIT` grants both. The gate
+jobs never read the registry; the champion jobs read it with the publishing
+login and hand the record over.
 
 The gate and training runs use the same private GCS bucket. On the publishing
 machine, configure Google Application Default Credentials with
@@ -100,27 +136,29 @@ a local archive. The workflow fetches the exact gzip bytes by DVC file pointer.
 
 ## The web channel
 
-One approved student has two delivery targets: the desktop app installs the
+One student has two delivery targets: the desktop app installs the
 PyTorch int8 archive from `pii-student-demo`, and the web site serves the ONNX
 export of the same student from `pii-student-web`. The demonstration workflow
-publishes both after one approval of `demo-publish`.
+gates each channel against its own champion and publishes each one on its own
+PASS, without approval.
 [The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
 
 `python -m pii_pseudonymizer.web_delivery publish` is the web publisher. It
 reuses this module's checks and storage steps with one difference in the
-evidence: the gate run must record `gate_channel=web`, PASS under the
-demonstration thresholds of the approved `params.yaml`, the archive's SHA-256,
-105/105 browser parity, the weight-only per-channel variant and the delivered
-student's training run, whose `model_sha256` must be the fp32 checkpoint the
-archive was exported from. A desktop gate run cannot publish to
+evidence: the gate run must record `gate_channel=web`,
+`gate_rule=champion-challenger` with the champion it was scored against, PASS
+under the approved `params.yaml`, the archive's SHA-256, 105/105 browser parity,
+the weight-only per-channel variant and the delivered student's training run,
+whose `model_sha256` must be the fp32 checkpoint the archive was exported from. A desktop gate run cannot publish to
 `pii-student-web`, and a web gate run cannot publish to `pii-student-demo`,
 because that registry accepts only the locked int8 archives.
 
 The archive object is `runs/web-students/models/<archive_sha256>/model.tar.gz`
 in the common artifact bucket. The version records `archive_uri`,
-`archive_generation`, `model_sha256`, both gate run IDs (`gate_run_id` for the
-web gate, `web.pytorch_gate_run_id` for the desktop gate of the same workflow
-run) and the provenance of the gate and training runs. The deploy job reads that
+`archive_generation`, `model_sha256`, the web gate run ID (`gate_run_id`),
+`gate_rule` and the provenance of the gate and training runs. Versions published
+before 9 December 2026 also record `web.pytorch_gate_run_id`, the desktop gate
+of the same run; the channels now decide independently, so newer ones do not. The deploy job reads that
 generation, checks its SHA-256 and its files against the version, and deploys
 the site from those bytes. Reservations live under
 `runs/registry-publications/pii-student-web/`, and retries work as below.
@@ -148,8 +186,11 @@ from a separate service with its own token. Configure the app for the same
 channel and backend. [App setup](../README.md#install-an-approved-model) ·
 [Cloud Run permissions](gcp-setup.md#model-delivery-permissions)
 
-Send `GET /models/{channel}/latest` with the backend bearer token. The backend
-checks versions in descending version order. It uses the publisher's checks
+Send `GET /models/{channel}/latest` with the backend bearer token. When the
+registered model has a `champion` alias, the backend offers that version only:
+if it fails its checks, it offers nothing rather than another version, so a
+rollback is not undone by a newer one. Without an alias, the backend checks
+versions in descending version order. It uses the publisher's checks
 against the active, finished gate and training runs and the `params.yaml`
 shipped with the backend. The gate must have a `PASS`, the channel's profile and
 the same archive SHA-256 as the published version. The linked training run
@@ -180,7 +221,9 @@ version and preserves the earlier entries. The app uses the newest recorded
 model it can load. If the latest folder is unavailable, an earlier usable
 version can still serve prompts. The highest committed version remains the
 minimum accepted offer, and another download of that same version can repair
-its local folder.
+its local folder. After a desktop rollback the backend offers an
+older version than an app may already have installed. That app refuses the older
+offer and keeps its version; a fresh store installs the rolled-back version.
 
 Before staging an install, the app removes abandoned staging directories and
 version folders that have no committed record. The store's SQLite write lock

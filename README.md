@@ -53,7 +53,7 @@ flowchart TB
         end
         subgraph ship ["Release"]
             direction LR
-            approve["Approval"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
+            approve["Promotion<br/>beats champion"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
         end
         build -- PASS --> ship
     end
@@ -75,7 +75,8 @@ flowchart TB
 | `ci.yml` | every pull request and push to `main` | `ruff check`, `ruff format --check`, `pytest` |
 | `quantization.yml` | changes to the compression or evaluation code | the int8 and pruning tests |
 | `training.yml` | by hand, and on pipeline changes to `main` when the repository variable `TRAINING_ON_PUSH` is `true` | By hand you choose `train` or `delivered-student`. `train` runs `dvc repro`, which trains on Vertex AI and gates the result. `delivered-student` runs the release gate on the delivered model |
-| `demo-publish.yml` | by hand | the gate scenarios of the demonstration, then approval and publication |
+| `demo-publish.yml` | by hand | the gate scenarios of the demonstration: each channel against its champion, automatic publication on PASS |
+| `rollback.yml` | by hand | moves a channel back to an earlier verified version |
 | `mlflow-proof.yml` | pull requests that change `ops/mlflow/` (not drafts or forks), or by hand | a login proof against the MLflow server |
 | `slides.yml` | changes to `slides/` on `main` | publishes the seminar talk on GitHub Pages |
 
