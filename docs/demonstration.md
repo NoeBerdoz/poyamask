@@ -6,9 +6,13 @@ The demonstration gate uses strict recall on frozen T2-dev and compares exact fr
 
 The workflow delivers the approved student to the desktop app and to the web site. For `publish-delivered-student`, the jobs run in this order: `gate` scores the PyTorch archive, `web-gate` exports the ONNX archive of the same student in CI, scores it on frozen T2-dev with the same `837/1080` floor and checks it in headless Chrome, then `publish` (desktop, `pii-student-demo`) and `publish-web` (`pii-student-web`, then the Firebase Hosting deploy of https://poyamask.web.app) wait together for one approval of **demo-publish**. The desktop publication does not depend on the web result. The control student is delivered to the desktop only. Turn the `web` input off to skip the web jobs, for example during the live presentation. [The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
 
+## Code and models are delivered separately
+
+Code is deployed automatically after CI passes on `main`: `.github/workflows/deploy.yml` deploys the public and demo backends with a staged revision that must pass a probe before it gets traffic, then the site with the commit's code and the web model already published. Models are published only through this workflow's gate and the owner's approval in **demo-publish**. The code deployment never registers or approves a model, and it refuses a site whose browser runtime differs from the one the web gate checked. After this workflow publishes, the code deployment runs again and puts the newest site code back with the new model. [Code deployment from GitHub Actions](gcp-setup.md#code-deployment-from-github-actions)
+
 ## Prepare the rehearsal
 
-Set `DEMO_REV` to the full commit SHA from `main` after the demo student delivery and release policy changes have both merged. Redeploy `pii-backend-demo` from that commit and set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-student-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
+Set `DEMO_REV` to the full commit SHA from `main` after the demo student delivery and release policy changes have both merged. Set the `DEMO_REV` variable in GitHub’s `training-gate` environment to that SHA by hand: the code deployment does not change it. The merge itself deploys `pii-backend-demo` after CI, so the backend runs that commit or a newer one. The Actions gate and the local fallback both use this revision. Keep `params.yaml` byte-for-byte as committed. The deployed backend checks its SHA-256 against every gate before offering a version. Use GCP access for DVC and the archive, a login that can write to `tsm-gates`, and a publishing login with access to `pii-student-demo`. Follow the [Cloud Run deployment steps](gcp-setup.md#model-delivery-permissions) and the [registry access steps](model-registry.md#access).
 
 Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. When a rehearsal has already published both students, use fresh passing gate runs and record the actual version numbers for the next pair.
 
@@ -271,7 +275,7 @@ Early in the demo, send three to five short fake requests from the warmed app on
 
 ## Rehearsal checklist
 
-- [ ] Pin `DEMO_REV` after both PRs merge. Check that the demo backend and each gate use that revision and its unchanged `params.yaml`.
+- [ ] Pin `DEMO_REV` after both PRs merge. Check that each gate uses that revision, that the last **Deploy code** run on `main` succeeded, and that `params.yaml` is unchanged since `DEMO_REV`.
 - [ ] Confirm access to the four DVC archives, frozen T2-dev, MLflow, the demo backend and the app's Sentry project.
 - [ ] Pre-pull the archives, time one install on the presentation network, and warm up the backend.
 - [ ] Rehearse all five scenarios with a fresh foreground store. Check the exact refusal counts, record the measured student counts, and check that the degraded checkpoint trails by at least 3 percentage points.
