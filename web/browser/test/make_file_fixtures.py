@@ -12,6 +12,10 @@ It writes:
 - lease.docx: the plain paragraphs and table of python-docx;
 - letter-with-table.pdf: the letter, converted by LibreOffice (soffice), when it is installed;
 - japanese-and-latin.pdf: Helvetica lines and a CJK font with the predefined UniJIS-UCS2-H CMap;
+- symbol-font-accents.pdf: accented names in an embedded TrueType font flagged symbolic, with no
+  Encoding and no ToUnicode, as Windows embeds a symbol-encoded subset of Arial (pdf.js read
+  "Noé" as "NoÈ" before web/stage-hosting.mjs patched it);
+- decomposed-accents.pdf: names typed as a letter and a combining accent, rendered by typst;
 - lease-utf16.docx: lease.docx with its XML parts in UTF-16 (little- and big-endian);
 - the limits of the browser version, which the desktop app does not have: wide-span.docx,
   big-table.docx, many-pages.pdf, long-text.pdf.
@@ -21,8 +25,10 @@ or for the limits {"browser_error": <part of the browser's error>}.
 
 import json
 import shutil
+import struct
 import subprocess
 import sys
+import unicodedata
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -78,6 +84,9 @@ HELVETICA_STREAM = (
     "BT /F1 12 Tf 20 140 Td (Ville : Gen\\350ve) Tj 120 0 Td (NPA : 1204) Tj ET\n"
     "BT /F1 12 Tf 20 120 Td (T\\351l\\351phone : 079 555 12 34) Tj ET"
 ).encode("latin-1")
+
+
+ACCENTS = ["Nom : Noé Exemple", "Accents : é è à ü ö ç É", "Ville : Genève, Zürich, Françoise"]
 
 
 def run(paragraph, text):
@@ -191,6 +200,109 @@ def japanese_and_latin() -> bytes:
     )
 
 
+def symbol_font() -> bytes:
+    """A TrueType font as Windows embeds a symbol-encoded subset: one (3,0) cmap that maps byte c
+    to U+F000+c, and Macintosh and Windows names, as Arial has. Its glyphs are empty."""
+    glyphs = 1 + 0xE0  # .notdef, then one glyph for each byte from 0x20 to 0xFF
+    # Format 4: the segment U+F020-U+F0FF to glyphs 1-224, then the closing U+FFFF.
+    segments = struct.pack(">2H", 0xF0FF, 0xFFFF) + b"\0\0" + struct.pack(">2H", 0xF020, 0xFFFF)
+    segments += struct.pack(">2H", (1 - 0xF020) & 0xFFFF, 1) + struct.pack(">2H", 0, 0)
+    cmap = struct.pack(">4HI", 0, 1, 3, 0, 12)
+    cmap += struct.pack(">7H", 4, 14 + len(segments), 0, 4, 2, 0, 2) + segments
+    names = {1: "Exemple Symbol", 2: "Regular", 4: "Exemple Symbol", 6: "ExempleSymbol"}
+    records, strings = b"", b""
+    for platform, encoding, language, codec in ((1, 0, 0, "mac_roman"), (3, 1, 0x409, "utf-16-be")):
+        for name_id, text in names.items():
+            value = text.encode(codec)
+            records += struct.pack(
+                ">6H", platform, encoding, language, name_id, len(value), len(strings)
+            )
+            strings += value
+    tables = {
+        b"cmap": cmap,
+        b"glyf": b"",
+        b"head": struct.pack(
+            ">HHIIIHHqqhhhhHHhhh",
+            1,
+            0,
+            0x10000,
+            0,
+            0x5F0F3CF5,
+            0,
+            1000,
+            0,
+            0,
+            0,
+            0,
+            1000,
+            1000,
+            0,
+            8,
+            2,
+            0,
+            0,
+        ),
+        b"hhea": struct.pack(">HHhhhHhhhhhhhhhhhH", 1, 0, 800, -200, 0, 600, *[0] * 11, glyphs),
+        b"hmtx": struct.pack(">hh", 600, 0) * glyphs,
+        b"loca": bytes(2 * (glyphs + 1)),
+        b"maxp": struct.pack(">IH", 0x10000, glyphs) + bytes(26),
+        b"name": struct.pack(">3H", 0, len(records) // 12, 6 + len(records)) + records + strings,
+        b"post": struct.pack(">IIhhIIIII", 0x30000, 0, -100, 50, 0, 0, 0, 0, 0),
+    }
+    directory, body = b"", b""
+    offset = 12 + 16 * len(tables)
+    for tag in sorted(tables):
+        table = tables[tag] + bytes(-len(tables[tag]) % 4)
+        checksum = sum(struct.unpack(f">{len(table) // 4}I", table)) & 0xFFFFFFFF
+        directory += struct.pack(">4sIII", tag, checksum, offset + len(body), len(tables[tag]))
+        body += table
+    return struct.pack(">IHHHH", 0x10000, len(tables), 0, 0, 0) + directory + body
+
+
+def symbol_font_accents() -> bytes:
+    """ACCENTS in symbol_font(), flagged symbolic, with no Encoding and no ToUnicode: the bytes
+    are WinAnsiEncoding, as the font's (3,0) cmap draws them."""
+    content = b"\n".join(
+        b"BT /F1 12 Tf 20 %d Td (%s) Tj ET" % (160 - 20 * i, line.encode("cp1252"))
+        for i, line in enumerate(ACCENTS)
+    )
+    font = symbol_font()
+    return build_pdf(
+        [
+            b"<</Type/Catalog/Pages 2 0 R>>",
+            b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents 4 0 R"
+            b"/Resources<</Font<</F1 5 0 R>>>>>>",
+            stream(content),
+            b"<</Type/Font/Subtype/TrueType/BaseFont/AAAAAA+ExempleSymbol/FirstChar 32"
+            b"/LastChar 255/Widths[%s]/FontDescriptor 6 0 R>>" % b" ".join([b"600"] * 224),
+            b"<</Type/FontDescriptor/FontName/AAAAAA+ExempleSymbol/Flags 4"
+            b"/FontBBox[0 -200 1000 800]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700"
+            b"/StemV 80/FontFile2 7 0 R>>",
+            b"<</Length %d/Length1 %d>>stream\n%s\nendstream" % (len(font), len(font), font),
+        ]
+    )
+
+
+def typst_pdf(source: str) -> bytes:
+    return subprocess.run(
+        [
+            "typst",
+            "compile",
+            "--format",
+            "pdf",
+            "--ignore-system-fonts",
+            "--creation-timestamp",
+            "0",
+            "-",
+            "-",
+        ],
+        input=source.encode(),
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
 def repeated_pages(pages: int, line: bytes, lines: int = 1) -> bytes:
     """A PDF of this many pages that share one content stream of these lines."""
     kids = b" ".join(b"%d 0 R" % (6 + page) for page in range(pages))
@@ -249,26 +361,13 @@ def big_table() -> bytes:
 def main(folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     files = {
-        "salary-certificate.pdf": subprocess.run(
-            [
-                "typst",
-                "compile",
-                "--format",
-                "pdf",
-                "--ignore-system-fonts",
-                "--creation-timestamp",
-                "0",
-                "-",
-                "-",
-            ],
-            input=CERTIFICATE.encode(),
-            check=True,
-            capture_output=True,
-        ).stdout,
+        "salary-certificate.pdf": typst_pdf(CERTIFICATE),
         "plain-helvetica.pdf": HELVETICA % (len(HELVETICA_STREAM), HELVETICA_STREAM),
         "letter-with-table.docx": letter_with_table(),
         "lease.docx": lease(),
         "japanese-and-latin.pdf": japanese_and_latin(),
+        "symbol-font-accents.pdf": symbol_font_accents(),
+        "decomposed-accents.pdf": typst_pdf(unicodedata.normalize("NFD", "\n\n".join(ACCENTS))),
     }
     files["lease-utf16.docx"] = utf16(files["lease.docx"])
     limits = {

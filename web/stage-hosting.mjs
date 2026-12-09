@@ -69,6 +69,25 @@ const assets = [
 // pdf.js and its worker, served as /pdfjs/: read-files.js imports them from there, and the
 // CMaps under /pdfjs/cmaps/.
 const PDFJS = ['pdf.min.mjs', 'pdf.worker.min.mjs', '../LICENSE'];
+// An embedded TrueType font flagged symbolic, with no Encoding and no ToUnicode, is how Windows
+// embeds a symbol-encoded subset of a font such as Arial: byte 0xE9 draws "é". pdf.js reads the
+// text of such a font as MacRomanEncoding, where 0xE9 is "È", unless all the names in the font
+// are Windows names, and Arial's are not. The staged worker reads it as WinAnsiEncoding, like
+// files.read_text and poppler. In pdf.worker.min.mjs 6.5.438, `e` is the symbolic flag, `l`
+// whether the font is not embedded, `on` WinAnsiEncoding and `sn` MacRomanEncoding.
+const PDFJS_WORKER_PATCH = {
+  check: ['case"WinAnsiEncoding":return on;', 'case"MacRomanEncoding":return sn', 'let e=!!(t.flags&wn);', 'l=!t.file||t.isInternalFont,'],
+  from: 'if(e||f){i=sn;l&&(',
+  to: 'if(e||f){i=e&&!l&&"TrueType"===t.type?on:sn;l&&(',
+};
+
+function patchPdfjsWorker(source) {
+  const { check, from, to } = PDFJS_WORKER_PATCH;
+  if (!check.every((part) => source.includes(part)) || source.split(from).length !== 2) {
+    throw new Error('pdf.worker.min.mjs is not the version that stage-hosting.mjs patches.');
+  }
+  return source.replace(from, to);
+}
 const appWeb = join(web, '..', 'src', 'pii_pseudonymizer', 'web');
 const APP_SCRIPT = '<script src="/static/app.js" defer></script>';
 // A module script runs before a later deferred script: the shim is in place before app.js.
@@ -103,6 +122,8 @@ try {
   for (const file of PDFJS) {
     await copyFile(join(browser, 'node_modules/pdfjs-dist/build', file), join(staged, 'pdfjs', basename(file)));
   }
+  const worker = join(staged, 'pdfjs', 'pdf.worker.min.mjs');
+  await writeFile(worker, patchPdfjsWorker(await readFile(worker, 'utf8')));
   // The predefined CMaps that CJK fonts name: pdf.js fetches the ones a PDF needs.
   await cp(join(browser, 'node_modules/pdfjs-dist/cmaps'), join(staged, 'pdfjs', 'cmaps'), {
     recursive: true,

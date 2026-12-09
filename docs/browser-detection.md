@@ -360,6 +360,9 @@ The browser version reads PDF, DOCX, TXT and CSV attachments like the desktop ap
 DOCX files are unzipped and read in the page without a library, and PDF files are
 read by pdf.js and its CMaps, served from the same origin and loaded only when a PDF
 is attached (`web/browser/test/files-parity.mjs` compares both with `files.read_text`).
+Both readers give the text in NFC, and both read an embedded TrueType font flagged
+symbolic, with no encoding, as WinAnsiEncoding, the way Windows writes it
+(`web/stage-hosting.mjs` patches the one line of pdf.js that read it as MacRoman).
 A file with more than 2,000,000 characters of text, a PDF with more than 500 pages or
 one that takes more than 30 seconds is refused with a message.
 It differs from the desktop app in three places. It saves no
