@@ -64,10 +64,6 @@ src: ./pages/05-workflow.md
 ---
 
 ---
-src: ./pages/05c-architecture.md
----
-
----
 src: ./pages/10-t2final.md
 ---
 
@@ -81,6 +77,10 @@ src: ./pages/12-learned.md
 
 ---
 src: ./pages/13-questions.md
+---
+
+---
+src: ./pages/05c-architecture.md
 ---
 
 ---

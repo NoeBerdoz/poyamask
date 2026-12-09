@@ -1,45 +1,46 @@
 ---
-part: 4
-eyebrow: Architecture
+eyebrow: For questions / Architecture
+source: 'docs/architecture.md, docs/gcp-setup.md, docs/model-registry.md, docs/browser-detection.md, .github/workflows/, web/firebase.json. Each arrow: data/architecture.ts.'
 clicks: 4
 ---
 
 <script setup lang="ts">
-// The architecture of the MLOps pipeline as a map, an alternative to slide 7 (the workflow one
-// step per click): keep one of the two in the main line. The figure is components/ArchMap.vue.
-// Every part, every arrow and every sentence is in data/architecture.ts, each with its source
-// file and line. The slide prints no number.
+// The architecture map of the demonstration setup, an appendix page right after Questions: the
+// answer slide for "where does each part run", "how is code deployed" and "what reaches Gemini".
+// The figure is components/ArchMap.vue. Every part, every arrow and every sentence is in
+// data/architecture.ts, each with its source file and line. The slide prints no number.
 </script>
 
-# Models and code are delivered by separate workflows
+# Code ships after CI, models only through the gate
 
 <ArchMap />
 
 <!--
-Target time 0:40. [speaker] Block 3. This slide and slide 7 tell the same block in two ways: keep one of them in the main line. This one takes about 30 seconds less.
+Appendix, for questions. Show it when someone asks where each part runs, how code is deployed, or what reaches Gemini. [speaker] Whoever takes the question.
 
-Here is where each part runs. GitHub on top, the cloud in the middle, the device at the bottom.
-[click] Train. A person starts the job. Vertex AI trains the model on one GPU. MLflow records the run, and the model file goes to Cloud Storage.
-[click] Promote. GitHub Actions scores the new model and the champion, the model in use, in the same run. Only a winner moves the champion label in MLflow. The laptop gets a signed link to the file, the site gets the ONNX model, and both check the SHA-256. A rollback stays a person's choice.
-[click] Deploy code. People review each pull request. After CI, GitHub Actions deploys the two backends, tested first, and the site, checked live. It signs in to Google Cloud without a stored key.
-[click] A request. The device masks the personal values it finds. The backend and Gemini get placeholders. The device puts the real values back. Sentry only gets timings.
+This map shows our demonstration setup. GitHub on top, the cloud in the middle, the device at the bottom.
+[click] We train on one cloud GPU. DVC tracks the files and MLflow records the run.
+[click] We start the gate. It compares each new model with the one in use. If the checks pass, that channel publishes.
+[click] Code has its own tests. After CI on main, the changed backends are tested before use, and the site files are checked live.
+[click] On the device, a name we find becomes a placeholder. A name we miss can reach Gemini.
 
-Who does what, if asked. This is the honest split:
-- Automatic: CI on every pull request and every push to main. The code deployment after CI on main, with a test of each new backend before it gets traffic and a check of the live site. The gate verdict and, on a win, the publication and the move of the champion label, with no approval click. The backend checks the label on each request. The laptop app and the browser check the SHA-256 of the model files.
-- By a person: reviewing and merging each pull request. Starting a training job (from a laptop, or the Train workflow). Starting a gate run (Actions, Run workflow). Triggering a rollback. Setting up the identities and permissions once, with the operator scripts. Choosing DEMO_REV, the code the gate runs.
-- Not delivered by the pipeline: the laptop app's own code. A user installs it from the repository. Only its model arrives through the gate. What the headline calls delivered is the backends, the site and the models.
-- Separate workflows, not separate machines: the site on Firebase Hosting gets its code from the code deployment (deploy.yml) and its model from the gate (demo-publish.yml). The code deployment never chooses a model: it keeps the model the site already serves (docs/gcp-setup.md, Code deployment from GitHub Actions).
+Step through the four views with the arrow keys. A click on a button changes only the screen you click on.
 
-If asked "no stored keys": GitHub Actions signs in to Google Cloud with Workload Identity Federation. GitHub gives a short-lived token, Google checks the repository, the branch and the workflow. No key file exists. Sources: docs/gcp-setup.md ("Nothing creates a key"), every workflow uses google-github-actions/auth with a workload identity provider.
-If asked where the model file comes from: the app backend asks MLflow which version is the champion, and signs a link for that exact file in Cloud Storage, valid 15 minutes. The laptop downloads the file directly, checks its size and SHA-256, and test-loads it. The backend never handles the file. Source: docs/model-registry.md, Delivery.
-If asked what "champion" is: an MLflow alias, one per channel. pii-student-demo is the laptop app's channel, pii-student-web the web site's. Only a gate win or a rollback moves it, and each move checks that nobody moved it in between. Source: docs/model-registry.md, The champion alias.
-If asked why two backends: the backend for the app (pii-backend-demo) serves the laptop app, its model link and its requests, behind a token. The backend for the site (pii-backend-public) serves the web site through the /api rewrite of Firebase Hosting, and records the web timings for Sentry. Sources: web/firebase.json, src/pii_pseudonymizer/backend.py.
-If asked about Gemini: Gemini 3.5 Flash-Lite, free tier, through its OpenAI-compatible API, with 3.1 Flash-Lite as a fallback on the public backend. A value the detector misses goes to Gemini too, so we only use made-up data. Source: docs/gcp-setup.md, The LLM.
-If asked about Sentry: two timings per message, the masking and the full answer, and errors without their message. Never a prompt, a file text or a value. The browser sends its timings to the site backend, which records them. Source: docs/architecture.md, Monitoring.
-If asked about review: main is not protected. The code deployment only runs for the merge of a pull request with green CI, or when the owner starts it. Source: docs/gcp-setup.md, What a run trusts.
+What the map claims, if asked:
+- Scope: the demonstration setup. The laptop app has its own backend on Cloud Run, the web site another. The release backend, pii-backend, is deployed by hand and is not on the map.
+- Automatic: CI on every pull request and every push to main. After CI on main, the code deployment deploys the backends and site files that changed: each new backend is probed before traffic moves to it, and the live site files are checked. The gate verdict and, when the checks pass, the publication and the move of that channel's champion label, with no approval click. The laptop app and the browser check the SHA-256 of the model files.
+- By a person: merging each pull request (main is not protected, so GitHub does not require a review). Starting a training job, in our runs. Starting a gate run. Triggering a rollback. Setting up the identities and permissions once. Choosing DEMO_REV, the code the gate runs.
+- Not delivered by the pipeline: the laptop app's own code. A user installs it from the repository. Only its model arrives through the gate.
+- Code and models: the code deployment never chooses a model. A web publication stages the site with the code of DEMO_REV and the new model. Then the code deployment puts the newest main code back, with the same champion.
+- Order: a web publication registers the model, deploys the site, checks the live files, and only then moves the label. The arrows are connections, not a timeline. The laptop and the browser fetch a model when they ask.
+
+If asked "no stored keys": the GitHub jobs that use Google Cloud sign in with Workload Identity Federation. GitHub gives a short-lived token, and Google checks the repository, the branch and the workflow, so these jobs need no stored Google key. Other secrets still exist, such as the MLflow passwords and the Gemini key. Source: docs/gcp-setup.md ("Nothing creates a key").
+If asked where the model file comes from: when the laptop asks, the app backend asks MLflow which version is the champion, and signs a link to that exact file in Cloud Storage, valid 15 minutes. The laptop downloads the file directly, checks its size and SHA-256, and test-loads it. Source: docs/model-registry.md, Delivery.
+If asked what "champion" is: an MLflow alias, one per channel: pii-student-demo for the app, pii-student-web for the site. A model at least as good as the champion, with its other checks passed, is published. Each channel decides on its own. Source: docs/model-registry.md, The champion alias.
+If asked about rollback: a person can move one channel back to an older checked version, for example after the Sentry alert (p95 masking time over 10 seconds in 10 minutes). A web rollback redeploys the site first, then moves the label. An app that already has a newer model keeps it. Source: docs/demonstration.md, Rollback.
+If asked about Gemini: Gemini 3.5 Flash-Lite through its OpenAI-compatible API, with 3.1 Flash-Lite as a fallback on the site backend. A value the detector misses goes to Gemini with the masked text, so we only use made-up data. Source: docs/gcp-setup.md, The LLM.
+If asked about Sentry: timings (masking and full answer) and errors, never a prompt, an answer or a value. The laptop app sends its own. The browser sends its timings to the site backend, which records them. Both backends report errors with the text removed. Source: docs/architecture.md, Monitoring.
 If asked: MLflow runs on its own Compute Engine VM, with the model registry. Vertex AI is now called Agent Platform. Each training job gets one GPU (params.yaml, training.machines).
-
-Online, a reader can click a flow in the legend, any box or the sign-in note: the map lights it and the line beside the legend explains it. The flows already seen turn black in the legend. Clear, Escape or a click on the empty page goes back.
 
 Sources: docs/architecture.md, docs/gcp-setup.md, docs/demonstration.md, docs/model-registry.md, docs/browser-detection.md, .github/workflows/ (ci, training, demo-publish, deploy, rollback), params.yaml, web/firebase.json. Each arrow names its source in data/architecture.ts.
 -->

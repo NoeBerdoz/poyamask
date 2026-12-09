@@ -36,7 +36,7 @@ Facts behind the slide, not to read aloud:
 - The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_pseudonymizer/rules.py, find_avs, find_iban, find_phone, find_email). Our student finds names, addresses and the rest. The app marks each value with what found it.
 - Memory of the app: 0.11 GB with no model, 1.17 GB with the student loaded, 1.31 GB after one prompt. Measured with the real app and the delivered int8 student on an Apple silicon laptop, December 7th, 2026 (data/app.ts).
 - Illustration, not a measurement: the CPU curve, the shape of the memory curve between its measured points, and the grey lines that stand for the rest of the app's text. The real app, shown in the questions, measures its own values.
-- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the first appendix page, "Backup still of the app on the laptop" (slide 12 today). In the presenter view, press G, type its number, press Enter.
+- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real app is the appendix page "Backup still of the app on the laptop". In the presenter view, press G, type backup, press Enter.
 
 Sources: A simulation of our app (the window bar says "Simulated replay"). Real: archive size (DVC pointer), masking time (results/o3/o3-reference-timing.json), memory (measured, data/app.ts). Illustration: the CPU curve.
 -->

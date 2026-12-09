@@ -6,9 +6,13 @@
 //   0  the parts, in their places; no flow yet
 //   1  train      2  promote a model      3  deploy code      4  a request
 // Each click draws its flow in ink, with dots that move along its arrows; the flows already told
-// stay as quiet grey lines, so the last click shows the whole map. Parts outside the lit flow
-// fade. The caption beside the legend says the flow in one or two sentences. When a lit arrow
-// goes from GitHub into the cloud, the sign-in line between them lights too.
+// stay as quiet grey lines. Parts outside the lit flow fade. The caption beside the legend says the
+// flow in one or two sentences. When a lit arrow goes from GitHub into the cloud, the sign-in line
+// between them lights too. The arrows are a map of connections, drawn in reading order: in the
+// promote flow, the publication first, then what a client fetches when it asks. The real order of
+// the web publication (register, deploy, check the live files, then move the label) is in the notes.
+// Printed (the PDF) at the last click, the map shows the four flows together, all in ink with all
+// their words.
 //
 // Online (a reader): a flow in the legend, a part or the sign-in note can be clicked, or reached
 // with Tab and pressed with Enter or Space. A flow lights that flow; a part lights its arrows and
@@ -25,7 +29,7 @@
 // on the device in the request flow.
 import { computed, onBeforeUnmount, ref, unref, watch } from 'vue'
 import { onSlideLeave, useNav, useSlideContext } from '@slidev/client'
-import { CHECKED, CLEAR, EDGES, EXAMPLE, FLOWS, INTRO, NODES, WIF, ZONES, type Edge, type FlowId, type NodeId } from '../data/architecture'
+import { CHECKED, CLEAR, EDGES, EXAMPLE, FLOWS, INTRO, NODES, OVERVIEW, WIF, ZONES, type Edge, type FlowId, type NodeId } from '../data/architecture'
 
 const { $clicks, $renderContext } = useSlideContext()
 const { isPrintMode } = useNav()
@@ -37,6 +41,8 @@ const live = computed(() => {
   const ctx = unref($renderContext)
   return (ctx === 'slide' || ctx === 'presenter') && !print.value
 })
+// the printed page at the last click: the four flows together, for a reader of the PDF
+const overview = computed(() => print.value && clicks.value >= FLOWS.length)
 
 // ---------- the grid, in slide pixels (1280 x 720) ----------
 // Four columns of cards, right of a gutter that names the bands.
@@ -55,7 +61,7 @@ const LANE_DEP = 294 // the deploy trunk, under GitHub
 const LANE_GH = 306 // the test set on its way up to the gate
 const WIF_Y = 322 // the line GitHub Actions crosses into the cloud
 const LANE_ASK = 412 // between the cloud rows: the app backend asks MLflow
-const LANE_SITE = 425 // the site gets its model
+const LANE_SITE = 419 // the site gets its model
 const LANE_CODE = 438 // the code reaches the backends and the site
 const MID_BT = (RB.y + RB.h + BT.y) / 2 + 3 // the words between the cloud and the device
 const SITE_X = g34 - 10 // the model's way down to the site, clear of the sign-in note
@@ -96,7 +102,7 @@ const deployTrunk: P[] = [[600, Bm(B.deploy)], [600, LANE_DEP], [g23, LANE_DEP],
 const rev = (p: P[]) => p.slice().reverse() as P[]
 const ROUTES: Record<string, P[]> = {
   // 1 train
-  't-data': [[R(B.gcs), RA.y + 18], [B.vertex.x, RA.y + 18]],
+  't-data': [[R(B.gcs), RA.y + 22], [B.vertex.x, RA.y + 22]],
   't-model': [[B.vertex.x, RA.y + 44], [R(B.gcs), RA.y + 44]],
   't-run': [[R(B.vertex), mid(B.vertex)], [B.mlflow.x, mid(B.mlflow)]],
   // 2 promote
@@ -126,7 +132,7 @@ const ROUTES: Record<string, P[]> = {
 // The order in which a lit flow draws its arrows, so it reads as a story: stage 0 first, then 1, 2.
 const STAGE: Record<string, number> = {
   't-data': 0, 't-model': 1, 't-run': 1,
-  'p-test': 0, 'p-alias': 0, 'p-back': 0, 'p-ask': 1, 'p-site': 1, 'p-link': 2, 'p-file': 2, 'p-onnx': 2,
+  'p-test': 0, 'p-alias': 1, 'p-back': 1, 'p-site': 1, 'p-ask': 2, 'p-link': 2, 'p-file': 2, 'p-onnx': 2,
   'c-pr': 0, 'c-ci': 1, 'c-demo': 2, 'c-public': 2, 'c-site': 2,
   'u-app': 0, 'u-page': 0, 'u-llm-demo': 1, 'u-api': 1, 'u-llm-public': 2, 'u-times-app': 2, 'u-times-web': 2,
 }
@@ -134,22 +140,23 @@ const STEP_S = 0.35 // seconds between two stages; the longest flow is drawn wit
 // Where the words of each arrow sit: x, y and the side of the point they start from (c: centred).
 type At = [number, number, 'c' | 'l']
 const LABEL_AT: Record<string, At> = {
-  't-data': [g12 - 4, RA.y + 18, 'c'],
-  't-model': [g12 + 2, RA.y + 44, 'c'],
+  't-data': [g12, RA.y + 9, 'c'],
+  't-model': [g12 + 2, RA.y + 59, 'c'],
   't-run': [g23, mid(B.vertex), 'c'],
   'p-test': [484, LANE_GH, 'c'],
   'p-ask': [552, LANE_ASK, 'c'],
-  'p-link': [LAPTOP_X, MID_BT, 'c'],
-  'p-file': [GUT, MID_BT, 'c'],
+  'p-link': [LAPTOP_X - 14, MID_BT, 'c'],
+  'p-file': [GUT, (Bm(B.gcs) + RB.y) / 2, 'c'],
   'p-site': [SITE_X + 14, mid(B.mlflow) + 20, 'l'],
-  'p-onnx': [cx(3), MID_BT, 'c'],
+  'p-onnx': [cx(3) - 8, MID_BT, 'c'],
   'c-demo': [524, LANE_CODE, 'c'],
   'c-public': [(g23 + cx(2) + 30) / 2, LANE_CODE, 'c'],
   'c-site': [(cx(2) + cx(3)) / 2 + 34, LANE_CODE, 'c'],
-  'u-app': [LAPTOP_X, MID_BT, 'c'],
-  'u-page': [cx(3), MID_BT, 'c'],
+  'u-app': [LAPTOP_X - 14, MID_BT, 'c'],
+  'u-page': [cx(3) - 8, MID_BT, 'c'],
   'u-api': [g34, RB.y + 38, 'c'],
-  'u-times-app': [g12 + 10, MID_BT, 'l'],
+  'u-times-app': [g12 + 10, mid(B.laptop) - 23, 'l'],
+  'u-times-web': [g23, RB.y + RB.h + 13, 'c'],
 }
 
 // ---------- paths ----------
@@ -222,6 +229,7 @@ const litFlow = computed<FlowId | null>(() => {
 // flows drawn on the map: those told so far, or all of them once a reader picks something
 const drawn = (f: FlowId) => !!sel.value || FLOWS.find((x) => x.id === f)!.n <= clicks.value
 const edgeOn = (e: Edge) => {
+  if (overview.value) return true
   const s = sel.value
   if (s?.kind === 'node') return e.from === s.id || e.to === s.id
   if (s?.kind === 'wif') return false
@@ -234,8 +242,9 @@ const anyLit = computed(() => litEdges.value.length > 0 || sel.value?.kind === '
 const nodeState = (n: NodeId) => {
   const s = sel.value
   if (s?.kind === 'node' && s.id === n) return 'picked'
-  if (s?.kind === 'wif') return ON_GITHUB.has(n) && n !== 'pr' ? 'lit' : 'dim'
-  if (!anyLit.value) return 'rest'
+  // the jobs that sign in to Google Cloud: not CI, which needs no Google sign-in
+  if (s?.kind === 'wif') return n === 'deploy' || n === 'gate' || n === 'rollback' ? 'lit' : 'dim'
+  if (overview.value || !anyLit.value) return 'rest'
   return litEdges.value.some((e) => e.from === n || e.to === n) ? 'lit' : 'dim'
 }
 // the flows a reader has seen lit, so the legend shows what is left to see
@@ -247,36 +256,41 @@ const legendState = (f: (typeof FLOWS)[number]) => {
   const s = sel.value
   if (s?.kind === 'flow' && s.id === f.id) return 'now'
   if (s) return seen.value.has(f.id) ? 'done' : 'rest'
+  if (overview.value) return 'done'
   if (f.n === clicks.value) return 'now'
   return f.n < clicks.value ? 'done' : 'todo'
 }
 // a lit flow draws stage by stage; a part's arrows all at once
-const delayOf = (e: Edge) => (litFlow.value && edgeOn(e) ? `${(STAGE[e.id] ?? 0) * STEP_S}s` : '0s')
+const delayOf = (e: Edge) => (litFlow.value && !overview.value && edgeOn(e) ? `${(STAGE[e.id] ?? 0) * STEP_S}s` : '0s')
 // the caption: the part, the sign-in, the flow, or the opening line
 const caption = computed(() => {
   const s = sel.value
   if (s?.kind === 'node') return { tag: NODES[s.id].title, text: NODES[s.id].card }
   if (s?.kind === 'wif') return { tag: WIF.tag, text: WIF.card }
+  if (overview.value) return { tag: '', text: OVERVIEW }
   const f = FLOWS.find((x) => x.id === litFlow.value)
   return { tag: '', text: f ? f.caption : INTRO }
 })
-// the words on the lit arrows; where two arrows of one connection share a place (a part lights
-// arrows of several flows), only the first one shows
-const shownLabels = computed(() => {
-  const seen = new Set<string>()
-  const ids = new Set<string>()
-  for (const e of litEdges.value) {
-    if (!e.label || !e.at) continue
-    const key = `${e.at[0]},${e.at[1]}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    ids.add(e.id)
-  }
-  return ids
-})
-const labelOn = (e: Edge) => shownLabels.value.has(e.id)
-const promoting = computed(() => litFlow.value === 'promote')
-const asking = computed(() => litFlow.value === 'ask')
+// the words on the lit arrows, one label per place: two arrows of one connection (the laptop link
+// carries the model link and the masked text) share their place, and their words join
+type Spot = { key: string; x: number; y: number; side: 'c' | 'l'; ids: string[] }
+const SPOTS: Spot[] = []
+for (const e of DRAWN) {
+  if (!e.label || !e.at) continue
+  const key = `${e.at[0]},${e.at[1]}`
+  const spot = SPOTS.find((x) => x.key === key)
+  if (spot) spot.ids.push(e.id)
+  else SPOTS.push({ key, x: e.at[0], y: e.at[1], side: e.at[2], ids: [e.id] })
+}
+const lastText = new Map<string, string>()
+const spotText = (spot: Spot) => {
+  const lit = DRAWN.filter((e) => spot.ids.includes(e.id) && edgeOn(e))
+  const text = [...new Set(lit.map((e) => e.label))].join(', ')
+  if (text) lastText.set(spot.key, text)
+  return { on: !!text, text: text || lastText.get(spot.key) || '', d: lit.length ? delayOf(lit[0]) : '0s' }
+}
+const promoting = computed(() => overview.value || litFlow.value === 'promote')
+const asking = computed(() => overview.value || litFlow.value === 'ask')
 // the registry label matters while a model is promoted, or when a reader looks at MLflow
 const chipOn = computed(() => promoting.value || (sel.value?.kind === 'node' && sel.value.id === 'mlflow'))
 
@@ -348,7 +362,7 @@ const tab = computed(() => (live.value ? 0 : -1))
 
     <!-- the bands -->
     <div class="band-name eyebrow" :style="{ top: GH.y + GH.h / 2 + 'px' }">{{ ZONES.github }}</div>
-    <div class="band-name eyebrow" :style="{ top: (RA.y + RB.y + RB.h) / 2 + 'px' }">{{ ZONES.cloud }}</div>
+    <div class="band-name eyebrow" :style="{ top: RA.y + RA.h / 2 + 'px' }">{{ ZONES.cloud }}</div>
     <div class="band-name eyebrow" :style="{ top: BT.y + BT.h / 2 + 'px' }">{{ ZONES.device }}</div>
     <div class="cloud-wash" :style="{ top: WIF_Y + 'px', height: RB.y + RB.h + 8 - WIF_Y + 'px' }" />
 
@@ -405,12 +419,12 @@ const tab = computed(() => (live.value ? 0 : -1))
     </button>
 
     <!-- the words on the lit arrows -->
-    <template v-for="e in DRAWN" :key="'l' + e.id">
-      <span v-if="e.label && e.at" class="elabel" :class="[{ on: labelOn(e) }, e.at[2]]" :style="{ left: e.at[0] + 'px', top: e.at[1] + 'px', '--d': delayOf(e) }">{{ e.label }}</span>
+    <template v-for="spot in SPOTS" :key="spot.key">
+      <span class="elabel" :class="[{ on: spotText(spot).on }, spot.side]" :style="{ left: spot.x + 'px', top: spot.y + 'px', '--d': spotText(spot).d }">{{ spotText(spot).text }}</span>
     </template>
 
     <!-- on the device: what stays and what is sent -->
-    <div class="stay" :class="{ on: asking }" :style="{ left: COL[1] + 'px', top: BT.y + 'px', width: COL[2] + W - COL[1] + 'px', height: BT.h + 'px' }">
+    <div class="stay" :class="{ on: asking }" :style="{ left: COL[1] + 120 + 'px', top: BT.y + 'px', width: COL[2] + W - COL[1] - 120 + 'px', height: BT.h + 'px' }">
       <span class="eyebrow">{{ EXAMPLE.stay }}</span>
       <span class="swap">
         <span class="real">{{ EXAMPLE.value }}</span>
@@ -797,7 +811,7 @@ button {
     0 0 0 1px var(--ink),
     0 12px 24px -20px rgba(22, 22, 22, 0.4);
 }
-/* Gemini, the LLM, as the dark panel of a remote service; Sentry beside it, light */
+/* Gemini and Sentry: two half-height cards, name and role on one line */
 .p-gemini,
 .p-sentry {
   flex-direction: row;
@@ -805,32 +819,6 @@ button {
   justify-content: flex-start;
   gap: 10px;
   padding-top: 1px;
-}
-.p-gemini {
-  background: var(--charcoal);
-  border-color: var(--charcoal);
-  color: var(--on-dark);
-}
-.p-gemini .sub {
-  color: var(--on-dark-2);
-}
-.p-gemini.lit,
-.p-gemini.picked {
-  border-color: var(--charcoal);
-}
-.p-gemini.picked {
-  box-shadow:
-    0 0 0 2px var(--paper),
-    0 0 0 3px var(--ink);
-}
-/* faded, Gemini turns into a plain card, so the dark panel never draws the eye */
-.p-gemini.dim {
-  background: var(--card);
-  border-color: var(--hair);
-  color: var(--ink);
-}
-.p-gemini.dim .sub {
-  color: var(--muted-2);
 }
 /* rollback: a small step that a person starts */
 .p-rollback {
