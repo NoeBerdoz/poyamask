@@ -64,6 +64,10 @@ src: ./pages/05-workflow.md
 ---
 
 ---
+src: ./pages/05c-architecture.md
+---
+
+---
 src: ./pages/10-t2final.md
 ---
 
