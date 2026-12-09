@@ -1,13 +1,13 @@
 ---
 eyebrow: Backup for the live demo
-source: 'Screenshot from docs/ui/restored-light.png: our app on December 8th, 2026, with the delivered student and the public demo backend (Gemini).'
+source: 'Screenshot of https://poyamask.web.app on December 9th, 2026, in a Chromium browser: one message with made-up data, the student the site serves (archive SHA-256 de0e0f8...) and the public backend (Gemini). Its times are from this one message.'
 ---
 
-# Backup still of the app on the laptop
+# Backup still of the app in the browser
 
 <div class="still">
-  <img src="/app-restored.png" alt="The app after an answer: the prompt and a text file with red personal values, the answer with the values put back, and the masking panel listing each value and its placeholder." />
-  <p>Our app on December 8th, 2026, with our student model. The person and the values are made up.</p>
+  <img src="/web-restored.png" alt="Our web app at poyamask.web.app after an answer: the prompt with red personal values, the answer with the values put back, and the masking panel listing each value and its placeholder." />
+  <p>Our app at poyamask.web.app on December 9th, 2026. The person and the values are made up.</p>
 </div>
 
 <style>
@@ -23,6 +23,7 @@ source: 'Screenshot from docs/ui/restored-light.png: our app on December 8th, 20
 }
 .still p {
   margin-top: 12px;
+  max-width: 800px;
   font-size: var(--fs-label);
   line-height: 1.3;
   color: var(--muted);
@@ -32,5 +33,6 @@ source: 'Screenshot from docs/ui/restored-light.png: our app on December 8th, 20
 <!--
 Backup for slide 2 (the demo), shown only if the live demo fails. In the presenter view: G, 12, Enter.
 
-This is our app after one answer, with our student model. Red values never left the laptop. The masking panel on the right lists each value and its placeholder. The answer came back with placeholders, and the app put the real values back.
+This is our app in the browser after one answer, with our student model. The red values did not leave the device. The masking panel on the right lists each value and its placeholder. The answer came back with placeholders, and the browser put the real values back.
+If asked about the times in the Pilot panel: they come from this one message, in a Chromium browser on an Apple silicon laptop. They are not a measurement. This browser shows no CPU or memory figure.
 -->
