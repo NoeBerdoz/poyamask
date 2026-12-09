@@ -1,0 +1,248 @@
+name: Roll back a model channel
+run-name: Roll back ${{ inputs.channel }} to version ${{ inputs.version }}
+
+# A person rolls a delivery channel back to an earlier registered version. The job checks the
+# version against its own gate run and the approved params.yaml, downloads its archive at the
+# recorded GCS generation and checks the SHA-256 given here, then moves the channel's `champion`
+# alias. The web site is redeployed from those bytes first; the desktop offer follows the alias.
+# A newer model only reaches a channel through the gate of demo-publish.yml. docs/demonstration.md
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Delivery channel
+        type: choice
+        required: true
+        options:
+          - desktop
+          - web
+      version:
+        description: Earlier registry version to serve (a number below the champion's)
+        type: string
+        required: true
+      archive_sha256:
+        description: Archive SHA-256 of that version, from its run Summary or the registry
+        type: string
+        required: true
+
+permissions: {}
+
+# Shared with demo-publish.yml: a rollback never moves the alias while a promotion runs.
+concurrency:
+  group: demo-model-publish
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ inputs.channel }}
+  VERSION: ${{ inputs.version }}
+  ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+  GCP_PROJECT: tsmmachledata-projet
+  PROVIDER_VAR: DEMO_WIF_PROVIDER
+  PUBLISH_ACCOUNT_VAR: DEMO_PUBLISH_SERVICE_ACCOUNT
+  WEB_DEPLOY_ACCOUNT_VAR: WEB_DEPLOY_SERVICE_ACCOUNT
+  REVISION_VAR: DEMO_REV
+  BACKEND_URL_VAR: DEMO_BACKEND_URL
+  TRACKING_URI_SECRET: MLFLOW_TRACKING_URI
+  PUBLISH_PASSWORD_SECRET: MLFLOW_DEMO_PUBLISH_PASSWORD
+  BACKEND_TOKEN_SECRET: DEMO_BACKEND_TOKEN
+  PUBLISH_LOGIN: actions-demo-publisher
+  MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
+  MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
+
+defaults:
+  run:
+    shell: time bash --noprofile --norc -eo pipefail {0}
+
+jobs:
+  refuse-ref:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: |
+          echo "::error::Dispatch this workflow from main."
+          exit 1
+
+  # The same approved revision as the demo workflow and the deployed backend.
+  revision:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: training-gate
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the inputs and the deployed revision
+        id: revision
+        working-directory: workflow
+        env:
+          DEMO_REV: ${{ vars[env.REVISION_VAR] }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[1-9][0-9]*$ && "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Give the version as a number and the archive SHA-256 as 64 hex digits."
+            exit 1
+          fi
+          if ! [[ "$DEMO_REV" =~ ^[0-9a-f]{40}$ ]] ||
+              ! git merge-base --is-ancestor "$DEMO_REV" "$GITHUB_SHA"; then
+            echo "::error::Set DEMO_REV to the approved full commit SHA on main."
+            exit 1
+          fi
+          printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+
+  rollback-desktop:
+    needs: revision
+    if: github.ref == 'refs/heads/main' && inputs.channel == 'desktop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.sha }}
+          path: approved
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Verify the version, its gate and its archive, then move the alias
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion rollback-check \
+            --channel desktop --version "$VERSION" --sha256 "$ARCHIVE_SHA256" \
+            --out "$RUNNER_TEMP/rollback.tar.gz" --record .rollback/desktop.json
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion move \
+            --record .rollback/desktop.json
+      - name: Check that the demo backend offers the version
+        env:
+          DEMO_BACKEND_URL: ${{ vars[env.BACKEND_URL_VAR] }}
+          DEMO_BACKEND_TOKEN: ${{ secrets[env.BACKEND_TOKEN_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion check-offer \
+            --record .rollback/desktop.json
+      - name: Upload the rollback record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rollback-evidence
+          path: approved/.rollback/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # The site is redeployed from the earlier version's registered bytes with the same staging,
+  # deploy and live checks as demo-publish.yml, then the alias follows what the site serves.
+  rollback-web:
+    needs: revision
+    if: github.ref == 'refs/heads/main' && inputs.channel == 'web'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.sha }}
+          path: approved
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Verify the version, its gate and its archive
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion rollback-check \
+            --channel web --version "$VERSION" --sha256 "$ARCHIVE_SHA256" \
+            --out .pipeline/web-published/student-web.tar.gz --record .rollback/web.json
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        id: deploy-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_DEPLOY_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 1800s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: approved/web/browser/package-lock.json
+      - name: Install the pinned browser runtime
+        working-directory: approved/web/browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stage the site from the earlier version's archive
+        run: |
+          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
+            --publication .rollback/web.json
+          node web/deploy-hosting.mjs --publication .rollback/web.json --dry-run
+      - name: Deploy to Firebase Hosting and check the live site
+        env:
+          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node web/deploy-hosting.mjs --publication .rollback/web.json \
+            --message "Rollback, Actions run $RUN_URL" --served-out .rollback/served.json
+      - name: Move the web champion alias to the version the site serves
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion move \
+            --record .rollback/web.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          served = json.load(open(".rollback/served.json"))
+          print(f"- Site: `{served['live']['origin']}` serves `{served['live']['archive_sha256']}`")
+          print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
+          PY
+      - name: Upload the rollback evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rollback-evidence
+          path: approved/.rollback/
+          include-hidden-files: true
+          if-no-files-found: ignore

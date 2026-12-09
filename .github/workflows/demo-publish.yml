@@ -14,7 +14,7 @@ on:
           - publish-delivered-student
           - publish-control-student
       web:
-        description: Also gate, publish and deploy the web site (delivered student only)
+        description: Also gate the web channel and deploy the site if it wins (delivered student only)
         type: boolean
         default: true
 
@@ -43,6 +43,11 @@ env:
   MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
   MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
 
+# Models are promoted by the champion/challenger gate without a click (docs/demonstration.md).
+# Each channel compares its challenger with its own champion, the `champion` alias of
+# pii-student-demo (desktop) or pii-student-web (web), and publishes and moves the alias only on
+# PASS. The two channels decide independently. People review code and can roll back
+# (.github/workflows/rollback.yml).
 # Action steps show elapsed time in the Actions UI. Log it for shell steps too.
 defaults:
   run:
@@ -58,26 +63,17 @@ jobs:
           echo "::error::Dispatch this workflow from main."
           exit 1
 
-  gate:
+  # DEMO_REV is a variable of the training-gate environment: every other job runs its code.
+  revision:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     environment: training-gate
     permissions:
       contents: read
-      id-token: write
     outputs:
-      revision: ${{ steps.revision.outputs.sha }}
-      archive_sha256: ${{ steps.gate.outputs.archive_sha256 }}
-      gate_run_id: ${{ steps.gate.outputs.gate_run_id }}
-      verdict: ${{ steps.gate.outputs.verdict }}
-    defaults:
-      run:
-        working-directory: approved
+      sha: ${{ steps.revision.outputs.sha }}
     steps:
-      - name: Log runner disk space
-        working-directory: .
-        run: df -h
       - uses: actions/checkout@v7
         with:
           path: workflow
@@ -95,9 +91,158 @@ jobs:
             exit 1
           fi
           printf 'sha=%s\n' "$DEMO_REV" >> "$GITHUB_OUTPUT"
+
+  # Read the desktop champion (the `champion` alias of pii-student-demo, or before the first
+  # promotion the archive pinned in quality_gate.release) with the publishing identities, which
+  # can read the registry and the archive. Nothing is written.
+  desktop-champion:
+    needs: revision
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      archive_sha256: ${{ steps.resolve.outputs.archive_sha256 }}
+      source: ${{ steps.resolve.outputs.source }}
+    defaults:
+      run:
+        working-directory: approved
+    steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.revision.outputs.sha }}
+          ref: ${{ needs.revision.outputs.sha }}
+          path: approved
+          persist-credentials: false
+      - name: Require the champion gate at the approved revision
+        run: |
+          test -f src/pii_pseudonymizer/champion.py ||
+            { echo "::error::Set DEMO_REV to a main revision that includes the champion gate."; exit 1; }
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Resolve and verify the desktop champion
+        id: resolve
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion resolve \
+            --channel desktop --out .champion/desktop.json
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion fetch \
+            --record .champion/desktop.json --out "$RUNNER_TEMP/desktop-champion.tar.gz"
+          rm "$RUNNER_TEMP/desktop-champion.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-champion
+          path: approved/.champion/desktop.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # The web champion: the `champion` alias of pii-student-web, or before the first promotion the
+  # version of WEB_MODEL_SHA256, downloaded by its recorded generation and checked.
+  web-champion:
+    needs: revision
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.scenario == 'publish-delivered-student' && inputs.web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: demo-publish
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      archive_sha256: ${{ steps.resolve.outputs.archive_sha256 }}
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.sha }}
+          path: approved
+          persist-credentials: false
+      - name: Require the champion gate at the approved revision
+        run: |
+          test -f src/pii_pseudonymizer/champion.py ||
+            { echo "::error::Set DEMO_REV to a main revision that includes the champion gate."; exit 1; }
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: approved
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
+      - name: Resolve the web champion and download its archive
+        id: resolve
+        env:
+          WEB_MODEL_SHA256: ${{ vars.WEB_MODEL_SHA256 }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion resolve \
+            --channel web --out .champion/champion.json
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion fetch \
+            --record .champion/champion.json --out .champion/champion.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-champion
+          path: |
+            approved/.champion/champion.json
+            approved/.champion/champion.tar.gz
+          include-hidden-files: true
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  gate:
+    needs: [revision, desktop-champion]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: training-gate
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      archive_sha256: ${{ steps.gate.outputs.archive_sha256 }}
+      gate_run_id: ${{ steps.gate.outputs.gate_run_id }}
+      verdict: ${{ steps.gate.outputs.verdict }}
+    defaults:
+      run:
+        working-directory: approved
+    steps:
+      - name: Log runner disk space
+        working-directory: .
+        run: df -h
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.revision.outputs.sha }}
           path: approved
           persist-credentials: false
       - name: Select the archive and verify the policy
@@ -110,25 +255,34 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Sync CPU dependencies
         run: uv sync --locked --group gliner2-tests --group model-delivery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-champion
+          path: approved/.champion
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT }}
           workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
           service_account: ${{ vars[env.GATE_ACCOUNT_VAR] }}
-      - name: Fetch T2-dev and the selected archive
+      - name: Fetch T2-dev, the selected archive, the champion and teacher v1
+        env:
+          TARGET: ${{ steps.select.outputs.target }}
         run: |
+          champion=()
+          [[ "$TARGET" == evaluate ]] && champion=(--champion .champion/desktop.json)
           uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish \
-            "$SCENARIO" fetch --with-dataset
+            "$SCENARIO" fetch --with-dataset "${champion[@]}"
           df -h
       - name: Stage the archive and reproduce the selected DVC stage
         env:
           TARGET: ${{ steps.select.outputs.target }}
         run: |
-          uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$SCENARIO" stage
+          uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$SCENARIO" stage \
+            --champion .champion/desktop.json
           uv run --locked --no-sync dvc repro "$TARGET" >/dev/null 2>&1 ||
             { echo "::error::The selected DVC stage failed."; exit 1; }
           df -h
-      - name: Record the gate and verify the expected verdict
+      - name: Record the champion/challenger verdict and check the scenario's expectation
         id: gate
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
@@ -136,6 +290,7 @@ jobs:
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
         run: uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$SCENARIO" record
       - name: Upload sanitized gate evidence
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: demo-gate-evidence
@@ -143,13 +298,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  # The web half of the same gate: the browser archive of the delivered student, exported
-  # here from its fp32 checkpoint, scored on frozen T2-dev with the demonstration floor and
-  # checked in headless Chrome. docs/browser-detection.md, "The web delivery".
+  # The web channel, independent of the desktop verdict: the browser archive of the delivered
+  # student, exported here from its fp32 checkpoint, and the web champion are scored on frozen
+  # T2-dev in this job, and the challenger is checked in headless Chrome.
+  # docs/browser-detection.md, "The web delivery".
   web-gate:
-    needs: gate
+    needs: [revision, web-champion]
     if: >-
-      github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
+      github.ref == 'refs/heads/main' && needs.web-champion.result == 'success' &&
       inputs.scenario == 'publish-delivered-student' && inputs.web
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -170,13 +326,9 @@ jobs:
         run: df -h
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.gate.outputs.revision }}
+          ref: ${{ needs.revision.outputs.sha }}
           path: approved
           persist-credentials: false
-      - name: Require the web delivery at the approved revision
-        run: |
-          test -f src/pii_pseudonymizer/web_delivery.py ||
-            { echo "::error::Set DEMO_REV to a main revision that includes the web delivery."; exit 1; }
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           working-directory: approved
@@ -184,6 +336,10 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Sync export and scoring dependencies
         run: uv sync --locked --group model-delivery --group web-export
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-champion
+          path: approved/.pipeline/web
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT }}
@@ -195,8 +351,10 @@ jobs:
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery export
           df -h
-      - name: Score the archive on T2-dev with native ONNX Runtime at basic
-        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score
+      - name: Score the challenger and the champion on T2-dev with native ONNX Runtime at basic
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score --champion
       - name: Write the native spans of the 105 parity texts
         run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery parity-reference
       - uses: actions/setup-node@v7
@@ -213,19 +371,17 @@ jobs:
           node web/browser/test/browser-parity.mjs --archive .pipeline/web/student-web.tar.gz \
             --sha256 "$digest" --reference .pipeline/web/native-reference.json \
             --out .pipeline/web/browser-parity.json
-      - name: Record the web verdict
+      - name: Record the champion/challenger web verdict
         id: record
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
           MLFLOW_TRACKING_USERNAME: ${{ env.GATE_LOGIN }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.GATE_PASSWORD_SECRET] }}
-          DESKTOP_GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
-          DESKTOP_ARCHIVE_SHA256: ${{ needs.gate.outputs.archive_sha256 }}
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery record \
-            --pytorch-gate-run-id "$DESKTOP_GATE_RUN_ID" \
-            --pytorch-archive-sha256 "$DESKTOP_ARCHIVE_SHA256" --git-sha "$(git rev-parse HEAD)"
+            --git-sha "$(git rev-parse HEAD)"
       - name: Upload sanitized web gate evidence
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: web-gate-evidence
@@ -242,10 +398,10 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # Waits for web-gate so that both publishing jobs wait in demo-publish together: one
-  # approval covers the desktop and the web delivery. A failed web gate does not block it.
+  # The desktop publication on a desktop PASS, without approval: register the archive in
+  # pii-student-demo, move the champion alias to it, then check the backend's offer.
   publish:
-    needs: [gate, web-gate]
+    needs: [revision, desktop-champion, gate]
     if: >-
       !cancelled() && needs.gate.result == 'success' &&
       github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
@@ -269,7 +425,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.gate.outputs.revision }}
+          ref: ${{ needs.revision.outputs.sha }}
           path: approved
           persist-credentials: false
       - name: Select the archive and verify the policy
@@ -282,6 +438,10 @@ jobs:
           cache-dependency-glob: uv.lock
       - name: Sync publication dependencies
         run: uv sync --locked --no-group engine --group model-delivery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-champion
+          path: approved/.champion
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: ${{ env.GCP_PROJECT }}
@@ -295,7 +455,7 @@ jobs:
           uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish \
             "$SCENARIO" verify-archive "$EXPECTED_SHA256"
           df -h
-      - name: Publish the approved student to demo
+      - name: Publish the winning student to demo
         env:
           ARCHIVE: ${{ steps.select.outputs.archive }}
           GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
@@ -308,6 +468,18 @@ jobs:
             > "$RUNNER_TEMP/demo-publication.txt" 2> "$RUNNER_TEMP/demo-publication-error.txt" ||
             { echo "::error::Demo registry publication failed. Inspect the registry for this gate run."; exit 1; }
           df -h
+      - name: Move the desktop champion alias to the new version
+        env:
+          GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          version=$(sed -nE 's#^models:/pii-student-demo/([1-9][0-9]*)$#\1#p' "$RUNNER_TEMP/demo-publication.txt")
+          test -n "$version" || { echo "::error::The publisher did not return a version."; exit 1; }
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion promote \
+            --channel desktop --version "$version" --gate-run-id "$GATE_RUN_ID" \
+            --champion .champion/desktop.json
       - name: Verify the new offer from the demo backend
         env:
           GATE_RUN_ID: ${{ needs.gate.outputs.gate_run_id }}
@@ -320,14 +492,15 @@ jobs:
           uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish \
             "$SCENARIO" verify-publication "$RUNNER_TEMP/demo-publication.txt" "$GATE_RUN_ID"
 
-  # The web delivery after the same approval: register the gated ONNX archive in
-  # pii-student-web, then deploy the site from the registered bytes and check what it serves.
+  # The web publication on a web PASS, without approval: register the gated ONNX archive in
+  # pii-student-web, deploy the site from the registered bytes, check what it serves, then
+  # move the web champion alias to the version the site now serves.
   publish-web:
-    needs: [gate, web-gate]
+    needs: [revision, web-champion, web-gate]
     if: >-
-      !cancelled() && needs.gate.result == 'success' && needs.web-gate.result == 'success' &&
-      github.ref == 'refs/heads/main' && needs.gate.outputs.verdict == 'PASS' &&
-      needs.web-gate.outputs.web_verdict == 'PASS' && inputs.scenario == 'publish-delivered-student'
+      !cancelled() && needs.web-gate.result == 'success' &&
+      github.ref == 'refs/heads/main' && needs.web-gate.outputs.web_verdict == 'PASS' &&
+      inputs.scenario == 'publish-delivered-student'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment: demo-publish
@@ -340,7 +513,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.gate.outputs.revision }}
+          ref: ${{ needs.revision.outputs.sha }}
           path: approved
           persist-credentials: false
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -354,6 +527,10 @@ jobs:
         with:
           name: web-onnx-archive
           path: approved/.pipeline/web-gated
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-champion
+          path: approved/.champion
       - name: Verify the archive against the web gate
         env:
           EXPECTED_SHA256: ${{ needs.web-gate.outputs.web_archive_sha256 }}
@@ -419,6 +596,18 @@ jobs:
           print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
           print("- Live check: index.html equals the staged page; src/approved.js and the four model files match the record and pins.")
           PY
+      - name: Move the web champion alias to the version the site serves
+        env:
+          GATE_RUN_ID: ${{ needs.web-gate.outputs.web_gate_run_id }}
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
+          version=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["version"]))' \
+            "$RUNNER_TEMP/web-publication.json")
+          uv run --locked --no-sync python -m pii_pseudonymizer.champion promote \
+            --channel web --version "$version" --gate-run-id "$GATE_RUN_ID" \
+            --champion .champion/champion.json
       - name: Upload web deployment evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
