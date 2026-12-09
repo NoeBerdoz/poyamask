@@ -4,18 +4,22 @@ Each delivery channel has one production model: the version that the MLflow regi
 alias `champion` names. The desktop app installs it from `pii-student-demo`, the web site serves
 it from `pii-student-web`. The demo workflow (.github/workflows/demo-publish.yml) runs:
 
-    python -m pii_pseudonymizer.champion resolve --channel desktop|web --out <record>
-    python -m pii_pseudonymizer.champion fetch --record <record> --out <archive>
+    python -m pii_pseudonymizer.champion resolve --channel desktop|web --out <record>   (gate)
+    python -m pii_pseudonymizer.champion fetch --record <record> --out <archive>        (web gate)
     ... the channel's gate scores the challenger and the champion in the same job ...
-    python -m pii_pseudonymizer.champion promote --channel <c> --version <n> --gate-run-id <id> \
-        --champion <record>
+    python -m pii_pseudonymizer.champion check --channel <c> --gate-run-id <id>          (publish)
+    ... registration, and for the web the Hosting release ...
+    python -m pii_pseudonymizer.champion promote --channel <c> --version <n> --gate-run-id <id>
 
-`resolve` reads the alias. Before the first promotion there is no alias: the desktop champion is
-then the newest verified version of the archive pinned in quality_gate.release of params.yaml,
-and the web champion the newest verified version of the SHA-256 in WEB_MODEL_SHA256 (what the
-site served on 9 December 2026). `decide_desktop` and `decide_web` are the rules. `promote` moves
-the alias only to a version whose own gate recorded PASS under these rules against the version
-that is still the champion. A person rolls a channel back with .github/workflows/rollback.yml:
+`resolve` reads the alias with a read-only login. Before the first promotion there is no alias:
+the champion is then the newest verified version of a pinned archive, the release pin of
+params.yaml (desktop) or WEB_BOOTSTRAP_SHA256 (web, what the site served on 9 December 2026).
+The backend uses the same resolver. `check` refuses a publication whose gate scored another
+champion than the current one, before any side effect, and `promote` moves the alias by
+compare-and-set: read, check that it still names the champion the gate scored, set, read back.
+`web-plan` and `web-recover` keep the live site and the web alias on the same version when a
+web promotion or rollback is interrupted. A person rolls a channel back with
+.github/workflows/rollback.yml:
 
     python -m pii_pseudonymizer.champion rollback-check --channel <c> --version <n> --sha256 <s> \
         --out <archive> --record <record>
@@ -42,6 +46,18 @@ RULE = "champion-challenger"
 PROFILE = "demonstration"
 WEB_MODEL = "pii-student-web"
 CHANNELS = {"desktop": DESKTOP_MODEL, "web": WEB_MODEL}
+# The web champion before the first web promotion: the archive the site served on 9 December
+# 2026 (pii-student-web v1, the CI export of run 48262866085).
+WEB_BOOTSTRAP_SHA256 = "de0e0f83e5a02d4a1e2f41081b72177d52ad2223ca220cdde5c1ceb34bf4d362"
+# What runs the model in the browser. A web version was approved with these files at its gate
+# commit, so the site may only serve it with the same files.
+BROWSER_RUNTIME = (
+    "web/browser/src/",
+    "web/browser/worker.js",
+    "web/browser/package.json",
+    "web/browser/package-lock.json",
+    "web/browser/tokenizer_config.json",
+)
 PARAMS = Path("params.yaml")
 T2_DEV_ENTITIES = 1080
 SWISS_LABELS = ("AVS", "IBAN", "PHONE")
@@ -465,8 +481,20 @@ def _versions(client, name: str):
             return
 
 
-def resolve(client, channel: str, bootstrap: str | None = None, params: Path = PARAMS) -> dict:
-    """The channel's champion: the alias, or before the first promotion the bootstrap SHA-256."""
+def resolve(
+    client,
+    channel: str,
+    bootstrap: str | None = None,
+    params: Path = PARAMS,
+    *,
+    skip_gate_run_id: str | None = None,
+) -> dict:
+    """The channel's champion: the alias, or before the first promotion the bootstrap SHA-256.
+
+    `skip_gate_run_id` leaves out, before the first promotion, a version published from that
+    gate run: a publication compares the champion its gate scored with the champion as it was
+    without its own registration.
+    """
     name = CHANNELS[channel]
     number = current_alias(client, channel)
     if number is not None:
@@ -477,6 +505,8 @@ def resolve(client, channel: str, bootstrap: str | None = None, params: Path = P
     for version in _versions(client, name):
         if version.tags.get("model_sha256") != bootstrap:
             continue
+        if skip_gate_run_id and version.tags.get("gate_run_id") == skip_gate_run_id:
+            continue
         try:
             return verify_version(client, channel, version, params) | {"source": "bootstrap"}
         except ChampionError:
@@ -485,10 +515,67 @@ def resolve(client, channel: str, bootstrap: str | None = None, params: Path = P
 
 
 def bootstrap_sha256(channel: str, params: Path = PARAMS) -> str | None:
-    """The champion before the first promotion: the release pin (desktop) or WEB_MODEL_SHA256."""
+    """The champion's archive before the first promotion: the release pin, or the web pin."""
     if channel == "desktop":
         return release_config(params).get("champion_archive_sha256")
-    return os.environ.get("WEB_MODEL_SHA256") or None
+    return WEB_BOOTSTRAP_SHA256
+
+
+def gate_champion(client, gate_run_id: str, channel: str) -> dict:
+    """The champion a gate run was scored against, from its own parameters."""
+    from mlflow.exceptions import MlflowException
+
+    if not _RUN_ID.fullmatch(gate_run_id or ""):
+        raise ChampionError("Pass the gate run ID of this workflow run")
+    try:
+        params = client.get_run(gate_run_id).data.params
+    except MlflowException as exc:
+        raise ChampionError(f"Cannot read the gate run ({exc.error_code})") from None
+    expected = {
+        "gate_status": "PASS",
+        "gate_rule": RULE,
+        "gate_channel": channel,
+        "champion.registered_model": CHANNELS[channel],
+    }
+    version = params.get("champion.version", "")
+    if (
+        any(params.get(key) != value for key, value in expected.items())
+        or not version.isdigit()
+        or not _SHA256.fullmatch(params.get("champion.archive_sha256", ""))
+        or params.get("champion.source") not in ("alias", "bootstrap")
+    ):
+        raise ChampionError("The gate run did not record a champion/challenger PASS")
+    return {
+        "version": int(version),
+        "archive_sha256": params["champion.archive_sha256"],
+        "source": params["champion.source"],
+    }
+
+
+def check_current(client, channel: str, gate_run_id: str, params: Path = PARAMS) -> dict:
+    """Refuse a publication whose gate scored another champion than the current one.
+
+    Runs before any side effect. The current champion is resolved as the gate resolved it,
+    without a version an earlier attempt of the same job registered; an alias that an earlier
+    attempt already moved to this gate's version counts as current, so a retried job can finish.
+    """
+    scored = gate_champion(client, gate_run_id, channel)
+    current = resolve(
+        client, channel, bootstrap_sha256(channel, params), params, skip_gate_run_id=gate_run_id
+    )
+    same = (current["version"], current["archive_sha256"], current["source"]) == (
+        scored["version"],
+        scored["archive_sha256"],
+        scored["source"],
+    )
+    # An earlier attempt of this job already moved the alias to this gate's version.
+    done = current["source"] == "alias" and current["gate_run_id"] == gate_run_id
+    if not same and not done:
+        raise ChampionError(
+            f"The {CHANNELS[channel]} champion is now v{current['version']} "
+            f"({current['source']}); this gate scored v{scored['version']}. Run the gate again"
+        )
+    return current | {"scored": scored}
 
 
 def fetch(record: dict, out: Path) -> None:
@@ -539,7 +626,11 @@ def read_record(path: Path, channel: str | None = None) -> dict:
 
 
 def _move(client, channel: str, version: int, expected: int | None) -> int | None:
-    """Point the alias at `version` if it still names `expected`. Returns the previous value."""
+    """Compare-and-set: point the alias at `version` if it still names `expected`.
+
+    Every writer runs in the `demo-model-publish` concurrency group of the two workflows, so
+    the read, the set and the read back are not interleaved with another move.
+    """
     name = CHANNELS[channel]
     current = current_alias(client, channel)
     if current != expected:
@@ -552,45 +643,71 @@ def _move(client, channel: str, version: int, expected: int | None) -> int | Non
     return current
 
 
-def promote(
-    client, channel: str, version: int, gate_run_id: str, champion: dict, params: Path = PARAMS
-) -> dict:
+def promote(client, channel: str, version: int, gate_run_id: str, params: Path = PARAMS) -> dict:
     """Move the channel's alias to a version whose gate beat the current champion.
 
     Refuses unless the version verifies, was published from this gate run, and the gate run
     recorded PASS under the champion/challenger rule against the version that is still the
-    champion (or, before the first promotion, against the bootstrap version with no alias set).
+    alias (or, before the first promotion, with no alias set). A move already done by an earlier
+    attempt of the same job is not repeated.
     """
-    from mlflow.exceptions import MlflowException
-
     name = CHANNELS[channel]
     record = verify_version(client, channel, client.get_model_version(name, str(version)), params)
     if record["gate_run_id"] != gate_run_id:
         raise ChampionError("The version was not published from this gate run")
-    try:
-        params_ = client.get_run(gate_run_id).data.params
-    except MlflowException as exc:
-        raise ChampionError(f"Cannot read the gate run ({exc.error_code})") from None
-    expected = {
-        "gate_status": "PASS",
-        "gate_rule": RULE,
-        "gate_channel": channel,
-        "champion.registered_model": name,
-        "champion.version": str(champion["version"]),
-        "champion.archive_sha256": champion["archive_sha256"],
-    }
-    if any(params_.get(key) != value for key, value in expected.items()):
-        raise ChampionError("The gate run did not record a champion/challenger PASS against it")
-    previous = _move(
-        client, channel, version, champion["version"] if champion["source"] == "alias" else None
+    scored = gate_champion(client, gate_run_id, channel)
+    if current_alias(client, channel) == version:
+        return record | {"previous": None, "already": True}
+    expected = scored["version"] if scored["source"] == "alias" else None
+    if expected is None:
+        # Before the first promotion: the bootstrap champion must still be the one scored.
+        bootstrap = resolve(
+            client, channel, bootstrap_sha256(channel, params), params, skip_gate_run_id=gate_run_id
+        )
+        if (bootstrap["source"], bootstrap["version"]) != ("bootstrap", scored["version"]):
+            raise ChampionError(
+                f"The {name} champion changed since it was read (now v{bootstrap['version']}, "
+                f"{bootstrap['source']}; the gate scored v{scored['version']})"
+            )
+    previous = _move(client, channel, version, expected)
+    return record | {"previous": previous, "already": False}
+
+
+def browser_runtime_changes(repository: Path, gate_sha: str, commit: str) -> list[str]:
+    """Browser runtime files that differ between a web version's gate commit and `commit`."""
+    import subprocess
+
+    if not re.fullmatch(r"[0-9a-f]{40}", gate_sha) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ChampionError("The web version does not record its gate commit")
+    result = subprocess.run(
+        ["git", "-C", str(repository), "diff", "--name-only", gate_sha, commit, "--"]
+        + [path.rstrip("/") for path in BROWSER_RUNTIME],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    return record | {"previous": previous}
+    if result.returncode:
+        raise ChampionError("Cannot compare the browser runtime with the web version's gate commit")
+    return sorted(line for line in result.stdout.splitlines() if line)
 
 
 def prepare_rollback(
-    client, channel: str, version: int, sha256: str, out: Path, params: Path = PARAMS
+    client,
+    channel: str,
+    version: int,
+    sha256: str,
+    out: Path,
+    params: Path = PARAMS,
+    *,
+    repository: Path | None = None,
+    commit: str | None = None,
 ) -> dict:
-    """Verify an earlier version and its archive bytes before a rollback moves the alias."""
+    """Verify an earlier version and its archive bytes before a rollback moves the alias.
+
+    Desktop: only versions of the archive pinned in quality_gate.release, because the desktop
+    rule requires the champion to be that archive. Web: only versions whose gate checked the
+    browser runtime that `commit` (the code the site is staged from) ships.
+    """
     name = CHANNELS[channel]
     if not _SHA256.fullmatch(sha256):
         raise ChampionError("Pass the archive SHA-256 of the version to roll back to")
@@ -602,17 +719,83 @@ def prepare_rollback(
             f"Roll back to a version before the champion v{current}: a newer model goes through "
             "the gate"
         )
+    if channel == "desktop" and sha256 != bootstrap_sha256("desktop", params):
+        raise ChampionError(
+            "A desktop rollback must stay on the archive pinned in quality_gate.release: the "
+            "desktop gate requires that champion. Change the pin in a reviewed pull request first"
+        )
     candidate = client.get_model_version(name, str(version))
     if candidate.tags.get("model_sha256") != sha256:
         raise ChampionError(f"{name} version {version} does not record this archive SHA-256")
     record = verify_version(client, channel, candidate, params)
+    if channel == "web":
+        if repository is None or commit is None:
+            raise ChampionError("A web rollback needs the code it stages the site from")
+        gate_sha = candidate.tags.get("gate.git_sha", "")
+        if changed := browser_runtime_changes(repository, gate_sha, commit):
+            raise ChampionError(
+                f"The browser runtime changed since v{version} was gated ({', '.join(changed)}). "
+                "Roll back with the code it was gated with, or gate it again"
+            )
+        record["gate_git_sha"] = gate_sha
     fetch(record, out)
     return record | {"rollback_from": current}
 
 
 def move(client, record: dict) -> int | None:
     """Move the alias for a prepared rollback, if the champion is still the one it replaces."""
+    if current_alias(client, record["channel"]) == record["version"]:
+        return record["version"]
     return _move(client, record["channel"], record["version"], record["rollback_from"])
+
+
+# Keeping the live site and the web alias together
+
+_SERVING = re.compile(rf"{WEB_MODEL} v([1-9][0-9]*)\b")
+_REPLACES = re.compile(r"Replaces (sites/[a-z0-9-]+/versions/[A-Za-z0-9_-]+)")
+
+
+def serving_version(live: dict | None) -> int | None:
+    """The pii-student-web version a Hosting release names in its message, if any."""
+    match = _SERVING.search((live or {}).get("message", ""))
+    return int(match[1]) if match else None
+
+
+def web_plan(live: dict | None, champion_version: int, target_version: int) -> dict:
+    """What a web promotion or rollback does first, from the live release and the champion.
+
+    deploy: the site serves the champion, release the target. finish: an earlier attempt
+    released the target but did not move the alias, check the live site and move it.
+    restore: the site serves another version, release the one it replaced first. refuse: the
+    live release does not say what it serves or what it replaced.
+    """
+    serving = serving_version(live)
+    if live and serving == champion_version:
+        return {"action": "deploy", "previous": live["version"], "serving": serving}
+    if live and serving == target_version:
+        return {"action": "finish", "serving": serving}
+    replaced = _REPLACES.search((live or {}).get("message", ""))
+    if replaced:
+        return {"action": "restore", "version": replaced[1], "serving": serving}
+    return {
+        "action": "refuse",
+        "serving": serving,
+        "reason": f"the site serves {serving or 'an unknown version'} and the champion is "
+        f"v{champion_version}; release the champion's Hosting version by hand",
+    }
+
+
+def web_recovery(
+    before: dict | None, now: dict | None, alias: int | None, target: int
+) -> str | None:
+    """The Hosting version to release again after a failed or cancelled web step, or None.
+
+    When the alias reached the target, the site and the alias agree. Otherwise, if the live
+    release changed during the job, the release from before the job is put back.
+    """
+    if alias == target or not before or not now:
+        return None
+    return before["version"] if now.get("version") != before.get("version") else None
 
 
 def check_offer(record: dict) -> None:
@@ -673,6 +856,10 @@ def _outputs(prefix: str, record: dict) -> None:
     )
 
 
+def _json(path: Path):
+    return json.loads(path.read_bytes())
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -682,21 +869,37 @@ def main(argv: list[str] | None = None) -> None:
     fetching = commands.add_parser("fetch", help="download a record's exact archive")
     fetching.add_argument("--record", type=Path, required=True)
     fetching.add_argument("--out", type=Path, required=True)
+    checking = commands.add_parser("check", help="refuse a gate scored against a stale champion")
+    checking.add_argument("--channel", choices=CHANNELS, required=True)
+    checking.add_argument("--gate-run-id", required=True)
     promoting = commands.add_parser("promote", help="move the alias after a PASS")
     promoting.add_argument("--channel", choices=CHANNELS, required=True)
     promoting.add_argument("--version", type=int, required=True)
     promoting.add_argument("--gate-run-id", required=True)
-    promoting.add_argument("--champion", type=Path, required=True)
-    checking = commands.add_parser("rollback-check", help="verify a version to roll back to")
-    checking.add_argument("--channel", choices=CHANNELS, required=True)
-    checking.add_argument("--version", type=int, required=True)
-    checking.add_argument("--sha256", required=True)
-    checking.add_argument("--out", type=Path, required=True)
-    checking.add_argument("--record", type=Path, required=True)
+    rolling = commands.add_parser("rollback-check", help="verify a version to roll back to")
+    rolling.add_argument("--channel", choices=CHANNELS, required=True)
+    rolling.add_argument("--version", type=int, required=True)
+    rolling.add_argument("--sha256", required=True)
+    rolling.add_argument("--out", type=Path, required=True)
+    rolling.add_argument("--record", type=Path, required=True)
+    rolling.add_argument("--repository", type=Path, default=Path("."))
+    rolling.add_argument("--commit", help="the commit the web site is staged from")
     moving = commands.add_parser("move", help="move the alias for a checked rollback")
     moving.add_argument("--record", type=Path, required=True)
     offering = commands.add_parser("check-offer", help="check the demo backend's desktop offer")
     offering.add_argument("--record", type=Path, required=True)
+    planning = commands.add_parser("web-plan", help="what the web job does with the live site")
+    planning.add_argument("--live", type=Path, required=True)
+    planning.add_argument("--target", type=int, required=True)
+    planning.add_argument("--out", type=Path, required=True)
+    plan_from = planning.add_mutually_exclusive_group(required=True)
+    plan_from.add_argument("--gate-run-id", help="publication: the champion this gate scored")
+    plan_from.add_argument("--rollback", type=Path, help="rollback: its checked record")
+    recovering = commands.add_parser("web-recover", help="the release to put back, if any")
+    recovering.add_argument("--before", type=Path, required=True)
+    recovering.add_argument("--now", type=Path, required=True)
+    recovering.add_argument("--target", type=int, required=True)
+    recovering.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -716,18 +919,30 @@ def main(argv: list[str] | None = None) -> None:
                     f"Fetched {record['archive_sha256']} at generation "
                     f"{record['archive_generation']}"
                 )
+            case "check":
+                current = check_current(_client(), args.channel, args.gate_run_id)
+                print(
+                    f"The {args.channel} champion is still the one this gate scored: "
+                    f"v{current['scored']['version']} ({current['scored']['source']})"
+                )
             case "promote":
-                champion = read_record(args.champion, args.channel)
-                record = promote(_client(), args.channel, args.version, args.gate_run_id, champion)
+                record = promote(_client(), args.channel, args.version, args.gate_run_id)
+                previous = "none" if record["previous"] is None else f"v{record['previous']}"
                 _append(
                     "GITHUB_STEP_SUMMARY",
-                    f"- Champion alias of `{record['registered_model']}`: "
-                    f"v{record['previous'] or champion['version']} -> v{record['version']}",
+                    f"- Champion alias of `{record['registered_model']}`: {previous} -> "
+                    f"v{record['version']}" + (" (already moved)" if record["already"] else ""),
                 )
                 print(f"{record['registered_model']}@{ALIAS} -> {record['version']}")
             case "rollback-check":
                 record = prepare_rollback(
-                    _client(), args.channel, args.version, args.sha256, args.out
+                    _client(),
+                    args.channel,
+                    args.version,
+                    args.sha256,
+                    args.out,
+                    repository=args.repository,
+                    commit=args.commit,
                 )
                 _write(args.record, record)
                 print(
@@ -735,7 +950,7 @@ def main(argv: list[str] | None = None) -> None:
                     f"({record['archive_sha256']}), champion now v{record['rollback_from']}"
                 )
             case "move":
-                record = json.loads(args.record.read_bytes())
+                record = _json(args.record)
                 read_record(args.record)
                 previous = move(_client(), record)
                 _append(
@@ -762,6 +977,22 @@ def main(argv: list[str] | None = None) -> None:
                     f"- The demo backend offers `models:/{DESKTOP_MODEL}/{record['version']}`.",
                 )
                 print(f"The demo backend offers version {record['version']}")
+            case "web-plan":
+                if args.rollback:
+                    champion_version = _json(args.rollback)["rollback_from"]
+                else:
+                    champion_version = gate_champion(_client(), args.gate_run_id, "web")["version"]
+                plan = web_plan(_json(args.live), champion_version, args.target)
+                args.out.write_text(json.dumps(plan) + "\n", encoding="utf-8")
+                print(f"Web plan: {plan['action']} (the site serves v{plan.get('serving')})")
+                if plan["action"] == "refuse":
+                    raise ChampionError(plan["reason"])
+            case "web-recover":
+                before = _json(args.before) if args.before.is_file() else None
+                now = _json(args.now) if args.now.is_file() else None
+                version = web_recovery(before, now, current_alias(_client(), "web"), args.target)
+                args.out.write_text((version or "") + "\n", encoding="utf-8")
+                print(f"Release to put back: {version or 'none'}")
     except ChampionError as exc:
         parser.exit(1, f"Champion {args.command} failed. {exc}\n")
     except Exception as exc:

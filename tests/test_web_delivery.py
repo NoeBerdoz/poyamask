@@ -341,6 +341,7 @@ def setup(tmp_path, monkeypatch):
                 "champion.registered_model": "pii-student-web",
                 "champion.version": "1",
                 "champion.archive_sha256": digest,
+                "champion.source": "bootstrap",
             }
             | (params_ or {})
         ).items():
@@ -449,7 +450,7 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_without_approval()
     jobs = workflow["jobs"]
     web_gate, deliver = jobs["web-gate"], jobs["publish-web"]
     assert web_gate["environment"] == "training-gate"
-    assert web_gate["needs"] == ["revision", "web-champion"]
+    assert web_gate["needs"] == "revision"
     assert "inputs.scenario == 'publish-delivered-student'" in web_gate["if"]
     runs = "\n".join(step.get("run", "") for step in web_gate["steps"])
     for command in (
@@ -461,7 +462,7 @@ def test_workflow_gates_publishes_and_deploys_the_web_archive_without_approval()
         assert command in runs
     assert "browser-parity.mjs" in runs and "web_delivery record" in runs
     assert deliver["environment"] == "demo-publish"
-    assert deliver["needs"] == ["revision", "web-champion", "web-gate"]
+    assert deliver["needs"] == ["revision", "web-gate"]
     assert "needs.web-gate.outputs.web_verdict == 'PASS'" in deliver["if"]
     deliver_runs = "\n".join(step.get("run", "") for step in deliver["steps"])
     for command in (
@@ -492,10 +493,21 @@ def publish_version(setup, client=None):
     return record
 
 
-def test_web_champion_bootstraps_moves_and_rolls_back_in_the_registry(setup, tmp_path, monkeypatch):
+@pytest.fixture
+def pinned(setup, monkeypatch):
+    monkeypatch.setattr(champion, "WEB_BOOTSTRAP_SHA256", setup.digest)
+    # The git comparison of the browser runtime has its own test in test_champion.py.
+    monkeypatch.setattr(champion, "browser_runtime_changes", lambda *args: [])
+    return setup
+
+
+ROLLBACK = {"repository": ROOT, "commit": "c" * 40}
+
+
+def test_web_champion_bootstraps_moves_and_rolls_back_in_the_registry(pinned, tmp_path):
+    setup = pinned
     first = publish_version(setup)
     assert first["version"] == 1
-    monkeypatch.setenv("WEB_MODEL_SHA256", setup.digest)
     bootstrap = champion.resolve(
         setup.client, "web", champion.bootstrap_sha256("web"), setup.params
     )
@@ -504,15 +516,13 @@ def test_web_champion_bootstraps_moves_and_rolls_back_in_the_registry(setup, tmp
 
     gate = setup.record_gate(params_={"champion.version": "1"})
     version, _ = setup.publish(gate)
-    moved = champion.promote(
-        setup.client, "web", int(version.version), gate, bootstrap, setup.params
-    )
+    moved = champion.promote(setup.client, "web", int(version.version), gate, setup.params)
     assert (moved["version"], moved["previous"]) == (2, None)
     current = champion.resolve(setup.client, "web", None, setup.params)
     assert (current["version"], current["source"]) == (2, "alias")
 
     record = champion.prepare_rollback(
-        setup.client, "web", 1, setup.digest, tmp_path / "rollback.tar.gz", setup.params
+        setup.client, "web", 1, setup.digest, tmp_path / "rollback.tar.gz", setup.params, **ROLLBACK
     )
     assert web.sha256_file(tmp_path / "rollback.tar.gz") == setup.digest
     assert sorted(record["files"]) == ["labels.json", "model.onnx", "tokenizer.json"]
@@ -521,27 +531,49 @@ def test_web_champion_bootstraps_moves_and_rolls_back_in_the_registry(setup, tmp
     assert champion.current_alias(setup.client, "web") == 1
 
 
-def test_web_rollback_refuses_an_archive_that_does_not_verify(setup, tmp_path):
+def test_web_rollback_refuses_an_archive_that_does_not_verify(pinned, tmp_path):
+    setup = pinned
     publish_version(setup)
     publish_version(setup)
     setup.client.set_registered_model_alias(web.REGISTRY_MODEL, champion.ALIAS, "2")
     setup.bucket.generation += 1
     with pytest.raises(NotFound):
         champion.prepare_rollback(
-            setup.client, "web", 1, setup.digest, tmp_path / "gone.tar.gz", setup.params
+            setup.client, "web", 1, setup.digest, tmp_path / "gone.tar.gz", setup.params, **ROLLBACK
         )
     assert champion.current_alias(setup.client, "web") == 2
     assert not (tmp_path / "gone.tar.gz").exists()
 
 
-def test_web_promotion_refuses_a_gate_against_another_champion(setup):
+def test_web_promotion_refuses_a_gate_against_another_champion(pinned):
+    setup = pinned
     publish_version(setup)
-    bootstrap = champion.resolve(setup.client, "web", setup.digest, setup.params)
     gate = setup.record_gate(params_={"champion.version": "7"})
+    with pytest.raises(champion.ChampionError, match="this gate scored v7"):
+        champion.check_current(setup.client, "web", gate, setup.params)
     version, _ = setup.publish(gate)
-    with pytest.raises(champion.ChampionError, match="champion/challenger PASS"):
-        champion.promote(setup.client, "web", int(version.version), gate, bootstrap, setup.params)
+    with pytest.raises(champion.ChampionError, match="changed since it was read"):
+        champion.promote(setup.client, "web", int(version.version), gate, setup.params)
     assert champion.current_alias(setup.client, "web") is None
+
+
+def test_a_rerun_publication_after_a_rollback_stops_before_it_registers(pinned):
+    setup = pinned
+    publish_version(setup)
+    gate = setup.record_gate(params_={"champion.version": "1"})
+    champion.check_current(setup.client, "web", gate, setup.params)
+    version, _ = setup.publish(gate)
+    champion.promote(setup.client, "web", int(version.version), gate, setup.params)
+    # A later run promoted v3, then someone rolled back to v2; the first run is rerun.
+    later = setup.record_gate(params_={"champion.version": "2", "champion.source": "alias"})
+    third, _ = setup.publish(later)
+    champion.promote(setup.client, "web", int(third.version), later, setup.params)
+    setup.client.set_registered_model_alias(web.REGISTRY_MODEL, champion.ALIAS, "2")
+    stale = setup.record_gate(params_={"champion.version": "3", "champion.source": "alias"})
+    with pytest.raises(champion.ChampionError, match="Run the gate again"):
+        champion.check_current(setup.client, "web", stale, setup.params)
+    # The gate of v2 itself was not stale: its alias move was already done.
+    assert champion.check_current(setup.client, "web", gate, setup.params)["version"] == 2
 
 
 def test_node_staging_and_deploy_checks_when_node_is_available():

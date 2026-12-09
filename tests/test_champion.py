@@ -1,6 +1,7 @@
 """The champion/challenger rules, the alias moves and the workflows that run them."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -396,7 +397,7 @@ def verified(client, channel, version, params=None):
     }
 
 
-def gate_pass(channel="desktop", version="4", digest=CHAMPION_SHA, **changes):
+def gate_pass(channel="desktop", version="4", digest=CHAMPION_SHA, source="bootstrap", **changes):
     return {
         "gate_status": "PASS",
         "gate_rule": champion.RULE,
@@ -404,12 +405,15 @@ def gate_pass(channel="desktop", version="4", digest=CHAMPION_SHA, **changes):
         "champion.registered_model": champion.CHANNELS[channel],
         "champion.version": version,
         "champion.archive_sha256": digest,
+        "champion.source": source,
     } | changes
 
 
 @pytest.fixture
 def registry(monkeypatch):
     monkeypatch.setattr(champion, "verify_version", verified)
+    pins = {"desktop": CHAMPION_SHA, "web": "e" * 64}
+    monkeypatch.setattr(champion, "bootstrap_sha256", lambda channel, params=None: pins[channel])
     client = Registry()
     name = "pii-student-demo"
     for number in (1, 3, 4):
@@ -435,27 +439,34 @@ def test_bootstrap_skips_versions_that_do_not_verify_and_needs_a_pin(registry):
         champion.resolve(registry, "desktop", "9" * 64)
 
 
-def test_desktop_bootstrap_is_the_release_pin():
+def test_bootstraps_are_the_release_pin_and_the_served_web_archive():
     assert (
         champion.bootstrap_sha256("desktop", ROOT / "params.yaml")
         == RELEASE["champion_archive_sha256"]
     )
+    assert champion.bootstrap_sha256("web").startswith("de0e0f83")
 
 
-def promote(registry, version, gate_run_id, record):
-    return champion.promote(registry, "desktop", version, gate_run_id, record)
+GATE = "5" * 32
 
 
-def test_alias_moves_only_after_a_pass_against_the_current_champion(registry):
-    bootstrap = champion.resolve(registry, "desktop", CHAMPION_SHA)
-    registry.add("pii-student-demo", 5, CHAMPION_SHA, "5" * 32, **gate_pass())
-    moved = promote(registry, 5, "5" * 32, bootstrap)
-    assert moved["previous"] is None
-    assert registry.moves == [("pii-student-demo", 5)]
-    current = champion.resolve(registry, "desktop", CHAMPION_SHA)
-    assert (current["version"], current["source"]) == (5, "alias")
-    registry.add("pii-student-demo", 6, CHAMPION_SHA, "6" * 32, **gate_pass(version="5"))
-    assert promote(registry, 6, "6" * 32, current)["previous"] == 5
+def test_a_publication_starts_only_while_the_scored_champion_is_current(registry):
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate_pass())
+    del registry.versions["pii-student-demo", 5]
+    assert champion.check_current(registry, "desktop", GATE)["version"] == 4
+    # A rollback or another promotion moved the champion: the stale PASS stops here.
+    registry.aliases["pii-student-demo"]["champion"] = "3"
+    with pytest.raises(champion.ChampionError, match="this gate scored v4"):
+        champion.check_current(registry, "desktop", GATE)
+
+
+def test_a_retried_publication_may_finish_what_its_first_attempt_registered(registry):
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate_pass())
+    # The first attempt registered v5. Without its own registration the champion is still v4.
+    assert champion.check_current(registry, "desktop", GATE)["version"] == 4
+    registry.add("pii-student-demo", 6, CHAMPION_SHA, "6" * 32, **gate_pass())
+    with pytest.raises(champion.ChampionError, match="Run the gate again"):
+        champion.check_current(registry, "desktop", GATE)
 
 
 @pytest.mark.parametrize(
@@ -464,26 +475,60 @@ def test_alias_moves_only_after_a_pass_against_the_current_champion(registry):
         gate_pass(gate_status="FAIL"),
         gate_pass(gate_rule=None),
         gate_pass(gate_channel="web"),
-        gate_pass(version="3"),
-        gate_pass(digest="b" * 64),
+        gate_pass(source=None),
+        gate_pass(version="x"),
+    ],
+)
+def test_a_gate_without_a_champion_pass_cannot_start_a_publication(registry, gate):
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate)
+    with pytest.raises(champion.ChampionError, match="did not record a champion/challenger PASS"):
+        champion.check_current(registry, "desktop", GATE)
+
+
+def test_alias_moves_by_compare_and_set_after_a_pass(registry):
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate_pass())
+    moved = champion.promote(registry, "desktop", 5, GATE)
+    assert (moved["previous"], moved["already"]) == (None, False)
+    assert registry.moves == [("pii-student-demo", 5)]
+    # A retry after the move does not move it again.
+    assert champion.promote(registry, "desktop", 5, GATE)["already"]
+    assert registry.moves == [("pii-student-demo", 5)]
+    current = champion.resolve(registry, "desktop", CHAMPION_SHA)
+    assert (current["version"], current["source"]) == (5, "alias")
+    registry.add(
+        "pii-student-demo", 6, CHAMPION_SHA, "6" * 32, **gate_pass("desktop", "5", source="alias")
+    )
+    assert champion.promote(registry, "desktop", 6, "6" * 32)["previous"] == 5
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        gate_pass(gate_status="FAIL"),
+        gate_pass(gate_rule=None),
+        gate_pass(gate_channel="web"),
+        gate_pass(digest="not-a-digest"),
     ],
 )
 def test_alias_does_not_move_without_a_champion_pass(registry, gate):
-    bootstrap = champion.resolve(registry, "desktop", CHAMPION_SHA)
-    registry.add("pii-student-demo", 5, CHAMPION_SHA, "5" * 32, **gate)
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate)
     with pytest.raises(champion.ChampionError, match="did not record a champion/challenger PASS"):
-        promote(registry, 5, "5" * 32, bootstrap)
+        champion.promote(registry, "desktop", 5, GATE)
     assert registry.moves == []
 
 
 def test_alias_does_not_move_when_the_champion_changed_or_the_gate_differs(registry):
-    bootstrap = champion.resolve(registry, "desktop", CHAMPION_SHA)
-    registry.add("pii-student-demo", 5, CHAMPION_SHA, "5" * 32, **gate_pass())
+    registry.add("pii-student-demo", 5, CHAMPION_SHA, GATE, **gate_pass())
     with pytest.raises(champion.ChampionError, match="not published from this gate run"):
-        promote(registry, 5, "6" * 32, bootstrap)
+        champion.promote(registry, "desktop", 5, "6" * 32)
     registry.aliases["pii-student-demo"]["champion"] = "3"
     with pytest.raises(champion.ChampionError, match="changed since it was read"):
-        promote(registry, 5, "5" * 32, bootstrap)
+        champion.promote(registry, "desktop", 5, GATE)
+    registry.add(
+        "pii-student-demo", 6, CHAMPION_SHA, "6" * 32, **gate_pass(version="4", source="alias")
+    )
+    with pytest.raises(champion.ChampionError, match="changed since it was read"):
+        champion.promote(registry, "desktop", 6, "6" * 32)
     assert registry.moves == []
 
 
@@ -492,7 +537,7 @@ def downloads(monkeypatch):
     fetched = []
 
     def fetch(record, out):
-        if record["version"] == 2:
+        if (record["channel"], record["version"]) == ("desktop", 1):
             raise champion.ChampionError("The stored archive SHA-256 differs from the registry")
         fetched.append((record["version"], out))
 
@@ -508,13 +553,17 @@ def test_rollback_moves_the_alias_to_a_verified_earlier_version(registry, downlo
     assert registry.moves == []
     assert champion.move(registry, record) == 4
     assert registry.aliases["pii-student-demo"]["champion"] == "3"
+    # A retried move after it succeeded changes nothing.
+    assert champion.move(registry, record) == 3
+    assert registry.moves == [("pii-student-demo", 3)]
 
 
 @pytest.mark.parametrize(
     ("version", "digest", "message"),
     [
-        (2, "b" * 64, "SHA-256 differs"),
-        (3, "b" * 64, "does not record this archive"),
+        (1, CHAMPION_SHA, "SHA-256 differs"),
+        (2, CHAMPION_SHA, "does not record this archive"),
+        (2, "b" * 64, "pinned in quality_gate.release"),
         (4, CHAMPION_SHA, "before the champion"),
         (5, CHAMPION_SHA, "before the champion"),
         (3, "not-a-digest", "archive SHA-256"),
@@ -547,6 +596,108 @@ def test_rollback_needs_a_champion_and_an_unchanged_one(registry, downloads, tmp
         champion.move(registry, record)
 
 
+def git(repository, *args):
+    return subprocess.run(
+        ["git", "-C", str(repository), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repository(tmp_path):
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    git(folder, "init", "-q")
+    git(folder, "config", "user.email", "test@example.invalid")
+    git(folder, "config", "user.name", "Test")
+    (folder / "web/browser/src").mkdir(parents=True)
+    (folder / "web/browser/src/engine.js").write_text("one")
+    (folder / "README.md").write_text("one")
+    git(folder, "add", ".")
+    git(folder, "commit", "-q", "-m", "gated")
+    return folder
+
+
+def test_web_rollback_refuses_a_target_gated_with_another_browser_runtime(
+    registry, downloads, tmp_path, repository
+):
+    gated = git(repository, "rev-parse", "HEAD")
+    (repository / "README.md").write_text("two")
+    git(repository, "commit", "-q", "-am", "docs")
+    same = git(repository, "rev-parse", "HEAD")
+    (repository / "web/browser/src/engine.js").write_text("two")
+    git(repository, "commit", "-q", "-am", "runtime")
+    changed = git(repository, "rev-parse", "HEAD")
+    assert champion.browser_runtime_changes(repository, gated, same) == []
+    assert champion.browser_runtime_changes(repository, gated, changed) == [
+        "web/browser/src/engine.js"
+    ]
+    web = "pii-student-web"
+    registry.add(web, 1, "e" * 64, "a" * 32, gate_status="PASS")
+    registry.add(web, 2, "e" * 64, "b" * 32, gate_status="PASS")
+    registry.versions[web, 1].tags["gate.git_sha"] = gated
+    registry.aliases[web]["champion"] = "2"
+    record = champion.prepare_rollback(
+        registry, "web", 1, "e" * 64, tmp_path / "w", repository=repository, commit=same
+    )
+    assert record["gate_git_sha"] == gated
+    with pytest.raises(champion.ChampionError, match="browser runtime changed since v1"):
+        champion.prepare_rollback(
+            registry, "web", 1, "e" * 64, tmp_path / "x", repository=repository, commit=changed
+        )
+
+
+# The live site and the web alias
+
+
+def live(version, *, replaces=None, hosting="sites/poyamask/versions/h"):
+    message = f"pii-student-web v{version}, archive {'d' * 64}, gate {'1' * 32}. Actions run x"
+    if replaces:
+        message += f". Replaces {replaces}"
+    return {
+        "name": "sites/poyamask/releases/r",
+        "version": f"{hosting}{version}",
+        "message": message,
+    }
+
+
+def test_web_plan_deploys_when_the_site_serves_the_champion():
+    assert champion.web_plan(live(1), 1, 2) == {
+        "action": "deploy",
+        "previous": "sites/poyamask/versions/h1",
+        "serving": 1,
+    }
+
+
+def test_web_plan_finishes_an_interrupted_promotion():
+    plan = champion.web_plan(live(2, replaces="sites/poyamask/versions/h1"), 1, 2)
+    assert plan["action"] == "finish"
+
+
+def test_web_plan_restores_the_replaced_release_when_the_site_serves_another_version():
+    plan = champion.web_plan(live(3, replaces="sites/poyamask/versions/h1"), 1, 2)
+    assert plan == {"action": "restore", "version": "sites/poyamask/versions/h1", "serving": 3}
+
+
+@pytest.mark.parametrize("record", [None, {"name": "n", "version": "v", "message": "commit x"}])
+def test_web_plan_refuses_a_live_release_it_cannot_read(record):
+    assert champion.web_plan(record, 1, 2)["action"] == "refuse"
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "alias", "expected"),
+    [
+        (live(1), live(2), 1, "sites/poyamask/versions/h1"),  # released, alias not moved
+        (live(1), live(2), 2, None),  # promotion complete
+        (live(1), live(1), 1, None),  # failed before the release
+        (None, live(2), 1, None),  # nothing recorded before
+    ],
+)
+def test_web_recovery_puts_back_the_release_only_when_the_alias_did_not_move(
+    before, now, alias, expected
+):
+    assert champion.web_recovery(before, now, alias, 2) == expected
+
+
 def test_records_are_checked_before_use(tmp_path):
     version = SimpleNamespace(
         name="pii-student-demo",
@@ -571,51 +722,73 @@ def load(name):
     return yaml.load((ROOT / ".github/workflows" / name).read_bytes(), Loader=yaml.BaseLoader)
 
 
+def runs(job):
+    return [step.get("run", "") for step in job["steps"]]
+
+
+def index(steps, marker, *, exclude=None):
+    return next(
+        i for i, run in enumerate(steps) if marker in run and not (exclude and exclude in run)
+    )
+
+
 def test_demo_workflow_publishes_each_channel_on_its_own_pass_without_a_reviewer():
     jobs = load("demo-publish.yml")["jobs"]
-    assert jobs["desktop-champion"]["needs"] == "revision"
-    assert jobs["web-champion"]["needs"] == "revision"
-    assert jobs["gate"]["needs"] == ["revision", "desktop-champion"]
-    assert jobs["web-gate"]["needs"] == ["revision", "web-champion"]
-    # The channels are independent: the web gate does not wait for the desktop gate.
-    assert "gate" not in jobs["web-gate"]["needs"]
+    assert set(jobs) == {"refuse-ref", "revision", "gate", "web-gate", "publish", "publish-web"}
+    assert jobs["gate"]["needs"] == "revision"
+    assert jobs["web-gate"]["needs"] == "revision"
     assert "needs.gate" not in jobs["web-gate"]["if"]
-    assert jobs["publish"]["needs"] == ["revision", "desktop-champion", "gate"]
-    assert jobs["publish-web"]["needs"] == ["revision", "web-champion", "web-gate"]
+    assert jobs["publish"]["needs"] == ["revision", "gate"]
+    assert jobs["publish-web"]["needs"] == ["revision", "web-gate"]
     assert "needs.gate.outputs.verdict == 'PASS'" in jobs["publish"]["if"]
     assert "needs.gate.result == 'success'" in jobs["publish"]["if"]
     assert "needs.web-gate.outputs.web_verdict == 'PASS'" in jobs["publish-web"]["if"]
-    assert "web-gate" not in jobs["publish"]["needs"]
-    for name in ("publish", "publish-web"):
-        runs = "\n".join(step.get("run", "") for step in jobs[name]["steps"])
-        assert "pii_pseudonymizer.champion promote" in runs
-    for name in ("gate", "web-gate"):
+    # Only the publish jobs enter demo-publish; the gates resolve with the read-only login.
+    for name in ("revision", "gate", "web-gate"):
         assert jobs[name]["environment"] == "training-gate"
-    for name in ("desktop-champion", "web-champion", "publish", "publish-web"):
+    for name in ("publish", "publish-web"):
         assert jobs[name]["environment"] == "demo-publish"
-    gate_runs = "\n".join(step.get("run", "") for step in jobs["web-gate"]["steps"])
-    assert "web_delivery score --champion" in gate_runs
-    assert "--pytorch-gate-run-id" not in gate_runs
+    for name in ("gate", "web-gate"):
+        text = json.dumps(jobs[name])
+        assert "PUBLISH" not in text and "READER_LOGIN" in text
+        assert any("champion resolve" in run for run in runs(jobs[name]))
+    assert "web_delivery score --champion" in "\n".join(runs(jobs["web-gate"]))
 
 
-def test_promotion_moves_the_alias_after_publication_and_the_web_site_first():
+def test_publish_jobs_check_the_champion_before_any_side_effect():
     jobs = load("demo-publish.yml")["jobs"]
-    steps = [step.get("run", "") for step in jobs["publish"]["steps"]]
+    steps = runs(jobs["publish"])
     order = [
-        next(i for i, run in enumerate(steps) if marker in run)
-        for marker in ("pii_pseudonymizer.registry", "champion promote", "verify-publication")
+        index(steps, "champion check"),
+        index(steps, "pii_pseudonymizer.registry"),
+        index(steps, "champion promote"),
+        index(steps, "verify-publication"),
     ]
     assert order == sorted(order)
-    steps = [step.get("run", "") for step in jobs["publish-web"]["steps"]]
+    steps = runs(jobs["publish-web"])
     order = [
-        next(i for i, run in enumerate(steps) if marker in run)
-        for marker in (
-            "web_delivery publish",
-            "deploy-hosting.mjs --publication",
-            "champion promote",
-        )
+        index(steps, "champion check"),
+        index(steps, "web_delivery publish"),
+        index(steps, "champion web-plan"),
+        index(steps, "deploy-hosting.mjs --publication", exclude="--dry-run"),
+        index(steps, "champion promote"),
+        index(steps, "champion web-recover"),
     ]
     assert order == sorted(order)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"), [("demo-publish.yml", "publish-web"), ("rollback.yml", "rollback-web")]
+)
+def test_hosting_writers_share_one_lock_and_put_the_release_back_on_failure(workflow, job):
+    definition = load(workflow)["jobs"][job]
+    assert definition["concurrency"]["group"] == "hosting-poyamask"
+    recover = next(step for step in definition["steps"] if "web-recover" in step.get("run", ""))
+    assert recover["if"] == "(failure() || cancelled()) && steps.plan.outcome == 'success'"
+    plan = next(step for step in definition["steps"] if step.get("id") == "plan")
+    assert (
+        "hosting-release.mjs live" in plan["run"] and "hosting-release.mjs release" in plan["run"]
+    )
 
 
 def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
@@ -626,21 +799,17 @@ def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
     jobs = workflow["jobs"]
     for name in ("rollback-desktop", "rollback-web"):
         assert jobs[name]["environment"] == "demo-publish"
-        steps = [step.get("run", "") for step in jobs[name]["steps"]]
-        check = next(i for i, run in enumerate(steps) if "champion rollback-check" in run)
-        move = next(i for i, run in enumerate(steps) if "champion move" in run)
-        assert check <= move
-    web_steps = [step.get("run", "") for step in jobs["rollback-web"]["steps"]]
-    deploy = next(
-        i
-        for i, run in enumerate(web_steps)
-        if "deploy-hosting.mjs --publication .rollback" in run and "--dry-run" not in run
+        steps = runs(jobs[name])
+        assert index(steps, "champion rollback-check") <= index(steps, "champion move")
+    web_steps = runs(jobs["rollback-web"])
+    assert index(web_steps, '--commit "$(git rev-parse HEAD)"') == index(
+        web_steps, "rollback-check"
     )
-    move = next(i for i, run in enumerate(web_steps) if "champion move" in run)
-    assert deploy < move
+    deploy = index(web_steps, "deploy-hosting.mjs --publication .rollback", exclude="--dry-run")
+    assert deploy < index(web_steps, "champion move")
     assert any("stage-hosting.mjs" in run for run in web_steps)
-    desktop = jobs["rollback-desktop"]["steps"]
-    assert any("champion check-offer" in step.get("run", "") for step in desktop)
+    assert jobs["rollback-web"]["steps"][0]["with"]["fetch-depth"] == "0"
+    assert any("champion check-offer" in run for run in runs(jobs["rollback-desktop"]))
     # Inputs reach the shell through the environment only.
     text = (ROOT / ".github/workflows/rollback.yml").read_text()
     assert "${{ inputs.version }}" not in text.split("env:", 1)[1].split("jobs:", 1)[1]
