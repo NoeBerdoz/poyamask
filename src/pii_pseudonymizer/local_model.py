@@ -307,6 +307,7 @@ class LocalModel:
             )
         else:
             status["message"] = (
-                f"The latest approved {channel} model will find personal details on this device."
+                f"The latest approved {channel} model will find personal details in your prompts "
+                "or attached files. It needs to be downloaded first."
             )
         return status, None
