@@ -452,6 +452,41 @@ Set `LLM_MODELS` to the comma-separated public
 model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
 `LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.
 
+### End-to-end tests
+
+`web/e2e/app.e2e.mjs` runs the web app in headless Chrome, driven through the Chrome
+DevTools Protocol with Node's standard library only. `web/e2e/stage.mjs` stages the site
+with `web/stage-hosting.mjs` and the model files the live site serves: it reads the pins of
+`https://poyamask.web.app/src/approved.js`, downloads the four files under `/models/<archive
+SHA-256>/` (or takes them from its cache), checks each size and SHA-256 and packs them again
+as an archive, so the staged `src/approved.js` names that new archive SHA-256. The site is
+served on 127.0.0.1 with the headers of `web/firebase.json`, and `/api/answer` is a scripted
+local stand-in that answers with Markdown and with placeholders in bold, in lists, side by
+side, repeated and at line starts. No prompt leaves the machine.
+
+The scenarios: no model on the first visit (Send points at the model card and sends nothing), a corrupted model download
+refused, the install with its progress, a typed prompt with names and an AVS number, a TXT,
+CSV, DOCX and PDF attachment (a name split across two PDF lines, accents, punctuation, two
+names side by side), a reload that loads the stored model, the light and dark themes, a
+390 × 844 phone viewport and a console without errors or CSP violations. Each message checks
+that only placeholders reach `/api/answer`, that the answer comes back with the values in
+place, that each restored value sits on the line of its neighbours unless the answer breaks
+the line there, and that no raw `**` or `__` remains. A check marked `knownFailure()` is a
+bug of main, today only the 404 of `/favicon.ico`: it is reported as TODO until it passes,
+and its marker is then removed.
+The **Web end-to-end** workflow (`.github/workflows/web-e2e.yml`) runs them on every pull
+request and push to main that touches `web/` or `src/pii_pseudonymizer/web/`, and uploads a
+screenshot of each scenario when one fails. To run them locally, from the repository root:
+
+```sh
+(cd web/browser && npm ci --ignore-scripts)
+node web/e2e/stage.mjs            # --offline reuses the files in .pipeline/e2e/model
+node --test web/e2e/app.e2e.mjs   # CHROME_PATH=<binary> picks the browser
+```
+
+`uv run python web/e2e/make_fixtures.py web/e2e/fixtures` writes the attachments, and
+`values.json` lists, per file, the invented values that must not be sent.
+
 ## Implementation plan
 
 One pull request per step, each about half a day of work. Each step ends with a check that anyone can run.

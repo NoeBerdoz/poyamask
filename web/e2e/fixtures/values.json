@@ -1,0 +1,30 @@
+{
+  "referral.pdf": [
+    "Zoé",
+    "Exemple",
+    "Jürg",
+    "Brunner",
+    "Anna Keller",
+    "Marc Dubois"
+  ],
+  "notes.txt": [
+    "Zoé Exemple",
+    "756.1234.5678.97",
+    "Jürg Brunner",
+    "Lea Frei",
+    "Tom Graf"
+  ],
+  "contacts.csv": [
+    "Zoé",
+    "Exemple",
+    "Jürg",
+    "Brunner",
+    "+41 79 555 12 34",
+    "+41 21 555 01 23"
+  ],
+  "letter.docx": [
+    "Anna Keller",
+    "Marc Dubois",
+    "Zoé Exemple"
+  ]
+}
