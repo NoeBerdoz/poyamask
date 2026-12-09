@@ -128,8 +128,6 @@ function status() {
         sha256: APPROVED_ARCHIVE_SHA256,
         gate_run: GATE_RECORD,
       }],
-      caption: `Using ${LABEL}${date ? `, stored in this browser ${installTime(date)}` : ''}. ` +
-        'Each file was checked against its SHA-256 before it was loaded.',
       tone: outcome.tone,
       message: outcome.message,
       can_send: true,
@@ -143,7 +141,7 @@ function status() {
     tone: model.outcome?.tone ?? 'info',
     message: model.outcome?.message ??
       `The approved detection model (${Math.round(TOTAL_BYTES / 1e6)} MB) will find personal ` +
-      'details in this browser. It is downloaded once, checked and kept for the next visit.',
+      'details in your prompts or attached files. It needs to be downloaded first.',
     can_send: false,
   };
 }
@@ -702,7 +700,6 @@ for (const root of [document.body, ...[...document.querySelectorAll('template')]
     if (node.data.includes('this laptop')) node.data = node.data.replaceAll('this laptop', 'this device');
   }
 }
-say('#histEmpty', 'None yet. They stay in this tab and are gone when you reload or close it.');
 say('.models-note', 'The SHA-256 is the fingerprint of the approved ONNX archive. Each file of it is checked against its own SHA-256 in this browser, after the download and at each load.');
 const turnTemplate = document.querySelector('#tTurn')?.content;
 const privacy = turnTemplate?.querySelector('.priv > span');
