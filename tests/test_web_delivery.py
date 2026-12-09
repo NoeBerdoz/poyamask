@@ -722,6 +722,9 @@ def test_a_web_pass_is_published_once_with_its_evidence(setup):
         ({"params_": {"gate_rule": None}}, "champion/challenger web gate run"),
         ({"params_": {"champion.version": None}}, "champion/challenger web gate run"),
         ({"tags": {"web.pytorch_gate_run_id": "not-a-run"}}, "invalid desktop gate run"),
+        ({"tags": {"web.student": CONTROL.name}}, "another student than its checkpoint"),
+        ({"tags": {"web.scenario": "publish-control-student"}}, "another scenario"),
+        ({"tags": {"web.scenario": "degraded-epoch-1"}}, "another scenario"),
         ({"status": "FAILED"}, "active and FINISHED"),
     ],
 )
@@ -757,12 +760,53 @@ def test_a_control_web_pass_is_published_through_the_same_checks(setup, tmp_path
     )
     with pytest.raises(web.WebDeliveryError, match="a student's export"):
         setup.publish(mixed, archive)
-    run_id = setup.record_gate(params_={"model_sha256": digest}, tags=control_tags)
+    for contradiction, message in (
+        ({"web.student": DELIVERED.name}, "another student"),
+        ({"web.scenario": "publish-delivered-student"}, "another scenario"),
+    ):
+        contradicted = setup.record_gate(
+            params_={"model_sha256": digest}, tags=control_tags | contradiction
+        )
+        with pytest.raises(web.WebDeliveryError, match=message):
+            setup.publish(contradicted, archive)
+    run_id = setup.record_gate(
+        params_={"model_sha256": digest},
+        tags=control_tags
+        | {"web.student": CONTROL.name, "web.scenario": "publish-control-student"},
+    )
     version, record = setup.publish(run_id, archive)
     assert version.run_id == setup.control_training.info.run_id
     assert version.tags["export.source_checkpoint_sha256"] == CONTROL.source_checkpoint_sha256
     assert version.tags["web.pytorch_archive_sha256"] == CONTROL.archive_sha256
     assert record["archive_sha256"] == digest
+
+
+def test_a_delivered_gate_run_with_its_own_student_and_scenario_tags_publishes(setup):
+    # Runs recorded before these tags existed (no web.student, no web.scenario) publish too:
+    # test_a_web_pass_is_published_once_with_its_evidence.
+    run_id = setup.record_gate(
+        tags={"web.student": DELIVERED.name, "web.scenario": "publish-delivered-student"}
+    )
+    version, _ = setup.publish(run_id)
+    assert version.run_id == setup.training.info.run_id
+
+
+def test_publication_refuses_an_archive_of_another_checkpoint_than_the_gate_names(setup, tmp_path):
+    folder = tmp_path / "control-build"
+    folder.mkdir()
+    control = build(folder, student=CONTROL, model=b"control graph", name="control.tar.gz")
+    control_tags = {
+        "training_run_id": setup.control_training.info.run_id,
+        "export.source_checkpoint_sha256": CONTROL.source_checkpoint_sha256,
+        "web.pytorch_archive_sha256": CONTROL.archive_sha256,
+    }
+    # The gate's digest is the archive's, but its tags name the other student's checkpoint.
+    for archive, tags in ((control, None), (setup.archive, control_tags)):
+        run_id = setup.record_gate(params_={"model_sha256": web.sha256_file(archive)}, tags=tags)
+        with pytest.raises(web.WebDeliveryError, match="not the export of the gate's checkpoint"):
+            setup.publish(run_id, archive)
+    assert setup.bucket.uploads == []
+    assert setup.client.search_model_versions(f"name = '{web.REGISTRY_MODEL}'") == []
 
 
 def test_fetch_published_returns_the_recorded_bytes_only(setup, tmp_path):

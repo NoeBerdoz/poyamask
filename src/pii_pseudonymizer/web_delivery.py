@@ -787,6 +787,18 @@ def _web_evidence(
     }
     if any(tags.get(key) != value for key, value in expected.items()):
         raise WebDeliveryError("The web gate does not identify a student's export")
+    # Gate runs since the control's web gate also name the student and the scenario. Runs
+    # recorded before (the delivered student's versions 1 and 2) have neither tag and stay
+    # verifiable; a tag that is present must name the student of the checkpoint.
+    if "web.student" in tags and tags["web.student"] != student.name:
+        raise WebDeliveryError("The web gate names another student than its checkpoint")
+    if "web.scenario" in tags:
+        try:
+            named = source_for(tags["web.scenario"]).student
+        except WebDeliveryError:
+            named = None
+        if named is None or named.source_checkpoint_sha256 != student.source_checkpoint_sha256:
+            raise WebDeliveryError("The web gate names another scenario than its checkpoint")
     rule = params.get("gate_rule")
     if require_rule and (
         rule != champion.RULE or not str(params.get("champion.version", "")).isdigit()
@@ -854,8 +866,12 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
         digest = sha256_file(snapshot)
         manifest = read_manifest(snapshot, digest)
         evidence = _web_evidence(client, policy, gate_run_id, digest, require_rule=True)
-        _require_current_champion(client, gate_run_id, params)
         training_root, gate_root, tags = evidence
+        # The archive must be the export of the checkpoint the gate names, so a version never
+        # holds one student's bytes under the other student's training run.
+        if manifest["source_checkpoint_sha256"] != tags["export.source_checkpoint_sha256"]:
+            raise WebDeliveryError("The web archive is not the export of the gate's checkpoint")
+        _require_current_champion(client, gate_run_id, params)
         try:
             client.get_registered_model(REGISTRY_MODEL)
         except MlflowException as exc:

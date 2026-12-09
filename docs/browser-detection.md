@@ -359,7 +359,7 @@ The export, quantization and packing are the committed ones (`export_student.py`
 
 **Why the web archive uses 0.40, not the control's 0.65.** The desktop gate scores the control at its own operating point, 0.65, because the desktop app applies the cutoff of the archive it installs. The page does not: `web/browser/worker.js` builds the detector with `THRESHOLD` from `web/browser/src/model.js` (0.40), whatever the archive's manifest says, and `web/hosting.mjs` refuses to stage an archive whose manifest names another cutoff. A web verdict at 0.65 would judge a detector the site cannot serve, and a PASS could not be released. So every web archive is exported with `WEB_THRESHOLD` = 0.40 in `web_delivery.py`, and the native score and the Chrome parity check run at that cutoff, the one the site would serve. The choice follows from the page's code and was made before the control was scored. For the record only, the same `model.onnx` repacked at 0.65 and scored natively at `basic` on the same laptop protected 909/1,080 entities (character precision 11,578/12,097): it would also fail, on recall instead of precision.
 
-**The local run of the job steps** (Apple M5 Max, 9 December 2026, no MLflow write). The export took 23 seconds and gave the archive `9a44e961ef16cb0f04df7e02334b1c47b4c34e7524947ad80aa603794e023447` (135,589,086 bytes, unpacked 154,729,299 bytes). Native ONNX Runtime 1.32.0 at `basic` scored it and the web champion `de0e0f83…` (fetched from the registry by SHA-256) in the same process:
+**The local run of the job steps** (an Apple silicon laptop, 9 December 2026, no MLflow write). The export took 23 seconds and gave the archive `9a44e961ef16cb0f04df7e02334b1c47b4c34e7524947ad80aa603794e023447` (135,589,086 bytes, unpacked 154,729,299 bytes). Native ONNX Runtime 1.32.0 at `basic` scored it and the web champion `de0e0f83…` (fetched from the registry by SHA-256) in the same process:
 
 | Check | Control (challenger) | Web champion | Result |
 | --- | --- | --- | --- |
@@ -563,10 +563,10 @@ $P -m pii_pseudonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.
   --rule browser-equivalence --graph-optimization basic
 ```
 
-The web delivery of the workflow runs these steps from the repository root, with the fp32 checkpoint in `.pipeline/web/source.tar.gz` and T2-dev pulled. Locally, any Python with the `web-export` group of `uv.lock` (or the `.venv-onnx` above, which has the same versions) works:
+The web delivery of the workflow runs these steps from the repository root, with the fp32 checkpoint in `.pipeline/web/source.tar.gz` and T2-dev pulled. Locally, any Python with the `web-export` group of `uv.lock` (or the `.venv-onnx` above, which has the same versions) works. The commands below export the delivered student. For the control, put the control's checkpoint in `.pipeline/web/source.tar.gz` and use `--scenario publish-control-student`:
 
 ```sh
-python -m pii_pseudonymizer.web_delivery export
+python -m pii_pseudonymizer.web_delivery export --scenario publish-delivered-student
 python -m pii_pseudonymizer.web_delivery score
 python -m pii_pseudonymizer.web_delivery parity-reference
 digest=$(python3 -c 'import json; print(json.load(open(".pipeline/web/export.json"))["archive_sha256"])')
