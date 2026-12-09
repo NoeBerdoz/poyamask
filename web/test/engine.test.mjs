@@ -72,9 +72,7 @@ test('the Python tests of a value split over two lines are among the replayed ca
     'test_a_split_value_keeps_the_placeholder_of_an_earlier_message',
     'test_an_earlier_split_value_is_one_value_with_the_one_line_form',
     'test_a_password_keeps_its_exact_spaces',
-    'test_a_decomposed_accent_is_the_same_value',
     'test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first',
-    'test_a_value_of_an_earlier_message_is_found_with_a_decomposed_accent_or_a_hyphen',
   ]) {
     assert.ok(names.has(name), `${name} is not in engine-cases.json: run scripts/onnx/engine_cases.py`);
   }
@@ -135,20 +133,7 @@ test('a mapping of an earlier version keeps each spelling and picks the first fo
   assert.deepEqual(masked.mapping, known);
 });
 
-test('a value of an earlier message is found with a decomposed accent or a hyphen', async () => {
-  const known = { '<PERSON_1>': 'Zoé Morand' };
-  const masked = await engine.mask(['De Zoé Morand, de Zoé Mo-\nrand et de Zoé Mor­and.'], {
-    known,
-    useModel: false,
-  });
-  assert.deepEqual(masked.texts, ['De <PERSON_1>, de <PERSON_2> et de <PERSON_3>.']);
-  // The value of the same text is searched as before (detect(), the benchmarks' path).
-  const found = await engine.detect('Zoé Morand, Zoé Mo-\nrand', finds(['PERSON', 'Zoé Morand']));
-  assert.deepEqual(found.map((s) => [s.start, s.end]), [[0, 10]]);
-});
-
-test('sameValue composes accents, joins each run of white space into one space and keeps the case', () => {
-  assert.equal(engine.sameValue('Zoé Morand'), 'Zoé Morand');
+test('sameValue joins each run of white space into one space and keeps the case', () => {
   assert.equal(engine.sameValue(' Zoé\r\n Morand\t'), 'Zoé Morand');
   assert.equal(engine.sameValue('ZOÉ MORAND'), 'ZOÉ MORAND');
   assert.equal(engine.sameValue('Jean-Luc'), 'Jean-Luc');

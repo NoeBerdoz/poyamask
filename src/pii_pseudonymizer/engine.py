@@ -7,7 +7,6 @@ replaced by a placeholder such as <PERSON_1>. The mapping table stays on the dev
 import functools
 import os
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -227,33 +226,6 @@ def _pattern(value: str) -> re.Pattern:
     return re.compile(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE)
 
 
-# Inside a word of a value of an earlier message: a hyphen at the end of a line, or a soft
-# hyphen, as a PDF or a word processor breaks a long word.
-_IN_WORD_BREAK = "(?:-\r?\n|\u00ad(?:\r?\n)?)?"
-
-
-def _char(char: str) -> str:
-    """One character of a value, composed (é) or decomposed (e + U+0301)."""
-    decomposed = unicodedata.normalize("NFD", char)
-    if decomposed == char:
-        return re.escape(char)
-    return f"(?:{re.escape(char)}|{re.escape(decomposed)})"
-
-
-def _known_pattern(value: str) -> re.Pattern:
-    """Find a value of an earlier message as _pattern() does, and also with its accents
-    decomposed or with a word broken by a hyphen at the end of a line. The model does not
-    read the earlier messages again, so this search alone hides the value there.
-    """
-    value = unicodedata.normalize("NFC", value)
-    words = [
-        _IN_WORD_BREAK.join(_char(char) for char in word)
-        for word in re.split(r"[\s-]+", value)
-        if word
-    ]
-    return re.compile(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE)
-
-
 def _spans(text: str, patterns: dict[str, tuple[re.Pattern, str]]) -> list[tuple[int, int, str]]:
     """Return the (start, end, label) of each value to hide. Regex matches come first."""
     spans = [(span.start, span.end, span.label) for span in rules.find_all(text)]
@@ -291,10 +263,9 @@ def _detect(
     }
     # A value of an earlier message keeps its label.
     values.update(known)
-    earlier = {value for value, _ in known}
     # Searched elsewhere, a one-character value would match everywhere.
     patterns = {
-        value: ((_known_pattern if value in earlier else _pattern)(value), label)
+        value: (_pattern(value), label)
         for value, label in values.items()
         if len(value.strip()) > 1 and re.search(r"\w", value)
     }
@@ -348,12 +319,11 @@ EXACT_TYPES = frozenset({"SECRET", "USERNAME"})
 
 
 def same_value(value: str) -> str:
-    """The key of a value in the mapping table: its accents composed (NFC: e + U+0301 is é),
-    each run of white space (spaces, tabs, line breaks, non-breaking spaces) as one space,
-    without white space at the ends. A name that a PDF breaks over two lines is then the same
-    value as on one line. The case stays.
+    """The key of a value in the mapping table: each run of white space (spaces, tabs, line
+    breaks, non-breaking spaces) as one space, without white space at the ends. A name that a
+    PDF breaks over two lines is then the same value as on one line. The case stays.
     """
-    return " ".join(unicodedata.normalize("NFC", value).split())
+    return " ".join(value.split())
 
 
 def _key(label: str, value: str) -> tuple[str, str]:

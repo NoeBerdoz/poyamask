@@ -136,13 +136,6 @@ def test_a_password_keeps_its_exact_spaces(model, label):
     )
 
 
-def test_a_decomposed_accent_is_the_same_value(model):
-    model(("PERSON", "Zoé Morand"), ("PERSON", "Zoe\u0301 Morand"))
-    texts, mapping = pseudonymize(["Zoe\u0301 Morand et Zoé Morand"])
-    assert texts == ["<PERSON_1> et <PERSON_1>"]
-    assert mapping == {"<PERSON_1>": "Zoé Morand"}
-
-
 def test_pseudonymize_then_restore_gives_back_the_text_with_one_space(model):
     model(("PERSON", "Marie Dupont"))
     text = "Marie\nDupont, MARIE  DUPONT et Marie Dupont, Marie Dupont."
@@ -564,30 +557,6 @@ def test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first
     )
     assert masked.texts == ["<PERSON_1>", "<PERSON_2>", "<PERSON_1>"]
     assert masked.mapping == known
-
-
-def test_a_value_of_an_earlier_message_is_found_with_a_decomposed_accent_or_a_hyphen(model):
-    model(("PERSON", "Zoé Morand"))
-    first = engine.mask(["Écris à Zoé Morand."])
-    # The history of a conversation is masked again without the model.
-    again = engine.mask(
-        ["De Zoe\u0301 Morand, de ZOÉ MO-\nRAND et de Zoé Mor\u00adand.", "Zoé Mo-\r\nrand"],
-        first.mapping,
-        first.reserved,
-        use_model=False,
-    )
-    assert again.texts == [
-        "De <PERSON_1>, de <PERSON_2> et de <PERSON_3>.",
-        "<PERSON_4>",
-    ]
-    for text in again.texts:
-        assert "Mo" not in text and "Zo" not in text
-
-
-def test_the_wider_search_is_for_values_of_earlier_messages_only(model):
-    """detect(), which the benchmarks call, searches a value of the same text as before."""
-    model(("PERSON", "Zoé Morand"))
-    assert [(s.start, s.end) for s in detect("Zoé Morand, Zoé Mo-\nrand")] == [(0, 10)]
 
 
 def test_a_placeholder_typed_after_it_was_given_is_replaced_too(model):

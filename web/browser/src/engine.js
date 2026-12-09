@@ -94,11 +94,11 @@ const SPACES = new RegExp(`${S}+`, 'gu');
 export const EXACT_TYPES = new Set(['SECRET', 'USERNAME']);
 
 /**
- * The key of a value in the mapping table (engine.same_value): its accents composed (NFC),
- * each run of white space as one space, without white space at the ends. A name that a PDF
- * breaks over two lines is then the same value as on one line. The case stays.
+ * The key of a value in the mapping table (engine.same_value): each run of white space as
+ * one space, without white space at the ends. A name that a PDF breaks over two lines is
+ * then the same value as on one line. The case stays.
  */
-export const sameValue = (value) => strip(value.normalize('NFC').replace(SPACES, ' '));
+export const sameValue = (value) => strip(value.replace(SPACES, ' '));
 
 /** Return the exact spellings recognized by restoration. */
 export const placeholdersIn = (text) => new Set([...text.matchAll(PLACEHOLDER_LIKE)].map((m) => m[0]));
@@ -124,54 +124,25 @@ const SPLIT_NAME = new RegExp(`[${SPACE}\\x2d]+`, 'u');
 const NAME_SEP = ci('NAME_SEP');
 
 const patterns = new Map();
-const knownPatterns = new Map();
-
-const cached = (cache, value, build) => {
-  let regex = cache.get(value);
-  if (regex === undefined) {
-    regex = build(value);
-    if (cache.size > 10000) cache.clear();
-    cache.set(value, regex);
-  }
-  return regex;
-};
 
 /** Find a value of the model in the text, whole words only, ignoring the case. */
-export const pattern = (value) => cached(patterns, value, buildPattern);
-
-/**
- * Find a value of an earlier message (engine._known_pattern): as pattern() does, and also
- * with its accents decomposed or with a word broken by a hyphen at the end of a line.
- */
-export const knownPattern = (value) => cached(knownPatterns, value, buildKnownPattern);
-
-// Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
-const caseless = (escaped) => escaped.replace(/[iIİı]/g, '[iIİı]');
-
-const wordsPattern = (words) =>
-  new RegExp(`(?<!${WI})(?i:${words.join(`${NAME_SEP}+`)})(?!${WI})`, 'gu');
+export function pattern(value) {
+  let regex = patterns.get(value);
+  if (regex === undefined) {
+    regex = buildPattern(value);
+    if (patterns.size > 10000) patterns.clear();
+    patterns.set(value, regex);
+  }
+  return regex;
+}
 
 function buildPattern(value) {
-  return wordsPattern(value.split(SPLIT_NAME).filter(Boolean).map((word) => caseless(escape(word))));
-}
-
-// engine._IN_WORD_BREAK: a hyphen at the end of a line, or a soft hyphen.
-const IN_WORD_BREAK = '(?:\\x2d\\r?\\n|\\u{ad}(?:\\r?\\n)?)?';
-
-/** One character of a value, composed (é) or decomposed (e + U+0301). */
-function charPattern(char) {
-  const decomposed = char.normalize('NFD');
-  if (decomposed === char) return caseless(escape(char));
-  return `(?:${caseless(escape(char))}|${caseless(escape(decomposed))})`;
-}
-
-function buildKnownPattern(value) {
   const words = value
-    .normalize('NFC')
     .split(SPLIT_NAME)
     .filter(Boolean)
-    .map((word) => [...word].map(charPattern).join(IN_WORD_BREAK));
-  return wordsPattern(words);
+    // Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
+    .map((word) => escape(word).replace(/[iIİı]/g, '[iIİı]'));
+  return new RegExp(`(?<!${WI})(?i:${words.join(`${NAME_SEP}+`)})(?!${WI})`, 'gu');
 }
 
 function spansOf(text, patterns) {
@@ -206,13 +177,10 @@ async function detectAll(texts, known, useModel, predict, calls) {
   }
   // A value of an earlier message keeps its label.
   for (const [value, label] of known) values.set(value, label);
-  const earlier = new Set(known.map(([value]) => value));
   // Searched elsewhere, a one-character value would match everywhere.
   const patterns = new Map();
   for (const [value, label] of values) {
-    if (length(strip(value)) > 1 && hasWord(value)) {
-      patterns.set(value, [(earlier.has(value) ? knownPattern : pattern)(value), label]);
-    }
+    if (length(strip(value)) > 1 && hasWord(value)) patterns.set(value, [pattern(value), label]);
   }
   return texts.map((text, t) =>
     merge([...spansOf(text, patterns), ...found[t].map((s) => [s.start, s.end, s.label])]),
