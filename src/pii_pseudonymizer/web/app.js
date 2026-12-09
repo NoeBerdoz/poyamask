@@ -252,12 +252,20 @@
     return minutes + ':' + String(total % 60).padStart(2, '0')
   }
 
+  // Since when the download has been waiting for its first byte (the web app's `waiting`).
+  let waitingSince = null
+  const SLOW_START_MS = 10_000
+
   function renderInstallProgress(progress) {
     const panel = $('#installProgress')
     panel.hidden = !progress
     if (!progress) return
     const { phase, failed, total_bytes: total, bytes_received: received,
       bytes_per_second: speed, seconds_left: remaining } = progress
+    // Requested, no byte yet: an indeterminate bar instead of one that does not move.
+    const waiting = !!progress.waiting && phase === 'download' && !failed
+    if (!waiting) waitingSince = null
+    else waitingSince ??= Date.now()
     const downloaded = total && received === total && phase !== 'download'
     $('#installTransfer').hidden = phase === 'installed'
     $('#installStats').hidden = !!downloaded
@@ -267,15 +275,19 @@
       ? 'Download complete. Checking the file…' : 'Download complete'
     const size = total ? `${downloadSize(received)} of ${downloadSize(total)}`
       : failed ? 'Download did not start' : 'Waiting for the model size'
-    $('#installSize').textContent = size
+    const sizeLine = $('#installSize')
+    sizeLine.textContent = waiting ? 'Preparing the download…' : size
+    sizeLine.classList.toggle('waiting', waiting)
+    $('#installSlow').hidden = !(waiting && Date.now() - waitingSince >= SLOW_START_MS)
     $('#installSpeed').textContent = speed == null ? '—' : fixed.format(speed / 1e6) + ' MB/s'
     $('#installEta').textContent = remaining == null ? '—' : downloadTime(remaining)
     const track = $('#downloadTrack')
+    track.classList.toggle('waiting', waiting)
     const fraction = total ? received / total : 0
     track.style.setProperty('--download', fraction)
-    if (total) track.setAttribute('aria-valuenow', Math.floor(fraction * 100))
+    if (total && !waiting) track.setAttribute('aria-valuenow', Math.floor(fraction * 100))
     else track.removeAttribute('aria-valuenow')
-    track.setAttribute('aria-valuetext', size)
+    track.setAttribute('aria-valuetext', waiting && total ? `Preparing the download of ${downloadSize(total)}` : size)
 
     const current = phase === 'offer' ? 0 : installSteps.findIndex((step) => step.dataset.phase === phase)
     installSteps[0].lastElementChild.textContent = phase === 'offer' && failed

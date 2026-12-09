@@ -156,29 +156,43 @@ function refusal(error, lead) {
 /** Load the model in the worker: from the cache, or downloaded with progress. */
 async function load(downloading) {
   const started = performance.now();
-  let first = null; // when the first byte arrived, for the speed
+  // The speed counts from the first byte after the last wait, so a slow start does not lower it.
+  let first = null;
+  let base = 0;
   let checkingModel = false;
+  // `waiting` is true while a file is requested and none of its bytes has arrived yet. A cold
+  // CDN edge can hold the first byte of model.onnx for many seconds; the page shows that wait
+  // instead of a bar that does not move. The desktop app does not send this field.
   const tracker = {
-    phase: downloading ? 'download' : 'verify', running: true, failed: false,
+    phase: downloading ? 'download' : 'verify', running: true, failed: false, waiting: downloading,
     bytes_received: 0, total_bytes: TOTAL_BYTES, bytes_per_second: null, seconds_left: null,
   };
   if (downloading) model.progress = tracker;
   onProgress = ({ received, checking, starting, file }) => {
     if (!downloading) return;
     if (starting) {
-      Object.assign(tracker, { phase: 'load', bytes_received: TOTAL_BYTES, seconds_left: null });
+      Object.assign(tracker, { phase: 'load', waiting: false, bytes_received: TOTAL_BYTES, seconds_left: null });
       return;
     }
     checkingModel = checking && file === MODEL.files.model.path;
     if (checkingModel) Object.assign(tracker, { phase: 'verify', seconds_left: null });
     tracker.bytes_received = received;
-    if (!checking && received > 0) {
-      first ??= performance.now();
-      const seconds = (performance.now() - first) / 1000;
-      if (seconds > 0.5) {
-        tracker.bytes_per_second = received / seconds;
-        tracker.seconds_left = (TOTAL_BYTES - received) / tracker.bytes_per_second;
-      }
+    if (checking) {
+      // A file is done: the worker requests the next one, the model last.
+      tracker.waiting = !checkingModel;
+      if (tracker.waiting) Object.assign(tracker, { bytes_per_second: null, seconds_left: null });
+      first = null;
+      return;
+    }
+    tracker.waiting = false;
+    if (first === null) {
+      first = performance.now();
+      base = received;
+    }
+    const seconds = (performance.now() - first) / 1000;
+    if (seconds > 0.5) {
+      tracker.bytes_per_second = (received - base) / seconds;
+      tracker.seconds_left = (TOTAL_BYTES - received) / tracker.bytes_per_second;
     }
   };
   try {
@@ -191,7 +205,7 @@ async function load(downloading) {
     model.state = 'needs-install';
     if (error.refused) localStorage.removeItem(INSTALLED_KEY);
     if (downloading) {
-      Object.assign(tracker, { running: false, failed: true, seconds_left: null });
+      Object.assign(tracker, { running: false, failed: true, waiting: false, seconds_left: null });
       if (error.refused) tracker.phase = 'verify';
     }
     throw error;

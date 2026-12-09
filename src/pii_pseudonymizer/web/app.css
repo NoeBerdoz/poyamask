@@ -448,6 +448,10 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-size { font-size: var(--fs-ui); line-height: 1.4; }
 .download-track { height: 7px; background: var(--ui); box-shadow: inset 0 0 0 1px var(--hair); border-radius: 2px; overflow: hidden; }
 .download-track span { display: block; height: 100%; background: var(--red); transform-origin: left; transform: scaleX(var(--download, 0)); transition: transform .45s var(--ease); }
+/* Requested, no byte yet (app.js renderInstallProgress): a sliding bar, as the loading bar. */
+.download-track.waiting span { width: 34%; transform: none; transition: none; animation: indeterminate 1.6s var(--ease) infinite; }
+.install-size.waiting { font-family: var(--sans); }
+.install-slow { margin: 0; font-size: var(--fs-small); line-height: 1.45; color: var(--muted); }
 .install-stats { display: grid; gap: 2px; min-height: calc(3.1em + 2px); margin: 0; font-size: var(--fs-small); color: var(--muted); }
 .install-stats div { display: flex; justify-content: space-between; gap: 4px; }
 .install-stats dd { margin: 0; color: var(--ink); white-space: nowrap; }
@@ -459,6 +463,7 @@ button:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline
 .install-steps li[aria-current] > span:first-child { color: var(--red); }
 @media (prefers-reduced-motion: reduce) {
   .download-track span { transition: none; }
+  .download-track.waiting span { width: 100%; animation: pulse 2s var(--ease) infinite; }
 }
 /* Send pressed without a model (app.js nudgeModelCard): the card shakes once and grows a little,
    then rests. Transform and outline only, so nothing around it moves. The Install button, or the
