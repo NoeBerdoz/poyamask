@@ -1,5 +1,7 @@
 import json
+import shutil
 import socket
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -209,11 +211,27 @@ def test_response_with_an_image_is_shown_as_plain_text(monkeypatch, api):
     monkeypatch.setattr(client, "ask_backend", lambda _: image)
     response, events = post_message(api, "Marie Dupont")
     assert answer_text(events) == "![](https://example.com/x.png?q=Marie Dupont)"
-    # The page writes the answer as text only, and could not load an image from elsewhere.
-    script = (WEB / "app.js").read_text(encoding="utf-8")
-    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
-        assert sink not in script
+    # The page builds the answer from text nodes only (answer.js reads a little Markdown, never
+    # links or images), and could not load an image from elsewhere.
+    for name in ("app.js", "answer.js"):
+        script = (WEB / name).read_text(encoding="utf-8")
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "<img"):
+            assert sink not in script
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    assert page.index('src="/static/answer.js" defer') < page.index('src="/static/app.js" defer')
     assert "img-src 'self'" in response.headers["content-security-policy"]
+
+
+def test_answer_markdown_and_restored_values_when_node_is_available():
+    """web/test/answer.test.mjs: the Markdown subset, and a broken name shown on one line."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node")
+    test = Path(__file__).resolve().parents[1] / "web/test/answer.test.mjs"
+    result = subprocess.run(
+        [node, "--test", str(test)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
 
 
 @pytest.mark.parametrize(
