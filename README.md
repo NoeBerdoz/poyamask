@@ -1,10 +1,21 @@
 <img alt="On-device PII pseudonymizer. Keeping Swiss personal data on the laptop. A Swiss paper cut of a herd of cows with bells walking down from the alp." src="docs/assets/readme/header-light.svg">
 
-A prompt to a cloud LLM often carries personal data, such as a name, an AVS number (the Swiss social security number) or an IBAN. Our app runs on your laptop and stands between you and the LLM. It finds the personal data in your message and in the files you attach, replaces each value with a placeholder such as `<PERSON_1>`, and sends only that text. When the answer comes back, the app puts the real values back, still on your laptop.
+A prompt to a cloud LLM often carries personal data, such as a name, an AVS number (the Swiss social security number) or an IBAN. Poyamask stands between you and the LLM. It finds the personal data in your message and in the files you attach, replaces each value with a placeholder such as `<PERSON_1>`, and sends only that text. When the answer comes back, it puts the real values back on your side.
 
-The detector is a small model that we trained ourselves. We fine-tuned a large public model, [GLiNER2-PII](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi), into our teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model may reach a laptop.
+The detector is a small model that we trained ourselves. We fine-tuned a large public model, [GLiNER2-PII](https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi), into our teacher. Then we distilled it into a smaller one, the student, which learns to give the same answers. Last, we quantized the student to 8-bit integers so that it runs fast on a normal CPU. An MLOps pipeline in the cloud decides which version of the model reaches the web app and the laptop app.
 
-We call it pseudonymization, not anonymization, because the mapping table on the laptop can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. The scripts in `results/` run at the tag `pre-pseudonymizer-rename`.
+## Try it in your browser
+
+Open **https://poyamask.web.app**. No account and no access code are needed.
+
+- The page downloads the student model that passed the gate and checks the SHA-256 of every file before it loads it. The model then runs in your browser, with ONNX Runtime Web.
+- Your browser finds the personal values and masks them. Only the masked text leaves the page. It goes to our public backend on Cloud Run, which asks Gemini 3.5 Flash-Lite, or Gemini 3.1 Flash-Lite when the first one is busy.
+- The placeholder table stays in your browser, which puts the real values back into the answer.
+- You can attach PDF, DOCX, TXT and CSV files. Conversations stay in the tab and are gone when you reload it.
+
+**Use made-up data only.** The detector can miss a value, and a missed value goes to Gemini with the rest of the text. The backend uses the free tier of Gemini, and Google may use what it receives to improve its products ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
+
+The web app is the laptop app's own page, served by Firebase Hosting. It differs in three places. It saves no feedback, it shows no CPU figure, and it forgets conversations on reload. Details are in [browser-detection.md](docs/browser-detection.md#the-live-demonstration).
 
 ## How it works
 
@@ -18,11 +29,11 @@ config:
 sequenceDiagram
     box rgb(255, 255, 255)
         actor You
-        participant App as Client App
+        participant App as Your browser or laptop
         participant Cloud
     end
     You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
-    Note over App: Model finds 2 values to pseudonymize<br/>with placeholders
+    Note over App: Detector finds 2 values to pseudonymize<br/>with placeholders
     App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
     Note over Cloud: The LLM sees placeholders<br/>for the detected values
     Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
@@ -30,14 +41,14 @@ sequenceDiagram
     App-->>You: Reminder: Marie Dupont,<br/>AVS 756.1234.5678.97,<br/>please sign her contract.
 ```
 
-- **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`).
-- **Within a conversation, the same detected value always gets the same placeholder.** The mapping table stays in the app's memory and never leaves the laptop.
-- **The backend** runs on Cloud Run. It refuses any request without the shared token `PII_BACKEND_TOKEN`, and it sends the text to the cloud LLM, Gemini in our deployment, through the OpenAI-compatible Chat Completions API (`backend.py`).
+- **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`). The web app runs the same rules in JavaScript.
+- **Within a conversation, the same detected value always gets the same placeholder.** The mapping table stays in the browser tab or in the app's memory. It never leaves your device.
+- **The backend** sends the text to the cloud LLM, Gemini in our deployment, through the OpenAI-compatible Chat Completions API (`backend.py`). The public backend of the web app needs no token, accepts up to 14,000 characters and does not log prompts or answers. The backend of the laptop app refuses any request without the shared token `PII_BACKEND_TOKEN`.
 - **Nothing is sent when something fails**, for example when the model is missing or a file cannot be read. The app tells you instead.
 
 ## The MLOps pipeline
 
-This part is the team's work in the cloud. You need it only to train, check or release a model.
+Code and models reach production separately. People review code in pull requests, and code is deployed after CI. A model is promoted by a champion/challenger gate. A person starts the gate run, and no one approves the publication. People keep the power to roll a model back.
 
 ```mermaid
 ---
@@ -46,37 +57,75 @@ config:
 ---
 flowchart TB
     subgraph card [" "]
-        subgraph build ["Train and check"]
+        subgraph codepath ["Code"]
             direction LR
-            data[("Data<br/>DVC")] --> train["Train<br/>Vertex AI"] --> eval["Evaluate<br/>T2-dev"] --> gate{"Quality<br/>gate"}
-            gate -- FAIL --> stop(["Stopped"])
+            pr["Pull request<br/>merged by a person"] --> ci["CI on main<br/>ruff, pytest"] --> deploy["deploy.yml<br/>backends and site"]
         end
-        subgraph ship ["Release"]
+        subgraph trainpath ["Train and track"]
             direction LR
-            approve["Promotion<br/>beats champion"] --> registry[("Registry<br/>MLflow")] --> backend["Backend<br/>Cloud Run"] --> app["Client App"] --> sentry["Monitoring<br/>Sentry"]
+            data[("Data and models<br/>DVC")] --> train["Train<br/>Vertex AI"] --> track[("Runs and registry<br/>MLflow")]
         end
-        build -- PASS --> ship
+        subgraph modelpath ["Promote a model, demo-publish.yml"]
+            direction LR
+            gate{"Gate per channel<br/>challenger vs champion"}
+            gate -- "web PASS" --> webalias[("pii-student-web<br/>@champion")] --> site["Web app<br/>poyamask.web.app"]
+            gate -- "desktop PASS" --> deskalias[("pii-student-demo<br/>@champion")] --> laptop["Laptop app<br/>via the demo backend"]
+            gate -- FAIL --> keep(["Channel keeps<br/>its champion"])
+            rollback["rollback.yml<br/>started by a person"] -.-> webalias
+            rollback -.-> deskalias
+        end
+        trainpath -- "a person starts the gate" --> modelpath
+        deploy -- "code" --> site
+        site --> sentry["Timings and errors<br/>Sentry"]
+        laptop --> sentry
     end
     style card fill:#ffffff,stroke:#ffffff
 ```
+
+### How code reaches production
+
+`deploy.yml` runs when CI passes on `main`. It deploys a commit only when that commit is the merge of a pull request with green CI. A direct push to `main` deploys only if the owner starts the run. It deploys the two Cloud Run backends, `pii-backend-public` for the web app and `pii-backend-demo` for the laptop app's demo channel, each as a staged revision that must pass a probe before it gets traffic. Then it deploys the site with the commit's code and the model the site already serves.
+
+The code deployment never registers, promotes or chooses a model. It checks that the live site serves the web champion and stops if not. The release backend `pii-backend` is still deployed by hand. To go back to older code, start **Deploy code** by hand with the SHA of an older `main` commit. Details are in [gcp-setup.md](docs/gcp-setup.md#code-deployment-from-github-actions).
+
+### How a model reaches production
+
+Each of the two demo channels, web and desktop, has one production model, its **champion**. It is the version that the MLflow alias `champion` names. The web app gets it from `pii-student-web`, and the laptop app from `pii-student-demo`.
+
+A person starts **Actions → Demo gate and publish** (`demo-publish.yml`) with a scenario. For each channel, the workflow scores the challenger and the champion in the same job, on the same runner, on T2-dev, our frozen development test set. It decides with exact fractions, and equality passes. The two channels decide independently.
+
+- **Web.** The workflow exports the student's checkpoint to the browser archive. It passes when its recall and its character precision are each at least the champion's, its size is at most 1/8 of the teacher, and headless Chrome gives the same spans as native ONNX Runtime on all 105 parity texts.
+- **Desktop.** The PyTorch int8 archive passes when its recall and character precision are at least the champion's, and when it also meets the release thresholds on teacher recall, Swiss recall, size and p95 latency.
+
+On PASS, the channel's publish job checks that the champion is still the one its gate scored. It registers the challenger and moves the `champion` alias by compare-and-set, which moves it only if it still names the champion that the gate scored. For the web, it releases the site first, checks the live files, then moves the alias. On FAIL nothing is published and the channel keeps its champion. No person approves a publication.
+
+On 9 December 2026, the delivered student was exported again from the same checkpoint. It scored the same as the web champion, 952/1,080 on T2-dev, and passed, since equality passes ([Actions run 48298624542](https://github.com/NoeBerdoz/poyamask/actions/runs/48298624542)). The control student found more entities, 973/1,080, but was less precise, with a character precision of 12,173/12,965 against 12,019/12,688. The web gate refused it, and so did the desktop gate ([Actions run 48360099580](https://github.com/NoeBerdoz/poyamask/actions/runs/48360099580)). The fixed minimum used before 9 December, 837/1,080, would have let it through. The rules and the evidence are in [demonstration.md](docs/demonstration.md#how-a-model-reaches-production-9-december-2026) and [model-registry.md](docs/model-registry.md#the-champion-alias).
+
+### Rollback
+
+A person opens **Actions → Roll back a model channel** (`rollback.yml`), chooses the channel, and gives an earlier version number and its archive SHA-256. The job checks that version against its own gate run, downloads its archive and checks the SHA-256. Only then does it move the alias back. For the web, it redeploys the site from those bytes first. A rollback only goes back. A newer model reaches a channel through the gate.
+
+### Training, tracking and delivery
 
 1. **Version.** Datasets, test sets and model archives live in a Cloud Storage bucket. Git keeps only small DVC pointer files (`*.dvc`) that name each file by its hash, and `dvc.yaml` chains the stages train, evaluate and gate.
 2. **Train.** `dvc repro` starts a GPU job on Vertex AI with a time cap (`cloud_training.py`, `scripts/training/`). The full teacher and student runs use the same module with other settings.
 3. **Track.** Every training and gate run logs its parameters, metrics and the SHA-256 of its model archive to our MLflow server (`tracking.py`, `ops/mlflow/`).
 4. **Evaluate.** The candidate model is scored on T2-dev for recall, character precision, size and p95 latency, the time that 95 of 100 requests stay under (`training_pipeline.py`, `evaluate.py`). T2 is our own test set, split before any tuning. T2-dev is frozen for development and the gate, and T2-final served only for the final evaluation.
-5. **Gate.** GitHub Actions checks the scores against the thresholds in `params.yaml`. For a release, the candidate must also do at least as well as the champion, the model in use today, which the same job scores on the same machine (`gate.py`).
-6. **Approve.** A person reads the gate summary and approves the publication. In the demonstration workflow this is a GitHub environment review. For a real release, the person runs the publication command of `registry.py` by hand ([model-registry.md](docs/model-registry.md)).
-7. **Register.** `registry.py` publishes the exact archive to the MLflow model registry, but only after it finds a PASS for the same SHA-256.
-8. **Deliver.** The backend offers the newest version with such a PASS, through a download link that is valid for 15 minutes. The app checks the size and the SHA-256 and test-loads the model before it uses it. If anything fails, it keeps the previous version (`delivery_service.py`, `model_delivery.py`).
-9. **Monitor.** Sentry receives response times and errors from the app and the backend, never a prompt or a value. It sends an alert when masking gets slow, which means that in a 10-minute window more than 5 % of the messages took over 10 seconds to mask (`monitoring.py`, `monitoring` in `params.yaml`).
+5. **Gate.** The training pipeline checks the scores against the thresholds in `params.yaml` (`gate.py`). The champion/challenger gate above decides what reaches the two demo channels. For the release channel (`pii-student`), a person still runs the publication command of `registry.py` by hand ([model-registry.md](docs/model-registry.md#publish)).
+6. **Register.** The publisher writes the exact archive to the MLflow model registry, but only after it finds a PASS for the same SHA-256.
+7. **Deliver.** The web site is deployed from the registered archive, and the page's worker refuses any file that differs from it by one byte. For the laptop app, the demo backend offers the version that the alias names, through a download link that is valid for 15 minutes. The app checks the size and the SHA-256 and test-loads the model before it uses it. If anything fails, it keeps the previous version (`delivery_service.py`, `model_delivery.py`).
+8. **Monitor.** Sentry receives response times and errors from the app and the backends, never a prompt or a value. The web app's times reach Sentry through the public backend, with `channel=web`, and the laptop app's with `channel=desktop`. Sentry sends an alert when masking gets slow, which means that in a 10-minute window more than 5 % of the messages took over 10 seconds to mask (`monitoring.py`, `monitoring` in `params.yaml`).
+
+### Workflows
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
 | `ci.yml` | every pull request and push to `main` | `ruff check`, `ruff format --check`, `pytest` |
+| `deploy.yml` | after CI on `main`, after a model publication, or by hand | deploys the public backend, the demo backend and the site, keeps the model the site serves |
+| `demo-publish.yml` | by hand | scores each channel's challenger against its champion and publishes it on PASS, without approval |
+| `rollback.yml` | by hand | moves a channel's `champion` alias back to an earlier verified version |
 | `quantization.yml` | changes to the compression or evaluation code | the int8 and pruning tests |
 | `training.yml` | by hand, and on pipeline changes to `main` when the repository variable `TRAINING_ON_PUSH` is `true` | By hand you choose `train` or `delivered-student`. `train` runs `dvc repro`, which trains on Vertex AI and gates the result. `delivered-student` runs the release gate on the delivered model |
-| `demo-publish.yml` | by hand | the gate scenarios of the demonstration: each channel against its champion, automatic publication on PASS |
-| `rollback.yml` | by hand | moves a channel back to an earlier verified version |
 | `mlflow-proof.yml` | pull requests that change `ops/mlflow/` (not drafts or forks), or by hand | a login proof against the MLflow server |
 | `slides.yml` | changes to `slides/` on `main` | publishes the seminar talk on GitHub Pages |
 
@@ -94,7 +143,9 @@ We fixed five SMART objectives before the seminar talk ([smart-goals.md](docs/sm
 
 Missed means that the student did not reach a bar we fixed before we saw the results. It is still the model that the pipeline delivers. The measures and what they mean are in [final-results.md](docs/final-results.md), from the single run on T2-final in NoeBerdoz/poyamask#159 and the utility run in NoeBerdoz/poyamask#162.
 
-## Quick start
+## Run it on your laptop
+
+The laptop app is the second way to use Poyamask. It runs the detector on your CPU, either our int8 student or the public GLiNER2-PII model, and serves the same page on your own machine.
 
 You need git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
 
@@ -134,10 +185,10 @@ The app sends the masked text to our backend on Cloud Run, which asks Gemini. As
 export PII_BACKEND_URL=https://...                         # our backend on Cloud Run
 export PII_BACKEND_TOKEN=...                               # its token
 export PII_MODEL_DIR=models/gliner2-pii                    # or models/student/student-distilled-int8
-uv run python -m pii_pseudonymizer                            # opens the app in your browser
+uv run python -m pii_pseudonymizer                         # opens the app in your browser
 ```
 
-The backend uses the free tier of Gemini, and Google may use what it receives to improve its products. The detector can miss a value, so use fake data only ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
+As with the web app, the detector can miss a value and Google may use what the free tier receives, so use made-up data only ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
 
 A local [Ollama](https://ollama.com) works for testing. Run it with `OLLAMA_CONTEXT_LENGTH=16384` and the model `qwen3:4b`, start `uv run python -m pii_pseudonymizer.backend` with the same `PII_BACKEND_TOKEN`, and leave `PII_BACKEND_URL` unset.
 
@@ -149,7 +200,7 @@ The screenshot comes from a run on 8 December 2026 with the delivered student mo
 
 ### Install an approved model
 
-You need this only to test model delivery. A model folder is enough to use the app. Ask the team for the URL and the token of a channel. The `release` channel serves the models that passed the release gate, and `demo` the models of the demonstration of SMART obj. 5.
+You need this only to test model delivery. A model folder is enough to use the app. Ask the team for the URL and the token of a channel. The `release` channel serves the models that passed the release gate. The `demo` channel serves the champion of `pii-student-demo`, the model that the champion/challenger gate promoted.
 
 ```sh
 export PII_MODEL_CHANNEL=release
@@ -186,10 +237,13 @@ src/pii_pseudonymizer/        the Python package
   local_model.py, model_delivery.py        the model on the laptop, download and install
   cloud_training.py, training_pipeline.py  training jobs and the DVC stages
   gate.py, registry.py, demo_publish.py    quality gate and publication
+  champion.py, web_delivery.py             champion/challenger rules, web export and publication
   evaluate.py, metrics.py, baselines.py    evaluation
   student*.py, quantiz*.py, vocab.py       distillation and int8
   monitoring.py, tracking.py               Sentry and MLflow
+web/                       the web app: browser engine, staging and Hosting deploy
 tests/                     the pytest suite
+.github/workflows/         CI, code deployment, model gate, rollback, training
 dvc.yaml, params.yaml      pipeline stages, thresholds, pins and settings
 data/, models/             DVC pointers and small JSON records, the files are in the bucket
 scripts/training/          the job that runs on Vertex AI
@@ -199,6 +253,8 @@ docs/                      design notes, setup guides, results
 report/, slides/           the report (Typst) and the talks (Slidev)
 Dockerfile                 the backend image for Cloud Run
 ```
+
+We call it pseudonymization, not anonymization, because the mapping table can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. The scripts in `results/` run at the tag `pre-pseudonymizer-rename`.
 
 Some files are frozen on purpose. Please leave them alone.
 
@@ -211,12 +267,13 @@ Some files are frozen on purpose. Please leave them alone.
 
 | Read | For |
 | --- | --- |
+| [browser-detection.md](docs/browser-detection.md) | The web app, the browser model and its delivery |
+| [demonstration.md](docs/demonstration.md) and [model-registry.md](docs/model-registry.md) | The champion/challenger gate, rollback, publishing, delivery, the demonstration of SMART obj. 5 |
 | [architecture.md](docs/architecture.md) | The app, the backend and the pipeline in more detail |
 | [smart-goals.md](docs/smart-goals.md) and [final-results.md](docs/final-results.md) | The five SMART objectives, their thresholds and the results |
 | [evaluation.md](docs/evaluation.md) | Test set formats, metrics, and how to run the checks of SMART obj. 2 and 4 |
 | [teacher.md](docs/teacher.md) and [distillation.md](docs/distillation.md) | How we trained the teacher and the student |
-| [cloud-training.md](docs/cloud-training.md) and [gcp-setup.md](docs/gcp-setup.md) | Team setup on Google Cloud, with the training jobs, the MLflow server and the Cloud Run backend |
-| [model-registry.md](docs/model-registry.md) and [demonstration.md](docs/demonstration.md) | Publishing a gated model, delivery, the demonstration of SMART obj. 5 |
+| [cloud-training.md](docs/cloud-training.md) and [gcp-setup.md](docs/gcp-setup.md) | Team setup on Google Cloud, with the training jobs, the MLflow server, the Cloud Run backends and the code deployment |
 | [ui.md](docs/ui.md) | The chat interface, with screenshots |
 | [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
