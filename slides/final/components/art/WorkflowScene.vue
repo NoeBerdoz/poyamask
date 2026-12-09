@@ -8,26 +8,32 @@
 // on the right. The champion, the model in use, wears the queen's crown on the road behind the
 // gate and faces each new model across it. Nobody stands at the gate, and no person walks
 // with the herd: the gate opens by itself. A person only comes in on the last click, to the
-// version before: people can roll back.
+// previous version: people can roll back.
+// The two duels are two real runs, told in their order in time: first the pass (champion v4,
+// where the champion's own file was sent again), then, once v5 holds the label, the refusal of a
+// weaker model (champion v5). The gate card names the run of each.
 // One beat per click:
 //   0  data: only the first step is lit; the card, one column wide, names what DVC keeps; the
-//      herd walks up to the shut gate, the crowned champion waits behind it
+//      herd walks up to the shut gate, our student first, the weaker model behind it; the
+//      crowned champion waits behind the gate
 //   1  training: the line runs on to the second step, the card grows by one column
 //   2  tracking: the same for the third step
-//   3  the gate: the gate card comes in with our test values and the rule. The champion's tag
-//      and the weaker new model's tag come up; the weaker model hides fewer values: its patches
-//      turn red, a red cross rises and it turns back to the meadow; our student steps up and
-//      its name comes up
-//   4  our student is the new model now: its role and count come up, a check rises, the gate
-//      opens and it walks through; the card says equal is enough
-//   5  registry: the gate shuts; version 5 is registered and the champion label moves to it; the
-//      crown flies from the old champion to our student, whose tag now says champion, and the
-//      old champion pales, turns and steps back: it is the version before, kept in the registry
-//   6  delivery: the line forks and runs to both outputs at once; the card shows what each
+//   3  the gate, first run: the gate card comes in with our test values, the rule and the run.
+//      The champion's tag and our student's tag come up (sent again: the champion's own file);
+//      a check rises, the gate opens and it walks through; the card says both scores tied and
+//      all checks passed
+//   4  registry: the gate shuts; v4 was in use, version 5 is registered and the champion label
+//      is set on it; the crown flies from the old champion to our student, whose tag now says
+//      champion, and the old champion pales, turns and steps back: it is the previous version,
+//      kept in the registry
+//   5  delivery: the line forks and runs to both outputs at once; the card shows what each
 //      checks, the ticks drawn one by one
+//   6  the gate again, a later run: the gate card comes back with that run; the new champion
+//      turns to face the gate, the weaker model steps up, hides fewer values: its patches turn
+//      red, a red cross rises and it turns back to the meadow
 //   7  the sum: one card under the whole trail says who decides what (the gate for models,
 //      people for the code, a person for a rollback); a person walks in from the village and
-//      stops by the version before
+//      stops by the previous version; the weaker model's tag dims
 // Words and numbers come in as props from the page. The one red is a failure: the refused cow,
 // its cross, its count and the verdict line; the trail's red marker shows the step being told.
 // The crown prints in ink here. The band is cut without its ornamented border, so the slide
@@ -44,12 +50,12 @@ const props = defineProps<{
   steps: Step[] // seven: data, training, tracking, gate, registry, then the two outputs: app, web
   intro: { line: string; chip: string }[] // card 0: one column for each of the first three steps
   testset: { count: string; unit: string; line: string } // such as 1'080 / test values / in 100 texts we wrote
-  duel: { title: string; rule: string; verdicts: [string, string] } // the gate card: the rule, then each duel's verdict
+  duel: { title: string; rule: string; runs: [string, string]; verdicts: [string, string] } // the gate card: the rule, then each duel's run and verdict
   weaker: Tag // such as Weaker model / 806/1'080
   student: Tag // such as Our student / 956/1'080
   champion: Tag // such as Model in use / 956/1'080
-  roles: { challenger: string; champion: string; before: string } // the words over the cows: New model, Champion, Version before
-  registry: { title: string; model: string; from: string; to: string; alias: string; line: string }
+  roles: { challenger: string; again: string; champion: string; before: string } // the words over the cows: New model, Sent again, Champion, Previous version
+  registry: { title: string; model: string; from: string; to: string; alias: string; inUse: string; line: string }
   outputs: { title: string; chip?: string; checks: string[] }[] // the app, then the web version (chip: its address)
   people: { title: string; text: string }[] // who decides what: the gate for models, people for the code and a rollback
 }>()
@@ -74,40 +80,43 @@ const X0 = G - sx(3) / S // the gate stands right under GATE
 const TOP = 186 // the band is cropped above this line, in band units
 const BACK = GY - 12 // the lane behind the road, where a cow that steps aside stands
 // middles of the cows: at the gate (Q1), waiting (Q2), on the meadow (F1), through the gate (P),
-// the champion on the road (C0) and where it steps back to (CB).
+// the champion on the road (C0) and where it steps back to (CB). Our student stands first at the
+// gate, the weaker model waits behind it.
 // The person who comes in on the last click walks from M0, off the slide, to M1, by the version
 // before. P keeps the tag over our student clear of the gate's roof, and C0 keeps the champion's
 // tag clear of our student's and short of the far hill, whose crest would cut through it. The
 // version before has a lower, one-line label, under that crest.
-const Q1 = G - 168, Q2 = G - 294, F1 = G - 546, P = G + 190, C0 = G + 368, CB = G + 410
+const Q1 = G - 186, Q2 = G - 310, F1 = G - 546, P = G + 190, C0 = G + 368, CB = G + 410
 const M0 = G + 820, M1 = G + 515
 const HEAD_Y = 100 // a badge sits this far above a cow's ground
 const BADGE_R = 17
 
 // ---------- states ----------
 // i0..i4: the cards (intro, gate, registry, delivery, people); c1, c2: the second and third
-// columns of the intro card; v1, v2: the two verdicts of the gate card; reg, alias: version 5
-// is registered, then the champion label moves to it; k1, k2: the ticks of the two outputs.
-// The tags: t1 the weaker model's, tc the champion's, t3 our student's name and t3v its count,
-// tg the version before's. cf: the crown's flight; og: the old champion pales and steps back;
-// xm: where the person who comes in on the last click is.
-const NOW: number[][] = [[0], [1], [2], [3], [3], [4], [5, 6], []] // the steps told on each click
+// columns of the intro card; v1, v2: the verdicts of the first and the later run, and n2 switches
+// the gate card's run label to the later run; reg, alias: version 5 is registered, then the
+// champion label is set on it; k1, k2: the ticks of the two outputs. The tags: t3 our student's,
+// tc the champion's, tg the previous version's, t1 the weaker model's (dw dims it once its step
+// is told). x3, b3: our student's place and check; fs: which way it faces (1 right, -1 left);
+// cf: the crown's flight; og: the old champion pales and steps back; x1, y1, f1, m1, b1: the
+// weaker model's place, lane, facing, red patches and cross; xm: the person of the last click.
+const NOW: number[][] = [[0], [1], [2], [3], [4], [5, 6], [3], []] // the steps told on each click
 const inOutSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2
 const part = (v: number, a: number, b: number) => Math.max(0, Math.min(1, (v - a) / (b - a)))
 function target(n: number): Channels {
   const c: Channels = {
-    pan: 0, fill: 0, fork: 0, i0: 1, c1: 0, c2: 0, i1: 0, i2: 0, i3: 0, i4: 0, v1: 0, v2: 0,
+    pan: 0, fill: 0, fork: 0, i0: 1, c1: 0, c2: 0, i1: 0, i2: 0, i3: 0, i4: 0, v1: 0, v2: 0, n2: 0,
     reg: 0, alias: 0, k1: 0, k2: 0,
-    x1: Q1, y1: 0, f1: 1, m1: 0, b1: 0, t1: 0, x3: Q2, b3: 0, t3: 0, t3v: 0, tc: 0, tg: 0,
-    gate: 0, cf: 0, og: 0, xm: M0,
+    x3: Q1, b3: 0, fs: 1, t3: 0, tc: 0, tg: 0, gate: 0, cf: 0, og: 0,
+    x1: Q2, y1: 0, f1: 1, m1: 0, b1: 0, t1: 0, dw: 0, xm: M0,
   }
   if (n >= 1) Object.assign(c, { fill: 1, c1: 1 })
   if (n >= 2) Object.assign(c, { fill: 2, c2: 1 })
-  if (n >= 3) Object.assign(c, { fill: 3, i0: 0, i1: 1, v1: 1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, t1: 1, tc: 1, x3: Q1, t3: 1 })
-  if (n >= 4) Object.assign(c, { v2: 1, x3: P, b3: 1, t3v: 1, gate: 1 })
-  if (n >= 5) Object.assign(c, { fill: 4, i1: 0, i2: 1, reg: 1, alias: 1, cf: 1, og: 1, tc: 0, tg: 1, gate: 0 })
-  if (n >= 6) Object.assign(c, { fill: MAIN, fork: 1, i2: 0, i3: 1, k1: 1, k2: 1 })
-  if (n >= 7) Object.assign(c, { i3: 0, i4: 1, xm: M1 })
+  if (n >= 3) Object.assign(c, { fill: 3, i0: 0, i1: 1, v1: 1, t3: 1, tc: 1, b3: 1, gate: 1, x3: P })
+  if (n >= 4) Object.assign(c, { fill: 4, i1: 0, i2: 1, reg: 1, alias: 1, cf: 1, og: 1, tc: 0, tg: 1, gate: 0 })
+  if (n >= 5) Object.assign(c, { fill: MAIN, fork: 1, i2: 0, i3: 1, k1: 1, k2: 1 })
+  if (n >= 6) Object.assign(c, { i3: 0, i1: 1, n2: 1, v2: 1, fs: -1, x1: F1, y1: 1, f1: -1, m1: 1, b1: 1, t1: 1 })
+  if (n >= 7) Object.assign(c, { i1: 0, i4: 1, xm: M1, dw: 1 })
   return c
 }
 // One step forward: the card of the past step leaves to the left, the ink line runs on, the
@@ -128,25 +137,13 @@ const beats: Record<number, Seg[]> = {
   3: [
     ...step('i0', 'i1', 3),
     { k: 'tc', to: 1, at: 260, dur: 420 },
-    { k: 't1', to: 1, at: 420, dur: 420 },
-    { k: 'm1', to: 1, at: 760, dur: 420, ease: outCubic },
-    { k: 'b1', to: 1, at: 760, dur: 700, ease: linear },
-    { k: 'v1', to: 1, at: 820, dur: 420 },
-    { k: 'f1', to: -1, at: 1180, dur: 300, ease: inOutSine },
-    { k: 'x1', to: F1, at: 1280, dur: 1100, ease: inOutCubic },
-    { k: 'y1', to: 1, at: 1280, dur: 700, ease: inOutCubic },
-    { k: 'x3', to: Q1, at: 1600, dur: 800, ease: inOutCubic },
-    { k: 't3', to: 1, at: 2100, dur: 350 },
+    { k: 't3', to: 1, at: 300, dur: 420 },
+    { k: 'v1', to: 1, at: 620, dur: 420 },
+    { k: 'b3', to: 1, at: 620, dur: 700, ease: linear },
+    { k: 'gate', to: 1, at: 1000, dur: 380, ease: outCubic },
+    { k: 'x3', to: P, at: 1150, dur: 1150, ease: inOutCubic },
   ],
   4: [
-    { k: 't3v', to: 1, at: 0, dur: 380 },
-    { k: 'v1', to: 0, at: 0, dur: 240 },
-    { k: 'v2', to: 1, at: 240, dur: 420 },
-    { k: 'b3', to: 1, at: 200, dur: 700, ease: linear },
-    { k: 'gate', to: 1, at: 520, dur: 380, ease: outCubic },
-    { k: 'x3', to: P, at: 680, dur: 1150, ease: inOutCubic },
-  ],
-  5: [
     ...step('i1', 'i2', 4),
     { k: 'gate', to: 0, at: 0, dur: 420, ease: inOutCubic },
     { k: 'reg', to: 1, at: 480, dur: 450, ease: linear },
@@ -156,16 +153,32 @@ const beats: Record<number, Seg[]> = {
     { k: 'og', to: 1, at: 1450, dur: 900, ease: inOutCubic },
     { k: 'tg', to: 1, at: 2000, dur: 400 },
   ],
-  6: [
+  5: [
     ...step('i2', 'i3', MAIN),
     { k: 'fork', to: 1, at: 0, dur: 650, ease: inOutCubic },
     { k: 'k1', to: 1, at: 720, dur: 500, ease: linear },
     { k: 'k2', to: 1, at: 900, dur: 1100, ease: linear },
   ],
-  7: [
+  6: [
+    // the gate card comes back for the later run: its label changes while the card is hidden
     { k: 'i3', to: 0, at: 0, dur: 280 },
+    { k: 'n2', to: 1, at: 0, dur: 0 },
+    { k: 'i1', to: 1, at: 360, dur: 420 },
+    { k: 'fs', to: -1, at: 0, dur: 600, ease: inOutSine },
+    { k: 'x1', to: Q1, at: 0, dur: 650, ease: inOutCubic },
+    { k: 't1', to: 1, at: 450, dur: 400 },
+    { k: 'm1', to: 1, at: 800, dur: 420, ease: outCubic },
+    { k: 'b1', to: 1, at: 800, dur: 700, ease: linear },
+    { k: 'v2', to: 1, at: 820, dur: 420 },
+    { k: 'f1', to: -1, at: 1150, dur: 300, ease: inOutSine },
+    { k: 'x1', to: F1, at: 1250, dur: 1100, ease: inOutCubic },
+    { k: 'y1', to: 1, at: 1250, dur: 700, ease: inOutCubic },
+  ],
+  7: [
+    { k: 'i1', to: 0, at: 0, dur: 280 },
     { k: 'i4', to: 1, at: 300, dur: 420 },
     { k: 'xm', to: M1, at: 0, dur: 1600, ease: inOutCubic },
+    { k: 'dw', to: 1, at: 300, dur: 600 },
   ],
 }
 // on entry the camera comes down the road and the herd walks up to the gate; only the first
@@ -189,9 +202,9 @@ const stateOf = (i: number) => {
 type CardId = 'i0' | 'i1' | 'i2' | 'i3' | 'i4'
 const CARDS: Record<CardId, { left: number; width: number; stems: number[]; shows: number[] }> = {
   i0: { left: 72, width: 560, stems: [0, 1, 2], shows: [0, 1, 2] },
-  i1: { left: sx(3) - 380, width: 760, stems: [3], shows: [3, 4] },
-  i2: { left: sx(4) - 340, width: 680, stems: [4], shows: [5] },
-  i3: { left: 1208 - 744, width: 744, stems: [5, 6], shows: [6] },
+  i1: { left: sx(3) - 430, width: 860, stems: [3], shows: [3, 6] },
+  i2: { left: sx(4) - 380, width: 760, stems: [4], shows: [4] },
+  i3: { left: 1208 - 744, width: 744, stems: [5, 6], shows: [5] },
   i4: { left: 72, width: 1136, stems: [], shows: [7] },
 }
 // a card that comes in arrives from the right; a card that goes leaves to the left
@@ -218,13 +231,14 @@ const on = (v: number) => ({ opacity: v, visibility: v > 0.001 ? ('visible' as c
 const colOn = (i: number) => (i === 0 ? 1 : i === 1 ? ch.c1 : ch.c2)
 // a column's words come in once the card has grown under them
 const colText = (i: number) => (i === 0 ? 1 : part(colOn(i), 0.45, 1))
-// the gate card's verdicts share one place: the first fades out before the second fades in
-const verdicts = computed(() => [ch.v1 * (1 - part(ch.v2, 0, 0.4)), part(ch.v2, 0.4, 1)])
+// the gate card's two runs share one place: the first run's label and verdict, then the later
+// run's (its label at once, its verdict when the weaker model is refused)
+const runsOn = computed(() => [ch.v1 * (1 - ch.n2), ch.n2])
+const verdicts = computed(() => [ch.v1 * (1 - ch.n2), ch.v2])
 
-// ---------- the registry: version 5 comes in, then the champion label slides onto it ----------
-const VCHIP = 52 // the distance from one version chip to the next, in px
+// ---------- the registry: v4 is in use with no label; v5 comes in, then the label is set on it ----------
 const regIn = computed(() => part(ch.reg, 0, 0.8))
-const aliasX = computed(() => VCHIP * ch.alias)
+const aliasIn = computed(() => outCubic(ch.alias))
 
 // ---------- the outputs: each check ticks in turn ----------
 const tickOf = (row: number, i: number) => {
@@ -251,7 +265,7 @@ const figures = computed<Fig[]>(() => {
   const list: (Fig & { z: number })[] = [
     { n: 'cowLr', x: cow1.value.x, y: cow1.value.y, face: ch.f1, style: mark(ch.m1), z: ch.y1 },
     { n: 'cowQ0', x: old.value.x, y: old.value.y, face: -1 + 2 * inOutSine(part(ch.og, 0.15, 0.85)), style: pale(ch.og), z: ch.og },
-    { n: 'cowS1', x: stu.value.x, y: GY, face: 1, z: 0 },
+    { n: 'cowS1', x: stu.value.x, y: GY, face: ch.fs, z: 0 },
   ]
   list.sort((a, b) => b.z - a.z)
   // the person comes in from the village on the last click, facing the version before
@@ -259,16 +273,17 @@ const figures = computed<Fig[]>(() => {
 })
 // The crown: the queen's crown sits on the champion's head (facing left), then flies over to
 // our student's head (facing right), turning once in the air, and settles with a small bounce.
+// Once it has landed it turns with our student, when the new champion faces the gate.
 // A head, in band units, for a cow whose middle is x and which faces f (1 right, -1 left).
 const head = (x: number, f: number) => ({ x: x + f * K * 34, y: GY - K * 60 })
 const CROWN = 1.15 // the crown a little larger than on the cover, so it reads apart from the horns
 const crownT = computed(() => {
   const a = head(C0, -1)
-  const b = head(stu.value.x, 1)
+  const b = head(stu.value.x, ch.cf < 1 ? 1 : ch.fs)
   const t = ch.cf
   const x = a.x + (b.x - a.x) * t
   const y = a.y + (b.y - a.y) * t - 36 * Math.sin(Math.PI * t)
-  const turn = -Math.cos(Math.PI * t)
+  const turn = t < 1 ? -Math.cos(Math.PI * t) : ch.fs
   const f = Math.abs(turn) < 0.06 ? 0.06 * Math.sign(turn || 1) : turn
   const s = CROWN * (1 + 0.14 * Math.sin(Math.PI * part(t, 0.78, 1)))
   return `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${(f * K * s).toFixed(3)} ${(K * s).toFixed(3)}) translate(-86 60)`
@@ -319,12 +334,18 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
         <p class="l">{{ testset.line }}</p>
       </div>
       <div class="gcol rule">
-        <div class="eyebrow ink">{{ duel.title }}</div>
+        <div class="ehead">
+          <span class="eyebrow ink">{{ duel.title }}</span>
+          <span class="runs">
+            <span v-for="(r, i) in duel.runs" :key="i" class="eyebrow ink run" :style="on(runsOn[i])">{{ r }}</span>
+          </span>
+        </div>
         <p class="rtext">{{ duel.rule }}</p>
         <div class="verdicts">
-          <p v-for="(v, i) in duel.verdicts" :key="i" class="verdict" :class="{ bad: i === 0 }" :style="on(verdicts[i])">
+          <!-- the first run passed (a check), the later run was refused (a red cross) -->
+          <p v-for="(v, i) in duel.verdicts" :key="i" class="verdict" :class="{ bad: i === 1 }" :style="on(verdicts[i])">
             <svg width="20" height="20" viewBox="0 0 14 14" aria-hidden="true">
-              <path v-if="i === 0" d="M3.4 3.4l7.2 7.2M10.6 3.4l-7.2 7.2" />
+              <path v-if="i === 1" d="M3.4 3.4l7.2 7.2M10.6 3.4l-7.2 7.2" />
               <path v-else d="M2 7.6l3.3 3.2L12.2 3.4" />
             </svg>
             <span>{{ v }}</span>
@@ -342,7 +363,8 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
         <span class="versions">
           <span class="mono vchip" :class="{ off: ch.alias > 0.5 }">{{ registry.from }}</span>
           <span class="mono vchip" :class="{ off: ch.alias <= 0.5 }" :style="{ ...on(regIn), transform: `scale(${(1.25 - 0.25 * regIn).toFixed(3)})` }">{{ registry.to }}</span>
-          <span class="mono alias" :style="{ transform: `translateX(${aliasX.toFixed(1)}px)` }">{{ registry.alias }}</span>
+          <span class="mono inuse" :style="on(1 - aliasIn)">{{ registry.inUse }}</span>
+          <span class="mono alias" :style="{ ...on(aliasIn), transform: `scale(${(1.2 - 0.2 * aliasIn).toFixed(3)})` }">{{ registry.alias }}</span>
         </span>
       </div>
       <p class="rline">{{ registry.line }}</p>
@@ -378,13 +400,13 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
         <ArtBadge :x="cow1.x" :y="cow1.y - HEAD_Y" kind="cross" colour="var(--red)" :v="ch.b1" :r="BADGE_R" />
         <g :opacity="1 - crowned"><ArtBadge :x="stu.x" :y="GY - HEAD_Y" kind="check" :v="ch.b3" :r="BADGE_R" /></g>
         <template #labels="{ px, py }">
-          <div class="tag refused" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', ...on(ch.t1) }">
-            <div class="eyebrow role">{{ roles.challenger }}</div>
+          <div class="tag refused" :style="{ left: px(cow1.x) + 'px', top: py(labelBottom(cow1.y)) + 'px', ...on(ch.t1 * (1 - 0.6 * ch.dw)) }">
+            <div class="role">{{ roles.challenger }}</div>
             <div class="name">{{ weaker.label }}</div>
             <div class="val">{{ weaker.value }}</div>
           </div>
           <div class="tag" :style="{ left: px(old.x) + 'px', top: py(labelBottom(old.y)) + 'px', ...on(ch.tc) }">
-            <div class="eyebrow role ink">{{ roles.champion }}</div>
+            <div class="role ink">{{ roles.champion }}</div>
             <div class="name">{{ champion.label }}</div>
             <div class="val">{{ champion.value }}</div>
           </div>
@@ -393,11 +415,11 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
           </div>
           <div class="tag" :style="{ left: px(stu.x) + 'px', top: py(labelBottom(GY)) + 'px', ...on(ch.t3) }">
             <div class="roles">
-              <div class="eyebrow role" :style="{ opacity: ch.t3v * uncrowned }">{{ roles.challenger }}</div>
-              <div class="eyebrow role ink" :style="{ opacity: crowned }">{{ roles.champion }}</div>
+              <div class="role" :style="{ opacity: uncrowned }">{{ roles.again }}</div>
+              <div class="role ink" :style="{ opacity: crowned }">{{ roles.champion }}</div>
             </div>
             <div class="name">{{ student.label }}</div>
-            <div class="val" :style="on(ch.t3v)">{{ student.value }}</div>
+            <div class="val">{{ student.value }}</div>
           </div>
         </template>
       </PoyaBand>
@@ -567,6 +589,25 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
   line-height: 1.3;
   color: var(--muted);
 }
+.ehead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+.runs {
+  display: grid;
+  justify-items: end;
+}
+.runs > * {
+  grid-area: 1 / 1;
+}
+/* which run a duel comes from: a little larger than an eyebrow */
+.eyebrow.run {
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
 .rtext {
   margin-top: 5px;
   font-size: 20px;
@@ -632,10 +673,22 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
   color: var(--muted-2);
   border-color: var(--hair);
 }
-/* the MLflow alias: an ink tag under the version it names, with a notch pointing up at it */
-.alias {
+/* under v4, before the label exists: the version in use */
+.inuse {
   position: absolute;
   left: 22px;
+  top: 34px;
+  margin-left: -44px;
+  width: 88px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--muted);
+}
+/* the MLflow alias: an ink tag under the version it names (v5), with a notch pointing up at it */
+.alias {
+  position: absolute;
+  left: 74px;
   top: 34px;
   margin-left: -44px;
   width: 88px;
@@ -710,10 +763,11 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
   stroke-dasharray: 1;
 }
 
-/* 7: who decides what, three columns under the whole trail */
+/* 7: who decides what, three columns under the whole trail; the code column, the longest, is
+   wider, so no column runs past three lines and the card stays clear of the tags below */
 .people {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 1.45fr 1fr;
   column-gap: 40px;
 }
 .pcol + .pcol {
@@ -744,19 +798,22 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 /* a halo of paper round the words, so a hill or a fir behind a label never cuts through it */
 .tag .name,
 .tag .val,
-.tag .eyebrow {
+.tag .role {
   text-shadow:
     0 0 2px var(--paper),
     0 0 3px var(--paper),
     0 0 5px var(--paper),
     0 0 8px var(--paper);
 }
-/* the role over a cow (new model, champion) reads a little larger than an eyebrow */
-.tag .eyebrow.role {
-  font-size: 15px;
-  letter-spacing: 0.12em;
+/* the role over a cow (new model, champion): the largest line of a tag */
+.tag .role {
+  font-family: var(--sans);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
 }
-.tag .eyebrow.ink {
+.tag .role.ink {
   color: var(--ink);
 }
 .roles {

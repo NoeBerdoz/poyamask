@@ -4,7 +4,7 @@
 //     December; GATE_CASES, DOWNLOAD_FAIL and DEMO_FLOOR below are that history);
 //   - since 9 December (NoeBerdoz/poyamask#184), the champion/challenger gate without approval
 //     (CHAMPION_RUN and the duels at the end of this file).
-// Source of the history: the public evidence comment on issue #67, "Rehearsal with the students,
+// Source of the history: the public evidence comment on NoeBerdoz/poyamask#67, "Rehearsal with the students,
 // 5 and 6 December" (github.com/NoeBerdoz/poyamask/issues/67#issuecomment-7461271732), table
 // rows 1 to 4 and its last two paragraphs. Each run is a public GitHub Actions run.
 import type { Count } from './util'
@@ -42,7 +42,7 @@ export const GATE_CASES: GateCase[] = [
 // and was published as v2, but its download failed on purpose; the app kept v1.
 export const DOWNLOAD_FAIL = { model: 'Control student', recall: { n: 890, of: 1080 } as Count, kept: 'pii-student-demo v1', run: '47675775444' }
 
-// Scenario 5, the Sentry alert: "to do, waits for the Sentry alert of #65".
+// Scenario 5, the Sentry alert: "to do, waits for the Sentry alert of #65" (NoeBerdoz/poyamask#65).
 export const ALERT_DONE = false
 
 // "Installed versions without a passing gate: 0 of 2." (same comment, paragraph after the table)
@@ -52,10 +52,10 @@ export const INSTALLS_WITHOUT_PASS: Count = { n: 0, of: 2 }
 // docs/demonstration.md, "How a model reaches production (9 December 2026)": each channel
 // scores the challenger and its own champion (the MLflow alias `champion`) in the same job and
 // decides with exact fractions; equality passes; on PASS the publish job registers the
-// challenger and moves the alias, without a click. People review code and can roll back
-// (.github/workflows/rollback.yml).
+// challenger and sets the alias on it, without approval. A person merges each code change and
+// can roll a channel back (.github/workflows/rollback.yml).
 
-// The first publication without a click: Actions run 48298624542, 9 December 2026, on main
+// The first publication without approval: Actions run 48298624542, 9 December 2026, on main
 // 116e95d (NoeBerdoz/poyamask#184), scenario publish-delivered-student. Evidence: the run's
 // artifacts demo-gate-evidence, web-gate-evidence and web-deploy-evidence.
 export const CHAMPION_RUN = '48298624542'
