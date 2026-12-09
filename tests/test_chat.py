@@ -260,6 +260,41 @@ def test_a_value_shared_by_the_prompt_and_a_file_is_one_value(api, llm):
     assert "note.txt" not in received[0]
 
 
+def test_a_name_split_over_two_lines_in_a_file_is_the_prompts_value(api, llm):
+    received, replies = llm
+    replies.append("<PERSON_1> a écrit la lettre.")
+    _, events = post_message(
+        api,
+        "Résume la lettre de Marie Dupont.",
+        files=[
+            ("a.txt", b"Lettre de Marie\nDupont."),
+            ("b.txt", "Signé Marie\u00a0Dupont".encode()),
+        ],
+    )
+    assert received == [
+        "Résume la lettre de <PERSON_1>.\n\nLettre de <PERSON_1>.\n\nSigné <PERSON_1>"
+    ]
+    assert events["detected"]["found"] == 1
+    assert answer_text(events) == "Marie Dupont a écrit la lettre."
+
+
+def test_a_name_split_in_a_file_keeps_its_placeholder_in_later_turns(monkeypatch, api, llm):
+    received, replies = llm
+    monkeypatch.setattr(engine, "ask_model", find_all("Marie\nDupont", *NAMES))
+    replies += ["Merci.", "Bonjour <PERSON_1> et <PERSON_2>."]
+    _, first = post_message(
+        api, "Voici la lettre.", files=[("a.txt", "Signé Marie\nDupont".encode())]
+    )
+    assert received[0] == "Voici la lettre.\n\nSigné <PERSON_1>"
+    conversation = first["read"]["conversation_id"]
+    _, second = post_message(
+        api, "Écris à Marie Dupont et à Hans Müller.", conversation_id=conversation
+    )
+    assert second["masked"]["texts"] == ["Écris à <PERSON_1> et à <PERSON_2>."]
+    assert "Marie" not in received[1] and "Hans" not in received[1]
+    assert answer_text(second) == "Bonjour Marie Dupont et Hans Müller."
+
+
 def test_one_message_calls_the_model_once_per_text(monkeypatch, api, llm):
     calls = []
     detect = find_all(*NAMES)

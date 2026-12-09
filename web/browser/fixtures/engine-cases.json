@@ -903,7 +903,7 @@
    }
   },
   {
-   "test": "test_value_broken_over_two_lines_is_found",
+   "test": "test_value_broken_over_two_lines_is_one_value",
    "kind": "mask",
    "texts": [
     "Marie\nDupont et Marie Dupont"
@@ -927,11 +927,10 @@
    "real_detect": true,
    "result": {
     "texts": [
-     "<PERSON_1> et <PERSON_2>"
+     "<PERSON_1> et <PERSON_1>"
     ],
     "mapping": {
-     "<PERSON_1>": "Marie\nDupont",
-     "<PERSON_2>": "Marie Dupont"
+     "<PERSON_1>": "Marie Dupont"
     },
     "spans": [
      [
@@ -946,7 +945,7 @@
        16,
        28,
        "PERSON",
-       "<PERSON_2>",
+       "<PERSON_1>",
        "model"
       ]
      ]
@@ -956,7 +955,669 @@
    }
   },
   {
-   "test": "test_pseudonymize_then_restore_gives_back_the_exact_text",
+   "test": "test_any_white_space_inside_a_value_gives_one_placeholder[Marie\\nDupont]",
+   "kind": "mask",
+   "texts": [
+    "Marie\nDupont écrit. Marie Dupont répond.",
+    "Signé Marie\nDupont"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie\nDupont écrit. Marie Dupont répond.",
+     "spans": [
+      [
+       20,
+       32,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Marie\nDupont",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit. <PERSON_1> répond.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont"
+    },
+    "spans": [
+     [
+      [
+       0,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       20,
+       32,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       18,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_any_white_space_inside_a_value_gives_one_placeholder[Marie \\n Dupont]",
+   "kind": "mask",
+   "texts": [
+    "Marie \n Dupont écrit. Marie Dupont répond.",
+    "Signé Marie \n Dupont"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie \n Dupont écrit. Marie Dupont répond.",
+     "spans": [
+      [
+       22,
+       34,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Marie \n Dupont",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit. <PERSON_1> répond.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont"
+    },
+    "spans": [
+     [
+      [
+       0,
+       14,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       22,
+       34,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       20,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_any_white_space_inside_a_value_gives_one_placeholder[Marie\\tDupont]",
+   "kind": "mask",
+   "texts": [
+    "Marie\tDupont écrit. Marie Dupont répond.",
+    "Signé Marie\tDupont"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie\tDupont écrit. Marie Dupont répond.",
+     "spans": [
+      [
+       20,
+       32,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Marie\tDupont",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit. <PERSON_1> répond.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont"
+    },
+    "spans": [
+     [
+      [
+       0,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       20,
+       32,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       18,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_any_white_space_inside_a_value_gives_one_placeholder[Marie\\xa0Dupont]",
+   "kind": "mask",
+   "texts": [
+    "Marie Dupont écrit. Marie Dupont répond.",
+    "Signé Marie Dupont"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie Dupont écrit. Marie Dupont répond.",
+     "spans": [
+      [
+       20,
+       32,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Marie Dupont",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit. <PERSON_1> répond.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont"
+    },
+    "spans": [
+     [
+      [
+       0,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       20,
+       32,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       18,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_any_white_space_inside_a_value_gives_one_placeholder[Marie  Dupont]",
+   "kind": "mask",
+   "texts": [
+    "Marie  Dupont écrit. Marie Dupont répond.",
+    "Signé Marie  Dupont"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie  Dupont écrit. Marie Dupont répond.",
+     "spans": [
+      [
+       21,
+       33,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Marie  Dupont",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit. <PERSON_1> répond.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont"
+    },
+    "spans": [
+     [
+      [
+       0,
+       13,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       21,
+       33,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       19,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_first_form_seen_is_restored_with_one_space",
+   "kind": "mask",
+   "texts": [
+    "Patiente Zoé\r\nMorand, puis Zoé Morand."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Patiente Zoé\r\nMorand, puis Zoé Morand.",
+     "spans": [
+      [
+       27,
+       37,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Patiente <PERSON_1>, puis <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       9,
+       20,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       27,
+       37,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_first_form_seen_is_restored_with_one_space",
+   "kind": "restore",
+   "response": "Bonjour <PERSON_1>.",
+   "mapping": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "sent": [
+    "Patiente <PERSON_1>, puis <PERSON_1>."
+   ],
+   "result": {
+    "parts": [
+     [
+      "Bonjour ",
+      null
+     ],
+     [
+      "Zoé Morand",
+      "<PERSON_1>"
+     ],
+     [
+      ".",
+      null
+     ]
+    ],
+    "unknown": []
+   }
+  },
+  {
+   "test": "test_different_names_and_cases_keep_their_own_placeholders",
+   "kind": "mask",
+   "texts": [
+    "Marie\nDupont, Marie Dupond, MARIE  DUPONT et Marie Dupont."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Marie\nDupont, Marie Dupond, MARIE  DUPONT et Marie Dupont.",
+     "spans": [
+      [
+       45,
+       57,
+       "PERSON"
+      ],
+      [
+       14,
+       26,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>, <PERSON_2>, <PERSON_3> et <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie Dupont",
+     "<PERSON_2>": "Marie Dupond",
+     "<PERSON_3>": "MARIE DUPONT"
+    },
+    "spans": [
+     [
+      [
+       0,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       14,
+       26,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ],
+      [
+       28,
+       41,
+       "PERSON",
+       "<PERSON_3>",
+       "model"
+      ],
+      [
+       45,
+       57,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[SECRET]",
+   "kind": "mask",
+   "texts": [
+    "Ancien: maple  fern. Nouveau: maple fern."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Ancien: maple  fern. Nouveau: maple fern.",
+     "spans": [
+      [
+       8,
+       19,
+       "SECRET"
+      ],
+      [
+       30,
+       40,
+       "SECRET"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Ancien: <SECRET_1>. Nouveau: <SECRET_2>."
+    ],
+    "mapping": {
+     "<SECRET_1>": "maple  fern",
+     "<SECRET_2>": "maple fern"
+    },
+    "spans": [
+     [
+      [
+       8,
+       19,
+       "SECRET",
+       "<SECRET_1>",
+       "model"
+      ],
+      [
+       30,
+       40,
+       "SECRET",
+       "<SECRET_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[SECRET]",
+   "kind": "restore",
+   "response": "<SECRET_1> puis <SECRET_2>",
+   "mapping": {
+    "<SECRET_1>": "maple  fern",
+    "<SECRET_2>": "maple fern"
+   },
+   "sent": [
+    "Ancien: <SECRET_1>. Nouveau: <SECRET_2>."
+   ],
+   "result": {
+    "parts": [
+     [
+      "maple  fern",
+      "<SECRET_1>"
+     ],
+     [
+      " puis ",
+      null
+     ],
+     [
+      "maple fern",
+      "<SECRET_2>"
+     ]
+    ],
+    "unknown": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[USERNAME]",
+   "kind": "mask",
+   "texts": [
+    "Ancien: maple  fern. Nouveau: maple fern."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Ancien: maple  fern. Nouveau: maple fern.",
+     "spans": [
+      [
+       8,
+       19,
+       "USERNAME"
+      ],
+      [
+       30,
+       40,
+       "USERNAME"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Ancien: <USERNAME_1>. Nouveau: <USERNAME_2>."
+    ],
+    "mapping": {
+     "<USERNAME_1>": "maple  fern",
+     "<USERNAME_2>": "maple fern"
+    },
+    "spans": [
+     [
+      [
+       8,
+       19,
+       "USERNAME",
+       "<USERNAME_1>",
+       "model"
+      ],
+      [
+       30,
+       40,
+       "USERNAME",
+       "<USERNAME_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[USERNAME]",
+   "kind": "restore",
+   "response": "<USERNAME_1> puis <USERNAME_2>",
+   "mapping": {
+    "<USERNAME_1>": "maple  fern",
+    "<USERNAME_2>": "maple fern"
+   },
+   "sent": [
+    "Ancien: <USERNAME_1>. Nouveau: <USERNAME_2>."
+   ],
+   "result": {
+    "parts": [
+     [
+      "maple  fern",
+      "<USERNAME_1>"
+     ],
+     [
+      " puis ",
+      null
+     ],
+     [
+      "maple fern",
+      "<USERNAME_2>"
+     ]
+    ],
+    "unknown": []
+   }
+  },
+  {
+   "test": "test_pseudonymize_then_restore_gives_back_the_text_with_one_space",
    "kind": "mask",
    "texts": [
     "Marie\nDupont, MARIE  DUPONT et Marie Dupont, Marie Dupont."
@@ -980,12 +1641,11 @@
    "real_detect": true,
    "result": {
     "texts": [
-     "<PERSON_1>, <PERSON_2> et <PERSON_3>, <PERSON_3>."
+     "<PERSON_1>, <PERSON_2> et <PERSON_1>, <PERSON_1>."
     ],
     "mapping": {
-     "<PERSON_1>": "Marie\nDupont",
-     "<PERSON_2>": "MARIE  DUPONT",
-     "<PERSON_3>": "Marie Dupont"
+     "<PERSON_1>": "Marie Dupont",
+     "<PERSON_2>": "MARIE DUPONT"
     },
     "spans": [
      [
@@ -1007,14 +1667,14 @@
        31,
        43,
        "PERSON",
-       "<PERSON_3>",
+       "<PERSON_1>",
        "model"
       ],
       [
        45,
        57,
        "PERSON",
-       "<PERSON_3>",
+       "<PERSON_1>",
        "model"
       ]
      ]
@@ -1024,21 +1684,20 @@
    }
   },
   {
-   "test": "test_pseudonymize_then_restore_gives_back_the_exact_text",
+   "test": "test_pseudonymize_then_restore_gives_back_the_text_with_one_space",
    "kind": "restore",
-   "response": "<PERSON_1>, <PERSON_2> et <PERSON_3>, <PERSON_3>.",
+   "response": "<PERSON_1>, <PERSON_2> et <PERSON_1>, <PERSON_1>.",
    "mapping": {
-    "<PERSON_1>": "Marie\nDupont",
-    "<PERSON_2>": "MARIE  DUPONT",
-    "<PERSON_3>": "Marie Dupont"
+    "<PERSON_1>": "Marie Dupont",
+    "<PERSON_2>": "MARIE DUPONT"
    },
    "sent": [
-    "<PERSON_1>, <PERSON_2> et <PERSON_3>, <PERSON_3>."
+    "<PERSON_1>, <PERSON_2> et <PERSON_1>, <PERSON_1>."
    ],
    "result": {
     "parts": [
      [
-      "Marie\nDupont",
+      "Marie Dupont",
       "<PERSON_1>"
      ],
      [
@@ -1046,7 +1705,7 @@
       null
      ],
      [
-      "MARIE  DUPONT",
+      "MARIE DUPONT",
       "<PERSON_2>"
      ],
      [
@@ -1055,7 +1714,7 @@
      ],
      [
       "Marie Dupont",
-      "<PERSON_3>"
+      "<PERSON_1>"
      ],
      [
       ", ",
@@ -1063,7 +1722,7 @@
      ],
      [
       "Marie Dupont",
-      "<PERSON_3>"
+      "<PERSON_1>"
      ],
      [
       ".",
@@ -4886,6 +5545,263 @@
     ],
     "model_calls": 0,
     "reserved": []
+   }
+  },
+  {
+   "test": "test_a_split_value_keeps_the_placeholder_of_an_earlier_message",
+   "kind": "mask",
+   "texts": [
+    "Écris à Zoé Morand."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Écris à Zoé Morand.",
+     "spans": [
+      [
+       8,
+       18,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Écris à <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       8,
+       18,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_split_value_keeps_the_placeholder_of_an_earlier_message",
+   "kind": "mask",
+   "texts": [
+    "Lettre de Zoé\nMorand",
+    "Zoé  Morand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Lettre de Zoé\nMorand",
+     "spans": []
+    },
+    {
+     "chunk": "Zoé  Morand",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Lettre de <PERSON_1>",
+     "<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       10,
+       20,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       11,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_earlier_split_value_is_one_value_with_the_one_line_form",
+   "kind": "mask",
+   "texts": [
+    "Lettre de Zoé\nMorand"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Lettre de Zoé\nMorand",
+     "spans": [
+      [
+       10,
+       20,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Lettre de <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       10,
+       20,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_earlier_split_value_is_one_value_with_the_one_line_form",
+   "kind": "mask",
+   "texts": [
+    "Et Zoé Morand ?"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Et Zoé Morand ?",
+     "spans": [
+      [
+       3,
+       13,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Et <PERSON_1> ?"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       3,
+       13,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first",
+   "kind": "mask",
+   "texts": [
+    "Zoé\nMorand",
+    "Zoé Morand",
+    "Zoé\tMorand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé\nMorand",
+    "<PERSON_2>": "Zoé Morand"
+   },
+   "reserved": [
+    "PERSON_2"
+   ],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>",
+     "<PERSON_2>",
+     "<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé\nMorand",
+     "<PERSON_2>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": [
+     "PERSON_2"
+    ]
    }
   },
   {

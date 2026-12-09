@@ -126,7 +126,7 @@ The page lives in [`web/browser/`](../web/browser/). It has its own `package.jso
 - The invented texts of `parity.py` are in [`web/browser/fixtures/reference-invented.json`](../web/browser/fixtures/reference-invented.json).
 - The 100 T2-dev texts stay out of git, like T2-dev itself: their token ids would give the texts back. That file is written to `.pipeline/browser/`, and its SHA-256 is in [`reference-manifest.json`](../web/browser/fixtures/reference-manifest.json), so a rebuild can be compared byte for byte.
 
-`scripts/onnx/engine_cases.py` runs `tests/test_engine.py` and records every `mask()`, `detect()` and `restore_parts()` call with the answers of the tests' fake model, plus a corpus of unusual characters ([`engine-cases.json`](../web/browser/fixtures/engine-cases.json)).
+`scripts/onnx/engine_cases.py` runs `tests/test_engine.py` and records every `mask()`, `detect()` and `restore_parts()` call with the answers of the tests' fake model, plus a corpus of unusual characters ([`engine-cases.json`](../web/browser/fixtures/engine-cases.json)). `web/test/engine.test.mjs` replays the `mask()` calls of that file without the npm packages, and pytest runs it when Node is installed (`tests/test_browser_engine.py`), so a change of the masking in one engine only fails the tests. After a change of `tests/test_engine.py` or of the masking, write the file again.
 
 ### Steps 2 and 3: parity in Node
 
@@ -467,7 +467,8 @@ side, repeated and at line starts. No prompt leaves the machine.
 The scenarios: no model on the first visit (Send points at the model card and sends nothing), a corrupted model download
 refused, the install with its progress, a typed prompt with names and an AVS number, a TXT,
 CSV, DOCX and PDF attachment (a name split across two PDF lines, accents, punctuation, two
-names side by side), a reload that loads the stored model, the light and dark themes, a
+names side by side), the PDF with the split name and a file with the same name on one line
+(one placeholder for both, kept in the next message), a reload that loads the stored model, the light and dark themes, a
 390 × 844 phone viewport and a console without errors or CSP violations. Each message checks
 that only placeholders reach `/api/answer`, that the answer comes back with the values in
 place, that each restored value sits on the line of its neighbours unless the answer breaks

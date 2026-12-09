@@ -311,6 +311,25 @@ def _label_of(token: str) -> str:
     return _token_id(token).rsplit("_", 1)[0]
 
 
+# The types whose spaces belong to the value: "maple  fern" and "maple fern" are two passwords,
+# and a user name or account ID must come back character for character. Every other type
+# keeps its value apart from its layout. The rule types (AVS, IBAN, PHONE, EMAIL) included:
+# their spaces only group the digits, and an e-mail address has none.
+EXACT_TYPES = frozenset({"SECRET", "USERNAME"})
+
+
+def same_value(value: str) -> str:
+    """The key of a value in the mapping table: each run of white space (spaces, tabs, line
+    breaks, non-breaking spaces) as one space, without white space at the ends. A name that a
+    PDF breaks over two lines is then the same value as on one line. The case stays.
+    """
+    return " ".join(value.split())
+
+
+def _key(label: str, value: str) -> tuple[str, str]:
+    return label, value if label in EXACT_TYPES else same_value(value)
+
+
 def placeholders_in(text: str) -> set[str]:
     """Return the exact spellings recognized by restoration."""
     return {match.group() for match in _PLACEHOLDER_LIKE.finditer(text)}
@@ -382,9 +401,17 @@ def mask(
     }
     taken = reserved | {_token_id(token) for token in known}
 
-    placeholders: dict[tuple[str, str], str] = {
-        (_label_of(token), value): token for token, value in known.items()
-    }
+    # A spelling already in the mapping keeps its placeholder (`exact`). Another spelling of
+    # the same value (`placeholders`, by _key) gets the first placeholder given to that value,
+    # also when a mapping of an earlier version holds several. The mapping keeps the form
+    # first seen, with its white space as one space, so the restored answer shows it on one
+    # line, except for the types of EXACT_TYPES.
+    exact: dict[tuple[str, str], str] = {}
+    placeholders: dict[tuple[str, str], str] = {}
+    for token, value in known.items():
+        exact.setdefault((_label_of(token), value), token)
+        placeholders.setdefault(_key(_label_of(token), value), token)
+    mapping = dict(known)
     counts: Counter[str] = Counter()
     results, located = [], []
     for text, spans in zip(texts, detected, strict=True):
@@ -402,22 +429,25 @@ def mask(
         parts, position, here = [], 0, []
         for span in spans:
             start, end, label = span.start, span.end, span.label
-            key = (label, text[start:end])
-            if key not in placeholders:
+            value = text[start:end]
+            key = _key(label, value)
+            token = exact.get((label, value)) or placeholders.get(key)
+            if token is None:
                 counts[label] += 1
                 while f"{label}_{counts[label]}" in taken:
                     counts[label] += 1
-                placeholders[key] = f"<{label}_{counts[label]}>"
+                token = placeholders[key] = exact[label, value] = f"<{label}_{counts[label]}>"
+                mapping[token] = key[1]
             by = "rule" if any(start < e and b < end for b, e in rule_spans) else "model"
-            here.append(MaskedSpan(start, end, label, placeholders[key], by))
-            parts += [text[position:start], placeholders[key]]
+            here.append(MaskedSpan(start, end, label, token, by))
+            parts += [text[position:start], token]
             position = end
         results.append("".join(parts) + text[position:])
         located.append(here)
 
     return Masked(
         results,
-        {token: value for (_, value), token in placeholders.items()},
+        mapping,
         located,
         calls[0],
         reserved,
@@ -429,8 +459,10 @@ def pseudonymize(texts: list[str], *, model=None) -> tuple[list[str], dict[str, 
 
     The texts share one mapping, so a value gets the same placeholder in all of them, and a
     value that the model finds in one text is also hidden in the others. The key of a value is
-    its label and its exact text, so restore() writes back exactly what was replaced: "Marie
-    Dupont" and "MARIE DUPONT", or a name broken over two lines, get placeholders of their own.
+    its label and its text with each run of white space as one space (same_value): "Marie
+    Dupont" and a name broken over two lines get one placeholder, and restore() writes back
+    "Marie Dupont". The case counts: "MARIE DUPONT" gets a placeholder of its own. The types
+    of EXACT_TYPES (passwords, user names) keep their exact text.
     """
     masked = mask(texts, model=model)
     return masked.texts, masked.mapping

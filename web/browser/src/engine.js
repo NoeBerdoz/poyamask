@@ -5,7 +5,7 @@
 // The mapping table stays in the page. Same chunks, same merge, same numbering and the
 // same restoration as Python. Offsets are UTF-16 units.
 
-import { W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
+import { S, W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
 import * as rules from './rules.js';
 import { CHUNK_OVERLAP, CHUNK_WORDS, ENGINE_WORD } from './shell.js';
 import { SPACE } from './unicode.js';
@@ -87,6 +87,18 @@ const labelOf = (token) => {
   const cut = id.lastIndexOf('_');
   return cut < 0 ? id : id.slice(0, cut);
 };
+
+const SPACES = new RegExp(`${S}+`, 'gu');
+
+// engine.EXACT_TYPES: the types whose spaces belong to the value (passwords, user names).
+export const EXACT_TYPES = new Set(['SECRET', 'USERNAME']);
+
+/**
+ * The key of a value in the mapping table (engine.same_value): each run of white space as
+ * one space, without white space at the ends. A name that a PDF breaks over two lines is
+ * then the same value as on one line. The case stays.
+ */
+export const sameValue = (value) => strip(value.replace(SPACES, ' '));
 
 /** Return the exact spellings recognized by restoration. */
 export const placeholdersIn = (text) => new Set([...text.matchAll(PLACEHOLDER_LIKE)].map((m) => m[0]));
@@ -224,10 +236,21 @@ export async function mask(
   }
   const taken = new Set([...reservedIds, ...[...knownTokens.keys()].map(tokenId)]);
 
-  const key = (label, value) => JSON.stringify([label, value]);
-  const placeholders = new Map(
-    [...knownTokens].map(([token, value]) => [key(labelOf(token), value), token]),
-  );
+  // A spelling already in the mapping keeps its placeholder (`exact`). Another spelling of
+  // the same value (`placeholders`, by keyValue) gets the first placeholder given to that
+  // value, also when a mapping of an earlier version holds several. The mapping keeps the
+  // form first seen, with its white space as one space, except for the types of EXACT_TYPES.
+  const keyValue = (label, value) => (EXACT_TYPES.has(label) ? value : sameValue(value));
+  const exact = new Map();
+  const placeholders = new Map();
+  for (const [token, value] of knownTokens) {
+    const label = labelOf(token);
+    const spelled = JSON.stringify([label, value]);
+    const k = JSON.stringify([label, keyValue(label, value)]);
+    if (!exact.has(spelled)) exact.set(spelled, token);
+    if (!placeholders.has(k)) placeholders.set(k, token);
+  }
+  const mapping = Object.fromEntries(knownTokens);
   const counts = new Map();
   const results = [];
   const located = [];
@@ -249,24 +272,28 @@ export async function mask(
     const here = [];
     let position = 0;
     for (const { start, end, label } of spans) {
-      const k = key(label, text.slice(start, end));
-      if (!placeholders.has(k)) {
+      const value = text.slice(start, end);
+      const spelled = JSON.stringify([label, value]);
+      const k = JSON.stringify([label, keyValue(label, value)]);
+      let token = exact.get(spelled) ?? placeholders.get(k);
+      if (token === undefined) {
         let count = (counts.get(label) ?? 0) + 1;
         while (taken.has(`${label}_${count}`)) count += 1;
         counts.set(label, count);
-        placeholders.set(k, `<${label}_${count}>`);
+        token = `<${label}_${count}>`;
+        placeholders.set(k, token);
+        exact.set(spelled, token);
+        mapping[token] = keyValue(label, value);
       }
       const by = ruleSpans.some((r) => start < r.end && r.start < end) ? 'rule' : 'model';
-      here.push({ start, end, label, placeholder: placeholders.get(k), by });
-      parts.push(text.slice(position, start), placeholders.get(k));
+      here.push({ start, end, label, placeholder: token, by });
+      parts.push(text.slice(position, start), token);
       position = end;
     }
     results.push(parts.join('') + text.slice(position));
     located.push(here);
   });
 
-  const mapping = {};
-  for (const [k, token] of placeholders) mapping[token] = JSON.parse(k)[1];
   return { texts: results, mapping, spans: located, modelCalls: calls.count, reserved: reservedIds };
 }
 
