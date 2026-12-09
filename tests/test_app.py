@@ -353,3 +353,14 @@ def test_the_manual_model_card_names_our_models_and_flags_others(monkeypatch):
     status = model.status()
     assert status["version"] == "student (distilled, int8)"
     assert "with the model student (distilled, int8)." in status["caption"]
+
+
+def test_the_page_icon_is_served_where_the_browser_asks_for_it(api):
+    page = api.get("/").text
+    for link in ('href="/static/favicon.svg"', 'href="/static/favicon.ico"'):
+        assert link in page
+    assert api.get("/static/favicon.svg").headers["content-type"].startswith("image/svg+xml")
+    for path in ["/static/favicon.ico", "/favicon.ico"]:
+        response = api.get(path)
+        assert response.status_code == 200
+        assert response.content[:4] == b"\x00\x00\x01\x00"  # an ICO file

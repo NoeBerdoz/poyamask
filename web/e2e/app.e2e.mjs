@@ -32,12 +32,6 @@ const PLACEHOLDER = /<[A-Z_]+_\d+>/;
 const PLACEHOLDERS = /<[A-Z_]+_\d+>/g;
 const MESSAGE_TIMEOUT = 180_000;
 
-const KNOWN = {
-  favicon:
-    'KNOWN FAILURE on main and on the live site: /favicon.ico answers 404, an error in the ' +
-    'console. Remove this marker when the page has an icon.',
-};
-
 /** Run `check`; while it fails, report the test as TODO with `reason` instead of failing. */
 async function knownFailure(t, reason, check) {
   try {
@@ -529,10 +523,22 @@ test('phone viewport 390 x 844', { timeout: 300_000 }, async (t) => {
 test('console: no errors and no CSP violations', async (t) => {
   t.diagnostic(`${expectedProblems.length} console errors came from the corrupted download, on purpose`);
   const unexpected = page.problems.filter((problem) => !expectedProblems.includes(problem));
-  const favicon = unexpected.filter((problem) => problem.url?.endsWith('/favicon.ico'));
-  const others = unexpected.filter((problem) => !favicon.includes(problem));
-  assert.deepEqual(others.map((problem) => `${problem.where} ${problem.kind}: ${problem.text}`), []);
-  await t.test('no 404 for /favicon.ico', async (t) => {
-    await knownFailure(t, KNOWN.favicon, () => assert.equal(favicon.length, 0, `${favicon.length} favicon errors`));
+  assert.deepEqual(unexpected.map((problem) => `${problem.where} ${problem.kind}: ${problem.text}`), []);
+});
+
+test('the page icon is served at the linked paths and at /favicon.ico', async () => {
+  const icons = await page.eval(async () => {
+    const links = [...document.querySelectorAll('link[rel="icon"]')].map((link) => new URL(link.href).pathname);
+    const served = [];
+    for (const path of [...links, '/favicon.ico']) {
+      const response = await fetch(path);
+      served.push({ path, status: response.status, type: response.headers.get('content-type') });
+    }
+    return { links, served };
   });
+  assert.deepEqual(icons.links, ['/static/favicon.ico', '/static/favicon.svg']);
+  for (const { path, status, type } of icons.served) {
+    assert.equal(status, 200, `${path} answers ${status}`);
+    assert.match(type, /^image\//, `${path} is served as ${type}`);
+  }
 });
