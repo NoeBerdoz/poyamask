@@ -1443,6 +1443,237 @@
    }
   },
   {
+   "test": "test_a_password_keeps_its_exact_spaces[SECRET]",
+   "kind": "mask",
+   "texts": [
+    "Ancien: maple  fern. Nouveau: maple fern."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Ancien: maple  fern. Nouveau: maple fern.",
+     "spans": [
+      [
+       8,
+       19,
+       "SECRET"
+      ],
+      [
+       30,
+       40,
+       "SECRET"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Ancien: <SECRET_1>. Nouveau: <SECRET_2>."
+    ],
+    "mapping": {
+     "<SECRET_1>": "maple  fern",
+     "<SECRET_2>": "maple fern"
+    },
+    "spans": [
+     [
+      [
+       8,
+       19,
+       "SECRET",
+       "<SECRET_1>",
+       "model"
+      ],
+      [
+       30,
+       40,
+       "SECRET",
+       "<SECRET_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[SECRET]",
+   "kind": "restore",
+   "response": "<SECRET_1> puis <SECRET_2>",
+   "mapping": {
+    "<SECRET_1>": "maple  fern",
+    "<SECRET_2>": "maple fern"
+   },
+   "sent": [
+    "Ancien: <SECRET_1>. Nouveau: <SECRET_2>."
+   ],
+   "result": {
+    "parts": [
+     [
+      "maple  fern",
+      "<SECRET_1>"
+     ],
+     [
+      " puis ",
+      null
+     ],
+     [
+      "maple fern",
+      "<SECRET_2>"
+     ]
+    ],
+    "unknown": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[USERNAME]",
+   "kind": "mask",
+   "texts": [
+    "Ancien: maple  fern. Nouveau: maple fern."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Ancien: maple  fern. Nouveau: maple fern.",
+     "spans": [
+      [
+       8,
+       19,
+       "USERNAME"
+      ],
+      [
+       30,
+       40,
+       "USERNAME"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Ancien: <USERNAME_1>. Nouveau: <USERNAME_2>."
+    ],
+    "mapping": {
+     "<USERNAME_1>": "maple  fern",
+     "<USERNAME_2>": "maple fern"
+    },
+    "spans": [
+     [
+      [
+       8,
+       19,
+       "USERNAME",
+       "<USERNAME_1>",
+       "model"
+      ],
+      [
+       30,
+       40,
+       "USERNAME",
+       "<USERNAME_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_password_keeps_its_exact_spaces[USERNAME]",
+   "kind": "restore",
+   "response": "<USERNAME_1> puis <USERNAME_2>",
+   "mapping": {
+    "<USERNAME_1>": "maple  fern",
+    "<USERNAME_2>": "maple fern"
+   },
+   "sent": [
+    "Ancien: <USERNAME_1>. Nouveau: <USERNAME_2>."
+   ],
+   "result": {
+    "parts": [
+     [
+      "maple  fern",
+      "<USERNAME_1>"
+     ],
+     [
+      " puis ",
+      null
+     ],
+     [
+      "maple fern",
+      "<USERNAME_2>"
+     ]
+    ],
+    "unknown": []
+   }
+  },
+  {
+   "test": "test_a_decomposed_accent_is_the_same_value",
+   "kind": "mask",
+   "texts": [
+    "Zoé Morand et Zoé Morand"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Zoé Morand et Zoé Morand",
+     "spans": [
+      [
+       15,
+       25,
+       "PERSON"
+      ],
+      [
+       0,
+       11,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> et <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       0,
+       11,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       15,
+       25,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
    "test": "test_pseudonymize_then_restore_gives_back_the_text_with_one_space",
    "kind": "mask",
    "texts": [
@@ -5565,6 +5796,206 @@
     "model_calls": 1,
     "reserved": []
    }
+  },
+  {
+   "test": "test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first",
+   "kind": "mask",
+   "texts": [
+    "Zoé\nMorand",
+    "Zoé Morand",
+    "Zoé\tMorand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé\nMorand",
+    "<PERSON_2>": "Zoé Morand"
+   },
+   "reserved": [
+    "PERSON_2"
+   ],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>",
+     "<PERSON_2>",
+     "<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé\nMorand",
+     "<PERSON_2>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": [
+     "PERSON_2"
+    ]
+   }
+  },
+  {
+   "test": "test_a_value_of_an_earlier_message_is_found_with_a_decomposed_accent_or_a_hyphen",
+   "kind": "mask",
+   "texts": [
+    "Écris à Zoé Morand."
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Écris à Zoé Morand.",
+     "spans": [
+      [
+       8,
+       18,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Écris à <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       8,
+       18,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_of_an_earlier_message_is_found_with_a_decomposed_accent_or_a_hyphen",
+   "kind": "mask",
+   "texts": [
+    "De Zoé Morand, de ZOÉ MO-\nRAND et de Zoé Mor­and.",
+    "Zoé Mo-\r\nrand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "De <PERSON_1>, de <PERSON_2> et de <PERSON_3>.",
+     "<PERSON_4>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand",
+     "<PERSON_2>": "ZOÉ MO- RAND",
+     "<PERSON_3>": "Zoé Mor­and",
+     "<PERSON_4>": "Zoé Mo- rand"
+    },
+    "spans": [
+     [
+      [
+       3,
+       14,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       19,
+       31,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ],
+      [
+       38,
+       49,
+       "PERSON",
+       "<PERSON_3>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       13,
+       "PERSON",
+       "<PERSON_4>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_wider_search_is_for_values_of_earlier_messages_only",
+   "kind": "detect",
+   "texts": [
+    "Zoé Morand, Zoé Mo-\nrand"
+   ],
+   "chunks": [
+    {
+     "chunk": "Zoé Morand, Zoé Mo-\nrand",
+     "spans": [
+      [
+       0,
+       10,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": [
+    [
+     0,
+     10,
+     "PERSON"
+    ]
+   ]
   },
   {
    "test": "test_a_placeholder_typed_after_it_was_given_is_replaced_too",

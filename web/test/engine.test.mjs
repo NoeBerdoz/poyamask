@@ -71,6 +71,10 @@ test('the Python tests of a value split over two lines are among the replayed ca
     'test_different_names_and_cases_keep_their_own_placeholders',
     'test_a_split_value_keeps_the_placeholder_of_an_earlier_message',
     'test_an_earlier_split_value_is_one_value_with_the_one_line_form',
+    'test_a_password_keeps_its_exact_spaces',
+    'test_a_decomposed_accent_is_the_same_value',
+    'test_a_mapping_of_an_earlier_version_keeps_each_spelling_and_picks_the_first',
+    'test_a_value_of_an_earlier_message_is_found_with_a_decomposed_accent_or_a_hyphen',
   ]) {
     assert.ok(names.has(name), `${name} is not in engine-cases.json: run scripts/onnx/engine_cases.py`);
   }
@@ -108,7 +112,43 @@ test('a later message keeps the placeholder of a split name', async () => {
   assert.deepEqual(second.mapping, { '<PERSON_1>': 'Zoé Morand' });
 });
 
-test('sameValue joins each run of white space into one space and keeps the case', () => {
+test('a password keeps its exact spaces', async () => {
+  const masked = await engine.mask(['Ancien: maple  fern. Nouveau: maple fern.'], {
+    predict: finds(['SECRET', 'maple  fern'], ['SECRET', 'maple fern']),
+  });
+  assert.deepEqual(masked.texts, ['Ancien: <SECRET_1>. Nouveau: <SECRET_2>.']);
+  assert.deepEqual(masked.mapping, { '<SECRET_1>': 'maple  fern', '<SECRET_2>': 'maple fern' });
+  assert.deepEqual(engine.restore('<SECRET_1> puis <SECRET_2>', masked.mapping, masked.texts), [
+    'maple  fern puis maple fern',
+    [],
+  ]);
+});
+
+test('a mapping of an earlier version keeps each spelling and picks the first for a new one', async () => {
+  const known = { '<PERSON_1>': 'Zoé\nMorand', '<PERSON_2>': 'Zoé Morand' };
+  const masked = await engine.mask(['Zoé\nMorand', 'Zoé Morand', 'Zoé\tMorand'], {
+    known,
+    reserved: ['PERSON_2'],
+    useModel: false,
+  });
+  assert.deepEqual(masked.texts, ['<PERSON_1>', '<PERSON_2>', '<PERSON_1>']);
+  assert.deepEqual(masked.mapping, known);
+});
+
+test('a value of an earlier message is found with a decomposed accent or a hyphen', async () => {
+  const known = { '<PERSON_1>': 'Zoé Morand' };
+  const masked = await engine.mask(['De Zoé Morand, de Zoé Mo-\nrand et de Zoé Mor­and.'], {
+    known,
+    useModel: false,
+  });
+  assert.deepEqual(masked.texts, ['De <PERSON_1>, de <PERSON_2> et de <PERSON_3>.']);
+  // The value of the same text is searched as before (detect(), the benchmarks' path).
+  const found = await engine.detect('Zoé Morand, Zoé Mo-\nrand', finds(['PERSON', 'Zoé Morand']));
+  assert.deepEqual(found.map((s) => [s.start, s.end]), [[0, 10]]);
+});
+
+test('sameValue composes accents, joins each run of white space into one space and keeps the case', () => {
+  assert.equal(engine.sameValue('Zoé Morand'), 'Zoé Morand');
   assert.equal(engine.sameValue(' Zoé\r\n Morand\t'), 'Zoé Morand');
   assert.equal(engine.sameValue('ZOÉ MORAND'), 'ZOÉ MORAND');
   assert.equal(engine.sameValue('Jean-Luc'), 'Jean-Luc');
