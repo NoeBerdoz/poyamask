@@ -23,8 +23,10 @@ import {
   checkRecord,
   checkedTokenizerConfig,
   PAGE_FILES,
+  PDFJS_WORKER,
   Refused,
   sameFiles,
+  sha256Bytes,
   unpackArchive,
   verifyStaged,
 } from './hosting.mjs';
@@ -69,6 +71,25 @@ const assets = [
 // pdf.js and its worker, served as /pdfjs/: read-files.js imports them from there, and the
 // CMaps under /pdfjs/cmaps/.
 const PDFJS = ['pdf.min.mjs', 'pdf.worker.min.mjs', '../LICENSE'];
+// An embedded TrueType font flagged symbolic, with no Encoding and no ToUnicode, is how Windows
+// embeds a symbol-encoded subset of a font such as Arial: byte 0xE9 draws "é". pdf.js reads the
+// text of such a font as MacRomanEncoding, where 0xE9 is "È", unless all the names in the font
+// are Windows names, and Arial's are not. The staged worker reads it as WinAnsiEncoding, like
+// files.read_text and poppler, whenever the font has no MacRoman, MacExpert or WinAnsi base
+// encoding. In pdf.worker.min.mjs 6.5.438, `e` is the symbolic flag, `l` whether the font is not
+// embedded, `on` WinAnsiEncoding and `sn` MacRomanEncoding. The worker is pinned before and
+// after the patch (PDFJS_WORKER in hosting.mjs): any other worker stops the staging.
+const PDFJS_WORKER_FROM = 'if(e||f){i=sn;l&&(';
+const PDFJS_WORKER_TO = 'if(e||f){i=e&&!l&&"TrueType"===t.type?on:sn;l&&(';
+
+function patchPdfjsWorker(bytes) {
+  if (sha256Bytes(bytes) !== PDFJS_WORKER.vendorSha256) {
+    throw new Error('pdf.worker.min.mjs is not the pdfjs-dist 6.5.438 worker that stage-hosting.mjs patches.');
+  }
+  const patched = Buffer.from(bytes.toString('utf8').replace(PDFJS_WORKER_FROM, PDFJS_WORKER_TO), 'utf8');
+  if (sha256Bytes(patched) !== PDFJS_WORKER.servedSha256) throw new Error('The patched pdf.worker.min.mjs differs from its pin.');
+  return patched;
+}
 const appWeb = join(web, '..', 'src', 'pii_pseudonymizer', 'web');
 const APP_SCRIPT = '<script src="/static/app.js" defer></script>';
 // A module script runs before a later deferred script: the shim is in place before app.js.
@@ -103,6 +124,8 @@ try {
   for (const file of PDFJS) {
     await copyFile(join(browser, 'node_modules/pdfjs-dist/build', file), join(staged, 'pdfjs', basename(file)));
   }
+  const worker = join(staged, 'pdfjs', 'pdf.worker.min.mjs');
+  await writeFile(worker, patchPdfjsWorker(await readFile(worker)));
   // The predefined CMaps that CJK fonts name: pdf.js fetches the ones a PDF needs.
   await cp(join(browser, 'node_modules/pdfjs-dist/cmaps'), join(staged, 'pdfjs', 'cmaps'), {
     recursive: true,

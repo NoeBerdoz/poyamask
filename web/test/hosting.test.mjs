@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { PDFJS_WORKER } from '../hosting.mjs';
+
 const web = fileURLToPath(new URL('..', import.meta.url));
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -188,7 +190,7 @@ test('Hosting API errors print a fixed operation and status, never the response 
   }
 });
 
-test('the live check compares index.html with the staged page and all four model files', async () => {
+test('the live check compares index.html with the staged page, all four model files and the pdf.js worker', async () => {
   const { record, recordFile, out } = stagedSite();
   const args = (origin) => ['--publication', recordFile, '--dir', out, '--verify-only', '--origin', origin, '--attempts', '1'];
 
@@ -198,12 +200,14 @@ test('the live check compares index.html with the staged page and all four model
   assert.equal(passed.status, 0, passed.stderr);
   const live = JSON.parse(passed.stdout);
   assert.deepEqual(Object.keys(live.files).sort(), ['labels.json', 'model.onnx', 'tokenizer.json', 'tokenizer_config.json']);
+  assert.equal(live.pdfjs_worker_sha256, PDFJS_WORKER.servedSha256);
 
   const cases = [
     [(path, bytes) => (path === '/index.html' ? Buffer.concat([bytes, Buffer.from(' ')]) : bytes), /index.html differs from the staged page/],
     [(path, bytes) => (path.endsWith('/tokenizer_config.json') ? null : bytes), /tokenizer_config.json: HTTP 404/],
     [(path, bytes) => (path.endsWith('/tokenizer_config.json') ? Buffer.from('{}') : bytes), /tokenizer_config.json differs from its pin/],
     [(path, bytes) => (path === '/src/approved.js' ? Buffer.from(ECHO) : bytes), new RegExp(`approved.js does not name archive ${record.archive_sha256}`)],
+    [(path, bytes) => (path === PDFJS_WORKER.path ? Buffer.concat([bytes, Buffer.from(' ')]) : bytes), /pdf.worker.min.mjs differs from its pin/],
   ];
   for (const [edit, expected] of cases) {
     const site = await liveSite(out, edit);

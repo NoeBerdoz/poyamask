@@ -5,8 +5,9 @@
 //   Document.iter_inner_content(): a paragraph gives its text, a table one line per row with
 //   the cell texts joined by a tab. The zip is read with the browser's DecompressionStream and
 //   word/document.xml with DOMParser: no library.
-// - PDF: the text of each page joined by a line break, as pypdf's page.extract_text(). pdf.js
-//   reads it; it is served from this origin and loaded only when a PDF is attached.
+// - PDF: the text of each page joined by a line break, as pypdf's page.extract_text(), in NFC
+//   like files.read_text. pdf.js reads it; it is served from this origin and loaded only when a
+//   PDF is attached.
 
 const MAX_ZIP_ENTRIES = 5000;
 const MAX_UNZIPPED_BYTES = 20 * 1024 ** 2; // all entries read from one DOCX together
@@ -319,7 +320,7 @@ export function loadPdfjs(base = PDFJS_BASE) {
 }
 
 // The text items of each page, with a line break where pdf.js ends a line, read as a stream
-// within MAX_TEXT_CHARS.
+// within MAX_TEXT_CHARS. NFC composes an "e" and a combining accent into "é", as the prompt has it.
 async function pdfText(task) {
   const document = await task.promise;
   if (document.numPages > MAX_PDF_PAGES) throw new ReadLimit(`has more than ${MAX_PDF_PAGES} pages, too many to read in the browser`);
@@ -344,7 +345,7 @@ async function pdfText(task) {
     text += (number > 1 ? '\n' : '') + pageText.replace(/\n$/, '');
     page.cleanup();
   }
-  return text;
+  return text.normalize('NFC');
 }
 
 // The whole read has a deadline: destroying the loading task stops pdf.js's worker, even in
