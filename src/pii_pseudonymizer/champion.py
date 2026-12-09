@@ -810,7 +810,7 @@ def web_recovery(
 
 def check_offer(record: dict) -> None:
     """Check that the demo backend offers the desktop champion of the record."""
-    from urllib.request import Request, build_opener
+    from urllib.error import URLError
 
     from pii_pseudonymizer import demo_publish
     from pii_pseudonymizer.tracking import validate_tracking_uri
@@ -820,15 +820,15 @@ def check_offer(record: dict) -> None:
     validate_tracking_uri(origin)
     if not token:
         raise ChampionError("Configure the demo backend token")
-    request = Request(f"{origin}/models/demo/latest", headers={"Authorization": f"Bearer {token}"})
-    with build_opener(demo_publish.NoRedirect()).open(request, timeout=25) as response:
-        offer = json.load(response)
     try:
-        demo_publish.verify_offer(
-            offer, record["version"], record["archive_sha256"], record["gate_run_id"]
+        demo_publish.check_offer(
+            origin, token, record["version"], record["archive_sha256"], record["gate_run_id"]
         )
     except demo_publish.DemoError as exc:
         raise ChampionError(str(exc)) from None
+    except URLError as exc:
+        status = getattr(exc, "code", type(exc).__name__)
+        raise ChampionError(f"Backend offer request failed ({status})") from None
 
 
 # The command line

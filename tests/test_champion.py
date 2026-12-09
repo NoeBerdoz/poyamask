@@ -876,3 +876,47 @@ def test_check_offer_needs_the_backend_settings(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         champion.main(["check-offer", "--record", str(path)])
     assert stopped.value.code == 1
+
+
+def test_check_offer_shares_the_retry_and_reports_the_status(tmp_path, monkeypatch, capsys):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    from pii_pseudonymizer import demo_publish
+
+    record = {
+        "channel": "desktop",
+        "registered_model": "pii-student-demo",
+        "version": 4,
+        "archive_sha256": CHAMPION_SHA,
+        "archive_generation": "7",
+        "gate_run_id": "1" * 32,
+    }
+    path = tmp_path / "record.json"
+    path.write_text(json.dumps(record))
+    offer = {"channel": "demo", "model": "pii-student-demo", "version": 4}
+    offer |= {"sha256": CHAMPION_SHA, "gate_run_id": "1" * 32}
+
+    class Backend:
+        def __init__(self, replies):
+            self.replies = replies
+
+        def open(self, request, timeout):
+            reply = self.replies.pop(0)
+            if reply == 503:
+                raise HTTPError(request.full_url, 503, "unavailable", {}, None)
+            return BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setenv("DEMO_BACKEND_URL", "https://demo.example")
+    monkeypatch.setenv("DEMO_BACKEND_TOKEN", "tok3n")
+    monkeypatch.setattr(demo_publish.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(demo_publish, "build_opener", lambda *h: Backend([503, offer]))
+    champion.main(["check-offer", "--record", str(path)])
+    assert "offers version 4" in capsys.readouterr().out
+
+    monkeypatch.setattr(demo_publish, "build_opener", lambda *h: Backend([503] * 6))
+    with pytest.raises(SystemExit) as stopped:
+        champion.main(["check-offer", "--record", str(path)])
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert "Backend offer request failed (503)" in err and "tok3n" not in err
