@@ -15,11 +15,12 @@ import json
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pii_pseudonymizer import champion
@@ -621,6 +622,45 @@ def verify_offer(offer: dict, version: int, digest: str, gate_run_id: str) -> No
         raise DemoError("Demo backend did not offer the publication from this gate")
 
 
+# Right after an alias move the backend forgets its last offer and asks MLflow again within a
+# short budget. It answers 503 when MLflow is slow, so the check waits between six attempts,
+# 90 seconds in all. Any other error status, and an offer for another version, fail at once.
+OFFER_RETRY_DELAYS = (3, 6, 12, 24, 45)
+TRANSIENT_STATUSES = frozenset({502, 503, 504})
+
+
+def check_offer(
+    origin: str,
+    token: str,
+    version: int,
+    digest: str,
+    gate_run_id: str,
+    delays: tuple[float, ...] = OFFER_RETRY_DELAYS,
+    sleep=None,
+) -> None:
+    """Check the demo backend's offer, retrying while it is unavailable."""
+    request = Request(f"{origin}/models/demo/latest", headers={"Authorization": f"Bearer {token}"})
+    opener = build_opener(NoRedirect())
+    for attempt, delay in enumerate((*delays, None), start=1):
+        try:
+            with opener.open(request, timeout=25) as response:
+                offer = json.load(response)
+            break
+        except HTTPError as exc:
+            if exc.code not in TRANSIENT_STATUSES or delay is None:
+                raise
+            exc.close()
+            reason = str(exc.code)
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if delay is None:
+                raise
+            reason = type(exc).__name__
+        # The status or the exception type only: never the request, its URL or its headers.
+        print(f"Backend offer attempt {attempt} failed ({reason}), retrying in {delay} s")
+        (sleep or time.sleep)(delay)
+    verify_offer(offer, version, digest, gate_run_id)
+
+
 def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
     from pii_pseudonymizer import registry
     from pii_pseudonymizer.tracking import validate_tracking_uri
@@ -661,9 +701,7 @@ def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
     token = os.environ["DEMO_BACKEND_TOKEN"]
     if not token:
         raise DemoError("Configure the demo backend token")
-    request = Request(f"{origin}/models/demo/latest", headers={"Authorization": f"Bearer {token}"})
-    with build_opener(NoRedirect()).open(request, timeout=25) as response:
-        verify_offer(json.load(response), number, scenario.sha256, gate_run_id)
+    check_offer(origin, token, number, scenario.sha256, gate_run_id)
     append("GITHUB_STEP_SUMMARY", "- Backend offer verified for this version, gate and SHA-256.")
 
 
