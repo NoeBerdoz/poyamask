@@ -386,43 +386,18 @@ jobs:
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-published \
             "$RUNNER_TEMP/web-publication.json" .pipeline/web-published/student-web.tar.gz
-      - uses: actions/setup-node@v7
+      # The workflow's own copy of the shared deploy steps, run on the approved revision's code.
+      - uses: actions/checkout@v7
         with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: approved/web/browser/package-lock.json
-      - name: Install the pinned browser runtime
-        working-directory: approved/web/browser
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage the site from the registered archive
-        run: |
-          node web/stage-hosting.mjs .pipeline/web-published/student-web.tar.gz \
-            --publication "$RUNNER_TEMP/web-publication.json"
-          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" --dry-run
-      - name: Deploy to Firebase Hosting and check the live site
-        env:
-          HOSTING_ACCESS_TOKEN: ${{ steps.deploy-auth.outputs.access_token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          mkdir -p .pipeline/web-deploy-evidence
-          cp "$RUNNER_TEMP/web-publication.json" .pipeline/web-deploy-evidence/
-          node web/deploy-hosting.mjs --publication "$RUNNER_TEMP/web-publication.json" \
-            --message "Actions run $RUN_URL" \
-            --served-out .pipeline/web-deploy-evidence/served.json
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          served = json.load(open(".pipeline/web-deploy-evidence/served.json"))
-          print("## Web deployment\n")
-          print(f"- Site: `{served['live']['origin']}`")
-          print(f"- Served archive SHA-256: `{served['live']['archive_sha256']}`")
-          print(f"- Registry: `models:/{served['registered_model']}/{served['registry_version']}`")
-          print(f"- Hosting release: `{served['release']}` at `{served['release_time']}`")
-          print("- Live check: index.html equals the staged page; src/approved.js and the four model files match the record and pins.")
-          PY
-      - name: Upload web deployment evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          path: workflow
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - name: Stage, deploy and check the site
+        uses: ./workflow/.github/actions/deploy-site
         with:
-          name: web-deploy-evidence
-          path: approved/.pipeline/web-deploy-evidence/
-          if-no-files-found: ignore
+          directory: approved
+          record: ${{ runner.temp }}/web-publication.json
+          archive: .pipeline/web-published/student-web.tar.gz
+          commit: ${{ needs.gate.outputs.revision }}
+          access-token: ${{ steps.deploy-auth.outputs.access_token }}
+          evidence-name: web-deploy-evidence

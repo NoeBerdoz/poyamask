@@ -14,13 +14,19 @@ this order:
     python -m pii_pseudonymizer.web_delivery publish --archive <a> --gate-run-id <id> ...
     python -m pii_pseudonymizer.web_delivery fetch-published <record> <out>
 
+The code deployment (.github/workflows/deploy.yml) redeploys the site with new code and the
+model that is already published:
+
+    python -m pii_pseudonymizer.web_delivery fetch-current --record <out> --out <archive>
+
 `export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
 the committed export code and the documented variant (int8 weights, one scale per output
 column, float compute). `score` scores that exact archive on frozen T2-dev with native ONNX
 Runtime at graph optimization `basic`, the path the browser runs. `record` applies WEB_RULE
 and records the verdict in the gate experiment. `publish` registers a PASS archive in
 `pii-student-web` after the human approval, and `fetch-published` gives the deploy job the
-exact registered bytes. docs/browser-detection.md explains the rule.
+exact registered bytes. `fetch-current` finds the newest version the gate still approves, with
+the same checks as `publish`, and downloads it. docs/browser-detection.md explains the rule.
 """
 
 from __future__ import annotations
@@ -779,8 +785,8 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
     return version, publication
 
 
-def fetch_published(publication: dict, out: Path) -> None:
-    """Download the registered generation and check it against the registry record."""
+def _download(publication: dict, out: Path) -> dict:
+    """Download the recorded generation, check it against its SHA-256 and return its manifest."""
     from google.cloud import storage
 
     digest = publication.get("archive_sha256", "")
@@ -804,9 +810,113 @@ def fetch_published(publication: dict, out: Path) -> None:
             str(downloaded), raw_download=True, if_generation_match=number
         )
         manifest = read_manifest(downloaded, digest)
-        if manifest["files"] != publication.get("files"):
+        if "files" in publication and manifest["files"] != publication["files"]:
             raise WebDeliveryError("The registered archive's files differ from the record")
         downloaded.replace(out)
+    return manifest
+
+
+def fetch_published(publication: dict, out: Path) -> None:
+    """Download the registered generation and check it against the registry record."""
+    if not isinstance(publication.get("files"), dict):
+        raise WebDeliveryError("The publication record does not list the archive's files")
+    _download(publication, out)
+
+
+# The published version, for the code deployment
+
+
+def _deliverable(client, policy, version) -> dict | None:
+    """The publication record of a version the demo gate still approves, or None.
+
+    Applies the publication's own checks again: a READY version that is not archived, whose
+    web gate run still records PASS for its SHA-256 under the approved params.yaml, and whose
+    source, run and tags are the ones `publish` registered.
+    """
+    from pii_pseudonymizer import registry
+
+    tags = version.tags
+    digest, generation = tags.get("model_sha256", ""), tags.get("archive_generation", "")
+    if (
+        version.name != REGISTRY_MODEL
+        or version.status != "READY"
+        or version.current_stage == "Archived"
+        or not _SHA256.fullmatch(digest)
+        or not re.fullmatch(r"[1-9][0-9]*", generation)
+    ):
+        return None
+    try:
+        training_root, gate_root, evidence = _web_evidence(
+            client, policy, tags.get("gate_run_id", ""), digest
+        )
+        bucket_name, _ = registry._gcs_path(training_root)
+        if registry._gcs_path(gate_root)[0] != bucket_name:
+            return None
+        archive_uri = f"gs://{bucket_name}/{object_name(digest)}"
+        registry._verify_version(
+            client,
+            version,
+            archive_uri.removesuffix("/model.tar.gz"),
+            evidence | {"archive_uri": archive_uri, "archive_generation": generation},
+        )
+    except (WebDeliveryError, registry.PublicationError):
+        return None
+    return {
+        "registered_model": REGISTRY_MODEL,
+        "version": int(version.version),
+        "archive_sha256": digest,
+        "archive_uri": archive_uri,
+        "archive_generation": generation,
+        "gate_run_id": tags["gate_run_id"],
+        "gate_git_sha": evidence["gate.git_sha"],
+    }
+
+
+def current_publication(client, wanted_sha256: str | None = None, params: Path = PARAMS) -> dict:
+    """The newest approved version of pii-student-web, or the approved one with this SHA-256.
+
+    The site serves this version. A version that fails its checks is skipped and named in the
+    log by number only; when none passes, nothing is deployed.
+    """
+    from pii_pseudonymizer import registry
+
+    if wanted_sha256 is not None and not _SHA256.fullmatch(wanted_sha256):
+        raise WebDeliveryError("WEB_MODEL_SHA256 must be a SHA-256")
+    try:
+        policy = registry._approved_policy(params, PROFILE)
+    except registry.PublicationError as exc:
+        raise WebDeliveryError(str(exc)) from None
+    token = None
+    while True:
+        versions = client.search_model_versions(
+            f"name = '{REGISTRY_MODEL}'", order_by=["version_number DESC"], page_token=token
+        )
+        for version in versions:
+            if wanted_sha256 is not None and version.tags.get("model_sha256") != wanted_sha256:
+                continue
+            if found := _deliverable(client, policy, version):
+                return found
+            print(f"Skipped {REGISTRY_MODEL} version {version.version}: its checks failed.")
+        token = versions.token
+        if not token:
+            break
+    pinned = " with the SHA-256 of WEB_MODEL_SHA256" if wanted_sha256 else ""
+    raise WebDeliveryError(
+        f"No approved {REGISTRY_MODEL} version{pinned}. Publish one with demo-publish.yml"
+    )
+
+
+def fetch_current(
+    client, out: Path, record: Path, wanted_sha256: str | None = None, params: Path = PARAMS
+) -> dict:
+    """Download the version the site serves and write its publication record, files included."""
+    _new_file(record)
+    publication = current_publication(client, wanted_sha256, params)
+    manifest = _download(publication, out)
+    publication["files"] = manifest["files"]
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(publication, indent=2) + "\n", encoding="utf-8")
+    return publication
 
 
 def _client():
@@ -841,6 +951,10 @@ def main(argv: list[str] | None = None) -> None:
     fetching = commands.add_parser("fetch-published", help="download the registered archive")
     fetching.add_argument("record", type=Path)
     fetching.add_argument("out", type=Path)
+    current = commands.add_parser("fetch-current", help="download the version the site serves")
+    current.add_argument("--record", type=Path, required=True)
+    current.add_argument("--out", type=Path, required=True)
+    current.add_argument("--sha256", default="", help="the approved archive to serve, if pinned")
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -880,6 +994,22 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"models:/{REGISTRY_MODEL}/{version.version}")
             case "fetch-published":
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
+            case "fetch-current":
+                publication = fetch_current(_client(), args.out, args.record, args.sha256 or None)
+                _append(
+                    "GITHUB_STEP_SUMMARY",
+                    "\n".join(
+                        [
+                            "## Published web model",
+                            "",
+                            f"- Version: `models:/{REGISTRY_MODEL}/{publication['version']}`",
+                            f"- Archive SHA-256: `{publication['archive_sha256']}`",
+                            f"- Web gate run: `{publication['gate_run_id']}`",
+                            f"- Web gate commit: `{publication['gate_git_sha']}`",
+                        ]
+                    ),
+                )
+                print(json.dumps({k: v for k, v in publication.items() if k != "files"}))
     except WebDeliveryError as exc:
         parser.exit(1, f"Web delivery failed. {exc}\n")
     except subprocess.CalledProcessError as exc:

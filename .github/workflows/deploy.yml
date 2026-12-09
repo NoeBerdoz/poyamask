@@ -1,0 +1,288 @@
+name: Deploy code
+run-name: >-
+  Deploy code (${{ github.event_name == 'workflow_dispatch' && 'dispatch' ||
+  github.event.workflow_run.name }})
+
+# Deploys the code of a main commit that passed CI: the two Cloud Run backends and the web
+# site. Models are not deployed here: the site keeps serving the web model that
+# demo-publish.yml published after its gate and the owner's approval. docs/gcp-setup.md,
+# "Code deployment from GitHub Actions".
+on:
+  workflow_run:
+    # CI on a push to main deploys that commit. After a model publication, the site gets the
+    # code of main again (publish-web stages it with the code of DEMO_REV).
+    workflows: [CI, Demo gate and publish]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of a main commit to deploy (default, the head of main). An older one rolls back
+        type: string
+        default: ''
+      force:
+        description: Deploy every target, even if nothing changed
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: deploy-code
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: tsmmachledata-projet
+  GCP_REGION: europe-west4
+  GCLOUD_VERSION: 591.0.0
+  SITE: poyamask
+  BUILD_SERVICE_ACCOUNT: pii-backend-build@tsmmachledata-projet.iam.gserviceaccount.com
+  PROVIDER_VAR: DEPLOY_WIF_PROVIDER
+  BACKEND_ACCOUNT_VAR: BACKEND_DEPLOY_SERVICE_ACCOUNT
+  WEB_ACCOUNT_VAR: WEB_DEPLOY_SERVICE_ACCOUNT
+  TRACKING_URI_SECRET: MLFLOW_TRACKING_URI
+  WEB_DEPLOY_PASSWORD_SECRET: MLFLOW_WEB_DEPLOY_PASSWORD
+  WEB_DEPLOY_LOGIN: actions-web-deploy
+  MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT: 'true'
+  MLFLOW_ALLOW_HTTP_REDIRECTS: 'false'
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
+
+defaults:
+  run:
+    shell: time bash --noprofile --norc -eo pipefail {0}
+
+jobs:
+  # Which commit, and which targets run something older that it changes.
+  changes:
+    # A pull request's CI run, even from a fork branch named main, is skipped here and
+    # refused again in the first step.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: web-site
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+      backends: ${{ steps.plan.outputs.backends }}
+      site: ${{ steps.plan.outputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Choose the commit and check that it passed CI on main
+        id: commit
+        working-directory: workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            sha=${INPUT_COMMIT:-$GITHUB_SHA}
+          else
+            expected=push; [ "$RUN_NAME" = CI ] || expected=workflow_dispatch
+            if [ "$RUN_BRANCH" != main ] || [ "$RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ] ||
+                [ "$RUN_EVENT" != "$expected" ]; then
+              echo "::error::Only a $expected run of $RUN_NAME on main of this repository deploys."
+              exit 1
+            fi
+            sha=$RUN_SHA
+          fi
+          if ! [[ $sha =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$sha" HEAD; then
+            echo "::error::Pass the full SHA of a commit on main."
+            exit 1
+          fi
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&status=success&per_page=1" --jq .total_count)
+          if [ "$passed" = 0 ]; then
+            if [ "$EVENT" = workflow_run ] && [ "$RUN_NAME" != CI ]; then
+              echo "::notice::CI has not passed on $sha yet. Its own CI run deploys it."
+              exit 0
+            fi
+            echo "::error::$sha has no successful CI run on main."
+            exit 1
+          fi
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.commit.outputs.sha != ''
+        id: web-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Read the commit the site runs
+        if: steps.commit.outputs.sha != ''
+        env:
+          HOSTING_ACCESS_TOKEN: ${{ steps.web-auth.outputs.access_token }}
+        run: python3 workflow/scripts/deploy/plan.py live-release "$SITE" "$RUNNER_TEMP/site.json"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.commit.outputs.sha != ''
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.BACKEND_ACCOUNT_VAR] }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.commit.outputs.sha != ''
+        with:
+          version: ${{ env.GCLOUD_VERSION }}
+      - name: Read the commit each backend serves
+        if: steps.commit.outputs.sha != ''
+        run: |
+          for service in pii-backend-public pii-backend-demo; do
+            gcloud run services describe "$service" --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" --format=json > "$RUNNER_TEMP/$service.service.json"
+            if revision=$(python3 workflow/scripts/deploy/plan.py serving-revision \
+                "$RUNNER_TEMP/$service.service.json"); then
+              gcloud run revisions describe "$revision" --project="$GCP_PROJECT" \
+                --region="$GCP_REGION" --format=json > "$RUNNER_TEMP/$service.revision.json"
+            else
+              echo '{}' > "$RUNNER_TEMP/$service.revision.json"
+            fi
+          done
+      - name: Decide what to deploy
+        id: plan
+        if: steps.commit.outputs.sha != ''
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          force=(); [ "$FORCE" = true ] && force=(--force)
+          python3 workflow/scripts/deploy/plan.py decide --repo workflow --commit "$COMMIT" \
+            --event "$EVENT" "${force[@]}" \
+            --revision "pii-backend-public=$RUNNER_TEMP/pii-backend-public.revision.json" \
+            --revision "pii-backend-demo=$RUNNER_TEMP/pii-backend-demo.revision.json" \
+            --release "$RUNNER_TEMP/site.json" | tee -a "$GITHUB_OUTPUT"
+
+  # Public first: the site's /api/ rewrite and the browser's timings go to it.
+  backends:
+    needs: changes
+    if: needs.changes.outputs.backends != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: web-site
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          persist-credentials: false
+          sparse-checkout: scripts/deploy
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.commit }}
+          path: target
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.BACKEND_ACCOUNT_VAR] }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ${{ env.GCLOUD_VERSION }}
+      - name: Deploy, probe and promote each backend
+        env:
+          COMMIT: ${{ needs.changes.outputs.commit }}
+          SERVICES: ${{ needs.changes.outputs.backends }}
+        run: |
+          echo "## Backends" >> "$GITHUB_STEP_SUMMARY"
+          for service in pii-backend-public pii-backend-demo; do
+            [[ " $SERVICES " == *" $service "* ]] || continue
+            workflow/scripts/deploy/deploy-backend.sh "$service" "$COMMIT" target
+          done
+
+  # The commit's site code with the web model that demo-publish.yml published.
+  site:
+    needs: [changes, backends]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.site == 'true' &&
+      (needs.backends.result == 'success' || needs.backends.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: web-site
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: workflow
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.commit }}
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the web delivery at the commit
+        working-directory: target
+        run: |
+          grep -q -- "--publication" web/stage-hosting.mjs ||
+            { echo "::error::This commit predates the web delivery. Deploy a later one."; exit 1; }
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          working-directory: workflow
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Sync registry dependencies
+        working-directory: workflow
+        run: uv sync --locked --no-group engine --group model-delivery
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        id: deploy-auth
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
+          service_account: ${{ vars[env.WEB_ACCOUNT_VAR] }}
+          token_format: access_token
+          access_token_lifetime: 1800s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+      - name: Fetch the published web model and check it against the registry
+        id: model
+        working-directory: workflow
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.WEB_DEPLOY_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.WEB_DEPLOY_PASSWORD_SECRET] }}
+          WEB_MODEL_SHA256: ${{ vars.WEB_MODEL_SHA256 }}
+        run: |
+          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-current \
+            --record "$RUNNER_TEMP/web-publication.json" \
+            --out ../target/.pipeline/web-published/student-web.tar.gz --sha256 "$WEB_MODEL_SHA256"
+          gate=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["gate_git_sha"])' \
+            "$RUNNER_TEMP/web-publication.json")
+          printf 'gate_commit=%s\n' "$gate" >> "$GITHUB_OUTPUT"
+      - name: Require the browser runtime the web gate checked
+        env:
+          COMMIT: ${{ needs.changes.outputs.commit }}
+          GATE_COMMIT: ${{ steps.model.outputs.gate_commit }}
+        run: |
+          python3 workflow/scripts/deploy/plan.py same-runtime --repo target \
+            --gate "$GATE_COMMIT" --commit "$COMMIT"
+      - name: Stage, deploy and check the site
+        uses: ./workflow/.github/actions/deploy-site
+        with:
+          directory: target
+          record: ${{ runner.temp }}/web-publication.json
+          archive: .pipeline/web-published/student-web.tar.gz
+          commit: ${{ needs.changes.outputs.commit }}
+          access-token: ${{ steps.deploy-auth.outputs.access_token }}
+          evidence-name: site-deploy-evidence
