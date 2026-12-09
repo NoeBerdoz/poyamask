@@ -567,8 +567,10 @@ const uncrowned = computed(() => 1 - part(ch.cf, 0.5, 0.7))
 /* 3, 4: the gate */
 .gate {
   display: grid;
-  grid-template-columns: 206px 1fr;
-  column-gap: 26px;
+  grid-template-columns: 190px 1fr;
+  column-gap: 20px;
+  padding-left: 16px;
+  padding-right: 16px;
 }
 .nrow {
   display: flex;

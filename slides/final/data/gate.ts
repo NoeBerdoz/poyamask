@@ -118,13 +118,19 @@ export const WEAKER_DUEL = {
   championVersion: 5,
 }
 
-// A later run of the web channel against the web champion (v2): NOT MEASURED YET. The gate run
-// on the control student's ONNX export is being prepared. Until its evidence exists this stays
-// null, and the workflow slide prints "to measure" chips for the count and the verdict and shows
-// no refusal. When the run exists, fill it from its web-gate-evidence/web-gate.json:
-//   { run: '<Actions run id>', challenger: { n, of: 1080 }, champion: { n, of: 1080 },
-//     charPrecision: { challenger: { n, of }, champion: { n, of } }, verdict: 'FAIL' | 'PASS' }
-// Do not use the desktop counts (806, run 48320036911) for the web channel.
+// A later run of the web channel against the web champion (v2): Actions run 48360099580,
+// 9 December 2026, scenario publish-control-student with web on, DEMO_REV e8cb75b. The challenger
+// is the control student (student-control-int8) exported to ONNX and judged at the page's fixed
+// cutoff 0.40 (docs/browser-detection.md, "The control student on the web, 9 December 2026"); the
+// champion is pii-student-web v2 (champion.json: source alias). web-gate-evidence/web-gate.json:
+//   "web champion recall: challenger 973/1080 >= champion 952/1080" (PASS)
+//   "web champion character precision: challenger 12173/12965 < champion 12019/12688" (FAIL,
+//    93.9 % against 94.7 %)
+//   "model size: 154729303 bytes <= 155555553 bytes" (PASS)
+//   "browser parity: 105/105 texts with equal labelled spans" (PASS)
+//   verdict FAIL, expected FAIL, MLflow run 299ea2ae8a5c45af89b511f279b8d749: nothing published.
+// In the same run the desktop gate refused the same control on recall: demo-gate-evidence/gate.log
+// "champion recall: FAIL - challenger 891/1080 < champion 958/1080" (CONTROL_DESKTOP below).
 export type WebRefusal = {
   run: string
   challenger: Count
@@ -132,7 +138,16 @@ export type WebRefusal = {
   charPrecision: { challenger: Count; champion: Count }
   verdict: 'FAIL' | 'PASS'
 }
-export const WEB_REFUSAL: WebRefusal | null = null
+export const WEB_REFUSAL: WebRefusal | null = {
+  run: '48360099580',
+  challenger: { n: 973, of: 1080 },
+  champion: { n: 952, of: 1080 },
+  charPrecision: { challenger: { n: 12173, of: 12965 }, champion: { n: 12019, of: 12688 } },
+  verdict: 'FAIL',
+}
+// The same control student on the desktop channel, same run 48360099580: recall 891/1080 against
+// the desktop champion's 958/1080 (FAIL); character precision 11460/11918 against 12083/12735.
+export const CONTROL_DESKTOP = { challenger: { n: 891, of: 1080 } as Count, champion: { n: 958, of: 1080 } as Count }
 
 // The control student under the new rule: not run yet. docs/demonstration.md, scenario 4: on
 // the laptop it finds 895/1,080 against the champion's 954/1,080, so it would be refused. On
