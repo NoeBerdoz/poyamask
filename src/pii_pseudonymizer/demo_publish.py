@@ -492,9 +492,11 @@ def record(scenario: Scenario) -> None:
         mlflow.log_param("gate_status", verdict, synchronous=True)
     run_id = run.info.run_id
     paired = champion.fractions(checks)
+    differences = expectation(scenario, verdict, checks, candidate)
     evidence = {
         "verdict": verdict,
         "expected_verdict": scenario.verdict,
+        "expectation_differences": differences,
         "channel": CHANNEL,
         "rule": champion.DESKTOP_RULE,
         "checks": checks,
@@ -541,6 +543,15 @@ def record(scenario: Scenario) -> None:
         "",
         f"**Verdict** {verdict} (the scenario expects {scenario.verdict})",
         "",
+        *(
+            [
+                f"> The measured verdict decides publication. Differs from the scenario: {note}"
+                for note in differences
+            ]
+            + [""]
+            if differences
+            else []
+        ),
         "| | Challenger | Champion |",
         "| --- | --- | --- |",
         f"| Registry | this run | `models:/{resolved['registered_model']}/{resolved['version']}` "
@@ -569,26 +580,29 @@ def record(scenario: Scenario) -> None:
     )
     print("\n".join(lines))
     print(f"{verdict} (champion/challenger, desktop), MLflow run {run_id}")
-    check_expectation(scenario, verdict, checks, candidate)
+    for note in differences:
+        print(f"::warning::The scenario expected otherwise: {note}")
 
 
-def check_expectation(
+def expectation(
     scenario: Scenario, verdict: str, checks: list[dict], candidate: dict | None
-) -> None:
-    """Stop the run when the gate's verdict is not the one the demonstration expects.
+) -> list[str]:
+    """How the run differs from what the demonstration expects, for the report only.
 
-    The gate's verdict alone decides publication. A scenario that ends otherwise than expected
-    fails the gate job, so nothing is published by surprise during the demonstration.
+    The measured verdict alone decides publication: a genuine PASS is published even when the
+    scenario expected FAIL, and the difference is reported in the Summary and the evidence.
     """
+    differences = []
     if verdict != scenario.verdict:
-        raise DemoError(f"The gate recorded {verdict}; the scenario expects {scenario.verdict}")
+        differences.append(f"the gate recorded {verdict}, the scenario expects {scenario.verdict}")
     if scenario.protected is None:
         if checks != [{"name": "T2-dev evaluation", "passed": False, "detail": MISSING}]:
-            raise DemoError("The missing-evaluation scenario recorded evaluation evidence")
-    elif not scenario.student and (
-        _counts(candidate, "n_protected", "n_entities") != f"{scenario.protected}/1080"
-    ):
-        raise DemoError("Recorded recall counts differ from the expected counts")
+            differences.append("the missing-evaluation scenario recorded evaluation evidence")
+    elif not scenario.student:
+        measured = _counts(candidate, "n_protected", "n_entities")
+        if measured != f"{scenario.protected}/1080":
+            differences.append(f"recall {measured}, the scenario expects {scenario.protected}/1080")
+    return differences
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -612,7 +626,7 @@ def publication(scenario: Scenario, result: Path, gate_run_id: str) -> None:
     from pii_pseudonymizer.tracking import validate_tracking_uri
 
     match = re.fullmatch(rf"models:/{REGISTRY_MODEL}/([1-9][0-9]*)", result.read_text().strip())
-    if not match or not scenario.student or scenario.verdict != "PASS":
+    if not match or not scenario.student:
         raise DemoError("Publisher did not return a demo student version")
     number = int(match[1])
     version = registry._client().get_model_version(REGISTRY_MODEL, number)

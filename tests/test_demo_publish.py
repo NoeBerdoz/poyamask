@@ -237,6 +237,7 @@ def test_each_scenario_records_its_champion_verdict(name, gate_dir):
         assert gate_dir.logged["tags"]["operating_point"]
     output = Path("output").read_text()
     assert f"verdict={verdict}" in output and f"gate_run_id={RUN_ID}" in output
+    assert evidence["expectation_differences"] == []
     summary = Path("summary").read_text()
     for text in (RUN_ID, scenario.sha256, demo.PARAMS_SHA256, verdict, "| Champion |"):
         assert text in summary
@@ -254,20 +255,24 @@ def test_the_control_student_passed_the_old_floor_but_fails_against_the_champion
 
 
 @pytest.mark.parametrize(
-    ("name", "changes", "message"),
+    ("name", "changes", "verdict", "note"),
     [
-        ("publish-control-student", {"recall": 951}, "scenario expects FAIL"),
-        ("publish-delivered-student", {"recall": 950}, "scenario expects PASS"),
-        ("degraded-epoch-1", {"recall": 805}, "expected counts"),
+        ("publish-control-student", {"recall": 951}, "PASS", "scenario expects FAIL"),
+        ("publish-delivered-student", {"recall": 950}, "FAIL", "scenario expects PASS"),
+        ("degraded-epoch-1", {"recall": 805}, "FAIL", "the scenario expects 806/1080"),
     ],
 )
-def test_an_unexpected_verdict_stops_the_job_after_recording_it(name, changes, message, gate_dir):
+def test_an_unexpected_verdict_is_reported_and_the_measured_verdict_decides(
+    name, changes, verdict, note, gate_dir
+):
     scenario = prepare(name)
     stage_results(name, gate_dir.dataset_sha256, **changes)
-    with pytest.raises(demo.DemoError, match=message):
-        demo.record(scenario)
-    assert (demo.EVIDENCE / "gate.json").is_file()
-    assert "verdict=" in Path("output").read_text()
+    demo.record(scenario)
+    evidence = json.loads((demo.EVIDENCE / "gate.json").read_text())
+    assert evidence["verdict"] == verdict
+    assert any(note in difference for difference in evidence["expectation_differences"])
+    assert f"verdict={verdict}" in Path("output").read_text()
+    assert note in Path("summary").read_text()
 
 
 def test_a_challenger_that_beats_the_champion_passes(gate_dir):
