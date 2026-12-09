@@ -8,7 +8,7 @@ The detector is a small model that we trained ourselves. We fine-tuned a large p
 
 Open **https://poyamask.web.app**. No account and no access code are needed.
 
-- The page downloads the approved student model and checks the SHA-256 of every file before it loads it. The model then runs in your browser, with ONNX Runtime Web.
+- The page downloads the student model that passed the gate and checks the SHA-256 of every file before it loads it. The model then runs in your browser, with ONNX Runtime Web.
 - Your browser finds the personal values and masks them. Only the masked text leaves the page. It goes to our public backend on Cloud Run, which asks Gemini 3.5 Flash-Lite, or Gemini 3.1 Flash-Lite when the first one is busy.
 - The placeholder table stays in your browser, which puts the real values back into the answer.
 - You can attach PDF, DOCX, TXT and CSV files. Conversations stay in the tab and are gone when you reload it.
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ## The MLOps pipeline
 
-Code and models reach production separately. People review code in pull requests, and code is deployed after CI. A model is promoted by a champion/challenger gate, without a click. People keep the power to roll a model back.
+Code and models reach production separately. People review code in pull requests, and code is deployed after CI. A model is promoted by a champion/challenger gate. A person starts the gate run, and no one approves the publication. People keep the power to roll a model back.
 
 ```mermaid
 ---
@@ -59,7 +59,7 @@ flowchart TB
     subgraph card [" "]
         subgraph codepath ["Code"]
             direction LR
-            pr["Pull request<br/>reviewed by people"] --> ci["CI on main<br/>ruff, pytest"] --> deploy["deploy.yml<br/>backends and site"]
+            pr["Pull request<br/>merged by a person"] --> ci["CI on main<br/>ruff, pytest"] --> deploy["deploy.yml<br/>backends and site"]
         end
         subgraph trainpath ["Train and track"]
             direction LR
@@ -74,7 +74,7 @@ flowchart TB
             rollback["rollback.yml<br/>started by a person"] -.-> webalias
             rollback -.-> deskalias
         end
-        trainpath --> modelpath
+        trainpath -- "a person starts the gate" --> modelpath
         deploy -- "code" --> site
         site --> sentry["Timings and errors<br/>Sentry"]
         laptop --> sentry
@@ -84,22 +84,22 @@ flowchart TB
 
 ### How code reaches production
 
-`deploy.yml` runs when CI passes on `main`. It deploys a commit only when that commit is the merge of a pull request with green CI. A direct push to `main` deploys only if the owner starts the run himself. The workflow deploys the two Cloud Run backends of the web version, `pii-backend-public` and `pii-backend-demo`, each as a staged revision that must pass a probe before it gets traffic. Then it deploys the site with the commit's code and the model the site already serves.
+`deploy.yml` runs when CI passes on `main`. It deploys a commit only when that commit is the merge of a pull request with green CI. A direct push to `main` deploys only if the owner starts the run himself. It deploys the two Cloud Run backends, `pii-backend-public` for the web app and `pii-backend-demo` for the laptop app's demo channel, each as a staged revision that must pass a probe before it gets traffic. Then it deploys the site with the commit's code and the model the site already serves.
 
 The code deployment never registers, promotes or chooses a model. It checks that the live site serves the web champion and stops if not. The release backend `pii-backend` is still deployed by hand. To go back to older code, start **Deploy code** by hand with the SHA of an older `main` commit. Details are in [gcp-setup.md](docs/gcp-setup.md#code-deployment-from-github-actions).
 
 ### How a model reaches production
 
-Each delivery channel has one production model, its **champion**. It is the version that the MLflow alias `champion` names. The web app gets it from `pii-student-web`, and the laptop app from `pii-student-demo`.
+Each of the two demo channels, web and desktop, has one production model, its **champion**. It is the version that the MLflow alias `champion` names. The web app gets it from `pii-student-web`, and the laptop app from `pii-student-demo`.
 
-A person starts **Actions → Demo gate and publish** (`demo-publish.yml`) with a scenario. For each channel, the workflow scores the challenger and the champion in the same job, on the same runner, on frozen T2-dev. It decides with exact fractions, and equality passes. The two channels decide independently.
+A person starts **Actions → Demo gate and publish** (`demo-publish.yml`) with a scenario. For each channel, the workflow scores the challenger and the champion in the same job, on the same runner, on T2-dev, our frozen development test set. It decides with exact fractions, and equality passes. The two channels decide independently.
 
-- **Web.** CI exports the student to the browser archive. It passes when its recall and its character precision are each at least the champion's, its size is at most 1/8 of the teacher, and headless Chrome gives the same spans as native ONNX Runtime on all 105 parity texts.
+- **Web.** The workflow exports the student's checkpoint to the browser archive. It passes when its recall and its character precision are each at least the champion's, its size is at most 1/8 of the teacher, and headless Chrome gives the same spans as native ONNX Runtime on all 105 parity texts.
 - **Desktop.** The PyTorch int8 archive passes when its recall and character precision are at least the champion's, and when it also meets the release thresholds on teacher recall, Swiss recall, size and p95 latency.
 
-On PASS, the channel's publish job checks that the champion is still the one its gate scored. It registers the challenger and moves the `champion` alias by compare-and-set. For the web, it releases the site first, checks the live files, then moves the alias. On FAIL nothing is published and the channel keeps its champion. No person approves a publication.
+On PASS, the channel's publish job checks that the champion is still the one its gate scored. It registers the challenger and moves the `champion` alias by compare-and-set, which moves it only if it still names the champion that the gate scored. For the web, it releases the site first, checks the live files, then moves the alias. On FAIL nothing is published and the channel keeps its champion. No person approves a publication.
 
-On 9 December 2026, the delivered student tied the web champion at 952/1,080 entities on T2-dev and passed, since equality passes. The control student found more entities, 973/1,080, but was less precise, with a character precision of 12,173/12,965 against 12,019/12,688. The web gate refused it, and so did the desktop gate (Actions run 48360099580). A fixed floor would have let it through. The rules and the evidence are in [demonstration.md](docs/demonstration.md#how-a-model-reaches-production-9-december-2026) and [model-registry.md](docs/model-registry.md#the-champion-alias).
+On 9 December 2026, the delivered student was exported again from the same checkpoint. It scored the same as the web champion, 952/1,080 on T2-dev, and passed, since equality passes ([Actions run 48298624542](https://github.com/NoeBerdoz/poyamask/actions/runs/48298624542)). The control student found more entities, 973/1,080, but was less precise, with a character precision of 12,173/12,965 against 12,019/12,688. The web gate refused it, and so did the desktop gate ([Actions run 48360099580](https://github.com/NoeBerdoz/poyamask/actions/runs/48360099580)). The fixed minimum used before 9 December, 837/1,080, would have let it through. The rules and the evidence are in [demonstration.md](docs/demonstration.md#how-a-model-reaches-production-9-december-2026) and [model-registry.md](docs/model-registry.md#the-champion-alias).
 
 ### Rollback
 
@@ -121,7 +121,7 @@ A person opens **Actions → Roll back a model channel** (`rollback.yml`), choos
 | Workflow | Runs | Does |
 | --- | --- | --- |
 | `ci.yml` | every pull request and push to `main` | `ruff check`, `ruff format --check`, `pytest` |
-| `deploy.yml` | after CI on `main`, after a model publication, or by hand | deploys the two backends of the web version and the site, keeps the model the site serves |
+| `deploy.yml` | after CI on `main`, after a model publication, or by hand | deploys the public backend, the demo backend and the site, keeps the model the site serves |
 | `demo-publish.yml` | by hand | scores each channel's challenger against its champion and publishes it on PASS, without approval |
 | `rollback.yml` | by hand | moves a channel's `champion` alias back to an earlier verified version |
 | `quantization.yml` | changes to the compression or evaluation code | the int8 and pruning tests |
@@ -145,7 +145,7 @@ Missed means that the student did not reach a bar we fixed before we saw the res
 
 ## Run it on your laptop
 
-The laptop app is the second way to use Poyamask. It runs the PyTorch int8 student on your CPU and serves the same page on your own machine.
+The laptop app is the second way to use Poyamask. It runs the detector on your CPU, either our int8 student or the public GLiNER2-PII model, and serves the same page on your own machine.
 
 You need git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.13 and the locked dependencies, about 1.3 GB with PyTorch. The tests need no model, no account and no GPU. Run every command from the repository folder.
 
