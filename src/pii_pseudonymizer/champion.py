@@ -76,7 +76,8 @@ DESKTOP_RULE = (
 )
 WEB_RULE = (
     "Web channel (pii-student-web), 9 December 2026. The challenger ONNX archive, exported in "
-    "CI from the delivered student, and the web champion ONNX archive, fetched from the "
+    "CI from the fp32 checkpoint of the dispatched student (delivered or control) at the page's "
+    "0.40 cutoff, and the web champion ONNX archive, fetched from the "
     "registry by its recorded generation and SHA-256, are scored in the same job with native "
     "ONNX Runtime 1.32.0 at graph optimization basic on frozen T2-dev. The challenger passes "
     "when, as exact fractions: its strict recall and, separately, its character precision are "

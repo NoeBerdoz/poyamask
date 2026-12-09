@@ -5,13 +5,13 @@ student and delivers it to two targets: the desktop app (`pii-student-demo`, PyT
 int8) and the web site (`pii-student-web`, ONNX). This module is the web half. It runs in
 this order:
 
-    python -m pii_pseudonymizer.web_delivery fetch
-    python -m pii_pseudonymizer.web_delivery export
+    python -m pii_pseudonymizer.web_delivery fetch --scenario <scenario>
+    python -m pii_pseudonymizer.web_delivery export --scenario <scenario>
     python -m pii_pseudonymizer.web_delivery score
     python -m pii_pseudonymizer.web_delivery score --champion
     python -m pii_pseudonymizer.web_delivery parity-reference
     node web/browser/test/browser-parity.mjs ...        (ORT Web in headless Chrome)
-    python -m pii_pseudonymizer.web_delivery record
+    python -m pii_pseudonymizer.web_delivery record --scenario <scenario> --git-sha <sha>
     python -m pii_pseudonymizer.web_delivery publish --archive <a> --gate-run-id <id> ...
     python -m pii_pseudonymizer.web_delivery fetch-published <record> <out>
 
@@ -21,15 +21,18 @@ model that is already published:
     python -m pii_pseudonymizer.web_delivery fetch-current --served-sha256 <live archive>
         --live <live release> --record <out> --out <archive>
 
-`export` rebuilds the browser archive from the delivered student's fp32 checkpoint with
-the committed export code and the documented variant (int8 weights, one scale per output
-column, float compute). `score` scores that exact archive on frozen T2-dev with native ONNX
+The scenario names the student: `publish-delivered-student` or `publish-control-student`
+(SOURCES pins each one's fp32 checkpoint by GCS generation and SHA-256). `export` rebuilds
+the browser archive from that checkpoint with the committed export code, the documented
+variant (int8 weights, one scale per output column, float compute) and WEB_THRESHOLD, the
+cutoff the page runs. `score` scores that exact archive on frozen T2-dev with native ONNX
 Runtime at graph optimization `basic`, the path the browser runs, and `score --champion`
 scores the web champion (`python -m pii_pseudonymizer.champion fetch` downloaded it from the
 registry) in the same job. `record` applies WEB_RULE, the champion/challenger rule of
-champion.py, and records the verdict in the gate experiment. `publish` registers a PASS
-archive in `pii-student-web` without a human approval, and `fetch-published` gives the deploy
-job the exact registered bytes. `fetch-current` gives the code deployment the web champion
+champion.py, records the verdict in the gate experiment and reports how it differs from the
+scenario's expected web verdict, without acting on it. `publish` registers a PASS archive in
+`pii-student-web` without a human approval, and `fetch-published` gives the deploy job the
+exact registered bytes. `fetch-current` gives the code deployment the web champion
 (the `champion` alias, or before the first promotion the bootstrap version, as champion.py
 resolves it), after checking that the live site serves that very version.
 docs/browser-detection.md explains the rule.
@@ -48,13 +51,14 @@ import subprocess
 import sys
 import tarfile
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
 
-from pii_pseudonymizer import champion
-from pii_pseudonymizer.demo_students import DELIVERED
+from pii_pseudonymizer import champion, demo_publish
+from pii_pseudonymizer.demo_students import CONTROL, DELIVERED, DemoStudent
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 REGISTRY_MODEL = champion.WEB_MODEL
@@ -62,8 +66,13 @@ REGISTRY_MODEL = champion.WEB_MODEL
 CHAMPION_ALIAS = champion.ALIAS
 CHANNEL = "web"
 PROFILE = "demonstration"
-STUDENT = DELIVERED
 VARIANT = "weight-only-per-channel"
+# The cutoff the page runs: THRESHOLD in web/browser/src/model.js. worker.js passes it to the
+# detector whatever the manifest says, and web/hosting.mjs refuses to stage an archive whose
+# manifest names another cutoff. Every web archive is therefore exported, scored natively and
+# checked in Chrome at this cutoff, the one the site would serve, including the control
+# student's, whose desktop operating point is 0.65 (docs/browser-detection.md).
+WEB_THRESHOLD = 0.40
 GRAPH_OPTIMIZATION = "basic"
 NATIVE_ORT_VERSION = "1.32.0"
 ORT_WEB_VERSION = "1.31.1"
@@ -73,16 +82,42 @@ PARITY_T2_DEV = 100
 PARITY_TEXTS = PARITY_INVENTED + PARITY_T2_DEV
 T2_DEV_ENTITIES = 1080
 
-# The delivered student's fp32 checkpoint, written by its training job (training run
-# 68b15592…, model_sha256 a551e7b5…). The generation pins the exact bytes.
 SOURCE_BUCKET = "tsm-machledata-anonymizer-training"
-SOURCE_OBJECT = "pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz"
-SOURCE_GENERATION = 1796316436668573
 
 # The archive that passed the browser-equivalence rule on 7 December 2026 on an Apple
-# silicon laptop. A CI export is compared with it for the record only: a different SHA-256
-# is a new artifact with its own verdict.
+# silicon laptop. A CI export of the delivered student is compared with it for the record
+# only: a different SHA-256 is a new artifact with its own verdict.
 REFERENCE_ARCHIVE_SHA256 = "154bdcf565b789c20eeccd44d79f2b756e38de03c04793eb643f5214106215a9"
+
+
+@dataclass(frozen=True)
+class WebSource:
+    """The fp32 checkpoint a web archive is exported from, pinned by its GCS generation."""
+
+    student: DemoStudent
+    object: str
+    generation: int
+    # The laptop archive a CI export is compared with, for the record only.
+    reference_archive_sha256: str | None = None
+
+
+# Each student's fp32 checkpoint, written by its training job. The generation pins the bytes
+# and the student's source_checkpoint_sha256 checks them.
+SOURCES = (
+    # Training run 68b15592…, model_sha256 a551e7b5….
+    WebSource(
+        DELIVERED,
+        "pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz",
+        1796316436668573,
+        REFERENCE_ARCHIVE_SHA256,
+    ),
+    # Training run 3e8bb103…, model_sha256 45cd092b… (504,511,868 bytes).
+    WebSource(
+        CONTROL,
+        "pipeline/outputs/2046728e83a5557051cec2b618f63bcd/model.tar.gz",
+        1796316536068179,
+    ),
+)
 
 PARAMS = Path("params.yaml")
 T2_DEV = Path("data/test/t2-dev.jsonl")
@@ -126,6 +161,30 @@ _RUN_ID = re.compile(r"[0-9a-f]{32}")
 
 class WebDeliveryError(ValueError):
     """An input, a verdict or a publication could not be verified."""
+
+
+def web_scenarios() -> dict[str, demo_publish.Scenario]:
+    """The demo scenarios with a web gate: the two students."""
+    return {name: item for name, item in demo_publish.SCENARIOS.items() if item.web_verdict}
+
+
+def source_for(scenario: str) -> WebSource:
+    """The pinned fp32 checkpoint of a scenario's student. Only the two students have one."""
+    item = web_scenarios().get(scenario)
+    found = [
+        source
+        for source in SOURCES
+        if item and source.student.source_checkpoint_sha256 == item.student.source_checkpoint_sha256
+    ]
+    if len(found) != 1:
+        raise WebDeliveryError(f"{scenario} has no web gate: dispatch one of the two students")
+    return found[0]
+
+
+def source_by_checkpoint(digest: object) -> WebSource | None:
+    """The web source whose fp32 checkpoint has this SHA-256, if any."""
+    found = [source for source in SOURCES if source.student.source_checkpoint_sha256 == digest]
+    return found[0] if len(found) == 1 else None
 
 
 def sha256_file(path: Path) -> str:
@@ -206,10 +265,10 @@ def read_manifest(archive: Path, expected_sha256: str) -> dict:
         raise WebDeliveryError("The web archive must hold the ordered POLICY31 prompts")
     if (
         manifest.get("variant") != VARIANT
-        or manifest.get("threshold") != STUDENT.threshold
-        or manifest.get("source_checkpoint_sha256") != STUDENT.source_checkpoint_sha256
+        or manifest.get("threshold") != WEB_THRESHOLD
+        or source_by_checkpoint(manifest.get("source_checkpoint_sha256")) is None
     ):
-        raise WebDeliveryError("The web archive is not the documented export of the student")
+        raise WebDeliveryError("The web archive is not the documented export of a student")
     return manifest
 
 
@@ -246,11 +305,9 @@ def decide(
 # fetch, export, score, parity-reference
 
 
-def fetch() -> None:
-    """Download frozen T2-dev by its DVC pointer and the fp32 checkpoint by generation."""
+def fetch(pin: WebSource) -> None:
+    """Download frozen T2-dev by its DVC pointer and the student's fp32 checkpoint by generation."""
     from google.cloud import storage
-
-    from pii_pseudonymizer import demo_publish
 
     client = storage.Client()
     if not T2_DEV.is_file():
@@ -260,14 +317,15 @@ def fetch() -> None:
     with TemporaryDirectory(prefix=".web-source-", dir=WORK) as temporary:
         downloaded = Path(temporary) / SOURCE.name
         client.bucket(SOURCE_BUCKET).blob(
-            SOURCE_OBJECT, generation=SOURCE_GENERATION
+            pin.object, generation=pin.generation
         ).download_to_filename(
-            str(downloaded), raw_download=True, if_generation_match=SOURCE_GENERATION
+            str(downloaded), raw_download=True, if_generation_match=pin.generation
         )
-        if sha256_file(downloaded) != STUDENT.source_checkpoint_sha256:
-            raise WebDeliveryError("The downloaded checkpoint is not the delivered student")
+        if sha256_file(downloaded) != pin.student.source_checkpoint_sha256:
+            raise WebDeliveryError(f"The downloaded checkpoint is not {pin.student.name}")
         downloaded.replace(SOURCE)
-    print(f"Fetched the fp32 checkpoint {STUDENT.source_checkpoint_sha256}")
+    student = pin.student
+    print(f"Fetched the fp32 checkpoint of {student.name} ({student.source_checkpoint_sha256})")
 
 
 def _versions() -> dict[str, str]:
@@ -278,13 +336,14 @@ def _versions() -> dict[str, str]:
     } | {"python": platform.python_version(), "machine": platform.machine()}
 
 
-def export(source: Path, out: Path) -> dict:
+def export(pin: WebSource, source: Path, out: Path) -> dict:
     """Export, quantize and package the browser archive with the committed code."""
     from pii_pseudonymizer import onnx_student
     from pii_pseudonymizer.benchmark import cpu_name
 
-    if sha256_file(source) != STUDENT.source_checkpoint_sha256:
-        raise WebDeliveryError(f"{source} is not the delivered fp32 student checkpoint")
+    student = pin.student
+    if sha256_file(source) != student.source_checkpoint_sha256:
+        raise WebDeliveryError(f"{source} is not the fp32 checkpoint of {student.name}")
     _new_file(out)
     _new_file(EXPORT_RECORD)
     scripts = Path("scripts/onnx")
@@ -328,8 +387,8 @@ def export(source: Path, out: Path) -> dict:
             out,
             details={
                 "variant": VARIANT,
-                "threshold": STUDENT.threshold,
-                "source_checkpoint_sha256": STUDENT.source_checkpoint_sha256,
+                "threshold": WEB_THRESHOLD,
+                "source_checkpoint_sha256": student.source_checkpoint_sha256,
                 "fp32_onnx_sha256": fp32_sha256,
             },
         )
@@ -341,12 +400,20 @@ def export(source: Path, out: Path) -> dict:
         "files": manifest["files"],
         "files_bytes": sum(item["bytes"] for item in manifest["files"].values()),
         "variant": VARIANT,
-        "threshold": STUDENT.threshold,
-        "source_checkpoint_sha256": STUDENT.source_checkpoint_sha256,
-        "training_run_id": STUDENT.training_run_id,
+        "threshold": WEB_THRESHOLD,
+        "student": student.name,
+        # The student's own operating point on the desktop, for the record: the page runs
+        # WEB_THRESHOLD.
+        "desktop_threshold": student.threshold,
+        "source_checkpoint_sha256": student.source_checkpoint_sha256,
+        "source_object": f"gs://{SOURCE_BUCKET}/{pin.object}",
+        "source_generation": pin.generation,
+        "training_run_id": student.training_run_id,
         "fp32_onnx_sha256": fp32_sha256,
-        "reference_archive_sha256": REFERENCE_ARCHIVE_SHA256,
-        "same_bytes_as_reference": archive_sha256 == REFERENCE_ARCHIVE_SHA256,
+        "reference_archive_sha256": pin.reference_archive_sha256,
+        "same_bytes_as_reference": (
+            archive_sha256 == pin.reference_archive_sha256 if pin.reference_archive_sha256 else None
+        ),
         "versions": _versions(),
         "cpu": cpu_name(),
     }
@@ -469,6 +536,19 @@ def parity_reference(archive: Path, archive_sha256: str, out: Path) -> None:
 # record
 
 
+def expectation(scenario: str, verdict: str) -> list[str]:
+    """How the web verdict differs from what the scenario expects, for the report only.
+
+    The measured verdict alone decides publication, as on the desktop (demo_publish.expectation):
+    a genuine PASS of the control is published through the normal path, and the difference is
+    reported in the Summary and the evidence.
+    """
+    expected = web_scenarios()[scenario].web_verdict
+    if verdict != expected:
+        return [f"the web gate recorded {verdict}, the scenario expects {expected}"]
+    return []
+
+
 def _evidence_summary(record: dict) -> list[str]:
     paired = champion.fractions(record["checks"])
     recall = paired.get("web champion recall", {})
@@ -476,7 +556,19 @@ def _evidence_summary(record: dict) -> list[str]:
     lines = [
         "## Web delivery gate (champion/challenger)",
         "",
-        f"**Verdict** {record['verdict']}",
+        f"**Verdict** {record['verdict']} (the scenario expects {record['expected_verdict']})",
+        "",
+        *(
+            [
+                f"> The measured verdict decides publication. Differs from the scenario: {note}"
+                for note in record["expectation_differences"]
+            ]
+            + [""]
+            if record["expectation_differences"]
+            else []
+        ),
+        f"Challenger: `{record['student']}` exported at {record['threshold']:.2f}, the page's "
+        "cutoff.",
         "",
         "| | Challenger | Champion |",
         "| --- | --- | --- |",
@@ -501,19 +593,22 @@ def _evidence_summary(record: dict) -> list[str]:
     return lines
 
 
-def record(git_sha: str) -> dict:
-    """Apply WEB_RULE and record the verdict as a gate run in MLflow."""
+def record(git_sha: str, scenario: str) -> dict:
+    """Apply WEB_RULE, record the verdict as a gate run in MLflow and report the expectation."""
     import mlflow
 
     from pii_pseudonymizer.tracking import tracked_run
 
+    student = source_for(scenario).student
     exported = json.loads(EXPORT_RECORD.read_bytes())
     scored = json.loads(SCORE_RECORD.read_bytes())
     parity = json.loads(BROWSER_PARITY.read_bytes())
     archive_sha256 = exported["archive_sha256"]
     if sha256_file(ARCHIVE) != archive_sha256:
         raise WebDeliveryError("The web archive changed after its export")
-    read_manifest(ARCHIVE, archive_sha256)
+    manifest = read_manifest(ARCHIVE, archive_sha256)
+    if manifest["source_checkpoint_sha256"] != student.source_checkpoint_sha256:
+        raise WebDeliveryError(f"The web archive is not the export of {student.name}")
     try:
         resolved = champion.read_record(CHAMPION_RECORD, CHANNEL)
         champion_score = json.loads(CHAMPION_SCORE.read_bytes())
@@ -523,10 +618,12 @@ def record(git_sha: str) -> dict:
         # No champion: the paired checks record the missing evidence and the verdict is FAIL.
         resolved, champion_score = {"version": None, "source": None, "archive_sha256": None}, {}
     verdict, checks = decide(scored, champion_score, parity, archive_sha256, resolved)
+    differences = expectation(scenario, verdict)
     counts = scored["counts"]
+    same_bytes = exported["same_bytes_as_reference"]
     tags = {
-        "training_run_id": STUDENT.training_run_id,
-        "export.source_checkpoint_sha256": STUDENT.source_checkpoint_sha256,
+        "training_run_id": student.training_run_id,
+        "export.source_checkpoint_sha256": student.source_checkpoint_sha256,
         "web.variant": VARIANT,
         "web.graph_optimization": GRAPH_OPTIMIZATION,
         "web.runtime": scored["runtime"],
@@ -535,8 +632,11 @@ def record(git_sha: str) -> dict:
         f"{parity['span_agreement']['total']}",
         "web.ort_web": parity["ort_web"]["version"],
         "web.chrome": str(parity.get("chrome", "")),
-        "web.pytorch_archive_sha256": STUDENT.archive_sha256,
-        "web.same_bytes_as_reference": str(exported["same_bytes_as_reference"]).lower(),
+        "web.pytorch_archive_sha256": student.archive_sha256,
+        "web.student": student.name,
+        "web.threshold": f"{WEB_THRESHOLD:.2f}",
+        "web.scenario": scenario,
+        **({} if same_bytes is None else {"web.same_bytes_as_reference": str(same_bytes).lower()}),
         "dataset_sha256": scored["dataset_sha256"],
     }
     champion_params = {
@@ -573,6 +673,11 @@ def record(git_sha: str) -> dict:
         mlflow.log_param("gate_status", verdict, synchronous=True)
     result = {
         "verdict": verdict,
+        "expected_verdict": web_scenarios()[scenario].web_verdict,
+        "expectation_differences": differences,
+        "scenario": scenario,
+        "student": student.name,
+        "threshold": WEB_THRESHOLD,
         "rule": WEB_RULE,
         "checks": checks,
         "fractions": champion.fractions(checks),
@@ -586,8 +691,8 @@ def record(git_sha: str) -> dict:
         "archive_sha256": archive_sha256,
         "archive_bytes": exported["archive_bytes"],
         "files": exported["files"],
-        "same_bytes_as_reference": exported["same_bytes_as_reference"],
-        "reference_archive_sha256": REFERENCE_ARCHIVE_SHA256,
+        "same_bytes_as_reference": same_bytes,
+        "reference_archive_sha256": exported["reference_archive_sha256"],
         "fp32_onnx_sha256": exported["fp32_onnx_sha256"],
         "versions": exported["versions"],
         "counts": counts,
@@ -608,7 +713,7 @@ def record(git_sha: str) -> dict:
             )
             if key in parity
         },
-        "pytorch_archive_sha256": STUDENT.archive_sha256,
+        "pytorch_archive_sha256": student.archive_sha256,
         "git_sha": git_sha,
     }
     EVIDENCE.mkdir(parents=True, exist_ok=True)
@@ -624,7 +729,9 @@ def record(git_sha: str) -> dict:
     )
     if verdict != "PASS":
         print("::warning::The web gate recorded FAIL. The web site keeps its champion.")
-    print(f"{verdict} (web delivery), MLflow run {run.info.run_id}")
+    print(f"{verdict} (web delivery, {student.name}), MLflow run {run.info.run_id}")
+    for note in differences:
+        print(f"::warning::The scenario expected otherwise: {note}")
     return result
 
 
@@ -665,16 +772,33 @@ def _web_evidence(
         raise WebDeliveryError("The gate thresholds differ from approved params.yaml")
     if gate_tags["gate.params_sha256"] != policy.params_sha256:
         raise WebDeliveryError("The gate params.yaml SHA-256 differs from the approved file")
+    # The gate names the student by its fp32 checkpoint; every other tag must be that student's.
+    source = source_by_checkpoint(tags.get("export.source_checkpoint_sha256"))
+    if source is None:
+        raise WebDeliveryError("The web gate does not identify a student's export")
+    student = source.student
     expected = {
-        "training_run_id": STUDENT.training_run_id,
-        "export.source_checkpoint_sha256": STUDENT.source_checkpoint_sha256,
+        "training_run_id": student.training_run_id,
+        "export.source_checkpoint_sha256": student.source_checkpoint_sha256,
         "web.variant": VARIANT,
         "web.graph_optimization": GRAPH_OPTIMIZATION,
         "web.browser_parity": f"{PARITY_TEXTS}/{PARITY_TEXTS}",
-        "web.pytorch_archive_sha256": STUDENT.archive_sha256,
+        "web.pytorch_archive_sha256": student.archive_sha256,
     }
     if any(tags.get(key) != value for key, value in expected.items()):
-        raise WebDeliveryError("The web gate does not identify the delivered student's export")
+        raise WebDeliveryError("The web gate does not identify a student's export")
+    # Gate runs since the control's web gate also name the student and the scenario. Runs
+    # recorded before (the delivered student's versions 1 and 2) have neither tag and stay
+    # verifiable; a tag that is present must name the student of the checkpoint.
+    if "web.student" in tags and tags["web.student"] != student.name:
+        raise WebDeliveryError("The web gate names another student than its checkpoint")
+    if "web.scenario" in tags:
+        try:
+            named = source_for(tags["web.scenario"]).student
+        except WebDeliveryError:
+            named = None
+        if named is None or named.source_checkpoint_sha256 != student.source_checkpoint_sha256:
+            raise WebDeliveryError("The web gate names another scenario than its checkpoint")
     rule = params.get("gate_rule")
     if require_rule and (
         rule != champion.RULE or not str(params.get("champion.version", "")).isdigit()
@@ -685,11 +809,11 @@ def _web_evidence(
         raise WebDeliveryError("The web gate names an invalid desktop gate run")
     try:
         training = registry._finished_run(
-            client, STUDENT.training_run_id, policy.experiments["training"], "training"
+            client, student.training_run_id, policy.experiments["training"], "training"
         )
     except registry.PublicationError as exc:
         raise WebDeliveryError(str(exc)) from None
-    if training.data.params.get("model_sha256") != STUDENT.source_checkpoint_sha256:
+    if training.data.params.get("model_sha256") != student.source_checkpoint_sha256:
         raise WebDeliveryError("The locked training run did not record the source checkpoint")
     try:
         training_tags = registry._provenance(training, "training")
@@ -742,8 +866,12 @@ def publish(client, archive: Path, gate_run_id: str, params: Path = PARAMS):
         digest = sha256_file(snapshot)
         manifest = read_manifest(snapshot, digest)
         evidence = _web_evidence(client, policy, gate_run_id, digest, require_rule=True)
-        _require_current_champion(client, gate_run_id, params)
         training_root, gate_root, tags = evidence
+        # The archive must be the export of the checkpoint the gate names, so a version never
+        # holds one student's bytes under the other student's training run.
+        if manifest["source_checkpoint_sha256"] != tags["export.source_checkpoint_sha256"]:
+            raise WebDeliveryError("The web archive is not the export of the gate's checkpoint")
+        _require_current_champion(client, gate_run_id, params)
         try:
             client.get_registered_model(REGISTRY_MODEL)
         except MlflowException as exc:
@@ -929,8 +1057,11 @@ def _client():
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("fetch", help="download T2-dev and the fp32 checkpoint")
+    scenarios = sorted(web_scenarios())
+    fetching = commands.add_parser("fetch", help="download T2-dev and the fp32 checkpoint")
+    fetching.add_argument("--scenario", choices=scenarios, required=True)
     exporting = commands.add_parser("export", help="build the browser archive")
+    exporting.add_argument("--scenario", choices=scenarios, required=True)
     exporting.add_argument("--source", type=Path, default=SOURCE)
     exporting.add_argument("--out", type=Path, default=ARCHIVE)
     scoring = commands.add_parser("score", help="score the archive on frozen T2-dev")
@@ -940,15 +1071,16 @@ def main(argv: list[str] | None = None) -> None:
     reference.add_argument("--archive", type=Path, default=ARCHIVE)
     reference.add_argument("--out", type=Path, default=NATIVE_REFERENCE)
     recording = commands.add_parser("record", help="apply the rule and record the verdict")
+    recording.add_argument("--scenario", choices=scenarios, required=True)
     recording.add_argument("--git-sha", required=True)
     publishing = commands.add_parser("publish", help="register a PASS archive")
     publishing.add_argument("--archive", type=Path, required=True)
     publishing.add_argument("--gate-run-id", required=True)
     publishing.add_argument("--record", type=Path, required=True)
     publishing.add_argument("--params", type=Path, default=PARAMS)
-    fetching = commands.add_parser("fetch-published", help="download the registered archive")
-    fetching.add_argument("record", type=Path)
-    fetching.add_argument("out", type=Path)
+    published = commands.add_parser("fetch-published", help="download the registered archive")
+    published.add_argument("record", type=Path)
+    published.add_argument("out", type=Path)
     current = commands.add_parser("fetch-current", help="download the version the site serves")
     current.add_argument("--record", type=Path, required=True)
     current.add_argument("--out", type=Path, required=True)
@@ -958,9 +1090,10 @@ def main(argv: list[str] | None = None) -> None:
     try:
         match args.command:
             case "fetch":
-                fetch()
+                fetch(source_for(args.scenario))
             case "export":
-                print(json.dumps(export(args.source, args.out), indent=2))
+                exported = export(source_for(args.scenario), args.source, args.out)
+                print(json.dumps(exported, indent=2))
             case "score" if args.champion:
                 digest = champion.read_record(CHAMPION_RECORD, CHANNEL)["archive_sha256"]
                 result = score(CHAMPION_ARCHIVE, digest, CHAMPION_SCORE)
@@ -973,7 +1106,7 @@ def main(argv: list[str] | None = None) -> None:
                 digest = json.loads(EXPORT_RECORD.read_bytes())["archive_sha256"]
                 parity_reference(args.archive, digest, args.out)
             case "record":
-                record(args.git_sha)
+                record(args.git_sha, args.scenario)
             case "publish":
                 version, publication = publish(
                     _client(), args.archive, args.gate_run_id, args.params

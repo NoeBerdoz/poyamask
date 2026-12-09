@@ -1,4 +1,4 @@
-"""Export the delivered fp32 student to one ONNX file.
+"""Export a demo student's fp32 checkpoint (delivered or control) to one ONNX file.
 
 Part of NoeBerdoz/poyamask#148.
 
@@ -6,7 +6,9 @@ The graph holds everything that computes numbers: the six-layer encoder, the spa
 the count head and the first step of the count GRU. Entity extraction only reads the
 first instance of the GRU, so one step is enough; the script checks that on our weights.
 The classification head is not used for entities and is left out. The weights are
-embedded in the single .onnx file. The shell (onnx_shell.py) does the rest.
+embedded in the single .onnx file. The shell (onnx_shell.py) does the rest. The graph
+outputs logits, so it does not depend on a cutoff: the archive's manifest names the one the
+shell applies (web_delivery.WEB_THRESHOLD for the web site).
 
 Inputs   input_ids, attention_mask   [1, tokens]
          word_positions              [1, words]       first sub-token of each text word
@@ -36,7 +38,7 @@ from tempfile import TemporaryDirectory
 import torch
 from torch import nn
 
-from pii_pseudonymizer.demo_students import DELIVERED
+from pii_pseudonymizer.demo_students import CONTROL, DELIVERED
 from pii_pseudonymizer.student import extract_checkpoint
 from pii_pseudonymizer.teacher_labels import POLICY31
 
@@ -99,12 +101,15 @@ def check_first_instance(model) -> float:
 
 
 def export(archive: Path, out_dir: Path) -> dict:
-    if file_sha256(archive) != DELIVERED.source_checkpoint_sha256:
-        raise ValueError(f"{archive} is not the delivered fp32 student checkpoint")
+    digest = file_sha256(archive)
+    students = [s for s in (DELIVERED, CONTROL) if s.source_checkpoint_sha256 == digest]
+    if not students:
+        raise ValueError(f"{archive} is not the fp32 checkpoint of a demo student")
+    student = students[0]
     out_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temp:
         folder = Path(temp) / "student"
-        extract_checkpoint(archive, folder, DELIVERED.source_checkpoint_sha256)
+        extract_checkpoint(archive, folder, student.source_checkpoint_sha256)
         if json.loads((folder / "labels.json").read_bytes()) != POLICY31:
             raise ValueError("The checkpoint does not package ordered POLICY31")
         model = load_student(folder)
@@ -143,10 +148,12 @@ def export(archive: Path, out_dir: Path) -> dict:
         )
 
     manifest = {
-        "source_checkpoint_sha256": DELIVERED.source_checkpoint_sha256,
-        "training_run_id": DELIVERED.training_run_id,
+        "student": student.name,
+        "source_checkpoint_sha256": student.source_checkpoint_sha256,
+        "training_run_id": student.training_run_id,
         "prompts": POLICY31,
-        "threshold": DELIVERED.threshold,
+        # The student's own operating point, for the record; the graph does not use it.
+        "threshold": student.threshold,
         "opset": OPSET,
         "torch": torch.__version__,
         "first_instance_max_abs_diff": worst_step,
@@ -164,7 +171,7 @@ def export(archive: Path, out_dir: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("archive", type=Path, help="the delivered fp32 model.tar.gz")
+    parser.add_argument("archive", type=Path, help="a demo student's fp32 model.tar.gz")
     parser.add_argument("out_dir", type=Path, help="folder for the .onnx file and tokenizer")
     args = parser.parse_args()
     manifest = export(args.archive, args.out_dir)

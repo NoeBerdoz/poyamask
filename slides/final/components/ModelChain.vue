@@ -2,12 +2,16 @@
 // The big picture of how we built the model (from the seminar's ModelChain, now with what
 // really happened). Four models in a chain, read left to right, one step per click, then what
 // the whole thing cost and where the last model runs.
-//   0  GLiNER2-PII as published, in the zone where we train (Google Cloud); the laptop waits
+//   0  GLiNER2-PII as published, in the zone where we train (Google Cloud); the user's device waits
 //   1  step 1, fine-tune GLiNER2-PII on our data to find what it missed: the teacher (the
 //      delivered teacher v2; the v1 to v2 story is on the fine-tuning slide)
 //   2  step 2, distill: the student, 6 layers, learns from the teacher's scores
-//   3  step 3, quantize: the int8 student crosses to the laptop, 8.07 times smaller
+//   3  step 3, quantize: the int8 student crosses to the user's device, 8.07 times smaller
 //   4  the cost of the whole project on Google Cloud, in one line
+// The last card is the PyTorch int8 student, the one the gate approved (154 MB, 954/1,080), and
+// its tag says PyTorch. The web app runs an ONNX copy of the same student (about 155 MB,
+// 952/1,080 in the web gate, data/gate.ts WEB_DUEL): the line under the card gives its share, so
+// the card's numbers stay its own under "Your device".
 // A model is a card, a step is an arrow with a verb. Only the numbers that matter: the share of
 // the 1,080 test values each model hides (a percentage, one decimal; the counts stay in the
 // notes and the appendix) and the size path. The slide says "our test texts" for T2-dev, our
@@ -19,6 +23,7 @@ import { PUBLISHED, TEACHER_V2, DISTILL } from '../data/build'
 import { SIZE_PATH, O3_TEACHER_BYTES, STUDENT_TIMES_SMALLER } from '../data/size'
 import { DISTILLED } from '../data/distillation'
 import { PROJECT_COST } from '../data/cost'
+import { WEB_DUEL } from '../data/gate'
 import { pct } from '../data/util'
 
 const W = 1136
@@ -96,7 +101,7 @@ const card = (i: number) => {
   <div class="chain" :style="{ opacity: fade, height: H + 'px' }">
     <!-- where each model runs -->
     <div class="zone" :style="{ left: 0, width: LINE_X - 16 + 'px' }"><span class="eyebrow">Google Cloud, where we train</span></div>
-    <div class="zone" :style="{ left: LINE_X + 16 + 'px', width: W - LINE_X - 16 + 'px' }"><span class="eyebrow">The laptop, in our app</span></div>
+    <div class="zone" :style="{ left: LINE_X + 16 + 'px', width: W - LINE_X - 16 + 'px' }"><span class="eyebrow">Your device</span></div>
     <div class="divide" :style="{ left: LINE_X + 'px', height: H - 6 + 'px' }" />
 
     <!-- the arrows of the three steps -->
@@ -146,11 +151,13 @@ const card = (i: number) => {
       <div class="hid"><span class="figure-num big">{{ P(DISTILLED.fp32.recall.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
     <div class="model ship" :style="card(3)">
-      <div class="tagrow"><span class="eyebrow ink">int8, in our app</span></div>
+      <div class="tagrow"><span class="eyebrow ink">int8, PyTorch</span></div>
       <div class="mname">The student we ship</div>
       <div class="spec"><span>{{ student.layers }} layers, <span class="figure-num">{{ MB(student.bytes) }} MB</span></span><span><span class="figure-num">{{ STUDENT_TIMES_SMALLER }}</span> times smaller</span></div>
       <div class="hid"><span class="figure-num big">{{ P(DISTILLED.int8.recall.n) }}</span><span class="of">hidden on our test texts</span></div>
     </div>
+    <!-- under the card: the web app runs an ONNX copy of this student, scored by the web gate -->
+    <p class="web" :style="{ left: CARDS[3].x + 'px', top: CARD_B + 16 + 'px', width: CARDS[3].w + 'px', ...rise(ch.m3, 6) }">The browser runs an ONNX copy: <span class="figure-num">{{ P(WEB_DUEL.challenger.n) }}</span>.</p>
 
     <!-- what the whole project cost -->
     <div class="foot" :style="{ top: FOOT_Y + 'px', width: LINE_X - 32 + 'px', ...rise(ch.foot) }">
@@ -284,6 +291,13 @@ const card = (i: number) => {
 }
 .hid .of {
   font-size: 18px;
+  color: var(--muted);
+}
+.web {
+  position: absolute;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
   color: var(--muted);
 }
 .foot {

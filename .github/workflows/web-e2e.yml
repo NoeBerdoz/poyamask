@@ -1,0 +1,68 @@
+name: Web end-to-end
+
+# The web app (https://poyamask.web.app) in headless Chrome, on every change to the page, the
+# browser API shim, the attachment reader, the worker or the staging. The site is staged as
+# production stages it, with the model files the live site serves, and /api/answer is a
+# scripted local stand-in: no secret is needed and no prompt leaves the runner. The only
+# downloads are the live site's src/approved.js and its four public model files, cached by
+# their archive SHA-256. docs/browser-detection.md, "End-to-end tests".
+on:
+  pull_request:
+    paths:
+      - web/**
+      - src/pii_pseudonymizer/web/**
+      - .github/workflows/web-e2e.yml
+  push:
+    branches:
+      - main
+    paths:
+      - web/**
+      - src/pii_pseudonymizer/web/**
+      - .github/workflows/web-e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/browser/package-lock.json
+      - name: Install the pinned browser runtime
+        working-directory: web/browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read the archive SHA-256 the live site serves
+        id: pin
+        run: echo "archive=$(node web/e2e/stage.mjs --pin-only)" >> "$GITHUB_OUTPUT"
+      - name: Restore the live model files
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pipeline/e2e/model/${{ steps.pin.outputs.archive }}
+          key: web-e2e-model-${{ steps.pin.outputs.archive }}
+      - name: Stage the site with the live model files
+        run: node web/e2e/stage.mjs
+      - name: Run the end-to-end tests in headless Chrome
+        run: |
+          google-chrome --version
+          node --test --test-reporter=spec web/e2e/app.e2e.mjs
+      - name: Upload the screenshots of each scenario
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-e2e-screenshots
+          path: .pipeline/e2e/screens/
+          if-no-files-found: ignore
+          retention-days: 7

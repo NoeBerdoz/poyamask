@@ -82,7 +82,9 @@ class Scenario:
     `protected` is the exact count the degraded checkpoint must record (fp32, the same on every
     CPU). For an int8 student it is the count measured on an Apple silicon laptop under the
     7 December floor, shown for reference only: the gate compares the student with the champion
-    scored in the same job instead.
+    scored in the same job instead. `web_verdict` is what the demonstration expects of the web
+    gate (web_delivery.py) for the browser export of the same student; None means the scenario
+    has no web gate. Like `verdict`, it is reported, never used to decide publication.
     """
 
     archive: Path
@@ -90,6 +92,7 @@ class Scenario:
     verdict: str
     protected: int | None
     student: DemoStudent | None = None
+    web_verdict: str | None = None
 
     @property
     def training_record(self) -> dict:
@@ -113,11 +116,12 @@ SCENARIOS = {
     ),
     "missing-evaluation": Scenario(V2, V2_SHA256, "FAIL", None),
     "publish-delivered-student": Scenario(
-        DELIVERED.archive, DELIVERED.archive_sha256, "PASS", 954, DELIVERED
+        DELIVERED.archive, DELIVERED.archive_sha256, "PASS", 954, DELIVERED, web_verdict="PASS"
     ),
-    # Passed the 837/1080 floor on 7 December, but is worse than the champion: FAIL.
+    # Passed the 837/1080 floor on 7 December, but is worse than the champion: FAIL, on the
+    # desktop and on the web.
     "publish-control-student": Scenario(
-        CONTROL.archive, CONTROL.archive_sha256, "FAIL", 895, CONTROL
+        CONTROL.archive, CONTROL.archive_sha256, "FAIL", 895, CONTROL, web_verdict="FAIL"
     ),
 }
 

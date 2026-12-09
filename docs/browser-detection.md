@@ -342,7 +342,35 @@ The workflow runs four jobs after the existing `gate`:
 
 **The local run of the job steps** (an Apple silicon laptop, 8 December 2026, the delivered checkpoint, no MLflow write): the export took 22 seconds, the CI archive `ba94529641b469f4402d683bbb0b35987512d1b0fa4023b48ad2a8561513ed4f` protected **952/1,080** entities on T2-dev with native `basic` (character precision 12,019/12,688, the same counts as the 7 December browser-equivalence run, because `model.onnx` is the same file), and ONNX Runtime Web 1.31.1 in headless Chrome 158 agreed on **105/105** texts, largest score difference 3.3e-6. Under the rule this is a PASS (952/1,080 ≥ 837/1,080). The hosted runner's verdict is recorded by the workflow.
 
-**What it does not change.** The release gate for new app models stays as it is. The browser-equivalence verdict of 7 December stays on record. The control student is not delivered to the web: its 0.65 cutoff would need another page build, and the site keeps the delivered student. Switch the `web` input off to run the desktop scenarios alone, for example during a live presentation: the desktop publication waits for the web gate, whose time on the hosted runner is not measured yet.
+**What it does not change.** The release gate for new app models stays as it is. The browser-equivalence verdict of 7 December stays on record. The control student was not delivered to the web: its 0.65 cutoff would need another page build, and the site keeps the delivered student. Since 9 December the web gate also scores the control at the page's cutoff ([below](#the-control-student-on-the-web-9-december-2026)). Switch the `web` input off to run the desktop scenarios alone, for example during a live presentation: the desktop publication waits for the web gate, whose time on the hosted runner is not measured yet.
+
+### The control student on the web, 9 December 2026
+
+Until 9 December the web gate ran only for `publish-delivered-student`, the champion's own student, so it had never refused a model. It now also runs for `publish-control-student` with the `web` input on. `WEB_RULE` is unchanged: recall and character precision paired with the web champion as exact fractions, size at most 1/8 of the teacher, and 105/105 browser parity of the challenger.
+
+**The source.** `web_delivery fetch --scenario publish-control-student` downloads the control's fp32 checkpoint, written by its training job (training run `3e8bb10357ba48f09fb9f188b7ad020e`), by its exact GCS generation, and checks its SHA-256 against `source_checkpoint_sha256` of `CONTROL` in `demo_students.py`:
+
+| Student | Object in `gs://tsm-machledata-anonymizer-training` | Generation | SHA-256 |
+| --- | --- | --- | --- |
+| Delivered | `pipeline/outputs/7cc08848d4cfb9ace56eb784950ce5b0/model.tar.gz` | `1796316436668573` | `a551e7b5…` |
+| Control | `pipeline/outputs/2046728e83a5557051cec2b618f63bcd/model.tar.gz` | `1796316536068179` | `45cd092b…` |
+
+The export, quantization and packing are the committed ones (`export_student.py` now accepts either demo student's checkpoint; the graph outputs logits and does not depend on a cutoff).
+
+**Why the web archive uses 0.40, not the control's 0.65.** The desktop gate scores the control at its own operating point, 0.65, because the desktop app applies the cutoff of the archive it installs. The page does not: `web/browser/worker.js` builds the detector with `THRESHOLD` from `web/browser/src/model.js` (0.40), whatever the archive's manifest says, and `web/hosting.mjs` refuses to stage an archive whose manifest names another cutoff. A web verdict at 0.65 would judge a detector the site cannot serve, and a PASS could not be released. So every web archive is exported with `WEB_THRESHOLD` = 0.40 in `web_delivery.py`, and the native score and the Chrome parity check run at that cutoff, the one the site would serve. The choice follows from the page's code and was made before the control was scored. For the record only, the same `model.onnx` repacked at 0.65 and scored natively at `basic` on the same laptop protected 909/1,080 entities (character precision 11,578/12,097): it would also fail, on recall instead of precision.
+
+**The local run of the job steps** (an Apple silicon laptop, 9 December 2026, no MLflow write). The export took 23 seconds and gave the archive `9a44e961ef16cb0f04df7e02334b1c47b4c34e7524947ad80aa603794e023447` (135,589,086 bytes, unpacked 154,729,299 bytes). Native ONNX Runtime 1.32.0 at `basic` scored it and the web champion `de0e0f83…` (fetched from the registry by SHA-256) in the same process:
+
+| Check | Control (challenger) | Web champion | Result |
+| --- | --- | --- | --- |
+| Recall on T2-dev | 973/1,080 | 952/1,080 | PASS |
+| Character precision | 12,173/12,965 | 12,019/12,688 | FAIL |
+| Size | 154,729,299 bytes | | PASS (≤ 155,555,553) |
+| Browser parity | 105/105 texts, largest score difference 4.4e-6, ONNX Runtime Web 1.31.1 in Chrome 158 | | PASS |
+
+Under `WEB_RULE` this is **FAIL**. A CI export on the hosted x86_64 runner is a new artifact with its own counts; its verdict is the one recorded.
+
+**What the verdict does.** On FAIL nothing is registered and the site keeps its champion. The expected web verdict of each scenario (`web_verdict` in `demo_publish.py`: PASS for the delivered student, FAIL for the control) is reported in the Summary and in `web-gate.json` (`expected_verdict`, `expectation_differences`), never used to decide: a genuine control PASS would go through `publish-web` like any other, whose publisher accepts the control's training run and checkpoint and refuses a gate run that mixes the two students' tags. The web gate's identity needs read access to the control's checkpoint: `scripts/deploy/operator/champion-web-control.sh setup` ([setup](gcp-setup.md#automatic-promotion-and-rollback)).
 
 ## The live demonstration
 
@@ -423,6 +451,41 @@ service to keep its Sentry times labelled.
 Set `LLM_MODELS` to the comma-separated public
 model order, for example `gemini-3.5-flash-lite,gemini-3.1-flash-lite`. When
 `LLM_MODELS` is empty or unset, the public route uses `LLM_MODEL`.
+
+### End-to-end tests
+
+`web/e2e/app.e2e.mjs` runs the web app in headless Chrome, driven through the Chrome
+DevTools Protocol with Node's standard library only. `web/e2e/stage.mjs` stages the site
+with `web/stage-hosting.mjs` and the model files the live site serves: it reads the pins of
+`https://poyamask.web.app/src/approved.js`, downloads the four files under `/models/<archive
+SHA-256>/` (or takes them from its cache), checks each size and SHA-256 and packs them again
+as an archive, so the staged `src/approved.js` names that new archive SHA-256. The site is
+served on 127.0.0.1 with the headers of `web/firebase.json`, and `/api/answer` is a scripted
+local stand-in that answers with Markdown and with placeholders in bold, in lists, side by
+side, repeated and at line starts. No prompt leaves the machine.
+
+The scenarios: no model on the first visit (Send points at the model card and sends nothing), a corrupted model download
+refused, the install with its progress, a typed prompt with names and an AVS number, a TXT,
+CSV, DOCX and PDF attachment (a name split across two PDF lines, accents, punctuation, two
+names side by side), a reload that loads the stored model, the light and dark themes, a
+390 × 844 phone viewport and a console without errors or CSP violations. Each message checks
+that only placeholders reach `/api/answer`, that the answer comes back with the values in
+place, that each restored value sits on the line of its neighbours unless the answer breaks
+the line there, and that no raw `**` or `__` remains. A check marked `knownFailure()` is a
+bug of main (none today): it is reported as TODO until it passes, and its marker is then
+removed.
+The **Web end-to-end** workflow (`.github/workflows/web-e2e.yml`) runs them on every pull
+request and push to main that touches `web/` or `src/pii_pseudonymizer/web/`, and uploads a
+screenshot of each scenario when one fails. To run them locally, from the repository root:
+
+```sh
+(cd web/browser && npm ci --ignore-scripts)
+node web/e2e/stage.mjs            # --offline reuses the files in .pipeline/e2e/model
+node --test web/e2e/app.e2e.mjs   # CHROME_PATH=<binary> picks the browser
+```
+
+`uv run python web/e2e/make_fixtures.py web/e2e/fixtures` writes the attachments, and
+`values.json` lists, per file, the invented values that must not be sent.
 
 ## Implementation plan
 
@@ -535,10 +598,10 @@ $P -m pii_pseudonymizer.onnx_gate score $O/student-int8-weight-only-per-channel.
   --rule browser-equivalence --graph-optimization basic
 ```
 
-The web delivery of the workflow runs these steps from the repository root, with the fp32 checkpoint in `.pipeline/web/source.tar.gz` and T2-dev pulled. Locally, any Python with the `web-export` group of `uv.lock` (or the `.venv-onnx` above, which has the same versions) works:
+The web delivery of the workflow runs these steps from the repository root, with the fp32 checkpoint in `.pipeline/web/source.tar.gz` and T2-dev pulled. Locally, any Python with the `web-export` group of `uv.lock` (or the `.venv-onnx` above, which has the same versions) works. The commands below export the delivered student. For the control, put the control's checkpoint in `.pipeline/web/source.tar.gz` and use `--scenario publish-control-student`:
 
 ```sh
-python -m pii_pseudonymizer.web_delivery export
+python -m pii_pseudonymizer.web_delivery export --scenario publish-delivered-student
 python -m pii_pseudonymizer.web_delivery score
 python -m pii_pseudonymizer.web_delivery parity-reference
 digest=$(python3 -c 'import json; print(json.load(open(".pipeline/web/export.json"))["archive_sha256"])')

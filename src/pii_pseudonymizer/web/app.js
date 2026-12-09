@@ -1,6 +1,7 @@
 // The A2 conversation cockpit (#123). Plain JavaScript, no build step, nothing loaded from elsewhere.
 // Every text from the user, the files or the LLM is written with textContent or text nodes only:
-// an answer is never read as HTML or Markdown, so it cannot load an image or a script.
+// an answer is never read as HTML. answer.js shows a small part of its Markdown as DOM nodes,
+// with no link and no image, so it cannot load an image or a script.
 'use strict'
 
 ;(() => {
@@ -66,9 +67,10 @@
   }
 
   // A personal value and its placeholder share one grid cell, so the swap never moves the text.
+  // A value that a PDF broke over two lines is shown on one: "Zoé Exemple", not a two-line block.
   function pii(value, placeholder, type, delay) {
     const node = $('#tPii').content.firstElementChild.cloneNode(true)
-    $('.pii-v', node).textContent = value
+    $('.pii-v', node).textContent = PoyamaskAnswer.inlineValue(value)
     $('.chip', node).textContent = placeholder
     $('.pii-tag', node).textContent = type
     node.dataset.type = type
@@ -398,6 +400,94 @@
     }
   })
 
+  // ---------- Send pressed while the model is missing or installing ----------
+
+  function waitsForModel(s = state.status) {
+    return !!s && !s.can_send && (s.state === 'needs-install' || !!s.installing)
+  }
+
+  // Resolves when a scroll of the container has ended, or after a short wait if the browser
+  // fires no scrollend event.
+  function scrolled(container) {
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); container.removeEventListener('scrollend', done); resolve() }
+      const timer = setTimeout(done, 600)
+      container.addEventListener('scrollend', done)
+    })
+  }
+
+  function inView(node, container) {
+    const box = node.getBoundingClientRect()
+    const view = container.getBoundingClientRect()
+    return box.top >= Math.max(view.top, 0) && box.bottom <= Math.min(view.bottom, innerHeight)
+  }
+
+  // Restarts a CSS animation class, and removes it when the node's own animation ends.
+  function play(node, className) {
+    node.classList.remove(className)
+    void node.offsetWidth
+    node.classList.add(className)
+    const end = (event) => {
+      if (event.target !== node) return
+      node.classList.remove(className)
+      node.removeEventListener('animationend', end)
+    }
+    node.addEventListener('animationend', end)
+  }
+
+  let sendNudged = false
+  function nudgeText(s) {
+    return s.installing
+      ? 'The model is still installing. Your message stays here.'
+      : 'Install the detection model first. Your message stays here.'
+  }
+
+  function announceSend(text) {
+    const live = $('#sendNote')
+    live.textContent = ''
+    // A new text node is announced again even when the sentence is the same as last time.
+    setTimeout(() => { live.textContent = text }, 60)
+  }
+
+  // The message is kept. The model card comes into view (under the first-screen text, or in the
+  // drawer on a narrow screen), shakes once (only an outline pulse with reduced motion) and its
+  // Install button, or the install progress, is highlighted. Focus goes to an enabled Install.
+  let nudgeRun = 0
+  async function nudgeModelCard() {
+    const run = ++nudgeRun
+    const s = state.status
+    const card = $('#modelCard')
+    const install = $('#install')
+    const progress = $('#installProgress')
+    const target = s.installing && !progress.hidden ? progress : install.hidden ? null : install
+    const focusInstall = !s.installing && !install.hidden && !install.disabled
+    // The same sentence stays visible as the composer hint. The hint announces it when its text
+    // changes; a repeated press, or a hint made inert by the drawer, announces it here instead.
+    const drawer = narrow.matches && $('#side').contains(card) && openOverlay !== 'side'
+    const before = $('#hint').textContent
+    sendNudged = true
+    updateComposer()
+    if (drawer || $('#hint').textContent === before) announceSend(nudgeText(s))
+
+    if (drawer) {
+      // Closing the drawer brings focus back to the message.
+      setOverlay('side', true, true, textarea)
+      if (!reduce.matches) await sleep(360) // The drawer's slide (app.css).
+      if (run !== nudgeRun) return
+    }
+    if (focusInstall) install.focus({ preventScroll: true })
+    const container = card.closest('#scroll, #side')
+    if (container && !inView(card, container)) {
+      // A focused Install button may close the on-screen keyboard: scroll once the layout settles.
+      await new Promise(requestAnimationFrame)
+      card.scrollIntoView({ block: 'nearest', behavior: reduce.matches ? 'auto' : 'smooth' })
+      if (!reduce.matches) await scrolled(container)
+      if (run !== nudgeRun) return
+    }
+    play(card, 'nudge')
+    if (target) play(target, 'nudge-target')
+  }
+
   // ---------- composer ----------
 
   const textarea = $('#ta'), sendButton = $('#send')
@@ -415,7 +505,12 @@
     const s = state.status
     const locked = state.busy || !!state.opening
     const hasContent = textarea.value.trim() || draftFiles().length
-    sendButton.disabled = locked || !s?.can_send || !hasContent
+    const nudge = waitsForModel()
+    sendButton.disabled = locked || !hasContent || (!s?.can_send && !nudge)
+    // Without a model a written message cannot be sent, but Send can still be pressed: it then
+    // points at the model card (nudgeModelCard). aria-disabled keeps it pressable and focusable.
+    if (nudge && !sendButton.disabled) sendButton.setAttribute('aria-disabled', 'true')
+    else sendButton.removeAttribute('aria-disabled')
     textarea.readOnly = locked
     $('#attach').disabled = locked
     $$('#att button').forEach((button) => { button.disabled = locked })
@@ -423,8 +518,10 @@
     if (sendButton.textContent !== label) {
       sendButton.replaceChildren(...(state.busy ? [el('span', 'tick')] : []), label)
     }
+    if (!nudge || !hasContent) sendNudged = false
     if (hintError) return
-    if (s?.installing && !s.can_send) setHint('You can write now. Send unlocks when the model is installed.')
+    if (sendNudged) setHint(nudgeText(s))
+    else if (s?.installing && !s.can_send) setHint('You can write now. Send unlocks when the model is installed.')
     else if (!s || s.state === 'loading') setHint('You can write now. Send when the model is ready.')
     else if (!s.can_send) setHint(`Sending needs a working model: see the model card ${narrow.matches ? 'above' : 'on the left'}.`)
     else if (state.busy || state.turnCount) setHint('')
@@ -498,7 +595,8 @@
       cowParade()
       return
     }
-    if (!sendButton.disabled) sendMessage()
+    if (sendButton.getAttribute('aria-disabled') === 'true') nudgeModelCard()
+    else if (!sendButton.disabled) sendMessage()
     else if (state.status?.can_send && !textarea.readOnly) {
       setHint('Write a message or attach a file first.', true)
     }
@@ -697,7 +795,7 @@
         // Distinct placeholders, as the message total counts them: a repeated value counts once.
         const found = new Set(source.segments.filter((s) => 'value' in s).map((s) => s.placeholder)).size
         const sum = $('.sum', cards[i])
-        if (sum) sum.textContent = `/ ${found} of ${event.found} values`
+        if (sum) sum.textContent = `${found} of ${event.found} values`
       })
       $('.me', this.node).classList.add('found')
       const nFound = $('.n-found', this.node)
@@ -746,13 +844,11 @@
       const text = $('.text', this.node)
       text.replaceChildren()
       text.classList.add('chips')
-      let index = 0
-      this.answerText = ''
-      for (const part of event.parts) {
-        this.answerText += part.text
-        if (part.placeholder) text.append(pii(part.text, part.placeholder, part.placeholder.slice(1).replace(/_\d+>$/, ''), index++ * 0.11))
-        else text.append(part.text)
-      }
+      // The answer's Markdown as DOM nodes, each value in red where its placeholder was.
+      const index = event.parts.filter((part) => part.placeholder).length
+      PoyamaskAnswer.render(text, event.parts, (i, part) =>
+        pii(part.text, part.placeholder, part.placeholder.slice(1).replace(/_\d+>$/, ''), i * 0.11))
+      this.answerText = event.parts.map((part) => part.placeholder ? PoyamaskAnswer.inlineValue(part.text) : part.text).join('')
       if (event.unknown.length) {
         const warn = $('.warn', this.node)
         warn.hidden = false
@@ -983,8 +1079,8 @@
       const name = el('span', '', value.type)
       name.title = value.type
       type.append(mark, name)
-      const shown = el('span', 'v', value.value)
-      shown.title = value.value
+      const shown = el('span', 'v', PoyamaskAnswer.inlineValue(value.value))
+      shown.title = shown.textContent
       shown.tabIndex = 0
       const slot = el('span', 'slot')
       const placeholder = chip(value.placeholder)
