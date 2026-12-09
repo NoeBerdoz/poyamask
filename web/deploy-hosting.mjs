@@ -26,7 +26,16 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 import { APPROVED } from './browser/src/approved.js';
-import { approvedModule, checkRecord, Refused, sha256Bytes, verifyStaged, WEB } from './hosting.mjs';
+import {
+  approvedModule,
+  checkRecord,
+  Refused,
+  releaseMessage,
+  restoreMessage,
+  sha256Bytes,
+  verifyStaged,
+  WEB,
+} from './hosting.mjs';
 
 const API = 'https://firebasehosting.googleapis.com/v1beta1';
 
@@ -157,7 +166,7 @@ async function restore(api, apiBase, site, previous, attempts) {
       'POST',
       `${apiBase}/sites/${site}/releases?versionName=${encodeURIComponent(previous.version)}`,
       // The earlier message keeps its "commit <sha>": deploy.yml reads it back.
-      { message: `Restored after a failed live check. ${previous.message}`.slice(0, 512) },
+      { message: restoreMessage(previous.message) },
     );
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if ((await liveChannel(api, apiBase, site))?.version === previous.version) return;
@@ -193,7 +202,7 @@ async function deploy(api, site, config, staged, message, apiBase) {
     'create release',
     'POST',
     `${apiBase}/sites/${site}/releases?versionName=${encodeURIComponent(version)}`,
-    { message: message.slice(0, 512) },
+    { message },
   );
   return {
     version,
@@ -279,6 +288,8 @@ async function main() {
   const label = publication.registered_model
     ? `${publication.registered_model} v${publication.version}, archive ${publication.archive_sha256}, gate ${publication.gate_run_id}`
     : `archive ${publication.archive_sha256}`;
+  // Checked before any request: Hosting refuses a release message over 255 characters.
+  const message = releaseMessage(label, args.message);
   const token = process.env.HOSTING_ACCESS_TOKEN;
   if (!token) throw new Refused('Set HOSTING_ACCESS_TOKEN to an OAuth access token for Firebase Hosting.');
   const api = client(token, args['quota-project']);
@@ -286,7 +297,7 @@ async function main() {
   if (args['expect-release'] !== undefined && (previous?.name ?? '') !== args['expect-release']) {
     throw new Refused('The live release changed since the served model was read. Nothing was deployed.');
   }
-  const released = await deploy(api, site, hostingConfig(firebase), staged, [label, args.message].filter(Boolean).join('. '), args.api);
+  const released = await deploy(api, site, hostingConfig(firebase), staged, message, args.api);
   let live;
   try {
     live = await verifyLive(origin, publication, folder, Number(args.attempts));

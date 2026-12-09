@@ -335,3 +335,102 @@ test('parity failures name a fixed stage and a known text ID only', async () => 
   assert.match(page, /run\(\)\.catch\(\(\) => post\('\/error', \{ stage: where\.stage, id: where\.id \}\)\);/);
   for (const stage of page.matchAll(/where\.stage = '([a-z]+)'/g)) assert.ok(PAGE_STAGES.includes(stage[1]));
 });
+
+// The release message: Firebase Hosting answers HTTP 400 "Release `message` is too long, must
+// be 255 characters or fewer" above 255 characters (deploy.yml run 48282512608).
+const { releaseMessage, restoreMessage, RELEASE_MESSAGE_LIMIT, Refused } = await import('../hosting.mjs');
+const LABEL = `pii-student-web v1, archive ${'d'.repeat(64)}, gate ${'b'.repeat(32)}`;
+const COMMIT = `commit ${'a'.repeat(40)}`;
+
+test('the release message fits in 255 characters and starts with the whole commit', () => {
+  assert.equal(RELEASE_MESSAGE_LIMIT, 255);
+  const message = releaseMessage(LABEL, `${COMMIT}. Actions run 48282512608`);
+  assert.equal(message, `${COMMIT}. Actions run 48282512608. ${LABEL}`);
+  assert.ok(message.length <= 255);
+  // The message that failed: the label first and the run URL made 256 characters.
+  const failed = `${LABEL}. ${COMMIT}. Actions run https://github.com/NoeBerdoz/poyamask/actions/runs/48282512608`;
+  assert.equal(failed.length, 256);
+  // A longer caller's part keeps its commit and cuts the label.
+  const long = releaseMessage(LABEL, `${COMMIT}. ${'x'.repeat(150)}`);
+  assert.equal(long.length, 255);
+  assert.ok(long.startsWith(`${COMMIT}. `));
+  assert.throws(() => releaseMessage(LABEL, 'y'.repeat(256)), Refused);
+  assert.equal(releaseMessage(LABEL), LABEL);
+});
+
+test('a restore keeps the earlier message, and its commit, within 255 characters', () => {
+  const earlier = releaseMessage(LABEL, `${COMMIT}. Actions run 48282512608`);
+  const restored = restoreMessage(earlier);
+  assert.ok(restored.length <= 255 && restored.includes(COMMIT));
+  const short = restoreMessage(`${COMMIT}. Actions run 1`);
+  assert.equal(short, `Restored after a failed live check. ${COMMIT}. Actions run 1`);
+  assert.equal(restoreMessage(''), 'Restored after a failed live check. ');
+});
+
+test('the release request names the version and sends a message Hosting accepts', async () => {
+  const { recordFile, out } = stagedSite();
+  // A long label: the registry fields of a real publication.
+  const record = JSON.parse(readFileSync(recordFile, 'utf8'));
+  writeFileSync(recordFile, JSON.stringify({ ...record, version: 1, gate_run_id: 'b'.repeat(32) }));
+  const site = await liveSite(out);
+  const releases = [];
+  const api = await serve((request, response) => {
+    let body = '';
+    request.on('data', (part) => (body += part));
+    request.on('end', () => {
+      const url = new URL(request.url, 'http://x');
+      const reply = (status, payload) => {
+        response.writeHead(status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(payload));
+      };
+      if (url.pathname.endsWith('/channels/live')) return reply(200, {});
+      if (url.pathname.endsWith('/versions')) return reply(200, { name: 'sites/poyamask/versions/v1' });
+      if (url.pathname.endsWith(':populateFiles')) return reply(200, { uploadRequiredHashes: [] });
+      if (request.method === 'PATCH') return reply(200, {});
+      if (url.pathname === '/sites/poyamask/releases') {
+        const message = JSON.parse(body).message;
+        releases.push({ method: request.method, versionName: url.searchParams.get('versionName'), body: JSON.parse(body) });
+        // Hosting's own rule.
+        if (message.length > 255) return reply(400, { error: { message: 'too long' } });
+        return reply(200, { name: 'sites/poyamask/releases/r1' });
+      }
+      return reply(404, {});
+    });
+  });
+  const result = await runAsync(
+    'deploy-hosting.mjs',
+    ['--publication', recordFile, '--dir', out, '--api', api.origin, '--origin', site.origin, '--attempts', '1',
+      '--message', `${COMMIT}. Actions run 48282512608`],
+    { HOSTING_ACCESS_TOKEN: 'test-token' },
+  );
+  api.server.close();
+  site.server.close();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(releases.length, 1);
+  const [release] = releases;
+  assert.equal(release.method, 'POST');
+  assert.equal(release.versionName, 'sites/poyamask/versions/v1');
+  assert.deepEqual(Object.keys(release.body), ['message']);
+  assert.ok(release.body.message.length <= 255);
+  assert.ok(release.body.message.startsWith(`${COMMIT}. Actions run 48282512608. pii-student-web v1, archive `));
+});
+
+test('a caller message that cannot fit is refused before any request', async () => {
+  const { recordFile, out } = stagedSite();
+  let requests = 0;
+  const api = await serve((request, response) => {
+    requests += 1;
+    response.writeHead(500);
+    response.end();
+  });
+  const result = await runAsync(
+    'deploy-hosting.mjs',
+    ['--publication', recordFile, '--dir', out, '--api', api.origin, '--origin', api.origin, '--attempts', '1',
+      '--message', 'm'.repeat(256)],
+    { HOSTING_ACCESS_TOKEN: 'test-token' },
+  );
+  api.server.close();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Deploy refused: --message is longer than 255 characters\./);
+  assert.equal(requests, 0);
+});
