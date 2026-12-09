@@ -1,4 +1,4 @@
-// The architecture map (pages/05c-architecture.md, an appendix page for questions): where each part
+// The architecture map (pages/appendix-architecture.md, an appendix page for questions): where each part
 // of the demonstration setup runs, and the four flows that link the parts. Every box and every arrow
 // below names its source in the repository. The slide prints no number, so nothing here is a
 // measurement. The release backend pii-backend is deployed by hand and is not on the map

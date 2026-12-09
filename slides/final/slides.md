@@ -80,7 +80,7 @@ src: ./pages/13-questions.md
 ---
 
 ---
-src: ./pages/05c-architecture.md
+src: ./pages/appendix-architecture.md
 ---
 
 ---
