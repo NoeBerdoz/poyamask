@@ -6,11 +6,11 @@ clicks: 7
 
 <script setup lang="ts">
 // Every number of this slide comes from the data files (and their sources):
-// data/testset.ts (T2-dev), data/gate.ts (the champion/challenger gate of 9 December, run
-// 48298624542, and the weaker model's floor runs), data/build.ts (teacher v1's training time,
-// the MLflow run) and data/cloud.ts (the DVC example). No GPU names: the owner decided they are
-// not pertinent on the slides.
-import { GATE_CASES, DESKTOP_DUEL, WEB_DUEL } from '../data/gate'
+// data/testset.ts (T2-dev), data/gate.ts (the two champion/challenger runs of 9 December:
+// 48320036911 for the weaker model, 48298624542 for our student), data/build.ts (teacher v1's
+// training time, the MLflow run) and data/cloud.ts (the DVC example). No GPU names: the owner
+// decided they are not pertinent on the slides.
+import { GATE_CASES, DESKTOP_DUEL, WEAKER_DUEL, WEB_DUEL } from '../data/gate'
 import { T2_DEV } from '../data/testset'
 import { TEACHER_V1 } from '../data/build'
 import { DVC_EXAMPLE } from '../data/cloud'
@@ -37,13 +37,13 @@ const duel = {
   rule: 'In the same run, a new model must hide at least as many values as the champion, the model in use.',
   verdicts: ['Fewer values hidden: refused.', 'As many values hidden: equal is enough.'] as [string, string],
 }
-// The weaker model's 806 comes from its floor runs of 4 to 7 December; it has not met the
-// champion in one run yet (data/gate.ts). The champion's and our student's 956 are the same-job
-// counts of run 48298624542, where the challenger was the champion's own file.
+// Each duel is one run, both models scored in the same job. The weaker model: run 48320036911,
+// 806 against the champion's 956. Our student: run 48298624542, 956 against 956, the challenger
+// being the champion's own file. The champion found 956 in both runs.
 const weakerCase = GATE_CASES.find((c) => c.id === 'degraded')!
-const weaker = { label: weakerCase.model.split(' (')[0], value: fmtCount(weakerCase.recall!) } // Weaker model, 806/1'080
+const weaker = { label: weakerCase.model.split(' (')[0], value: fmtCount(WEAKER_DUEL.challenger) } // Weaker model, 806/1'080
 const student = { label: 'Our student', value: fmtCount(DESKTOP_DUEL.challenger) } // 956/1'080
-const champion = { label: 'Model in use', value: fmtCount(DESKTOP_DUEL.champion) } // 956/1'080
+const champion = { label: 'Model in use', value: fmtCount(WEAKER_DUEL.champion) } // 956/1'080, also DESKTOP_DUEL.champion
 const roles = { challenger: 'New model', champion: 'Champion', before: `Version before, v${DESKTOP_DUEL.from}` }
 const registry = {
   title: 'MLflow registry',
@@ -90,12 +90,12 @@ If asked: 956 against 956 comes from the first publication without a click, on D
 If asked: why replace the champion on a tie? Equal means the new model is at least as good, so it may go out. Here it was the same file, published again: the run shows the whole path works with no click.
 If asked: the 105 texts of the browser check are our 100 test texts and 5 made-up ones. The browser must find exactly the same values as the gate on each of them.
 If asked: pii-student-demo is the registered model of our demonstration channel, the one the app installs from. The web version has its own, pii-student-web.
-If asked: the weaker model is our teacher after one epoch. Its 806 comes from its gate runs of December 4th to 7th, under the old rule. It has not met the champion in one run yet. Every champion count we measured, 951 to 958, refuses it.
+If asked: the weaker model is our teacher stopped after one epoch. It met the champion, version 5, in one run on December 9th (run 48320036911): 806 against 956. Its character precision is even a little higher, 95.5 against 95.0 percent. But recall and precision must each be at least the champion's, so its recall alone refuses it. It also fails the teacher ratio, the size and the speed checks. Nothing was published.
 If asked: each channel has its own champion. The ONNX model is compared with the web champion, 952 against 952 in the same run, never with the PyTorch one.
 If asked: until December 9th, the gate used a fixed floor, 837 of 1,080, and a person approved each publication. The control student, 895 on our laptop, passed that floor. Now it would be refused: it is worse than the champion, 954 on the laptop.
 If asked: Sentry gets timings, tagged desktop or web, and errors. It never gets prompt or answer content.
 If asked: how do we know something went wrong? Sentry alerts when masking gets slow, and the errors reach Sentry too. Then a person decides to roll back.
 If asked: the old champion stays in the registry. A rollback moves the champion label back to it: the site goes back to it, and the backend offers it to new installs. An app that already has a newer version keeps it.
 
-Sources: docs/demonstration.md (How a model reaches production, 9 December 2026), docs/model-registry.md (The champion alias), docs/gcp-setup.md (Code deployment, Automatic promotion and rollback), docs/browser-detection.md (The web delivery), demo-publish.yml, deploy.yml, rollback.yml, params.yaml. Runs: 48298624542, and the floor runs in NoeBerdoz/poyamask#67. Pull requests: NoeBerdoz/poyamask#183 and #184.
+Sources: docs/demonstration.md (How a model reaches production, 9 December 2026), docs/model-registry.md (The champion alias), docs/gcp-setup.md (Code deployment, Automatic promotion and rollback), docs/browser-detection.md (The web delivery), demo-publish.yml, deploy.yml, rollback.yml, params.yaml. Runs: 48320036911 (the weaker model) and 48298624542 (our student), both on December 9th. The floor runs are in NoeBerdoz/poyamask#67. Pull requests: NoeBerdoz/poyamask#183 and #184.
 -->

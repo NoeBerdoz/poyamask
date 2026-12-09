@@ -28,7 +28,7 @@ export const GATE_CASES: GateCase[] = [
   // Scenario 1, run 47454047655: "teacher v1 epoch 1, demonstration recall: FAIL - 806/1080,
   // publication skipped". The same 806/1080 in its other floor runs: 47412169102 (4 December),
   // 47699124064 (6 December) and 47905791906 (7 December), each gate.log "demonstration recall:
-  // FAIL - 806/1080". It has not run against the champion yet.
+  // FAIL - 806/1080". Against the champion in one job: run 48320036911 (WEAKER_DUEL below).
   { id: 'degraded', model: 'Weaker model (teacher, after 1 epoch)', result: 'refused', recall: { n: 806, of: 1080 }, why: 'recall under the floor', run: '47454047655' },
   // Scenario 2, run 47456065842: "T2-dev evaluation: FAIL - no T2-dev evaluation results for
   // checkpoint in this job, publication skipped".
@@ -95,6 +95,27 @@ export const WEB_DUEL = {
   model: 'pii-student-web',
   from: 1,
   to: 2,
+}
+
+// The weaker model (teacher v1 after one epoch) against the champion in the same job: Actions
+// run 48320036911, 9 December 2026, on main 4e68d25, scenario degraded-epoch-1, MLflow run
+// ab4dbbc8dcfb4b81a2faf782f45f259f. demo-gate-evidence/gate.log of that run:
+//   "champion recall: FAIL - challenger 806/1080 < champion 956/1080"
+//   "champion character precision: PASS - challenger 10301/10785 >= champion 12072/12712"
+//   "teacher recall: FAIL - 806/865 of teacher v1 < 95/100"
+//   "Swiss recall: PASS - 260/260 >= 99/100"
+//   "model size: FAIL - 1244445146 bytes > 155555553 bytes" (the full-size fp32 checkpoint)
+//   "p95 latency: FAIL - 793.06 ms > 2/3 of teacher v1's 799.55 ms"
+//   "FAIL (champion/challenger, desktop)": nothing published.
+// The champion was version 5, the one run 48298624542 promoted (gate.json: source alias), on an
+// AMD EPYC 9V74 runner. Its precision passes, but recall and precision must each be at least the
+// champion's, so recall alone refuses it.
+export const WEAKER_DUEL = {
+  run: '48320036911',
+  challenger: { n: 806, of: 1080 } as Count,
+  champion: { n: 956, of: 1080 } as Count,
+  charPrecision: { challenger: { n: 10301, of: 10785 } as Count, champion: { n: 12072, of: 12712 } as Count },
+  championVersion: 5,
 }
 
 // The control student under the new rule: not run yet. docs/demonstration.md, scenario 4: on
