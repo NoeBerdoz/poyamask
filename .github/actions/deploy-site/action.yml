@@ -72,7 +72,8 @@ runs:
         COMMIT: ${{ inputs.commit }}
         HOSTING_ACCESS_TOKEN: ${{ inputs.access-token }}
         EXPECT_RELEASE: ${{ inputs.expect-release }}
-        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # The run ID, not its URL: Hosting keeps release messages to 255 characters.
+        RUN_ID: ${{ github.run_id }}
       run: |
         mkdir -p .pipeline/web-deploy-evidence
         cp "$RECORD" .pipeline/web-deploy-evidence/web-publication.json
@@ -80,7 +81,7 @@ runs:
         # "commit <sha>" records the code the site runs: deploy.yml reads it back. If the live
         # check fails, the command releases the earlier version again and fails.
         node web/deploy-hosting.mjs --publication "$RECORD" "${expect[@]}" \
-          --message "commit $COMMIT. Actions run $RUN_URL" \
+          --message "commit $COMMIT. Actions run $RUN_ID" \
           --served-out .pipeline/web-deploy-evidence/served.json
         python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
         import json

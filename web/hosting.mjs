@@ -27,6 +27,28 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 export class Refused extends Error {}
 
+/** Firebase Hosting refuses a release message over 255 characters (HTTP 400). */
+export const RELEASE_MESSAGE_LIMIT = 255;
+
+/**
+ * The release message: the caller's part first, whole ("commit <sha>. Actions run <id>",
+ * which deploy.yml reads back), then as much of the label as fits. A caller's part that does
+ * not fit on its own is refused before any request.
+ */
+export function releaseMessage(label, extra = '') {
+  if (extra.length > RELEASE_MESSAGE_LIMIT) {
+    throw new Refused(`--message is longer than ${RELEASE_MESSAGE_LIMIT} characters.`);
+  }
+  const message = [extra, label].filter(Boolean).join('. ');
+  return message.length <= RELEASE_MESSAGE_LIMIT ? message : message.slice(0, RELEASE_MESSAGE_LIMIT);
+}
+
+/** The message of a restore: the earlier one, prefixed when it still fits. */
+export function restoreMessage(previous = '') {
+  const prefixed = `Restored after a failed live check. ${previous}`;
+  return prefixed.length <= RELEASE_MESSAGE_LIMIT ? prefixed : previous.slice(0, RELEASE_MESSAGE_LIMIT);
+}
+
 export async function sha256(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
