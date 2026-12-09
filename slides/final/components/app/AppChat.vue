@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// The middle column of the simulated app, drawn as an illustration of the real one
+// The middle column of the simulated web app, drawn as an illustration of the real one
 // (web/index.html #tTurn and the composer). What the room must read stays as text: the prompt
 // with its red values, the placeholders that replace them, the line that says this is what the
-// cloud AI receives, the cloud AI's answer and the values put back. The rest of the interface is
-// drawn as abstract lines: the header, the welcome under the app's art, the empty composer and
+// cloud AI receives, the cloud AI's answer and the values put back, in the browser version's own
+// words ("Values put back on this device", web/live/browser-api.js). The rest of the interface
+// is drawn as abstract lines: the header, the welcome under the app's art, the empty composer and
 // the Send button (an arrow).
 // Pure display: AppDemo.vue passes the state.
 import AppVal from './AppVal.vue'
@@ -64,7 +65,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
               </template>
             </span>
           </div>
-          <div class="ad-sent" :style="{ height: `${(26 * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
+          <div class="ad-sent" :style="{ height: `${(30 * v.asSent).toFixed(1)}px`, opacity: v.asSent }">
             <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.6L8 3.4l4.2 4.2" /></svg>Sent to the cloud AI</span>
           </div>
         </div>
@@ -88,7 +89,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
             </div>
             <div class="ad-note" :style="vis(v.note)">
               <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.4l3 3 6-6.6" /></svg>
-              Put back on this laptop
+              Values put back on this device
             </div>
           </div>
         </div>
@@ -194,7 +195,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   max-width: 100%;
   background: var(--ui);
   border-radius: 14px 14px 4px 14px;
-  padding: 7px 12px;
+  padding: 11px 12px 8px;
   font-size: 18.5px;
   line-height: 1.85;
 }
@@ -211,7 +212,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   background: linear-gradient(90deg, transparent, rgba(22, 22, 22, 0.08) 70%, var(--ink) 70%, var(--ink) calc(70% + 1.5px), transparent calc(70% + 1.5px));
   pointer-events: none;
 }
-/* under the bubble while it shows the placeholders: this is what leaves the laptop */
+/* under the bubble while it shows the placeholders: this is what leaves the device */
 .ad-sent {
   overflow: hidden;
 }
@@ -220,8 +221,9 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  font-size: 14.5px;
-  line-height: 18px;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
 }
@@ -254,7 +256,7 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
 }
 .ad-who {
   margin: 3px 0 5px;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.3;
   font-weight: 500;
   color: var(--ink);
@@ -280,8 +282,9 @@ const rise = (o: number, d = 8) => ({ ...vis(o), transform: `translateY(${((1 - 
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 14.5px;
+  font-size: 17px;
   line-height: 1.3;
+  font-weight: 500;
   color: var(--ink);
 }
 .ad-note svg {
