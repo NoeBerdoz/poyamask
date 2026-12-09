@@ -6,7 +6,7 @@ source: 'NoeBerdoz/poyamask#67 (comments of December 6th and 7th), NoeBerdoz/poy
 # The gate and the champion rule, every number
 
 <script setup>
-import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS, CHAMPION_RUN, DESKTOP_DUEL } from '../data/gate'
+import { DEMO_FLOOR, GATE_CASES, DOWNLOAD_FAIL, INSTALLS_WITHOUT_PASS, CHAMPION_RUN, DESKTOP_DUEL, WEAKER_DUEL } from '../data/gate'
 import { FOUNDING_CI, OLD_FLOOR, OLD_FLOOR_SHORT_CI, OLD_FLOOR_SHORT_MAC, PAIRED_SCORING_MERGED, PAIRED_PASS_CONFIRMED, PAIRED_PASS_RUN, PAIRED_PASS } from '../data/champion'
 import { fmtCount, pct } from '../data/util'
 </script>
@@ -31,14 +31,14 @@ import { fmtCount, pct } from '../data/util'
 <div>
 
 - Until December 9th, a model passed the demo gate at or above the floor of {{ fmtCount(DEMO_FLOOR) }} ({{ pct(DEMO_FLOOR, 2) }}), written in `params.yaml` before the demonstration, and a person approved each publication. Installs without a passing gate: {{ INSTALLS_WITHOUT_PASS.n }} of {{ INSTALLS_WITHOUT_PASS.of }}. The slowdown alert fired on December 7th: p95 12’201 ms, over the 10’000 ms limit.
-- Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checked a pass at or above the floor for the exact file. Since December 9th, it compares each new model with the champion in the same run, without approval: run {{ CHAMPION_RUN }}, {{ fmtCount(DESKTOP_DUEL.challenger) }} against {{ fmtCount(DESKTOP_DUEL.champion) }}.
+- Int8 counts move with the CPU: the control gave 895 on an Apple silicon laptop and 889 and 890 on two cloud runners. So the demo checked a pass at or above the floor for the exact file.
+- Founding CI floors, now history: {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}). The old fixed floor of {{ OLD_FLOOR.n }} refused our student, {{ OLD_FLOOR_SHORT_MAC }} short on an Apple silicon laptop and {{ OLD_FLOOR_SHORT_CI }} in CI.
 
 </div>
 <div>
 
-- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's, {{ PAIRED_SCORING_MERGED ? 'scored in the same job on the same machine' : 'against fixed floors' }}. Equality passes. The size, speed, Swiss and teacher checks still apply.
-- First paired release run: {{ PAIRED_PASS_CONFIRMED ? 'passed (run ' + PAIRED_PASS_RUN + '). The champion tied itself at ' + fmtCount(PAIRED_PASS.recall) + '. No new model tested yet.' : 'to confirm.' }}
-- Founding CI floors, now history: {{ fmtCount(FOUNDING_CI.recall) }} and {{ fmtCount(FOUNDING_CI.charPrecision) }} (run {{ FOUNDING_CI.run }}). The old fixed floor of {{ OLD_FLOOR.n }} refused our student, {{ OLD_FLOOR_SHORT_MAC }} short on an Apple silicon laptop and {{ OLD_FLOOR_SHORT_CI }} in CI.
+- Champion rule: a new model ships only if its exact recall and character precision are each at least the champion's, {{ PAIRED_SCORING_MERGED ? 'scored in the same job on the same machine' : 'against fixed floors' }}. Equality passes. The desktop channel also checks size, speed, Swiss values and the teacher ratio. The web channel has its own size and browser parity checks.
+- The first paired training release test used the champion's own file: {{ PAIRED_PASS_CONFIRMED ? 'a tie at ' + fmtCount(PAIRED_PASS.recall) + ' (run ' + PAIRED_PASS_RUN + ').' : 'to confirm.' }} On December 9th the demo gate published without approval (run {{ CHAMPION_RUN }}) and refused a weaker model, {{ fmtCount(WEAKER_DUEL.challenger) }} against {{ fmtCount(WEAKER_DUEL.champion) }} (run {{ WEAKER_DUEL.run }}).
 
 </div>
 </div>

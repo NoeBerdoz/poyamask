@@ -16,7 +16,7 @@ export const MLFLOW_PARTS = [
     title: 'Gate verdicts',
     tool: 'experiment tsm-gates',
     what: 'Each PASS or FAIL, with the SHA-256 of the file it tested.',
-    // Issue #67 comment of 6 December, scenario 3: PASS 954/1080, gate run 568776b2
+    // NoeBerdoz/poyamask#67 comment of 6 December, scenario 3: PASS 954/1080, gate run 568776b2
     example: 'student: PASS, 954/1’080',
   },
   {
@@ -24,7 +24,7 @@ export const MLFLOW_PARTS = [
     title: 'Model registry',
     tool: 'pii-student-demo',
     what: 'The numbered versions the app may install.',
-    // Issue #67 comment: published as pii-student-demo v1 (a450a8ca), control as v2
+    // NoeBerdoz/poyamask#67 comment: published as pii-student-demo v1 (a450a8ca), control as v2
     example: 'v1, file a450a8ca',
   },
 ]
