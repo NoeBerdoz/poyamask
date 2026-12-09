@@ -44,16 +44,19 @@ channel's production model is the version that the registered-model alias
 
 | Who | Moves the alias | When |
 | --- | --- | --- |
-| `publish` and `publish-web` in `demo-publish.yml` | to the version they just registered | after a champion/challenger PASS against the version that is still the alias (`python -m pii_pseudonymizer.champion promote`) |
-| `rollback.yml`, dispatched by a person | to an earlier version | after checking that version's gate, its archive generation and the SHA-256 given (`champion rollback-check`, then `champion move`) |
+| `publish` and `publish-web` in `demo-publish.yml` | to the version they just registered | after a champion/challenger PASS against the champion that is still current, checked before registration (`champion check`) and again at the move (`champion promote`) |
+| `rollback.yml`, dispatched by a person | to an earlier version | after checking that version's gate, its archive generation and the SHA-256 given (`champion rollback-check`, then `champion move`); desktop: only the pinned archive; web: only with the browser runtime its gate checked |
 
-Nothing else writes the alias. Every move first checks that the alias still
-names the version the caller read, so two runs cannot overwrite each other, and
-both workflows share one concurrency group. Before the first promotion there is
-no alias: the desktop champion is the newest verified version of the archive
-pinned in `quality_gate.release` of `params.yaml`, and the web champion the
-newest verified version of the archive in the `WEB_MODEL_SHA256` variable of
-`demo-publish`. After it, the alias is the only source of truth. The release
+Nothing else writes the alias, and no local command is documented for it. Every
+move is a compare-and-set: it reads the alias, checks that it still names the
+champion the caller's gate scored, sets it and reads it back. The two workflows
+share the `demo-model-publish` concurrency group, so no two moves interleave.
+Before the first promotion there is no alias: the desktop champion is the
+newest verified version of the archive pinned in `quality_gate.release` of
+`params.yaml`, and the web champion the newest verified version of
+`WEB_BOOTSTRAP_SHA256` in `champion.py` (the archive the site served on 9
+December). The gates and the demo backend use this same resolver. After the
+first promotion, the alias is the only source of truth. The release
 pins still serve the release job of `training.yml`, so the desktop gate fails
 while the desktop champion differs from them: a reviewed pull request then
 updates the pins to the new champion. Rules and evidence:
@@ -61,9 +64,10 @@ updates the pins to the new champion. Rules and evidence:
 
 The publishing login needs `EDIT` on both registered models, which it already
 has: in MLflow 3.18 setting an alias needs the update permission on the
-registered model and read on its versions, and `EDIT` grants both. The gate
-jobs never read the registry; the champion jobs read it with the publishing
-login and hand the record over.
+registered model and read on its versions, and `EDIT` grants both. The gates
+read the champion with their own read-only login, `actions-champion-reader`
+(`READ` on the two registered models and on `tsm-gates` and `tsm-training`),
+so no job gets the publishing credentials before its gate has passed.
 
 The gate and training runs use the same private GCS bucket. On the publishing
 machine, configure Google Application Default Credentials with
@@ -189,8 +193,14 @@ channel and backend. [App setup](../README.md#install-an-approved-model) ·
 Send `GET /models/{channel}/latest` with the backend bearer token. When the
 registered model has a `champion` alias, the backend offers that version only:
 if it fails its checks, it offers nothing rather than another version, so a
-rollback is not undone by a newer one. Without an alias, the backend checks
-versions in descending version order. It uses the publisher's checks
+rollback is not undone by a newer one. Before it signs an offer it remembers,
+every request asks MLflow for the alias, within the same three-second budget; a
+changed alias drops the memory at once, so a rollback or a promotion reaches the
+next request. When MLflow does not answer in time, the backend keeps the offer it
+last confirmed, up to 24 hours, and a rollback takes effect as soon as MLflow
+answers. Without an alias, the demo channel offers the newest approved version
+of the archive pinned in `quality_gate.release`, as the gate resolves its
+champion, and the release channel checks versions in descending version order. It uses the publisher's checks
 against the active, finished gate and training runs and the `params.yaml`
 shipped with the backend. The gate must have a `PASS`, the channel's profile and
 the same archive SHA-256 as the published version. The linked training run

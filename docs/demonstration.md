@@ -15,21 +15,25 @@ All scores are model-only on frozen T2-dev. The thresholds are those of `quality
 
 **Why the floor was not enough.** From 7 to 9 December the demonstration gate compared one model with a fixed floor (`quality_gate.demonstration.min_recall`, `837/1080`) and a person then approved the publication in the `demo-publish` environment. Those runs, including run 48262866085 on 9 December, used the floor and the human approval. The int8 control student protected 895/1,080 spans on the laptop: it passed the floor although it is worse than the delivered student that the app already served. A floor answers "is this model good enough?", not "is it better than production?". The champion/challenger gate answers the second question, so the control now fails and nothing is published. The floor stays in `params.yaml` for the training pipeline's own check (`training.yml`).
 
-**The champion before the first promotion.** No alias exists until the first promotion. The desktop champion is then the newest verified version of the archive pinned in `quality_gate.release.champion_archive_sha256` (`a450a8ca…`, version 4 on 9 December), and the web champion the newest verified version of the archive in the `WEB_MODEL_SHA256` variable of `demo-publish` (`de0e0f83…`, version 1). After the first promotion the alias is the single source of truth. The release pins are still read by the release job of `training.yml`, so until they are retired the desktop rule also checks that the desktop champion is the pinned archive. When a new desktop archive wins, its promotion moves the alias, and every later desktop gate fails on that check until a reviewed pull request updates the pins to the new champion.
+**The champion before the first promotion.** No alias exists until the first promotion. The desktop champion is then the newest verified version of the archive pinned in `quality_gate.release.champion_archive_sha256` (`a450a8ca…`, version 4 on 9 December), and the web champion the newest verified version of `WEB_BOOTSTRAP_SHA256` in `champion.py`, the archive the site served on 9 December (`de0e0f83…`, version 1). The demo backend uses the same resolver, so it offers what the gate takes as the champion. After the first promotion the alias is the single source of truth. The release pins are still read by the release job of `training.yml`, so until they are retired the desktop rule also checks that the desktop champion is the pinned archive. When a new desktop archive wins, its promotion moves the alias, and every later desktop gate fails on that check until a reviewed pull request updates the pins to the new champion. A desktop rollback therefore only goes back to versions of the pinned archive: a rollback to another archive is refused, because every later gate would fail and the pin update would change the policy digest that the champion's own gate run is checked against. To serve another desktop archive, change the pin in a reviewed pull request and let that archive win a gate.
 
-**Promotion.** On PASS, a channel's publish job registers the challenger and moves the alias to the new version, without approval. The job refuses unless the version's own gate run recorded `gate_rule=champion-challenger`, PASS, and the champion version that is still the alias (or, before the first promotion, the bootstrap version with no alias set). The desktop job then checks that the demo backend offers the new version. The web job deploys the site from the registered bytes first and moves the alias once the live site serves them. On FAIL nothing is published and the channel keeps its champion.
+**Who can do what.** The gates resolve the champion with a read-only MLflow login (`actions-champion-reader`) and the gate identity in `training-gate`. Only the two publish jobs and the two rollback jobs enter `demo-publish` and get the publishing identity and login.
 
-**Rollback.** Open **Actions → Roll back a model channel → Run workflow** on **main**, choose the channel, and give an earlier version number and its archive SHA-256 (from that version's run Summary or the registry). The job checks the version against its own gate run and the approved `params.yaml`, downloads its archive at the recorded GCS generation, checks the SHA-256 you gave, and only then moves the alias. For the web channel it first redeploys the site from those bytes with the same staging, deploy and live checks as a publication. For the desktop channel the backend offers the alias's version; a desktop app that has already installed a newer version keeps it, because the app refuses an offer older than its newest installed version, so a rollback reaches new installs. A rollback only goes back: a newer model reaches a channel through the gate. Versions published under the floor stay verifiable, so a rollback can return to them.
+**Promotion.** On PASS, a channel's publish job first checks that the champion is still the one its gate scored, before it registers anything. A rerun of an old PASS after another promotion or a rollback therefore stops there. The job then registers the challenger and moves the alias by compare-and-set: it reads the alias, checks that it still names the champion the gate scored (or, before the first promotion, that no alias is set and the bootstrap champion is unchanged), sets it and reads it back. The publication also refuses any gate run without `gate_rule=champion-challenger`. The desktop job then checks that the demo backend offers the new version. On FAIL nothing is published and the channel keeps its champion.
+
+**The web site and the web alias move together.** The web job reads the live Hosting release before it changes anything. Each release message names the `pii-student-web` version it serves and the Hosting version it replaces. If the site already serves the champion, the job releases the new version, checks the live files, then moves the alias. If an earlier attempt released the new version but did not move the alias, a retry checks the live files and moves it. If the site serves anything else, the job first releases again the version that release replaced. If a step fails or the run is cancelled after the release and before the alias moved, a last step releases the earlier version again, so the site and the alias name the same version. Every job that writes to Hosting (this one, the web rollback and the code deployment) runs in one concurrency group, `hosting-poyamask`, until the alias has moved.
+
+**Rollback.** Open **Actions → Roll back a model channel → Run workflow** on **main**, choose the channel, and give an earlier version number and its archive SHA-256 (from that version's run Summary or the registry). The job checks the version against its own gate run and the approved `params.yaml`, downloads its archive at the recorded GCS generation, checks the SHA-256 you gave, and only then moves the alias by compare-and-set. A desktop rollback stays on the pinned archive (see above). A web rollback is refused when the browser runtime of the approved revision (`web/browser/src/`, `worker.js`, the npm manifest and lock, `tokenizer_config.json`) differs from the one at the target version's gate commit, because its browser parity PASS was for that runtime. The web site is redeployed from the target's bytes with the same staging, live checks and recovery as a promotion, then the alias follows. For the desktop channel the backend confirms the alias with MLflow on every request before it signs an offer, so a new install gets the rolled-back version at the next request. When MLflow does not answer within the backend's short budget, the backend keeps offering what it last confirmed (up to 24 hours), so a rollback takes effect as soon as MLflow answers. A desktop app that has already installed a newer version keeps it, because the app refuses an offer older than its newest installed version. A rollback only goes back: a newer model reaches a channel through the gate. Versions published under the floor stay verifiable, so a rollback can return to them.
 
 **Determinism.** On one laptop with the locked environment, four exports of the browser archive (two in one process, two in separate processes) gave the same bytes, and two scores of the same archive gave the same counts. A laptop export and the CI export differ in bytes (`model.onnx` and the fp32 graph differ between the arm64 and x86_64 builds) but scored the same counts: 952/1,080 and character precision 12,019/12,688. The determinism of two exports on the hosted runner image is not measured. If a CI re-export differs from the web champion by one entity, the web verdict is FAIL, the site keeps its champion, and the run's evidence shows both counts. No tolerance is applied: none was decided before scoring for a reason that does not depend on the expected result. On the desktop channel, the delivered student and the champion, the same archive loaded twice in one process on the laptop, gave identical counts (954/1,080, character precision 12,052/12,724). The p95 check is the release rule's and is meant for the hosted x86_64 runner: there the release job of 7 December (Actions 47905785573, onednn reduced range) measured the student at 27.2% of teacher v1's p95, while on Apple silicon (qnnpack) the int8 student is barely faster than the teacher and fails it. The Actions verdict is the one that counts.
 
 ## One model, two delivery channels
 
-For `publish-delivered-student` the jobs run in this order. `revision` reads `DEMO_REV`. `desktop-champion` and `web-champion` resolve each channel's champion with the publishing identities, and the web one downloads the champion's archive. `gate` scores the challenger, the desktop champion and teacher v1 in one job. `web-gate`, which does not wait for `gate`, exports the ONNX archive in CI, scores it and the web champion in one job and checks the challenger in headless Chrome. `publish` (desktop) runs on a desktop PASS and `publish-web` (web) on a web PASS, without approval. The control student is a desktop challenger only. Turn the `web` input off to skip the web jobs, for example during the live presentation. [The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
+For `publish-delivered-student` the jobs run in this order. `revision` reads `DEMO_REV`. `gate` resolves the desktop champion with the read-only login and scores the challenger, the champion and teacher v1 in one job. `web-gate`, which does not wait for `gate`, resolves the web champion the same way, downloads its archive by generation, exports the ONNX archive in CI, scores both in one job and checks the challenger in headless Chrome. `publish` (desktop) runs on a desktop PASS and `publish-web` (web) on a web PASS, without approval. The control student is a desktop challenger only. Turn the `web` input off to skip the web jobs, for example during the live presentation. [The web delivery](browser-detection.md#the-web-delivery-8-december-2026)
 
 ```text
-revision ─┬─ desktop-champion ─ gate ───── publish (desktop PASS only)
-          └─ web-champion ───── web-gate ─ publish-web (web PASS only)
+revision ─┬─ gate ───── publish (desktop PASS only: check champion, register, move alias, check offer)
+          └─ web-gate ─ publish-web (web PASS only: check champion, register, release, move alias)
 ```
 
 ## Prepare the rehearsal
@@ -38,11 +42,11 @@ Set `DEMO_REV` to the full commit SHA from `main` after the champion gate has me
 
 Before the rehearsal, pre-pull the archives, time one install on the presentation network, and warm up the backend with a short synthetic request. Use a fresh app store for each rehearsal and for the presentation. The registry keeps its version numbers. Each passing `publish-delivered-student` run publishes a new version of the same archive and moves the alias to it; record the actual version numbers.
 
-For scenarios 1–4, open **Actions → Demo gate and publish → Run workflow**, choose **main**, then select the scenario below. Open the run's **Summary** for the verdict, the challenger and champion fractions, the champion's registry version, gate run ID, archive and policy SHA-256, and evaluation metrics when available. Download `demo-gate-evidence` for the gate report (`gate.json`: checks, fractions, champion record, runtime), DVC pipeline and lock, and gate log. A scenario whose verdict differs from the one it expects stops at the gate, so the demonstration never publishes by surprise. Nothing waits for an approval. [Demo publication setup](gcp-setup.md#demo-publication-from-github-actions)
+For scenarios 1–4, open **Actions → Demo gate and publish → Run workflow**, choose **main**, then select the scenario below. Open the run's **Summary** for the verdict, the challenger and champion fractions, the champion's registry version, gate run ID, archive and policy SHA-256, and evaluation metrics when available. Download `demo-gate-evidence` for the gate report (`gate.json`: checks, fractions, champion record, runtime), DVC pipeline and lock, and gate log. The measured verdict alone decides publication. When it differs from what the scenario expects, the Summary and `gate.json` (`expectation_differences`) report it, and a genuine PASS is still published. Nothing waits for an approval. [Demo publication setup](gcp-setup.md#demo-publication-from-github-actions)
 
 ### Prepare the local fallback
 
-Run the commands in order in one Bash session if using the local fallback for the gates. The temporary DVC `train` stage stages an existing archive, and the `evaluate` stage scores it, the desktop champion and teacher v1 in one process. The teacher metadata and the demonstration student locks identify their original cloud training runs. Keep the temporary `dvc.yaml` and its lock with the evidence. Resolve the champion with the publishing login, then switch to the gate login.
+The local fallback gates the scenarios on a laptop and records each verdict in MLflow. It never publishes: publication and the alias move only run in Actions, under the workflow's lock and checks. The delivered student cannot reach PASS on a laptop, because the release rule's p95 check is measured for the hosted x86_64 runner and the int8 student is barely faster than teacher v1 on Apple silicon. For scenario 3, show the hosted run's PASS and Summary instead. Run the commands in one Bash session, with the read-only login `actions-champion-reader` for `resolve` and the gate login for `record`. The champion is resolved again before each evaluation, so a promotion between two scenarios is taken into account.
 
 ```bash
 set -euo pipefail
@@ -56,17 +60,20 @@ uv run --locked --no-sync dvc pull data/test/t2-dev.jsonl.dvc \
   models/teacher-v2/model.tar.gz.dvc \
   models/student/student-distilled-int8.tar.gz.dvc \
   models/student/student-control-int8.tar.gz.dvc
-# With the publishing login: read the desktop champion (alias, or the release pin before the first promotion).
-uv run --locked --no-sync python -m pii_pseudonymizer.champion resolve \
-  --channel desktop --out .champion/desktop.json
 gate_scenario() {
-  rm -rf .pipeline dvc.yaml dvc.lock
-  uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$1" stage \
-    --champion .champion/desktop.json &&
+  rm -rf .pipeline .champion dvc.yaml dvc.lock
+  MLFLOW_TRACKING_USERNAME=actions-champion-reader MLFLOW_TRACKING_PASSWORD="$READER_PASSWORD" \
+    uv run --locked --no-sync python -m pii_pseudonymizer.champion resolve \
+      --channel desktop --out .champion/desktop.json &&
+    uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$1" stage \
+      --champion .champion/desktop.json &&
     uv run --locked --no-sync dvc repro "$2" &&
-    uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$1" record
+    MLFLOW_TRACKING_USERNAME=actions MLFLOW_TRACKING_PASSWORD="$GATE_PASSWORD" \
+      uv run --locked --no-sync python -m pii_pseudonymizer.demo_publish "$1" record
 }
 ```
+
+Set `READER_PASSWORD` and `GATE_PASSWORD` in the shell without echoing them (for example with `read -rs`), and `MLFLOW_TRACKING_URI`.
 
 ### Start the slowdown app before the first install
 
@@ -96,7 +103,7 @@ gate_scenario degraded-epoch-1 evaluate
 mv .pipeline/demo-evidence .pipeline-epoch-1
 ```
 
-The gate log shows `champion recall: FAIL - challenger 806/1080 < champion …`. The command exits 0 when the scenario recorded the FAIL it expects with `806/1080`. Keep the evidence folder and the MLflow gate run link. This needs the epoch-one archive from [NoeBerdoz/poyamask#117](https://github.com/NoeBerdoz/poyamask/pull/117).
+The gate log shows `champion recall: FAIL - challenger 806/1080 < champion …`, and `gate.json` has no `expectation_differences`. Keep the evidence folder and the MLflow gate run link. This needs the epoch-one archive from [NoeBerdoz/poyamask#117](https://github.com/NoeBerdoz/poyamask/pull/117).
 
 ## 2. An archive without evaluation results is refused
 
@@ -119,21 +126,7 @@ Dispatch `publish-delivered-student`. The delivered student is the champion's ar
 
 ### Local fallback for scenario 3
 
-```bash
-gate_scenario publish-delivered-student evaluate
-gate_run_id=$(python3 -c 'import json; print(json.load(open(".pipeline/demo-evidence/gate.json"))["run_id"])')
-```
-
-Expect PASS with the challenger's fractions equal to the champion's. Switch to the publishing login, then publish and move the alias:
-
-```bash
-uv run --locked --no-sync python -m pii_pseudonymizer.registry \
-  --archive .pipeline/model.tar.gz --gate-run-id "$gate_run_id" --model student --target demo
-uv run --locked --no-sync python -m pii_pseudonymizer.champion promote --channel desktop \
-  --version "<version printed above>" --gate-run-id "$gate_run_id" --champion .champion/desktop.json
-```
-
-In MLflow, check the version's gate run, archive hash, `archive_uri`, `archive_generation`, and that the `champion` alias names it. Confirm the backend offers this version and the SHA-256 starts with `a450a8ca`. [Pre-grant both exact objects](gcp-setup.md#demo-publication-from-github-actions)
+There is none for the PASS: on a laptop the p95 check fails (see [Prepare the local fallback](#prepare-the-local-fallback)). Show the Summary of the last hosted `publish-delivered-student` run: PASS, the equal fractions, the `champion` alias moved to its version and the verified backend offer. In MLflow, check that version's gate run, archive hash, `archive_uri`, `archive_generation`, and that the `champion` alias names it. Confirm the backend offers it and that its SHA-256 starts with `a450a8ca`. [Pre-grant both exact objects](gcp-setup.md#demo-publication-from-github-actions)
 
 ### Install on the laptop
 
@@ -167,7 +160,7 @@ gate_scenario publish-control-student evaluate
 mv .pipeline/demo-evidence .pipeline-control
 ```
 
-Expect `champion recall: FAIL` and no publication. Then repeat the scenario 3 fallback to publish a new version of the delivered student, and confirm `/models/demo/latest` offers it.
+Expect `champion recall: FAIL`. The local fallback publishes nothing. For the failed download, dispatch `publish-delivered-student` in Actions as above and confirm `/models/demo/latest` offers the new version.
 
 ### Block the archive download on the laptop
 
