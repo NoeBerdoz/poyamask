@@ -353,6 +353,7 @@ class Registry:
             "model_sha256": digest,
             "archive_generation": str(100 + number),
             "gate_run_id": gate_run_id,
+            "gate.git_sha": "a" * 40,
         }
         self.versions[name, number] = SimpleNamespace(
             name=name, version=str(number), status="READY", current_stage="None", tags=tags
@@ -576,6 +577,15 @@ def test_rollback_refuses_what_does_not_verify(
     with pytest.raises(champion.ChampionError, match=message):
         champion.prepare_rollback(registry, "desktop", version, digest, tmp_path / "a")
     assert registry.moves == []
+
+
+def test_rollback_records_the_target_gate_commit_and_needs_it(registry, downloads, tmp_path):
+    registry.aliases["pii-student-demo"]["champion"] = "4"
+    record = champion.prepare_rollback(registry, "desktop", 3, CHAMPION_SHA, tmp_path / "a")
+    assert record["gate_git_sha"] == "a" * 40
+    registry.versions["pii-student-demo", 1].tags["gate.git_sha"] = ""
+    with pytest.raises(champion.ChampionError, match="does not record its gate commit"):
+        champion.prepare_rollback(registry, "desktop", 1, CHAMPION_SHA, tmp_path / "b")
 
 
 def test_rollback_refuses_a_version_that_fails_its_gate_checks(registry, downloads, tmp_path):

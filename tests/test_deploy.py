@@ -1474,3 +1474,69 @@ def test_the_delivery_protocol_marker_is_the_one_deploy_yml_requires():
     assert delivery_service.DELIVERY_PROTOCOL == 2
     text = (ROOT / "src/pii_pseudonymizer/delivery_service.py").read_text().splitlines()
     assert "DELIVERY_PROTOCOL = 2" in text
+
+
+# The rollback target's own provenance, against the same stand-in for the GitHub API
+
+WEB_V1_GATE = "6ee7b7bae41b746a8854626b71f397a187361636"  # pii-student-web v1, PR 181
+
+
+@pytest.mark.parametrize("job", ["rollback-desktop", "rollback-web"])
+def test_a_rollback_target_needs_ci_and_a_merged_pull_request_for_its_gate(job, tmp_path):
+    if not shutil.which("bash") or not shutil.which("jq"):
+        pytest.skip("needs bash and jq")
+    steps = load(".github/workflows/rollback.yml")["jobs"][job]["steps"]
+    names = [step.get("name", "") for step in steps]
+    check = steps[names.index("Require CI and a merged pull request for the target's gate commit")]
+    runs = [step.get("run", "") for step in steps]
+    # After the target's record is verified, before any alias or Hosting change.
+    first_change = min(
+        i
+        for i, step in enumerate(steps)
+        if "champion move" in step.get("run", "")
+        or "--live-out" in step.get("run", "")
+        or "deploy-site" in step.get("uses", "")
+    )
+    assert (
+        next(i for i, run in enumerate(runs) if "rollback-check" in run)
+        < names.index(check["name"])
+        < first_change
+    )
+    bin_dir = stub_bin(tmp_path, "gh")
+    record = tmp_path / check["env"]["RECORD"]
+    record.parent.mkdir(parents=True)
+    script = tmp_path / "step.sh"
+    script.write_text(check["run"])
+
+    def run(gate=WEB_V1_GATE, **env):
+        record.write_text(json.dumps({"gate_git_sha": gate}))
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            cwd=tmp_path,
+            env=os.environ | {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "NoeBerdoz/poyamask", "ACTOR_ID": "5", "OWNER_ID": "44669187",
+                "RECORD": check["env"]["RECORD"],
+            } | env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )  # fmt: skip
+        return result.returncode, result.stdout + result.stderr
+
+    # Web v1's gate ran at 6ee7b7b, the merge of #181 with a successful CI push run.
+    code, log = run()
+    assert code == 0 and f"{WEB_V1_GATE} is the merge of pull request #181" in log, log
+    for env, message in (
+        ({"GH_FAIL": "ci"}, "Cannot read the CI runs"),
+        ({"CI_RUNS": "0"}, "has no successful CI push run"),
+        ({"CI_RUNS": "Not Found"}, "has no successful CI push run"),
+        ({"PULL": ""}, "did not come from a merged pull request"),
+    ):
+        code, log = run(**env)
+        assert code == 1 and message in log, log
+    code, log = run(PULL="", ACTOR_ID="44669187")
+    assert code == 0 and "The owner dispatched this rollback" in log
+    code, log = run(gate="")
+    assert code == 1 and "does not record its gate commit" in log

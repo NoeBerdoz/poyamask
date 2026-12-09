@@ -142,6 +142,8 @@ jobs:
     environment: demo-publish
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     defaults:
       run:
@@ -164,7 +166,7 @@ jobs:
           project_id: ${{ env.GCP_PROJECT }}
           workload_identity_provider: ${{ vars[env.PROVIDER_VAR] }}
           service_account: ${{ vars[env.PUBLISH_ACCOUNT_VAR] }}
-      - name: Verify the version, its gate and its archive, then move the alias
+      - name: Verify the version, its gate and its archive
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
           MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
@@ -173,6 +175,38 @@ jobs:
           uv run --locked --no-sync python -m pii_pseudonymizer.champion rollback-check \
             --channel desktop --version "$VERSION" --sha256 "$ARCHIVE_SHA256" \
             --out "$RUNNER_TEMP/rollback.tar.gz" --record .rollback/desktop.json
+      # The target's own provenance, from its verified record, before any alias or Hosting
+      # change: the commit its gate ran at passed CI on main and is the merge of a pull request,
+      # or the owner dispatched this rollback. The same rules as for DEMO_REV.
+      - name: Require CI and a merged pull request for the target's gate commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD: .rollback/desktop.json
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          refuse() { echo "::error::$1"; exit 1; }
+          gate=$(jq -r '.gate_git_sha // ""' "$RECORD")
+          [[ $gate =~ ^[0-9a-f]{40}$ ]] || refuse "The target does not record its gate commit."
+          runs=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$gate&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+            refuse "Cannot read the CI runs of the target's gate commit $gate."
+          [[ $runs =~ ^[1-9][0-9]*$ ]] ||
+            refuse "The target's gate commit $gate has no successful CI push run on main."
+          if pr=$(gh api "$api/commits/$gate/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$gate\") | .number][0] // empty") &&
+              [ -n "$pr" ]; then
+            echo "The target's gate commit $gate is the merge of pull request #$pr."
+          elif [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]; then
+            echo "::notice::The target's gate commit $gate has no merged pull request. The owner dispatched this rollback."
+          else
+            refuse "The target's gate commit $gate did not come from a merged pull request. The owner can dispatch this rollback."
+          fi
+      - name: Move the desktop champion alias
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
+          MLFLOW_TRACKING_USERNAME: ${{ env.PUBLISH_LOGIN }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets[env.PUBLISH_PASSWORD_SECRET] }}
+        run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.champion move \
             --record .rollback/desktop.json
       - name: Check that the demo backend offers the version
@@ -206,6 +240,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     defaults:
       run:
@@ -240,6 +276,32 @@ jobs:
             --channel web --version "$VERSION" --sha256 "$ARCHIVE_SHA256" \
             --repository . --commit "$(git rev-parse HEAD)" \
             --out .pipeline/web-published/student-web.tar.gz --record .rollback/web.json
+      # The target's own provenance, from its verified record, before any alias or Hosting
+      # change: the commit its gate ran at passed CI on main and is the merge of a pull request,
+      # or the owner dispatched this rollback. The same rules as for DEMO_REV.
+      - name: Require CI and a merged pull request for the target's gate commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD: .rollback/web.json
+          ACTOR_ID: ${{ github.actor_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          refuse() { echo "::error::$1"; exit 1; }
+          gate=$(jq -r '.gate_git_sha // ""' "$RECORD")
+          [[ $gate =~ ^[0-9a-f]{40}$ ]] || refuse "The target does not record its gate commit."
+          runs=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$gate&event=push&branch=main&status=success&per_page=1" --jq .total_count) ||
+            refuse "Cannot read the CI runs of the target's gate commit $gate."
+          [[ $runs =~ ^[1-9][0-9]*$ ]] ||
+            refuse "The target's gate commit $gate has no successful CI push run on main."
+          if pr=$(gh api "$api/commits/$gate/pulls" --jq "[.[] | select(.merged_at != null and .base.ref == \"main\" and .merge_commit_sha == \"$gate\") | .number][0] // empty") &&
+              [ -n "$pr" ]; then
+            echo "The target's gate commit $gate is the merge of pull request #$pr."
+          elif [[ $ACTOR_ID =~ ^[0-9]+$ ]] && [ "$ACTOR_ID" = "$OWNER_ID" ]; then
+            echo "::notice::The target's gate commit $gate has no merged pull request. The owner dispatched this rollback."
+          else
+            refuse "The target's gate commit $gate did not come from a merged pull request. The owner can dispatch this rollback."
+          fi
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         id: deploy-auth
         with:

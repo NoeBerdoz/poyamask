@@ -728,16 +728,20 @@ def prepare_rollback(
     if candidate.tags.get("model_sha256") != sha256:
         raise ChampionError(f"{name} version {version} does not record this archive SHA-256")
     record = verify_version(client, channel, candidate, params)
+    # The gate commit of the target, from its verified record: the workflow checks its CI run
+    # and its merged pull request before any alias or Hosting change.
+    gate_sha = candidate.tags.get("gate.git_sha", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", gate_sha):
+        raise ChampionError(f"{name} version {version} does not record its gate commit")
+    record["gate_git_sha"] = gate_sha
     if channel == "web":
         if repository is None or commit is None:
             raise ChampionError("A web rollback needs the code it stages the site from")
-        gate_sha = candidate.tags.get("gate.git_sha", "")
         if changed := browser_runtime_changes(repository, gate_sha, commit):
             raise ChampionError(
                 f"The browser runtime changed since v{version} was gated ({', '.join(changed)}). "
                 "Roll back with the code it was gated with, or gate it again"
             )
-        record["gate_git_sha"] = gate_sha
     fetch(record, out)
     return record | {"rollback_from": current}
 
