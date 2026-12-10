@@ -3,7 +3,10 @@
 Usage:
     uv run python -m pii_pseudonymizer.evaluate <detector> <dataset.jsonl> <out_dir>
     python -m pii_pseudonymizer.evaluate onnx-student <dataset.jsonl> <out_dir> \
-        --model-file <onnx archive.tar.gz>
+        --model-file <onnx archive.tar.gz> [--graph-optimization basic]
+
+ONNX Runtime's graph optimization level defaults to `all`; `basic` is the float path that
+ONNX Runtime Web runs (docs/browser-detection.md).
 
 Writes results.csv, recall_per_type.csv and summary.md into <out_dir>.
 See docs/evaluation.md.
@@ -235,7 +238,13 @@ def _evaluate_onnx(args: argparse.Namespace) -> dict[str, str]:
 
     archive_sha256 = sha256_file(args.model_file)
     with TemporaryDirectory() as temp:
-        detector = load_onnx_detector(args.model_file, Path(temp), archive_sha256, threads=THREADS)
+        detector = load_onnx_detector(
+            args.model_file,
+            Path(temp),
+            archive_sha256,
+            threads=THREADS,
+            graph_optimization=args.graph_optimization,
+        )
         return evaluate(
             ONNX_STUDENT,
             detector,
@@ -261,11 +270,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--benchmark-job", default="", help="unique ID of this evaluation job")
     parser.add_argument("--model-file", type=Path, help="tar.gz of the detector's model files")
+    parser.add_argument(
+        "--graph-optimization",
+        default="all",
+        help=f"ONNX Runtime level for {ONNX_STUDENT}: disabled, basic, extended or all",
+    )
     args = parser.parse_args(argv)
     if args.detector not in DETECTORS and args.detector != ONNX_STUDENT:
         parser.error(f"unknown detector {args.detector!r}")
     if args.detector == ONNX_STUDENT and not args.model_file:
         parser.error(f"{ONNX_STUDENT} needs --model-file <onnx archive>")
+    if args.detector != ONNX_STUDENT and args.graph_optimization != "all":
+        parser.error(f"--graph-optimization applies to {ONNX_STUDENT} only")
     if args.detector in {"delivered-student", "regex+delivered-student"} and args.model_file:
         try:
             guard_student_paths(args.model_file)
