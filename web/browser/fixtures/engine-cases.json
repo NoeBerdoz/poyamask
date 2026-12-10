@@ -7495,6 +7495,273 @@
    }
   },
   {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\u1edf-Th\\u01a1]",
+   "kind": "mask",
+   "texts": [
+    "Voir thở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir thở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\u1edf-Tho\\u031b]",
+   "kind": "mask",
+   "texts": [
+    "Voir thở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir thở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[tho\\u031b\\u0309-Th\\u01a1]",
+   "kind": "mask",
+   "texts": [
+    "Voir thở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir thở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[tho\\u031b\\u0309-Tho\\u031b]",
+   "kind": "mask",
+   "texts": [
+    "Voir thở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir thở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\xado\\u031b\\u0309-Th\\u01a1]",
+   "kind": "mask",
+   "texts": [
+    "Voir th­ở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir th­ở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\xado\\u031b\\u0309-Tho\\u031b]",
+   "kind": "mask",
+   "texts": [
+    "Voir th­ở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir th­ở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\xad\\u1edf-Th\\u01a1]",
+   "kind": "mask",
+   "texts": [
+    "Voir th­ở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir th­ở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_never_ends_inside_the_marks_of_a_letter[th\\xad\\u1edf-Tho\\u031b]",
+   "kind": "mask",
+   "texts": [
+    "Voir th­ở."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir th­ở."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_that_ends_with_a_mark_is_found_alone",
+   "kind": "mask",
+   "texts": [
+    "Thơ et Thơ, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Thơ"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> et <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Thơ"
+    },
+    "spans": [
+     [
+      [
+       0,
+       4,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       8,
+       11,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
    "test": "test_detect_finds_a_name_again_after_an_emoji",
    "kind": "detect",
    "texts": [
@@ -10344,6 +10611,45 @@
      10
     ]
    ]
+  },
+  {
+   "value": "Thơ",
+   "text": "Thơ thở thở th­ở Thơ th­ở",
+   "matches": [
+    [
+     0,
+     4
+    ],
+    [
+     22,
+     25
+    ]
+   ]
+  },
+  {
+   "value": "Thơ",
+   "text": "thở Thơ th­ở",
+   "matches": [
+    [
+     6,
+     10
+    ]
+   ]
+  },
+  {
+   "value": "❤️ Zoé",
+   "text": "❤️ Zoé ❤️️ Zoé",
+   "matches": [
+    [
+     0,
+     6
+    ]
+   ]
+  },
+  {
+   "value": " -­ ",
+   "text": "a - b­ c",
+   "matches": []
   }
  ]
 }

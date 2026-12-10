@@ -132,6 +132,7 @@ const LETTER_OR_DIGIT = new RegExp(`^[${IGNORECASE.WORD}]`, 'u');
 const BREAK = '(?:\\x2d\\r?\\n|\\u{ad})?';
 const PARTS = new RegExp(`[${SPACE}\\x2d]+|[^${SPACE}\\x2d]+`, 'gu');
 const SEPARATORS = new RegExp(`^[${SPACE}\\x2d]+$`, 'u');
+const SEPARATOR_RUNS = new RegExp(`[${SPACE}\\x2d]+`, 'gu');
 const HYPHEN_BREAK = new RegExp(`^\\x2d[${SPACE}]+$`, 'u');
 const EDGES = new RegExp(`^[${SPACE}\\x2d]+|[${SPACE}\\x2d]+$`, 'gu');
 // engine._BROKEN: a hyphen and white space between two words, a word broken at a line end.
@@ -243,9 +244,9 @@ function buildPattern(value) {
 
 /**
  * Whether text.slice(start, end) is not part of a longer word (engine._whole): no letter or
- * digit before or after it, also past marks and soft hyphens, and no mark after its last
- * letter. A mark after a sign, such as the variation selector of an emoji, is not part of the
- * next word.
+ * digit before or after it, also past marks and soft hyphens, and no end inside the marks of
+ * a letter, whether its last character is the letter or one of its marks. A mark after a sign,
+ * such as the variation selector of an emoji, is not part of the next word.
  */
 function whole(text, start, end) {
   let before = start;
@@ -253,12 +254,14 @@ function whole(text, start, end) {
     before -= charBefore(text, before).length;
   }
   if (before > 0 && LETTER_OR_DIGIT.test(charBefore(text, before))) return false;
-  if (
-    end < text.length &&
-    MARK.test(charAt(text, end)) &&
-    LETTER_OR_DIGIT.test(charBefore(text, end))
-  ) {
-    return false;
+  if (end < text.length && MARK.test(charAt(text, end))) {
+    // The character that the marks at the end of the value belong to.
+    let base = end;
+    for (let char = charBefore(text, base); base > char.length && MARK.test(char); ) {
+      base -= char.length;
+      char = charBefore(text, base);
+    }
+    if (LETTER_OR_DIGIT.test(charBefore(text, base))) return false;
   }
   let after = end;
   while (after < text.length && INSIDE.test(charAt(text, after))) {
@@ -308,8 +311,12 @@ function valueSpans(text, values) {
   return spans;
 }
 
-/** The [start, end] in `text` of each place where the value is found, in order. */
+/**
+ * The [start, end] in `text` of each place where the value is found, in order. mask() searches
+ * no value without letters, but alone such a value would give an empty pattern.
+ */
 export function searchValue(value, text) {
+  if (!searched(value).replace(SEPARATOR_RUNS, '')) return [];
   const places = new Map();
   for (const [start, end] of valueSpans(text, new Map([[value, '']]))) {
     places.set(`${start},${end}`, [start, end]);

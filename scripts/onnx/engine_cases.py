@@ -88,6 +88,15 @@ PATTERN_VALUES = [
     ("i\u0307pek", "I\u0307pek \u0130pek i\u0307pek"),
     ("I\u0307pek", "i\u0307pek I\u0307pek \u0130pek"),
     ("\u1161라", "\U0001f642\u1161라 e\u0301 \U0001f642\u1161라"),
+    # A value that ends with a mark, before another mark of the same letter.
+    (
+        "Tho\u031b",
+        "Tho\u031b th\u1edf tho\u031b\u0309 th\u00ado\u031b\u0309 Th\u01a1 th\u00ad\u1edf",
+    ),
+    ("Th\u01a1", "tho\u031b\u0309 Tho\u031b th\u00ado\u031b\u0309"),
+    ("\u2764\ufe0f Zo\u00e9", "\u2764\ufe0f Zo\u00e9 \u2764\ufe0f\ufe0f Zo\u00e9"),
+    # A value without letters: nothing is found, and the search ends.
+    (" -\u00ad ", "a - b\u00ad c"),
 ]
 
 
