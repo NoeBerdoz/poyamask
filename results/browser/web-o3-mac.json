@@ -1,0 +1,32 @@
+{
+  "what": "Web O3 speed on an Apple silicon laptop: informative only, decides nothing (rules of docs/browser-detection.md, commit a827a6f)",
+  "machine": "an Apple silicon laptop, macOS 27.2.1, headless Chrome 158, ONNX Runtime Web 1.31.1 (WebAssembly, 4 threads), the page's ?bench=approved mode",
+  "order": "served student first, then the teacher, each in a fresh profile",
+  "load_average_1min_at_start": {
+    "student": 17.49,
+    "teacher": 7.3
+  },
+  "student": {
+    "record": "results/browser/browser-latency-mac-web-student.json",
+    "model_sha256": "45936eba2081f40a2ec3f82be0e50771ec35cfa7d3c718c37a89e53f42da4c61",
+    "p50_ms": 236.03249990940094,
+    "p95_ms": 366.08275001049054,
+    "page_memory_bytes": 504809145,
+    "peak_chrome_rss_bytes": 2217754624
+  },
+  "teacher": {
+    "record": "results/browser/browser-latency-mac-teacher-fp32.json",
+    "model_sha256": "cb5b446e6cc22f2653b8bb9a688f37b3a0efc9db5c58a24969a7e562f13f83f4",
+    "model_bytes": 1226300636,
+    "source_checkpoint_sha256": "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712",
+    "loads_in_browser": true,
+    "session_ms": 899.875,
+    "p50_ms": 352.43000000715256,
+    "p95_ms": 562.5987499713898,
+    "page_memory_bytes": 3308039501,
+    "peak_chrome_rss_bytes": 7341932544
+  },
+  "p95_ratio_student_over_teacher": 0.6506995439095931,
+  "two_thirds_limit_ms": 375.06583331425986,
+  "note": "peak_chrome_rss_bytes sums the resident memory of every Chrome process of the profile, sampled once a second; page_memory_bytes is performance.measureUserAgentSpecificMemory()"
+}
