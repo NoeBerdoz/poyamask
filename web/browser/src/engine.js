@@ -8,7 +8,7 @@
 import { S, W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
 import * as rules from './rules.js';
 import { CHUNK_OVERLAP, CHUNK_WORDS, ENGINE_WORD } from './shell.js';
-import { SPACE } from './unicode.js';
+import { IGNORECASE, MARKS, SPACE } from './unicode.js';
 
 const types = (labels, type) => Object.fromEntries(labels.map((label) => [label, type]));
 
@@ -69,7 +69,6 @@ export const MODEL_LABELS = [...new Set(Object.values(PLACEHOLDER_TYPES))]
 const caselessLabel = (label) =>
   [...label].map((char) => (char === '_' ? '_' : ci(`LETTER_${char.toLowerCase()}`))).join('');
 const LABELS = [...RULE_LABELS, ...MODEL_LABELS].map(caselessLabel).join('|');
-const WI = ci('WORD');
 const DI = ci('DIGIT');
 const SI = ci('SPACE');
 export const PLACEHOLDER_LIKE = new RegExp(
@@ -120,12 +119,102 @@ export async function find(text, predict, calls = { count: 0 }) {
   return spans;
 }
 
-const SPLIT_NAME = new RegExp(`[${SPACE}\\x2d]+`, 'u');
 const NAME_SEP = ci('NAME_SEP');
+// engine._JOINS_PREVIOUS: combining marks, and the vowels and final consonants of a Hangul
+// syllable written as separate jamo, belong to the character before them.
+const JOINS_PREVIOUS = new RegExp(`^[${MARKS}\\u{1161}-\\u{1175}\\u{11a8}-\\u{11c2}]`, 'u');
+const MARK = new RegExp(`^[${MARKS}]`, 'u');
+// engine._INSIDE: a mark or a soft hyphen goes on with the word it is in.
+const INSIDE = new RegExp(`^[${MARKS}\\u{ad}]`, 'u');
+// engine._LETTER_OR_DIGIT: Python's \w with re.IGNORECASE.
+const LETTER_OR_DIGIT = new RegExp(`^[${IGNORECASE.WORD}]`, 'u');
+// engine._BREAK: a hyphen at a line end or a soft hyphen may break a word of a value.
+const BREAK = '(?:\\x2d\\r?\\n|\\u{ad})?';
+const PARTS = new RegExp(`[${SPACE}\\x2d]+|[^${SPACE}\\x2d]+`, 'gu');
+const SEPARATORS = new RegExp(`^[${SPACE}\\x2d]+$`, 'u');
+const SEPARATOR_RUNS = new RegExp(`[${SPACE}\\x2d]+`, 'gu');
+const HYPHEN_BREAK = new RegExp(`^\\x2d[${SPACE}]+$`, 'u');
+const EDGES = new RegExp(`^[${SPACE}\\x2d]+|[${SPACE}\\x2d]+$`, 'gu');
+// engine._BROKEN: a hyphen and white space between two words, a word broken at a line end.
+const BROKEN = new RegExp(`(?<=[^${SPACE}\\x2d])\\x2d[${SPACE}]+(?=[^${SPACE}\\x2d])`, 'gu');
+
+/** The value as it is searched: in NFC, without soft hyphens (engine._searched). */
+const searched = (value) => value.normalize('NFC').replaceAll('\u00ad', '');
+
+/** The character that starts at this UTF-16 unit, and the one that ends just before it. */
+const charAt = (text, unit) => String.fromCodePoint(text.codePointAt(unit));
+function charBefore(text, unit) {
+  const low = text.charCodeAt(unit - 1);
+  const high = unit >= 2 ? text.charCodeAt(unit - 2) : 0;
+  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+  return pair ? text.slice(unit - 2, unit) : text[unit - 1];
+}
+
+/**
+ * An NFC copy of the text, and for each of its UTF-16 units the start and the end of the
+ * characters of `text` it comes from (null, null when the text is already in NFC).
+ *
+ * As engine._normalized: the text is cut before each character that does not join the
+ * previous one, and each piece is normalized alone. The characters that NFC leaves as they are
+ * at either end of a piece keep their own place, and the others map to all that is left of the
+ * piece. Python counts code points, so the ends are compared character by character.
+ */
+function normalized(text) {
+  const copy = text.normalize('NFC');
+  if (copy === text) return [text, null, null];
+  const cuts = [];
+  let unit = 0;
+  for (const char of text) {
+    if (unit === 0 || !JOINS_PREVIOUS.test(char)) cuts.push(unit);
+    unit += char.length;
+  }
+  cuts.push(text.length);
+  const pieces = [];
+  const starts = [];
+  const ends = [];
+  // Each UTF-16 unit of `chars`, which start at `from` in the text, maps to its own character.
+  const own = (chars, from) => {
+    let at = from;
+    for (const char of chars) {
+      for (let u = 0; u < char.length; u += 1) {
+        starts.push(at);
+        ends.push(at + char.length);
+      }
+      at += char.length;
+    }
+  };
+  for (let c = 0; c + 1 < cuts.length; c += 1) {
+    const [start, end] = [cuts[c], cuts[c + 1]];
+    const piece = text.slice(start, end);
+    const normal = piece.normalize('NFC');
+    pieces.push(normal);
+    if (normal === piece) {
+      own([...piece], start);
+      continue;
+    }
+    const from = [...piece];
+    const chars = [...normal];
+    const same = Math.min(from.length, chars.length);
+    let head = 0;
+    while (head < same && from[head] === chars[head]) head += 1;
+    let tail = 0;
+    while (tail < same - head && from.at(-1 - tail) === chars.at(-1 - tail)) tail += 1;
+    const headUnits = from.slice(0, head).join('').length;
+    const tailUnits = from.slice(from.length - tail).join('').length;
+    own(chars.slice(0, head), start);
+    const middle = chars.slice(head, chars.length - tail).join('').length;
+    for (let u = 0; u < middle; u += 1) {
+      starts.push(start + headUnits);
+      ends.push(end - tailUnits);
+    }
+    own(chars.slice(chars.length - tail), end - tailUnits);
+  }
+  return [pieces.join(''), starts, ends];
+}
 
 const patterns = new Map();
 
-/** Find a value of the model in the text, whole words only, ignoring the case. */
+/** Find the letters of a value in the text, ignoring the case (engine._pattern). */
 export function pattern(value) {
   let regex = patterns.get(value);
   if (regex === undefined) {
@@ -136,21 +225,110 @@ export function pattern(value) {
   return regex;
 }
 
+/** engine._pattern: the value as it is given, without its edges (see whole). */
 function buildPattern(value) {
-  const words = value
-    .split(SPLIT_NAME)
-    .filter(Boolean)
-    // Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
-    .map((word) => escape(word).replace(/[iIİı]/g, '[iIİı]'));
-  return new RegExp(`(?<!${WI})(?i:${words.join(`${NAME_SEP}+`)})(?!${WI})`, 'gu');
+  const parts = value.replaceAll('\u00ad', '').replace(EDGES, '').match(PARTS) ?? [];
+  const pattern = parts.flatMap((part) => {
+    if (!SEPARATORS.test(part)) {
+      return [...part].map(
+        (char, i) =>
+          (i && !JOINS_PREVIOUS.test(char) ? BREAK : '') +
+          // Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
+          escape(char).replace(/[iIİı]/g, '[iIİı]'),
+      );
+    }
+    return [HYPHEN_BREAK.test(part) ? `(?:${NAME_SEP}+|\\u{ad})?` : `${NAME_SEP}+`];
+  });
+  // The i flag of the whole regex, not a (?i:...) group: some V8 versions, Node 24's among
+  // them, compile part of a long modifier group without the i, and the page runs in any browser.
+  return new RegExp(pattern.join(''), 'giu');
 }
 
-function spansOf(text, patterns) {
-  const spans = rules.findAll(text).map((s) => [s.start, s.end, s.label]);
-  for (const [regex, label] of patterns.values()) {
-    for (const m of text.matchAll(regex)) spans.push([m.index, m.index + m[0].length, label]);
+/**
+ * Whether text.slice(start, end) is not part of a longer word (engine._whole): no letter or
+ * digit before or after it, also past marks and soft hyphens, and no end inside the marks of
+ * a letter, whether its last character is the letter or one of its marks. A mark after a sign,
+ * such as the variation selector of an emoji, is not part of the next word.
+ */
+function whole(text, start, end) {
+  let before = start;
+  while (before > 0 && INSIDE.test(charBefore(text, before))) {
+    before -= charBefore(text, before).length;
+  }
+  if (before > 0 && LETTER_OR_DIGIT.test(charBefore(text, before))) return false;
+  if (end < text.length && MARK.test(charAt(text, end))) {
+    // The character that the marks at the end of the value belong to.
+    let base = end;
+    for (let char = charBefore(text, base); base > char.length && MARK.test(char); ) {
+      base -= char.length;
+      char = charBefore(text, base);
+    }
+    if (LETTER_OR_DIGIT.test(charBefore(text, base))) return false;
+  }
+  let after = end;
+  while (after < text.length && INSIDE.test(charAt(text, after))) {
+    after += charAt(text, after).length;
+  }
+  return !(after < text.length && LETTER_OR_DIGIT.test(charAt(text, after)));
+}
+
+/** The [start, end] of each place where the regex finds a whole value (engine._whole_matches). */
+function wholeMatches(regex, text) {
+  const places = [];
+  let position = 0;
+  for (;;) {
+    regex.lastIndex = position;
+    const m = regex.exec(text);
+    if (m === null) return places;
+    const end = m.index + m[0].length;
+    if (whole(text, m.index, end)) {
+      places.push([m.index, end]);
+      position = end;
+    } else {
+      position = m.index + charAt(text, m.index).length;
+    }
+  }
+}
+
+/**
+ * The [start, end, label] of each value of `values` (value -> label) found in the text, with
+ * offsets in the original text (engine._spans_of).
+ */
+function valueSpans(text, values) {
+  const [copy, starts, ends] = normalized(text);
+  const spans = [];
+  for (const [value, label] of values) {
+    const form = searched(value);
+    for (const [start, end] of wholeMatches(pattern(form), copy)) {
+      if (starts === null) spans.push([start, end, label]);
+      else spans.push([starts[start], ends[end - 1], label]);
+    }
+    // The value and the text as they are written: NFC composes "I" and a combining dot into
+    // "İ", which no longer matches the "i" and dot of a value.
+    const written = value.replaceAll('\u00ad', '');
+    if (starts !== null || written !== form) {
+      for (const [start, end] of wholeMatches(pattern(written), text)) spans.push([start, end, label]);
+    }
   }
   return spans;
+}
+
+/**
+ * The [start, end] in `text` of each place where the value is found, in order. mask() searches
+ * no value without letters, but alone such a value would give an empty pattern.
+ */
+export function searchValue(value, text) {
+  if (!searched(value).replace(SEPARATOR_RUNS, '')) return [];
+  const places = new Map();
+  for (const [start, end] of valueSpans(text, new Map([[value, '']]))) {
+    places.set(`${start},${end}`, [start, end]);
+  }
+  return [...places.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+function spansOf(text, values) {
+  const spans = rules.findAll(text).map((s) => [s.start, s.end, s.label]);
+  return [...spans, ...valueSpans(text, values)];
 }
 
 /** Sort the spans and join the ones that overlap: a partly masked value is a leak. */
@@ -178,12 +356,12 @@ async function detectAll(texts, known, useModel, predict, calls) {
   // A value of an earlier message keeps its label.
   for (const [value, label] of known) values.set(value, label);
   // Searched elsewhere, a one-character value would match everywhere.
-  const patterns = new Map();
+  const searchedValues = new Map();
   for (const [value, label] of values) {
-    if (length(strip(value)) > 1 && hasWord(value)) patterns.set(value, [pattern(value), label]);
+    if (length(strip(searched(value))) > 1 && hasWord(value)) searchedValues.set(value, label);
   }
   return texts.map((text, t) =>
-    merge([...spansOf(text, patterns), ...found[t].map((s) => [s.start, s.end, s.label])]),
+    merge([...spansOf(text, searchedValues), ...found[t].map((s) => [s.start, s.end, s.label])]),
   );
 }
 
@@ -240,7 +418,12 @@ export async function mask(
   // the same value (`placeholders`, by keyValue) gets the first placeholder given to that
   // value, also when a mapping of an earlier version holds several. The mapping keeps the
   // form first seen, with its white space as one space, except for the types of EXACT_TYPES.
-  const keyValue = (label, value) => (EXACT_TYPES.has(label) ? value : sameValue(value));
+  // keyValue is engine._key and stored engine._stored: besides its white space, a value is
+  // the same in another Unicode form and when a hyphen at a line end or a soft hyphen breaks
+  // one of its words ("Mo- rand", as sameValue keeps "Mo-\nrand", is "Morand").
+  const stored = (label, value) => (EXACT_TYPES.has(label) ? value : sameValue(value));
+  const keyValue = (label, value) =>
+    EXACT_TYPES.has(label) ? value : sameValue(searched(value).replace(BROKEN, ''));
   const exact = new Map();
   const placeholders = new Map();
   for (const [token, value] of knownTokens) {
@@ -283,7 +466,7 @@ export async function mask(
         token = `<${label}_${count}>`;
         placeholders.set(k, token);
         exact.set(spelled, token);
-        mapping[token] = keyValue(label, value);
+        mapping[token] = stored(label, value);
       }
       const by = ruleSpans.some((r) => start < r.end && r.start < end) ? 'rule' : 'model';
       here.push({ start, end, label, placeholder: token, by });

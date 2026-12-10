@@ -78,6 +78,55 @@ test('the Python tests of a value split over two lines are among the replayed ca
   }
 });
 
+test('a known value is found where Python finds it, in any Unicode form', () => {
+  // engine_cases.py records engine._search_value: the search of a value in an NFC copy of
+  // the text, with offsets mapped back to the text (issue #197).
+  assert.ok(fixtures.patterns.some((row) => row.value === 'Té'));
+  for (const row of fixtures.patterns) {
+    const offsets = new Offsets(row.text);
+    const mine = engine
+      .searchValue(row.value, row.text)
+      .map(([start, end]) => [offsets.point(start), offsets.point(end)]);
+    assert.deepEqual(mine, row.matches, `${row.value} in ${JSON.stringify(row.text)}`);
+  }
+});
+
+test('the Python tests of a known value in another form are among the replayed calls', () => {
+  const names = new Set(
+    fixtures.cases.filter((c) => c.kind === 'mask' && !c.skipped).map((c) => c.test.split('[')[0]),
+  );
+  for (const name of [
+    'test_a_known_value_is_found_in_another_form',
+    'test_a_known_value_is_found_in_a_canonically_equivalent_form',
+    'test_marks_in_another_order_are_another_letter',
+    'test_a_value_first_found_broken_over_two_lines_is_found_joined',
+    'test_a_value_found_in_one_text_is_found_decomposed_in_another',
+    'test_the_end_of_an_ordinary_word_is_never_masked',
+    'test_a_two_letter_value_is_still_found_alone',
+    'test_an_ordinary_word_that_holds_a_known_value_stays_whole',
+    'test_a_known_value_next_to_punctuation_or_in_another_case',
+    'test_a_value_of_one_letter_in_another_form_is_not_searched',
+    'test_the_signs_next_to_a_known_value_stay_outside_it',
+    'test_a_known_value_is_found_in_its_case_that_nfc_would_change',
+    'test_a_value_never_ends_inside_the_marks_of_a_letter',
+    'test_a_value_that_ends_with_a_mark_is_found_alone',
+  ]) {
+    assert.ok(names.has(name), `${name} is not in engine-cases.json: run scripts/onnx/engine_cases.py`);
+  }
+});
+
+test('côté stays whole in both spellings with Té known, and the offsets are in the text', async () => {
+  const known = { '<PERSON_1>': 'Té' };
+  for (const text of ['c\u00f4t\u00e9', 'co\u0302te\u0301']) {
+    assert.deepEqual((await engine.mask([text], { known, useModel: false })).texts, [text]);
+  }
+  const text = '🙂 Zoe\u0301 Mo-\nrand';
+  const masked = await engine.mask([text], { known: { '<PERSON_1>': 'Zoé Morand' }, useModel: false });
+  assert.deepEqual(masked.texts, ['🙂 <PERSON_1>']);
+  const [span] = masked.spans[0];
+  assert.equal(text.slice(span.start, span.end), 'Zoe\u0301 Mo-\nrand');
+});
+
 test('a name split over two lines and on one line is one placeholder', async () => {
   const masked = await engine.mask(['Zoé\nMorand écrit. Zoé Morand répond.', 'Signé Zoé \tMorand'], {
     predict: finds(['PERSON', 'Zoé\nMorand'], ['PERSON', 'Zoé Morand']),
