@@ -92,16 +92,24 @@ def test_a_detected_span_around_an_issued_token_is_masked_on_both_later_turns(
         assert events["masked"]["history_turns"] == index
 
 
-def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):
+@pytest.mark.parametrize(
+    ("message", "hidden"),
+    [
+        ("Écris à Hans Müller.", "User: Écris à <PERSON_1>."),
+        # The variation selector of the emoji is a mark, but not part of the name after it.
+        ("\u2764\ufe0fHans Müller", "User: \u2764\ufe0f<PERSON_1>\n"),
+    ],
+)
+def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, llm, message, hidden):
     received, _ = llm
     # The model misses the name in the first message, and finds it in the second.
     monkeypatch.setattr(engine, "ask_model", lambda text: [])
-    _, first = post_message(api, "Écris à Hans Müller.")
-    assert received[0] == "Écris à Hans Müller."
+    _, first = post_message(api, message)
+    assert received[0] == message
     monkeypatch.setattr(engine, "ask_model", find_all(*NAMES))
     post_message(api, "Hans Müller habite où ?", conversation_id=first["read"]["conversation_id"])
     assert "Hans Müller" not in received[1]
-    assert "User: Écris à <PERSON_1>." in received[1]
+    assert hidden in received[1]
 
 
 def test_a_name_in_another_form_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):

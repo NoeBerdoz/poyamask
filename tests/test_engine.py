@@ -714,6 +714,46 @@ def test_a_known_value_next_to_punctuation_or_in_another_case(text, masked_text)
     assert masked.texts == [masked_text]
 
 
+@pytest.mark.parametrize(
+    ("known", "text", "masked_text", "found"),
+    [
+        # The variation selector of the heart is a mark, but it follows no letter: it is not
+        # part of the name after it.
+        ("Émile", "\u2764\ufe0fÉmile", "\u2764\ufe0f<PERSON_1>", "Émile"),
+        ("Émile", "Émile\u2764\ufe0f", "<PERSON_1>\u2764\ufe0f", "Émile"),
+        # A soft hyphen joins two parts of a word, but alone it does not go on with the word.
+        ("Marie", "Marie\u00ad.", "<PERSON_1>\u00ad.", "Marie"),
+        ("Marie", "\u00adMarie", "\u00ad<PERSON_1>", "Marie"),
+        # A value first found broken at a line end, then broken by a soft hyphen.
+        ("Zoé Mo- rand", "Zoé Mo\u00adrand", "<PERSON_1>", "Zoé Mo\u00adrand"),
+        # A Hangul vowel after an emoji, in a text that is not in NFC: the emoji stays outside.
+        ("\u1161라", "\U0001f642\u1161라 e\u0301", "\U0001f642<PERSON_1> e\u0301", "\u1161라"),
+    ],
+)
+def test_the_signs_next_to_a_known_value_stay_outside_it(known, text, masked_text, found):
+    masked = engine.mask([text], {"<PERSON_1>": known}, use_model=False)
+    assert masked.texts == [masked_text]
+    [span] = masked.spans[0]
+    assert text[span.start : span.end] == found
+
+
+def test_a_known_value_is_found_in_its_case_that_nfc_would_change():
+    """NFC writes "I" and a combining dot as "İ", which no longer matches the "i" and dot of
+    the value: the text as it is written still matches, ignoring the case."""
+    text = "Chez I\u0307pek."
+    masked = engine.mask([text], {"<PERSON_1>": "i\u0307pek"}, use_model=False)
+    assert masked.texts == ["Chez <PERSON_2>."]
+    assert masked.mapping == {"<PERSON_1>": "i\u0307pek", "<PERSON_2>": "I\u0307pek"}
+
+
+def test_detect_finds_a_name_again_after_an_emoji(model):
+    model(("PERSON", "Émile"))
+    assert engine.detect("Émile \u2764\ufe0fÉmile") == [
+        Span(0, 5, "PERSON"),
+        Span(8, 13, "PERSON"),
+    ]
+
+
 @pytest.mark.parametrize("value", ["e\u0301", "a\u0300", "\u00adà"])
 def test_a_value_of_one_letter_in_another_form_is_not_searched(value):
     """é written as two code points is still one letter: searched, it would match everywhere."""
