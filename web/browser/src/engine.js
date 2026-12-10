@@ -239,7 +239,9 @@ function buildPattern(value) {
     }
     return [HYPHEN_BREAK.test(part) ? `(?:${NAME_SEP}+|\\u{ad})?` : `${NAME_SEP}+`];
   });
-  return new RegExp(`(?i:${pattern.join('')})`, 'gu');
+  // The i flag of the whole regex, not a (?i:...) group: some V8 versions, Node 24's among
+  // them, compile part of a long modifier group without the i, and the page runs in any browser.
+  return new RegExp(pattern.join(''), 'giu');
 }
 
 /**
