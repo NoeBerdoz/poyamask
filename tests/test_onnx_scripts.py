@@ -16,12 +16,13 @@ def load_script(name: str):
     return module
 
 
-def small_model(path: Path, *, weight: float, trace: str) -> None:
+def small_model(path: Path, *, weight: float, trace: str, ir_version: int = 10, scope="a"):
     onnx = pytest.importorskip("onnx")
     from onnx import TensorProto, helper
 
     node = helper.make_node("Mul", ["x", "w"], ["y"])
     node.metadata_props.add(key="pkg.torch.onnx.stack_trace", value=trace)
+    node.metadata_props.add(key="pkg.torch.onnx.name_scopes", value=scope)
     graph = helper.make_graph(
         [node],
         "g",
@@ -29,19 +30,31 @@ def small_model(path: Path, *, weight: float, trace: str) -> None:
         [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])],
         [helper.make_tensor("w", TensorProto.FLOAT, [1], [weight])],
     )
-    model = helper.make_model(graph, producer_version=trace)
+    model = helper.make_model(graph, producer_version="2.15.0")
+    model.ir_version = ir_version
     onnx.save(model, str(path))
 
 
-def test_the_graph_digest_ignores_the_exporter_metadata(tmp_path):
+def test_the_digest_ignores_only_the_stack_traces(tmp_path):
     pytest.importorskip("onnx")
     digest = load_script("graph_digest").graph_digest
     small_model(tmp_path / "a.onnx", weight=2.0, trace="/home/a/export_student.py, line 140")
     small_model(tmp_path / "b.onnx", weight=2.0, trace="/Users/b/export_student.py, line 151")
     small_model(tmp_path / "c.onnx", weight=3.0, trace="/home/a/export_student.py, line 140")
+    small_model(tmp_path / "d.onnx", weight=2.0, trace="/home/a/export_student.py", scope="b")
     assert (tmp_path / "a.onnx").read_bytes() != (tmp_path / "b.onnx").read_bytes()
     assert digest(tmp_path / "a.onnx") == digest(tmp_path / "b.onnx")
     assert digest(tmp_path / "a.onnx") != digest(tmp_path / "c.onnx")
+    assert digest(tmp_path / "a.onnx") != digest(tmp_path / "d.onnx")
+
+
+def test_the_digest_covers_the_ir_version(tmp_path):
+    """A model that differs only in its IR version can load in one case and not the other."""
+    pytest.importorskip("onnx")
+    digest = load_script("graph_digest").graph_digest
+    small_model(tmp_path / "ir9.onnx", weight=2.0, trace="t", ir_version=9)
+    small_model(tmp_path / "ir100.onnx", weight=2.0, trace="t", ir_version=100)
+    assert digest(tmp_path / "ir9.onnx") != digest(tmp_path / "ir100.onnx")
 
 
 def test_bench_approved_pins_every_page_file(tmp_path):
