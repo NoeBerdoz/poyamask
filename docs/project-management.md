@@ -54,7 +54,7 @@ Keep "In progress" short: at most two cards per person.
 | v1 | Fine-tuned teacher, T2 and the 20 test prompts of O2 frozen | 2026-11-30 |
 | v2 | Distilled student and gold-label control | Around 2026-12-10 |
 | v3 | Quantized student | Around 2026-12-10 |
-| final | Final talk and report | Week 14 of the course plan, mid-December 2026, day to confirm |
+| final | Final talk and report | Talk on Monday 2026-12-14 at 08:56: 8 minutes, then 3 minutes of questions. Report deadline to confirm |
 
 ## Contribution flow
 
