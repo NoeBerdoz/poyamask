@@ -12,7 +12,11 @@ No score is computed.
 
 Usage:
     python scripts/onnx/latency.py <out.json> --onnx fp32=<file> --onnx int8=<file>
-        [--pytorch-fp32 <folder>] [--pytorch-int8 <folder>]
+        [--pytorch-fp32 <folder>] [--pytorch-int8 <folder>] [--graph-optimization basic]
+
+Each ONNX file uses the tokenizer.json next to it unless --tokenizer is given. With
+--graph-optimization basic, native ONNX Runtime runs the float path that ONNX Runtime Web
+runs (docs/browser-detection.md); the default is ONNX Runtime's `all`.
 """
 
 import argparse
@@ -23,6 +27,7 @@ import sys
 from pathlib import Path
 
 from pii_pseudonymizer.benchmark import THREADS, measure_latency, set_thread_variables
+from pii_pseudonymizer.results import sha256_file as file_sha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onnx_shell import OnnxStudent  # noqa: E402
@@ -52,6 +57,7 @@ def main() -> None:
     parser.add_argument("--tokenizer", type=Path, help="tokenizer.json (default: next to the file)")
     parser.add_argument("--pytorch-fp32", type=Path, help="unpacked fp32 checkpoint folder")
     parser.add_argument("--pytorch-int8", type=Path, help="the delivered int8 folder")
+    parser.add_argument("--graph-optimization", default="all", help="ONNX Runtime level")
     args = parser.parse_args()
     set_thread_variables(THREADS)
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -63,15 +69,27 @@ def main() -> None:
         "machine": f"{platform.system()} {platform.machine()}, not the reference laptop",
         "threads": THREADS,
         "texts": len(texts),
+        "graph_optimization": args.graph_optimization,
         "runs": {},
     }
     for item in args.onnx:
         name, path = item.split("=", 1)
         model = Path(path)
         tokenizer = args.tokenizer or model.parent / "tokenizer.json"
-        student = OnnxStudent(model, tokenizer, POLICY31, THRESHOLD, threads=THREADS)
+        student = OnnxStudent(
+            model,
+            tokenizer,
+            POLICY31,
+            THRESHOLD,
+            threads=THREADS,
+            graph_optimization=args.graph_optimization,
+        )
         latency = measure_latency(student.find, texts)
-        results["runs"][f"onnxruntime {name}"] = latency.__dict__
+        results["runs"][f"onnxruntime {name}"] = {
+            **latency.__dict__,
+            "runtime": f"onnxruntime {student.runtime_version}",
+            "model_sha256": file_sha256(model),
+        }
         print(name, latency)
 
     if args.pytorch_fp32 or args.pytorch_int8:
