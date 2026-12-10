@@ -20,14 +20,13 @@ import sys
 import unicodedata
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onnx_shell import _LETTER  # noqa: E402
+from pii_pseudonymizer.onnx_student import _LETTER
 
 # Under re.IGNORECASE, Python lowercases the character before it tests a class, and it
 # matches i with İ and ı, s with ſ, k with the Kelvin sign. JavaScript's i flag folds case
 # another way, so the page uses no i flag in these patterns: it uses the classes below,
 # which Python computes with the flag on. Each atom is one piece of an IGNORECASE pattern
-# of onnx_shell.py (GLINER_WORD), rules.py (_IBAN) or engine.py (_PLACEHOLDER_LIKE, _pattern).
+# of onnx_student.py (GLINER_WORD), rules.py (_IBAN) or engine.py (_PLACEHOLDER_LIKE, _pattern).
 IGNORECASE_ATOMS = {
     "WORD": r"\w",
     "SPACE": r"\s",
