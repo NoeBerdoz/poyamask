@@ -68,6 +68,50 @@ function chromePath() {
   return found;
 }
 
+// Chrome's child processes can still write to the profile for a moment after the kill, so
+// the profile is removed only once Chrome has exited, or after this limit, and with retries.
+const CHROME_EXIT_MS = 10_000;
+const REMOVE_RETRIES = { maxRetries: 10, retryDelay: 300 };
+
+/** Kill Chrome and wait for its exit event, at most `limitMs`. */
+export async function stopChrome(chrome, limitMs = CHROME_EXIT_MS) {
+  if (!chrome || chrome.exitCode !== null || chrome.signalCode !== null) return;
+  const exited = new Promise((done) => chrome.once('exit', done));
+  chrome.kill('SIGKILL');
+  let timer;
+  const late = new Promise((done) => {
+    timer = setTimeout(done, limitMs);
+  });
+  await Promise.race([exited, late]);
+  clearTimeout(timer);
+}
+
+/** A fixed system code such as ENOTEMPTY, never free text. */
+export function systemCode(error) {
+  const code = error?.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,40}$/.test(code) ? code : null;
+}
+
+/**
+ * Remove a temporary folder. A failure is a warning, not a parity failure: the record is
+ * already written, or another error is already failing the run. Returns whether it worked.
+ */
+export async function removeTemporary(path) {
+  try {
+    await rm(path, { recursive: true, force: true, ...REMOVE_RETRIES });
+    return true;
+  } catch (error) {
+    console.warn(`Warning: could not remove the temporary folder ${path} (${systemCode(error) ?? error?.name ?? 'error'}).`);
+    return false;
+  }
+}
+
+/** The line printed for an error that is not ours: its type and system code, never its message. */
+export function unexpectedFailure(error) {
+  const code = systemCode(error);
+  return `Parity failed (${error?.name ?? 'error'}${code ? `, ${code}` : ''})`;
+}
+
 const keyOf = ([start, end, label]) => `${start}:${end}:${label}`;
 
 /** Compare the browser's chunks with the native ones. Exact labelled spans; scores reported. */
@@ -187,8 +231,10 @@ async function main() {
     const exited = new Promise((_, fail) => chrome.on('exit', (code) => fail(new ParityError(`Chrome exited (${Number(code)})`))));
     const limit = Number(args['timeout-minutes']) * 60_000;
     const timeout = new Promise((_, fail) => setTimeout(() => fail(new ParityError('The page did not finish in time.')), limit).unref());
-    const posted = await Promise.race([outcome, exited, timeout]);
+    // The race still sees every rejection; these handlers only keep the losers, such as the
+    // exit caused by the kill below, from becoming unhandled rejections.
     for (const pending of [outcome, exited, timeout]) pending.catch(() => {});
+    const posted = await Promise.race([outcome, exited, timeout]);
     const result = compare(reference, posted.results);
     const ids = (set) => reference.texts.filter((text) => text.set === set).map((text) => text.id);
     const record = {
@@ -214,18 +260,18 @@ async function main() {
     await writeFile(args.out, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify({ span_agreement: record.span_agreement, max_abs_score_difference: result.maxDifference, ort_web: record.ort_web, chrome: version }, null, 2));
   } finally {
-    chrome?.kill('SIGKILL');
     server?.close();
-    await rm(folder, { recursive: true, force: true });
-    await rm(profile, { recursive: true, force: true });
+    await stopChrome(chrome);
+    await removeTemporary(folder);
+    await removeTemporary(profile);
   }
 }
 
 main().catch((error) => {
   // Only our own fixed messages are printed: an exception raised while T2-dev is processed
-  // could quote a text, so anything else gives its error type only.
+  // could quote a text, so anything else gives its error type and system code only.
   if (error instanceof Refused) console.error(`Parity refused: ${error.message}`);
   else if (error instanceof ParityError) console.error(`Parity failed: ${error.message}`);
-  else console.error(`Parity failed (${error?.name ?? 'error'})`);
+  else console.error(unexpectedFailure(error));
   process.exitCode = 1;
 });
