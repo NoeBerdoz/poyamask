@@ -101,3 +101,26 @@ def test_latency_texts_follow_the_ids_and_need_the_frozen_t2_dev(tmp_path, monke
     monkeypatch.setattr(latency, "T2_DEV_SHA256", "0" * 64)
     with pytest.raises(ValueError, match="not the frozen T2-dev"):
         latency.latency_texts()
+
+
+def test_the_web_o3_rule_uses_the_exact_p95_and_equality_passes():
+    rule = load_script("web_o3_verdict")
+    assert rule.verdict(200.0, 300.0)["verdict"] == "PASS"
+    assert rule.verdict(200.00000000000003, 300.0)["verdict"] == "FAIL"
+    assert rule.verdict(366.08275001049054, 562.5987499713898)["verdict"] == "PASS"
+
+
+def test_the_web_o3_checks_refuse_an_invalid_browser_record():
+    rule = load_script("web_o3_verdict")
+    good = {
+        "sha256": "s",
+        "crossOriginIsolated": True,
+        "threads": 4,
+        "ort": "1.31.1",
+        "calls": 300,
+        "texts": 30,
+    }
+    assert rule.check_browser(good, "s") == []
+    assert rule.check_browser({**good, "threads": 1}, "s") == ["threads is 1, expected 4"]
+    assert rule.check_browser(good, "other")
+    assert rule.check_browser({"error": "out of memory"}, "s")
