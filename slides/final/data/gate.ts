@@ -97,6 +97,18 @@ export const WEB_DUEL = {
   to: 2,
 }
 
+// What the site serves now: the site was published again on 10 December 2026 by Actions run
+// 48651436770 (main 82c0c8e), to ship a fix of the masking of earlier chat turns
+// (NoeBerdoz/poyamask#197). Hosting release message "pii-student-web v5", archive SHA-256
+// 4628a111a99a4adc288f43f7f869b73a57e7dddc1879bc449c0341abaa177cae, with the same model.onnx
+// (45936eba..., 149,531,376 bytes) as before. The web gate of that run scored the new archive and
+// the previous one in the same job: 952/1080 each (12019/12688 characters), and Chrome agreed
+// with native ONNX Runtime on 105/105 texts. So WEB_DUEL's counts still hold for the served file.
+// https://poyamask.web.app/src/approved.js, read on 10 December 2026, names this archive. The
+// three file sizes data/web.ts MODEL_BYTES sums (model.onnx, tokenizer.json, labels.json) match
+// this release; the site also serves a separately pinned tokenizer_config.json.
+export const WEB_RELEASE = { run: '48651436770', version: 5, archive: '4628a111' }
+
 // The weaker model (teacher v1 after one epoch) against the champion in the same job: Actions
 // run 48320036911, 9 December 2026, on main 4e68d25, scenario degraded-epoch-1, MLflow run
 // ab4dbbc8dcfb4b81a2faf782f45f259f. demo-gate-evidence/gate.log of that run:

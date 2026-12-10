@@ -6,9 +6,9 @@
 // web/live/browser-api.js): the prompt, the answer, the values and their placeholders are what
 // the real app shows for this prompt; most other interface text is drawn as lines.
 //
-// The replay shows no masking time, CPU or memory figure: we have no browser measurement of the
-// model file the site serves (results/browser/browser-latency.json timed an earlier prototype
-// file, student-int8.onnx, cf2c7bcb..., not the weight-only file of web/browser/src/approved.js).
+// The replay shows no masking time, CPU or memory figure: it is a replay, not a measurement. The
+// model file the site serves was timed in Chrome on the reference laptop (data/latency.ts,
+// WEB_REFERENCE); the notes of pages/02-demo.md give that result.
 
 // ---------- the prompt and the answer ----------
 

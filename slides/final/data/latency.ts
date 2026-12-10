@@ -51,3 +51,24 @@ export const REFERENCE_P95_LIMIT = 345.75 // 2/3 of the teacher's p95
 export const REFERENCE_SPEEDUP = '1.7' // at p95
 export const REFERENCE_SPEEDUP_P50 = '1.85'
 export const REFERENCE_O3_SPEED_PASS = true // o3-reference-timing.json:262
+
+// The web app on the reference laptop, in the browser: the O3 speed rule applied to the file the
+// site serves. docs/browser-detection.md:434, "Web O3 speed on the reference laptop, in the
+// browser" (rule committed before the measurement, docs/browser-detection.md:386). Measured on
+// 10 December 2026 in Chrome 159 (Chromium) on the i5-1130G7, ONNX Runtime Web 1.31.1,
+// WebAssembly, 4 threads, the same 30 texts, 5 warm-up calls, 300 timed calls each.
+//   results/browser/browser-latency-i5-1130G7-web-student-2.json:1, served web student
+//     (model.onnx 45936eba...), "p95_ms":587.375999999966
+//   results/browser/browser-latency-i5-1130G7-teacher-fp32.json:1, the 32-bit teacher exported
+//     to ONNX, "p95_ms":1535.9377499998313
+// Limit 2/3 x 1,535.94 = 1,023.96 ms. Ratio 587.38 / 1,535.94 = 0.38: passed. This does not
+// change the official O3 verdict, which is the PyTorch timing above (REFERENCE).
+export const WEB_REFERENCE = {
+  browser: 'Chrome 159',
+  engine: 'ONNX Runtime Web 1.31.1',
+  studentP95: 587.38, // browser-latency-i5-1130G7-web-student-2.json:1
+  teacherP95: 1535.94, // browser-latency-i5-1130G7-teacher-fp32.json:1
+  limit: 1023.96, // 2/3 of the teacher's p95
+  ratio: '0.38',
+  pass: true, // docs/browser-detection.md:434 "PASS"
+}

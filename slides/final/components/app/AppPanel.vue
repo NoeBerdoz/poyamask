@@ -3,7 +3,7 @@
 // (web/index.html, Masking and Pilot). What stays as text: each value found, in red, and the
 // placeholder sent in its place, and how it was found (model or rule). The titles and the whole
 // Pilot section are abstract lines: the replay shows no masking time, CPU or memory figure,
-// because we have no browser measurement of the model file the site serves (./sim.ts).
+// because it is a replay, not a measurement (./sim.ts).
 // Pure display: AppDemo.vue passes the state.
 import type { Val } from './sim'
 
