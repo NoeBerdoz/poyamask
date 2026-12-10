@@ -14,12 +14,12 @@
 //     --reference .pipeline/web/native-reference.json --out .pipeline/web/browser-parity.json
 //     [--chrome <path>] [--threads 4] [--timeout-minutes 40]
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { checkedTokenizerConfig, Refused, unpackArchive } from '../../hosting.mjs';
@@ -86,10 +86,17 @@ export async function stopChrome(chrome, limitMs = CHROME_EXIT_MS) {
   clearTimeout(timer);
 }
 
-/** A fixed system code such as ENOTEMPTY, never free text. */
+// The file system and process codes this script can meet. Any other code is left out: a
+// code is a string set by whoever raised the error, so only known ones are printed.
+const SYSTEM_CODES = new Set([
+  'ENOTEMPTY', 'EBUSY', 'EPERM', 'EACCES', 'ENOENT', 'EEXIST', 'EMFILE', 'ENFILE', 'ENOSPC',
+  'EIO', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'EADDRINUSE',
+]);
+
+/** A known system code such as ENOTEMPTY, or null. */
 export function systemCode(error) {
   const code = error?.code;
-  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,40}$/.test(code) ? code : null;
+  return typeof code === 'string' && SYSTEM_CODES.has(code) ? code : null;
 }
 
 /**
@@ -267,7 +274,17 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+// Run only when executed directly, so that importing the helpers does not start a parity.
+function executedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (executedDirectly()) main().catch((error) => {
   // Only our own fixed messages are printed: an exception raised while T2-dev is processed
   // could quote a text, so anything else gives its error type and system code only.
   if (error instanceof Refused) console.error(`Parity refused: ${error.message}`);
