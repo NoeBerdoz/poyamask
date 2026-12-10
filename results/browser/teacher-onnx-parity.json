@@ -1,6 +1,9 @@
 {
   "threshold": 0.4,
   "prompts": "POLICY31",
+  "onnx_sha256": "cb5b446e6cc22f2653b8bb9a688f37b3a0efc9db5c58a24969a7e562f13f83f4",
+  "onnx_digest": "1e851bef76a50490634fe90aed6362fb08108a528c93d6621e7f2905d5231663",
+  "source_archive_sha256": "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712",
   "fp32": [
     {
       "text": "short-en",

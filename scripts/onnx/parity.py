@@ -21,6 +21,10 @@ T2-final or the holdout.
 Usage:
     python scripts/onnx/parity.py <fp32 checkpoint folder> <student-fp32.onnx> <out.json>
         [--int8 <student-int8.onnx> --int8-folder models/student/student-distilled-int8]
+        [--source-archive <the model.tar.gz the folder was unpacked from>]
+
+The record names the ONNX file it checked (SHA-256 and graph_digest.py digest) and, with
+--source-archive, the SHA-256 of the checkpoint archive.
 """
 
 import argparse
@@ -242,6 +246,7 @@ def main() -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--int8", type=Path, help="an int8 ONNX file to compare")
     parser.add_argument("--int8-folder", type=Path, help="the delivered PyTorch int8 folder")
+    parser.add_argument("--source-archive", type=Path, help="the checkpoint's model.tar.gz")
     args = parser.parse_args()
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
@@ -255,7 +260,18 @@ def main() -> None:
     recorder = Recorder(detector.model)
     student = OnnxStudent(args.fp32_onnx, tokenizer, POLICY31, THRESHOLD)
     rows = [compare_fp32(name, text, detector, recorder, student) for name, text in texts.items()]
-    result = {"threshold": THRESHOLD, "prompts": "POLICY31", "fp32": rows}
+    from graph_digest import graph_digest
+
+    from pii_pseudonymizer.results import sha256_file
+
+    result = {
+        "threshold": THRESHOLD,
+        "prompts": "POLICY31",
+        "onnx_sha256": sha256_file(args.fp32_onnx),
+        "onnx_digest": graph_digest(args.fp32_onnx),
+        "source_archive_sha256": sha256_file(args.source_archive) if args.source_archive else None,
+        "fp32": rows,
+    }
     fp32_spans = {name: set(key(python_spans(detector, text))) for name, text in texts.items()}
 
     if args.int8:

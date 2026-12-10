@@ -48,6 +48,7 @@ from pii_pseudonymizer.student import TEACHER_SHA256, extract_checkpoint
 from pii_pseudonymizer.teacher_labels import POLICY31
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from graph_digest import graph_digest  # noqa: E402
 from onnx_shell import Prompt  # noqa: E402
 
 OPSET = 18
@@ -189,6 +190,9 @@ def export_teacher(archive: Path, out_dir: Path) -> dict:
         "model_file": TEACHER_MODEL_FILE,
         "model_bytes": (out_dir / TEACHER_MODEL_FILE).stat().st_size,
         "model_sha256": file_sha256(out_dir / TEACHER_MODEL_FILE),
+        # The SHA-256 of the model without its stack traces (graph_digest.py), which does not
+        # depend on the folder the export ran from.
+        "model_digest": graph_digest(out_dir / TEACHER_MODEL_FILE),
         "tokenizer_sha256": file_sha256(out_dir / "tokenizer.json"),
         "tokenizer_config_sha256": file_sha256(out_dir / "tokenizer_config.json"),
         "labels_sha256": file_sha256(out_dir / "labels.json"),
