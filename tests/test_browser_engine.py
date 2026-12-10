@@ -16,10 +16,11 @@ def test_the_browser_engine_gives_the_same_placeholders_when_node_is_available()
     node = shutil.which("node")
     if not node:
         pytest.skip("needs node")
-    # The browser engine uses RegExp modifiers, (?i:...), which older Node versions lack.
-    probe = subprocess.run([node, "-e", "new RegExp('(?i:a)', 'u')"], capture_output=True)
+    # The browser engine's regular expressions use lookbehind and Unicode property escapes
+    # with the u flag, which very old Node versions lack.
+    probe = subprocess.run([node, "-e", r"/(?<!\p{L})a/giu"], capture_output=True)
     if probe.returncode:
-        pytest.skip("needs a Node version with RegExp modifiers")
+        pytest.skip("needs a Node version with RegExp lookbehind and Unicode property escapes")
     test = Path(__file__).resolve().parents[1] / "web/test/engine.test.mjs"
     result = subprocess.run(
         [node, "--test", str(test)], capture_output=True, text=True, check=False
