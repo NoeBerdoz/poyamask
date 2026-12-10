@@ -8,7 +8,7 @@
 import { S, W, ci, escape, hasWord, length, lstrip, rstrip, strip } from './pyre.js';
 import * as rules from './rules.js';
 import { CHUNK_OVERLAP, CHUNK_WORDS, ENGINE_WORD } from './shell.js';
-import { SPACE } from './unicode.js';
+import { IGNORECASE, MARKS, SPACE } from './unicode.js';
 
 const types = (labels, type) => Object.fromEntries(labels.map((label) => [label, type]));
 
@@ -120,8 +120,55 @@ export async function find(text, predict, calls = { count: 0 }) {
   return spans;
 }
 
-const SPLIT_NAME = new RegExp(`[${SPACE}\\x2d]+`, 'u');
 const NAME_SEP = ci('NAME_SEP');
+// engine._JOINS_PREVIOUS: combining marks, and the vowels and final consonants of a Hangul
+// syllable written as separate jamo, belong to the character before them.
+const JOINS_PREVIOUS = new RegExp(`^[${MARKS}\\u{1161}-\\u{1175}\\u{11a8}-\\u{11c2}]`, 'u');
+// engine._IN_WORD with re.IGNORECASE: a letter, a digit, a mark or a soft hyphen goes on with
+// the word next to it. Python's IGNORECASE adds nothing to the marks and the soft hyphen.
+const IN_WORD = `[${IGNORECASE.WORD}${MARKS}\\u{ad}]`;
+// engine._BREAK: a hyphen at a line end or a soft hyphen may break a word of a value.
+const BREAK = '(?:\\x2d\\r?\\n|\\u{ad})?';
+const PARTS = new RegExp(`[${SPACE}\\x2d]+|[^${SPACE}\\x2d]+`, 'gu');
+const SEPARATORS = new RegExp(`^[${SPACE}\\x2d]+$`, 'u');
+const HYPHEN_BREAK = new RegExp(`^\\x2d[${SPACE}]+$`, 'u');
+const EDGES = new RegExp(`^[${SPACE}\\x2d]+|[${SPACE}\\x2d]+$`, 'gu');
+// engine._BROKEN: a hyphen and white space between two words, a word broken at a line end.
+const BROKEN = new RegExp(`(?<=[^${SPACE}\\x2d])\\x2d[${SPACE}]+(?=[^${SPACE}\\x2d])`, 'gu');
+
+/** The value as it is searched: in NFC, without soft hyphens (engine._searched). */
+const searched = (value) => value.normalize('NFC').replaceAll('\u00ad', '');
+
+/**
+ * An NFC copy of the text, and for each of its UTF-16 units the start and the end of the
+ * characters of `text` it comes from (null, null when the text is already in NFC).
+ *
+ * As engine._normalized: the text is cut before each character that does not join the
+ * previous one, and each piece is normalized alone.
+ */
+function normalized(text) {
+  const copy = text.normalize('NFC');
+  if (copy === text) return [text, null, null];
+  const cuts = [];
+  let unit = 0;
+  for (const char of text) {
+    if (unit === 0 || !JOINS_PREVIOUS.test(char)) cuts.push(unit);
+    unit += char.length;
+  }
+  cuts.push(text.length);
+  const pieces = [];
+  const starts = [];
+  const ends = [];
+  for (let c = 0; c + 1 < cuts.length; c += 1) {
+    const piece = text.slice(cuts[c], cuts[c + 1]).normalize('NFC');
+    pieces.push(piece);
+    for (let u = 0; u < piece.length; u += 1) {
+      starts.push(cuts[c]);
+      ends.push(cuts[c + 1]);
+    }
+  }
+  return [pieces.join(''), starts, ends];
+}
 
 const patterns = new Map();
 
@@ -136,21 +183,47 @@ export function pattern(value) {
   return regex;
 }
 
+/** engine._pattern, for the NFC copy of a text (see normalized). */
 function buildPattern(value) {
-  const words = value
-    .split(SPLIT_NAME)
-    .filter(Boolean)
-    // Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
-    .map((word) => escape(word).replace(/[iIİı]/g, '[iIİı]'));
-  return new RegExp(`(?<!${WI})(?i:${words.join(`${NAME_SEP}+`)})(?!${WI})`, 'gu');
+  const parts = searched(value).replace(EDGES, '').match(PARTS) ?? [];
+  const pattern = parts.flatMap((part) => {
+    if (SEPARATORS.test(part)) return [HYPHEN_BREAK.test(part) ? `${NAME_SEP}*` : `${NAME_SEP}+`];
+    return [...part].map(
+      (char, i) =>
+        (i && !JOINS_PREVIOUS.test(char) ? BREAK : '') +
+        // Python matches i, I, İ and ı together under re.IGNORECASE; JavaScript's i does not.
+        escape(char).replace(/[iIİı]/g, '[iIİı]'),
+    );
+  });
+  // As in Python, the character before the value is checked after the value's first one.
+  const [first, ...rest] = pattern;
+  return new RegExp(
+    `(?i:${first})(?<!${IN_WORD}[^])(?i:${rest.join('')})(?!${IN_WORD})`,
+    'gu',
+  );
 }
+
+/** The [start, end, label] of each value of `patterns` found in the text (engine._spans_of). */
+function valueSpans(text, patterns) {
+  const [copy, starts, ends] = normalized(text);
+  const spans = [];
+  for (const [regex, label] of patterns.values()) {
+    for (const m of copy.matchAll(regex)) {
+      const end = m.index + m[0].length;
+      if (starts === null) spans.push([m.index, end, label]);
+      else spans.push([starts[m.index], ends[end - 1], label]);
+    }
+  }
+  return spans;
+}
+
+/** The [start, end] in `text` of each place where the value is found (engine._search_value). */
+export const searchValue = (value, text) =>
+  valueSpans(text, new Map([[value, [pattern(value), '']]])).map(([start, end]) => [start, end]);
 
 function spansOf(text, patterns) {
   const spans = rules.findAll(text).map((s) => [s.start, s.end, s.label]);
-  for (const [regex, label] of patterns.values()) {
-    for (const m of text.matchAll(regex)) spans.push([m.index, m.index + m[0].length, label]);
-  }
-  return spans;
+  return [...spans, ...valueSpans(text, patterns)];
 }
 
 /** Sort the spans and join the ones that overlap: a partly masked value is a leak. */
@@ -180,7 +253,9 @@ async function detectAll(texts, known, useModel, predict, calls) {
   // Searched elsewhere, a one-character value would match everywhere.
   const patterns = new Map();
   for (const [value, label] of values) {
-    if (length(strip(value)) > 1 && hasWord(value)) patterns.set(value, [pattern(value), label]);
+    if (length(strip(searched(value))) > 1 && hasWord(value)) {
+      patterns.set(value, [pattern(value), label]);
+    }
   }
   return texts.map((text, t) =>
     merge([...spansOf(text, patterns), ...found[t].map((s) => [s.start, s.end, s.label])]),
@@ -240,7 +315,12 @@ export async function mask(
   // the same value (`placeholders`, by keyValue) gets the first placeholder given to that
   // value, also when a mapping of an earlier version holds several. The mapping keeps the
   // form first seen, with its white space as one space, except for the types of EXACT_TYPES.
-  const keyValue = (label, value) => (EXACT_TYPES.has(label) ? value : sameValue(value));
+  // keyValue is engine._key and stored engine._stored: besides its white space, a value is
+  // the same in another Unicode form and when a hyphen at a line end or a soft hyphen breaks
+  // one of its words ("Mo- rand", as sameValue keeps "Mo-\nrand", is "Morand").
+  const stored = (label, value) => (EXACT_TYPES.has(label) ? value : sameValue(value));
+  const keyValue = (label, value) =>
+    EXACT_TYPES.has(label) ? value : sameValue(searched(value).replace(BROKEN, ''));
   const exact = new Map();
   const placeholders = new Map();
   for (const [token, value] of knownTokens) {
@@ -283,7 +363,7 @@ export async function mask(
         token = `<${label}_${count}>`;
         placeholders.set(k, token);
         exact.set(spelled, token);
-        mapping[token] = keyValue(label, value);
+        mapping[token] = stored(label, value);
       }
       const by = ruleSpans.some((r) => start < r.end && r.start < end) ? 'rule' : 'model';
       here.push({ start, end, label, placeholder: token, by });

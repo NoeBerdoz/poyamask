@@ -14,7 +14,8 @@ Two parts, written to one JSON file:
   dotted and dotless i, the long s, emoji, joiners, combining marks, the whitespace that
   Python and JavaScript see differently. For each one it records the spans of
   rules.find_all, the words of the engine's and GLiNER2's word patterns, the placeholders
-  that restore() recognizes, and the matches of engine._pattern for a few values.
+  that restore() recognizes, and where engine._search_value finds a few values (the search
+  of a known value: in an NFC copy of the text, with offsets mapped back to the text).
 
 Offsets are in code points, as Python counts them.
 
@@ -65,6 +66,20 @@ PATTERN_VALUES = [
     ("σας", "ΣΑΣ, σας, σαΣ"),
     ("Zoë", "zoë ZOË Zoë"),
     ("a.b+c", "a.b+c axb+c"),
+    # Issue #197: other Unicode forms, words broken at a line end, marks at the edges.
+    (
+        "Zoé Morand",
+        "Zoe\u0301 Morand, Zoé Mo-\nrand, Zoé Mo-\r\nrand, Zoé Mor\u00adand, 🙂Zoe\u0301",
+    ),
+    ("Zoé Mo- rand", "Zoé Morand, ZOE\u0301 MO-\nRAND, Zoé Mo rand, Zoé Mo-rand"),
+    ("Nguy\u1ec5n", "Nguy\u00ea\u0303n Nguye\u0302\u0303n Nguye\u0303\u0302n NGUY\u1ec4N"),
+    ("Té", "Té c\u00f4t\u00e9 co\u0302te\u0301 co\u0331te\u0301 te\u0301\u0331 Te\u0301 T\u00adé"),
+    (
+        "Marie",
+        "Mariette marie\u0301 Marie\u0331 Mari\u00adette Marie\u00adtte Mari-\nette Ma-\nrie.",
+    ),
+    ("\u1112\u1161\u11ab", "\ud55c \u1112\u1161\u11ab \u1112\u1161\u11ab\u1100\u1173\u11af"),
+    ("\u212bngstr\u00f6m", "\u00c5ngstro\u0308m A\u030angstr\u00f6m"),
 ]
 
 
@@ -101,7 +116,7 @@ def corpus() -> list[dict]:
         {
             "value": value,
             "text": text,
-            "matches": [[m.start(), m.end()] for m in engine._pattern(value).finditer(text)],
+            "matches": [list(match) for match in engine._search_value(value, text)],
         }
         for value, text in PATTERN_VALUES
     ]

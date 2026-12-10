@@ -6124,6 +6124,1208 @@
    }
   },
   {
+   "test": "test_a_known_value_is_found_in_another_form[Zoe\\u0301 Morand]",
+   "kind": "mask",
+   "texts": [
+    "🙂 Lettre de Zoé Morand, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂 Lettre de <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       12,
+       23,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_another_form[Zo\\xe9 Mo-\\nrand]",
+   "kind": "mask",
+   "texts": [
+    "🙂 Lettre de Zoé Mo-\nrand, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂 Lettre de <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       12,
+       24,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_another_form[Zo\\xe9 Mo-\\r\\nrand]",
+   "kind": "mask",
+   "texts": [
+    "🙂 Lettre de Zoé Mo-\r\nrand, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂 Lettre de <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       12,
+       25,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_another_form[Zo\\xe9 Mor\\xadand]",
+   "kind": "mask",
+   "texts": [
+    "🙂 Lettre de Zoé Mor­and, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂 Lettre de <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       12,
+       23,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_another_form[Zoe\\u0301 Mo-\\nrand]",
+   "kind": "mask",
+   "texts": [
+    "🙂 Lettre de Zoé Mo-\nrand, merci."
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Morand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂 Lettre de <PERSON_1>, merci."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       12,
+       25,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_a_canonically_equivalent_form[Nguy\\u1ec5n-Nguy\\xea\\u0303n]",
+   "kind": "mask",
+   "texts": [
+    "Chez Nguyễn."
+   ],
+   "known": {
+    "<PERSON_1>": "Nguyễn"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Chez <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Nguyễn"
+    },
+    "spans": [
+     [
+      [
+       5,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_a_canonically_equivalent_form[Nguy\\xea\\u0303n-Nguy\\u1ec5n]",
+   "kind": "mask",
+   "texts": [
+    "Chez Nguyễn."
+   ],
+   "known": {
+    "<PERSON_1>": "Nguyễn"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Chez <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Nguyễn"
+    },
+    "spans": [
+     [
+      [
+       5,
+       11,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_a_canonically_equivalent_form[Nguy\\u1ec5n-Nguye\\u0302\\u0303n]",
+   "kind": "mask",
+   "texts": [
+    "Chez Nguyễn."
+   ],
+   "known": {
+    "<PERSON_1>": "Nguyễn"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Chez <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Nguyễn"
+    },
+    "spans": [
+     [
+      [
+       5,
+       13,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_marks_in_another_order_are_another_letter",
+   "kind": "mask",
+   "texts": [
+    "Chez Nguyẽ̂n."
+   ],
+   "known": {
+    "<PERSON_1>": "Nguyễn"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Chez Nguyẽ̂n."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Nguyễn"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_first_found_broken_over_two_lines_is_found_joined",
+   "kind": "mask",
+   "texts": [
+    "Lettre de Zoé Mo-\nrand"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Lettre de Zoé Mo-\nrand",
+     "spans": [
+      [
+       10,
+       22,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Lettre de <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Mo- rand"
+    },
+    "spans": [
+     [
+      [
+       10,
+       22,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 1,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_first_found_broken_over_two_lines_is_found_joined",
+   "kind": "mask",
+   "texts": [
+    "Et Zoé Morand ?",
+    "Zoé Mo-\nrand",
+    "Zoé Mo-rand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Mo- rand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Et <PERSON_1> ?",
+     "<PERSON_1>",
+     "<PERSON_2>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Mo- rand",
+     "<PERSON_2>": "Zoé Mo-rand"
+    },
+    "spans": [
+     [
+      [
+       3,
+       13,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       12,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       0,
+       11,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_found_in_one_text_is_found_decomposed_in_another",
+   "kind": "mask",
+   "texts": [
+    "Zoé Morand écrit.",
+    "Signé Zoé Mo-\nrand"
+   ],
+   "known": {},
+   "reserved": [],
+   "use_model": true,
+   "keep_issued": false,
+   "chunks": [
+    {
+     "chunk": "Zoé Morand écrit.",
+     "spans": [
+      [
+       0,
+       10,
+       "PERSON"
+      ]
+     ]
+    },
+    {
+     "chunk": "Signé Zoé Mo-\nrand",
+     "spans": []
+    }
+   ],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1> écrit.",
+     "Signé <PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Morand"
+    },
+    "spans": [
+     [
+      [
+       0,
+       10,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ],
+     [
+      [
+       6,
+       19,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 2,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_end_of_an_ordinary_word_is_never_masked[c\\xf4t\\xe9]",
+   "kind": "mask",
+   "texts": [
+    "côté"
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "côté"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_end_of_an_ordinary_word_is_never_masked[co\\u0302te\\u0301]",
+   "kind": "mask",
+   "texts": [
+    "côté"
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "côté"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_end_of_an_ordinary_word_is_never_masked[co\\u0331te\\u0301]",
+   "kind": "mask",
+   "texts": [
+    "co̱té"
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "co̱té"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_end_of_an_ordinary_word_is_never_masked[C\\xd4T\\xc9 et co\\u0302te\\u0301s]",
+   "kind": "mask",
+   "texts": [
+    "CÔTÉ et côtés"
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "CÔTÉ et côtés"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_end_of_an_ordinary_word_is_never_masked[te\\u0301\\u0331]",
+   "kind": "mask",
+   "texts": [
+    "té̱"
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "té̱"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_two_letter_value_is_still_found_alone",
+   "kind": "mask",
+   "texts": [
+    "Té, Té et côté."
+   ],
+   "known": {
+    "<PERSON_1>": "Té"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>, <PERSON_1> et côté."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Té"
+    },
+    "spans": [
+     [
+      [
+       0,
+       2,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       4,
+       7,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Mariette]",
+   "kind": "mask",
+   "texts": [
+    "Voir Mariette demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Mariette demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[mari\\xe9]",
+   "kind": "mask",
+   "texts": [
+    "Voir marié demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir marié demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[marie\\u0301]",
+   "kind": "mask",
+   "texts": [
+    "Voir marié demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir marié demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Marie\\u0331]",
+   "kind": "mask",
+   "texts": [
+    "Voir Marie̱ demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Marie̱ demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[AnnaMarie]",
+   "kind": "mask",
+   "texts": [
+    "Voir AnnaMarie demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir AnnaMarie demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Mari\\xadette]",
+   "kind": "mask",
+   "texts": [
+    "Voir Mari­ette demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Mari­ette demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Marie\\xadtte]",
+   "kind": "mask",
+   "texts": [
+    "Voir Marie­tte demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Marie­tte demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Mari-\\nette]",
+   "kind": "mask",
+   "texts": [
+    "Voir Mari-\nette demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Mari-\nette demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_an_ordinary_word_that_holds_a_known_value_stays_whole[Ma-\\nriette]",
+   "kind": "mask",
+   "texts": [
+    "Voir Ma-\nriette demain."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Voir Ma-\nriette demain."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_next_to_punctuation_or_in_another_case[(Marie), \\xabMarie\\xbb et Marie.-(<PERSON_1>), \\xab<PERSON_1>\\xbb et <PERSON_1>.]",
+   "kind": "mask",
+   "texts": [
+    "(Marie), «Marie» et Marie."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "(<PERSON_1>), «<PERSON_1>» et <PERSON_1>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       1,
+       6,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       10,
+       15,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ],
+      [
+       20,
+       25,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_next_to_punctuation_or_in_another_case[Ma-\\nrie: oui-<PERSON_1>: oui]",
+   "kind": "mask",
+   "texts": [
+    "Ma-\nrie: oui"
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>: oui"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       0,
+       7,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_next_to_punctuation_or_in_another_case[Ma\\xadrie!-<PERSON_1>!]",
+   "kind": "mask",
+   "texts": [
+    "Ma­rie!"
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>!"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       0,
+       6,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_next_to_punctuation_or_in_another_case[Marie-Claire-<PERSON_1>-Claire]",
+   "kind": "mask",
+   "texts": [
+    "Marie-Claire"
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>-Claire"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       0,
+       5,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_next_to_punctuation_or_in_another_case[marie et MARIE-<PERSON_2> et <PERSON_3>]",
+   "kind": "mask",
+   "texts": [
+    "marie et MARIE"
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_2> et <PERSON_3>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie",
+     "<PERSON_2>": "marie",
+     "<PERSON_3>": "MARIE"
+    },
+    "spans": [
+     [
+      [
+       0,
+       5,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ],
+      [
+       9,
+       14,
+       "PERSON",
+       "<PERSON_3>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_of_one_letter_in_another_form_is_not_searched[e\\u0301]",
+   "kind": "mask",
+   "texts": [
+    "Il a été à Paris, é à"
+   ],
+   "known": {
+    "<PERSON_1>": "é"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Il a été à Paris, é à"
+    ],
+    "mapping": {
+     "<PERSON_1>": "é"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_of_one_letter_in_another_form_is_not_searched[a\\u0300]",
+   "kind": "mask",
+   "texts": [
+    "Il a été à Paris, é à"
+   ],
+   "known": {
+    "<PERSON_1>": "à"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Il a été à Paris, é à"
+    ],
+    "mapping": {
+     "<PERSON_1>": "à"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_value_of_one_letter_in_another_form_is_not_searched[\\xad\\xe0]",
+   "kind": "mask",
+   "texts": [
+    "Il a été à Paris, é à"
+   ],
+   "known": {
+    "<PERSON_1>": "­à"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Il a été à Paris, é à"
+    ],
+    "mapping": {
+     "<PERSON_1>": "­à"
+    },
+    "spans": [
+     []
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
    "test": "test_restore_parts_join_to_restore[Bonjour <PERSON_1>]",
    "kind": "restore",
    "response": "Bonjour <PERSON_1>",
@@ -8637,6 +9839,124 @@
     [
      0,
      5
+    ]
+   ]
+  },
+  {
+   "value": "Zoé Morand",
+   "text": "Zoé Morand, Zoé Mo-\nrand, Zoé Mo-\r\nrand, Zoé Mor­and, 🙂Zoé",
+   "matches": [
+    [
+     0,
+     11
+    ],
+    [
+     13,
+     25
+    ],
+    [
+     27,
+     40
+    ],
+    [
+     42,
+     53
+    ]
+   ]
+  },
+  {
+   "value": "Zoé Mo- rand",
+   "text": "Zoé Morand, ZOÉ MO-\nRAND, Zoé Mo rand, Zoé Mo-rand",
+   "matches": [
+    [
+     0,
+     10
+    ],
+    [
+     12,
+     25
+    ],
+    [
+     27,
+     38
+    ],
+    [
+     40,
+     51
+    ]
+   ]
+  },
+  {
+   "value": "Nguyễn",
+   "text": "Nguyễn Nguyễn Nguyẽ̂n NGUYỄN",
+   "matches": [
+    [
+     0,
+     7
+    ],
+    [
+     8,
+     16
+    ],
+    [
+     26,
+     32
+    ]
+   ]
+  },
+  {
+   "value": "Té",
+   "text": "Té côté côté co̱té té̱ Té T­é",
+   "matches": [
+    [
+     0,
+     2
+    ],
+    [
+     27,
+     30
+    ],
+    [
+     31,
+     34
+    ]
+   ]
+  },
+  {
+   "value": "Marie",
+   "text": "Mariette marié Marie̱ Mari­ette Marie­tte Mari-\nette Ma-\nrie.",
+   "matches": [
+    [
+     54,
+     61
+    ]
+   ]
+  },
+  {
+   "value": "한",
+   "text": "한 한 한글",
+   "matches": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     5
+    ]
+   ]
+  },
+  {
+   "value": "Ångström",
+   "text": "Ångström Ångström",
+   "matches": [
+    [
+     0,
+     9
+    ],
+    [
+     10,
+     19
     ]
    ]
   }
