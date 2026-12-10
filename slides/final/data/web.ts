@@ -11,7 +11,9 @@ export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app',
 // What a visitor downloads for the model: the three files of the web champion's archive, from
 // run 48298624542, web-gate-evidence/web-gate.json "files": model.onnx 149,531,376 bytes,
 // tokenizer.json 5,196,244 and labels.json 419, together 154,728,039 bytes (about 155 MB). The
-// runtime and the page come on top.
+// runtime and the page come on top. Since 10 December 2026 the site serves pii-student-web v5
+// (run 48651436770, archive 4628a111..., data/gate.ts WEB_RELEASE): the same model.onnx, and
+// the same sizes for the three files (https://poyamask.web.app/src/approved.js).
 export const MODEL_BYTES = 149531376 + 5196244 + 419
 
 // In the browser: ONNX Runtime Web 1.31.1 (WebAssembly) runs the ONNX export of our student. The
