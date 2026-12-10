@@ -104,6 +104,35 @@ def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, ll
     assert "User: Écris à <PERSON_1>." in received[1]
 
 
+def test_a_name_in_another_form_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):
+    """Issue #197: the earlier turns are masked again without the model. A name found later
+    is hidden there in any Unicode form, and broken by a hyphen at a line end."""
+    received, replies = llm
+    monkeypatch.setattr(engine, "ask_model", lambda text: [])
+    replies.append("Bonjour Zoe\u0301 Mor\u00adand.")
+    _, first = post_message(api, "Écris à Zoe\u0301 Mo-\nrand.")
+    assert received[0] == "Écris à Zoe\u0301 Mo-\nrand."
+    monkeypatch.setattr(engine, "ask_model", find_all("Zoé Morand"))
+    post_message(api, "Zoé Morand habite où ?", conversation_id=first["read"]["conversation_id"])
+    assert "User: Écris à <PERSON_1>.\nAssistant: Bonjour <PERSON_1>." in received[1]
+    assert all(word not in received[1] for word in ("Zo", "rand"))
+
+
+def test_a_name_first_found_broken_at_a_line_end_is_hidden_joined_later(monkeypatch, api, llm):
+    received, _ = llm
+    monkeypatch.setattr(engine, "ask_model", find_all("Zoé Mo-\nrand"))
+    _, first = post_message(
+        api, "Voici la lettre.", files=[("a.txt", "Signé Zoé Mo-\nrand".encode())]
+    )
+    assert received[0] == "Voici la lettre.\n\nSigné <PERSON_1>"
+    monkeypatch.setattr(engine, "ask_model", lambda text: [])
+    _, second = post_message(
+        api, "Écris à Zoé Morand.", conversation_id=first["read"]["conversation_id"]
+    )
+    assert second["masked"]["texts"] == ["Écris à <PERSON_1>."]
+    assert "Morand" not in received[1]
+
+
 def test_the_oldest_turns_are_left_out_first(monkeypatch, api, llm):
     received, _ = llm
     monkeypatch.setattr(chat, "MAX_SENT_CHARS", 160)

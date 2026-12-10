@@ -5,8 +5,11 @@ replaced by a placeholder such as <PERSON_1>. The mapping table stays on the dev
 """
 
 import functools
+import itertools
 import os
 import re
+import sys
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -216,22 +219,115 @@ def _find(text: str, predict) -> list[Span]:
     return spans
 
 
+def _ranges(points: list[int]) -> str:
+    """The inside of a character class of `re` that holds these code points."""
+    found: list[list[int]] = []
+    for code in points:
+        if found and found[-1][1] == code - 1:
+            found[-1][1] = code
+        else:
+            found.append([code, code])
+    return "".join(rf"\U{first:08x}-\U{last:08x}" for first, last in found)
+
+
+# Combining marks (category M) belong to the letter before them, and so do the vowels and
+# final consonants of a Hangul syllable written as separate jamo. Normalized, a piece of
+# text that starts with any other character never joins the piece before it.
+_MARKS = _ranges(
+    [code for code in range(sys.maxunicode + 1) if unicodedata.category(chr(code))[0] == "M"]
+)
+_JOINS_PREVIOUS = re.compile(rf"[{_MARKS}\u1161-\u1175\u11a8-\u11c2]")
+# A character that goes on with the word next to it: a letter, a digit, a mark or a soft
+# hyphen. A value is searched only between two characters that are not.
+_IN_WORD = rf"[\w{_MARKS}\u00ad]"
+# Where a word of a value may be broken: a hyphen at a line end, or a soft hyphen.
+_BREAK = r"(?:-\r?\n|\u00ad)?"
+_SEPARATORS = re.compile(r"[\s-]+")
+# A hyphen and white space between two words of a value: a word that a hyphen broke at a line
+# end, which same_value() has written on one line ("Mo-\nrand" became "Mo- rand").
+_BROKEN = re.compile(r"(?<=[^\s-])-\s+(?=[^\s-])")
+
+
+def _searched(value: str) -> str:
+    """The value as it is searched: in NFC, without soft hyphens."""
+    return unicodedata.normalize("NFC", value).replace("\u00ad", "")
+
+
+def _normalized(text: str) -> tuple[str, list[int] | None, list[int] | None]:
+    """An NFC copy of the text, and for each of its characters the start and the end of the
+    characters of `text` it comes from (None, None when the text is already in NFC).
+
+    The text is cut before each character that does not join the previous one, and each piece
+    is normalized alone, so that a character of the copy comes from one piece only. A value
+    found in the copy then covers whole pieces of the original. The browser engine
+    (web/browser/src/engine.js) cuts and maps the text the same way.
+    """
+    if unicodedata.is_normalized("NFC", text):
+        return text, None, None
+    cuts = [i for i, char in enumerate(text) if i == 0 or not _JOINS_PREVIOUS.match(char)]
+    copy, starts, ends = [], [], []
+    for start, end in itertools.pairwise([*cuts, len(text)]):
+        piece = unicodedata.normalize("NFC", text[start:end])
+        copy.append(piece)
+        starts += [start] * len(piece)
+        ends += [end] * len(piece)
+    return "".join(copy), starts, ends
+
+
+@functools.lru_cache(maxsize=10_000)
 def _pattern(value: str) -> re.Pattern:
     """Find a value of the model in the text, whole words only, ignoring the case.
 
-    Spaces and hyphens are interchangeable: Jean-Luc and Jean Luc, or a name that a PDF breaks
-    over two lines.
+    The pattern is meant for the NFC copy of the text (_normalized), so a letter written as a
+    letter and a combining mark is found too. Spaces and hyphens are interchangeable: Jean-Luc
+    and Jean Luc, or a name that a PDF breaks over two lines. A word may be broken by a hyphen
+    at a line end or a soft hyphen, and a word that such a hyphen broke in the value
+    ("Mo- rand") is also found joined. The value never starts or ends next to a letter, a
+    digit, a mark or a soft hyphen of the same word: "Té" is not found in "côté", written
+    in any form.
     """
-    words = [re.escape(word) for word in re.split(r"[\s-]+", value) if word]
-    return re.compile(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE)
+    value = re.sub(r"^[\s-]+|[\s-]+$", "", _searched(value))
+    parts = re.findall(r"[\s-]+|[^\s-]+", value)
+    pattern = []
+    for part in parts:
+        if _SEPARATORS.fullmatch(part):
+            pattern.append(r"[\s-]*" if re.fullmatch(r"-\s+", part) else r"[\s-]+")
+        else:
+            pattern += [
+                (_BREAK if i and not _JOINS_PREVIOUS.match(char) else "") + re.escape(char)
+                for i, char in enumerate(part)
+            ]
+    # The check of the character before the value follows the value's first character: the
+    # same test, but `re` only makes it where that character is, which is several times faster.
+    first, *rest = pattern
+    return re.compile(
+        first + rf"(?<!{_IN_WORD}[\s\S])" + "".join(rest) + rf"(?!{_IN_WORD})", re.IGNORECASE
+    )
+
+
+def _search_value(value: str, text: str) -> list[tuple[int, int]]:
+    """The (start, end) in `text` of each place where the value is found."""
+    return [(start, end) for start, end, _ in _spans_of(text, {value: (_pattern(value), "")})]
+
+
+def _spans_of(text: str, patterns: dict[str, tuple[re.Pattern, str]]) -> list[tuple[int, int, str]]:
+    """The (start, end, label) of each value of `patterns` found in the text, with offsets in
+    the original text."""
+    copy, starts, ends = _normalized(text)
+    spans = []
+    for pattern, label in patterns.values():
+        for m in pattern.finditer(copy):
+            if starts is None:
+                spans.append((m.start(), m.end(), label))
+            else:
+                spans.append((starts[m.start()], ends[m.end() - 1], label))
+    return spans
 
 
 def _spans(text: str, patterns: dict[str, tuple[re.Pattern, str]]) -> list[tuple[int, int, str]]:
     """Return the (start, end, label) of each value to hide. Regex matches come first."""
     spans = [(span.start, span.end, span.label) for span in rules.find_all(text)]
-    for pattern, label in patterns.values():
-        spans += [(m.start(), m.end(), label) for m in pattern.finditer(text)]
-    return spans
+    return spans + _spans_of(text, patterns)
 
 
 def _merge(spans: list[tuple[int, int, str]]) -> list[Span]:
@@ -267,7 +363,7 @@ def _detect(
     patterns = {
         value: (_pattern(value), label)
         for value, label in values.items()
-        if len(value.strip()) > 1 and re.search(r"\w", value)
+        if len(_searched(value).strip()) > 1 and re.search(r"\w", value)
     }
 
     return [
@@ -326,8 +422,21 @@ def same_value(value: str) -> str:
     return " ".join(value.split())
 
 
+def _stored(label: str, value: str) -> str:
+    """The form of a value that the mapping table keeps."""
+    return value if label in EXACT_TYPES else same_value(value)
+
+
 def _key(label: str, value: str) -> tuple[str, str]:
-    return label, value if label in EXACT_TYPES else same_value(value)
+    """The key that finds the placeholder of a value written another way. Besides its white
+    space, a value of a type outside EXACT_TYPES is the same in another Unicode form (NFC)
+    and when a hyphen at a line end or a soft hyphen breaks one of its words. A hyphen
+    followed by white space counts as such a break: same_value() keeps "Mo-\nrand" as
+    "Mo- rand", which is "Morand".
+    """
+    if label in EXACT_TYPES:
+        return label, value
+    return label, same_value(_BROKEN.sub("", _searched(value)))
 
 
 def placeholders_in(text: str) -> set[str]:
@@ -437,7 +546,7 @@ def mask(
                 while f"{label}_{counts[label]}" in taken:
                     counts[label] += 1
                 token = placeholders[key] = exact[label, value] = f"<{label}_{counts[label]}>"
-                mapping[token] = key[1]
+                mapping[token] = _stored(label, value)
             by = "rule" if any(start < e and b < end for b, e in rule_spans) else "model"
             here.append(MaskedSpan(start, end, label, token, by))
             parts += [text[position:start], token]
