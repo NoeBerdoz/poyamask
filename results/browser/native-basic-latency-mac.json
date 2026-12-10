@@ -1,0 +1,26 @@
+{
+  "machine": "Darwin arm64, not the reference laptop",
+  "threads": 4,
+  "texts": 30,
+  "graph_optimization": "basic",
+  "runs": {
+    "onnxruntime web-student": {
+      "calls": 300,
+      "p50_ms": 64.82539605349302,
+      "p95_ms": 83.52272227639332,
+      "p50_ms_per_100_words": 109.64678633692009,
+      "p95_ms_per_100_words": 884.953260085442,
+      "runtime": "onnxruntime 1.32.0",
+      "model_sha256": "45936eba2081f40a2ec3f82be0e50771ec35cfa7d3c718c37a89e53f42da4c61"
+    },
+    "onnxruntime teacher-fp32": {
+      "calls": 300,
+      "p50_ms": 62.71916662808508,
+      "p95_ms": 83.59881907235831,
+      "p50_ms_per_100_words": 97.7208708146853,
+      "p95_ms_per_100_words": 818.6911118941174,
+      "runtime": "onnxruntime 1.32.0",
+      "model_sha256": "cb5b446e6cc22f2653b8bb9a688f37b3a0efc9db5c58a24969a7e562f13f83f4"
+    }
+  }
+}

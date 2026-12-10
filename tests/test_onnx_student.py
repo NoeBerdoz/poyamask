@@ -307,7 +307,32 @@ def test_detector_runs_the_archive_and_the_evaluation_records_its_hash(tmp_path,
     assert (row["model"], row["n_protected"], row["n_entities"]) == ("onnx-student", "1", "1")
     assert row["model_sha256"] == digest
     assert row["runtime"].startswith("onnxruntime ")
+    assert "graph_optimization=all" in row["runtime"]
     assert json.loads(row["operating_point"])["archive_sha256"] == digest
+
+    evaluate.main(
+        [
+            "onnx-student",
+            str(dataset),
+            str(tmp_path / "results-basic"),
+            "--model-file",
+            str(archive),
+            "--latency-ids",
+            str(tmp_path / "none.txt"),
+            "--graph-optimization",
+            "basic",
+        ]
+    )
+    with (tmp_path / "results-basic" / "results.csv").open(encoding="utf-8") as handle:
+        row = next(csv.DictReader(handle))
+    assert "graph_optimization=basic" in row["runtime"]
+    assert row["n_protected"] == "1"
+
+
+def test_graph_optimization_is_only_for_the_onnx_student(capsys):
+    with pytest.raises(SystemExit):
+        evaluate.main(["regex", "set.jsonl", "out", "--graph-optimization", "basic"])
+    assert "onnx-student only" in capsys.readouterr().err
 
 
 def test_evaluate_needs_the_onnx_archive(capsys):
