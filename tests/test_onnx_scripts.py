@@ -81,3 +81,23 @@ def test_bench_approved_pins_every_page_file(tmp_path):
     (wrong / "labels.json").unlink()
     with pytest.raises(FileNotFoundError, match="labels.json"):
         approved_js(wrong)
+
+
+def test_latency_texts_follow_the_ids_and_need_the_frozen_t2_dev(tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    latency = load_script("latency")
+    t2 = tmp_path / "t2-dev.jsonl"
+    t2.write_text('{"id": "a", "text": "Anna"}\n{"id": "b", "text": "Zoë"}\n', encoding="utf-8")
+    ids = tmp_path / "ids.txt"
+    ids.write_text("# sample\nb\na\n", encoding="utf-8")
+    monkeypatch.setattr(latency, "T2_DEV", t2)
+    monkeypatch.setattr(latency, "LATENCY_IDS", ids)
+    monkeypatch.setattr(latency, "T2_DEV_SHA256", hashlib.sha256(t2.read_bytes()).hexdigest())
+    out = tmp_path / "texts.json"
+    monkeypatch.setattr("sys.argv", ["latency.py", "--write-texts", str(out)])
+    latency.main()
+    assert out.read_text(encoding="utf-8") == '["Zoë", "Anna"]'
+
+    monkeypatch.setattr(latency, "T2_DEV_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="not the frozen T2-dev"):
+        latency.latency_texts()
