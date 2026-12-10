@@ -159,10 +159,9 @@ async function engineCases(fixtures) {
   }
   for (const row of fixtures.patterns) {
     const offsets = new Offsets(row.text);
-    const mine = [...row.text.matchAll(engine.pattern(row.value))].map((m) => [
-      offsets.point(m.index),
-      offsets.point(m.index + m[0].length),
-    ]);
+    const mine = engine
+      .searchValue(row.value, row.text)
+      .map(([start, end]) => [offsets.point(start), offsets.point(end)]);
     corpus.texts += 1;
     if (!check(same(mine, row.matches), 'pattern', { value: row.value, mine, python: row.matches })) {
       corpus.failed += 1;

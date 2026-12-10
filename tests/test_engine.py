@@ -587,6 +587,211 @@ def test_keep_issued_leaves_the_placeholders_of_masked_text(model):
     assert answer.texts == ["Bonjour <PERSON_1>, et <PERSON_1>."]
 
 
+# Issue #197: a known value written in another Unicode form or broken inside a word. The
+# history pass searches the values of earlier messages without the model, so this search
+# alone keeps them from the LLM. The escapes spell out the decomposed letters.
+@pytest.mark.parametrize(
+    "form",
+    [
+        "Zoe\u0301 Morand",  # é as e and a combining acute accent
+        "Zoé Mo-\nrand",  # a word broken by a hyphen at a line end
+        "Zoé Mo-\r\nrand",
+        "Zoé Mor\u00adand",  # a soft hyphen
+        "Zoe\u0301 Mo-\nrand",
+    ],
+)
+def test_a_known_value_is_found_in_another_form(form):
+    text = f"🙂 Lettre de {form}, merci."
+    known = {"<PERSON_1>": "Zoé Morand"}
+    masked = engine.mask([text], known, use_model=False)
+    assert masked.texts == ["🙂 Lettre de <PERSON_1>, merci."]
+    assert masked.mapping == known
+    # The offsets point into the original text, which the page highlights.
+    [span] = masked.spans[0]
+    assert text[span.start : span.end] == form
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("Nguy\u1ec5n", "Nguy\u00ea\u0303n"),  # one letter, and two code points
+        ("Nguy\u00ea\u0303n", "Nguy\u1ec5n"),
+        ("Nguy\u1ec5n", "Nguye\u0302\u0303n"),
+    ],
+)
+def test_a_known_value_is_found_in_a_canonically_equivalent_form(value, text):
+    masked = engine.mask([f"Chez {text}."], {"<PERSON_1>": value}, use_model=False)
+    assert masked.texts == ["Chez <PERSON_1>."]
+    assert masked.mapping == {"<PERSON_1>": value}
+
+
+def test_marks_in_another_order_are_another_letter():
+    """A tilde then a circumflex on e is not the ễ of Nguyễn: Unicode keeps their order."""
+    text = "Chez Nguye\u0303\u0302n."
+    assert engine.mask([text], {"<PERSON_1>": "Nguy\u1ec5n"}, use_model=False).texts == [text]
+
+
+def test_a_value_first_found_broken_over_two_lines_is_found_joined(model):
+    """The model found "Zoé Mo-\\nrand", stored as "Zoé Mo- rand": a later "Zoé Morand" on
+    one line is the same value, and the same placeholder."""
+    model(("PERSON", "Zoé Mo-\nrand"))
+    first = engine.mask(["Lettre de Zoé Mo-\nrand"])
+    assert first.texts == ["Lettre de <PERSON_1>"]
+    assert first.mapping == {"<PERSON_1>": "Zoé Mo- rand"}
+    second = engine.mask(
+        ["Et Zoé Morand ?", "Zoé Mo-\nrand", "Zoé Mo-rand"],
+        first.mapping,
+        first.reserved,
+        use_model=False,
+    )
+    # A hyphen inside a line may belong to the name: hidden, with a placeholder of its own.
+    assert second.texts == ["Et <PERSON_1> ?", "<PERSON_1>", "<PERSON_2>"]
+    assert second.mapping == {"<PERSON_1>": "Zoé Mo- rand", "<PERSON_2>": "Zoé Mo-rand"}
+
+
+def test_a_value_found_in_one_text_is_found_decomposed_in_another(model):
+    model(("PERSON", "Zoé Morand"))
+    texts, mapping = pseudonymize(["Zoé Morand écrit.", "Signé Zoe\u0301 Mo-\nrand"])
+    assert texts == ["<PERSON_1> écrit.", "Signé <PERSON_1>"]
+    assert mapping == {"<PERSON_1>": "Zoé Morand"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "c\u00f4t\u00e9",  # côté, composed
+        "co\u0302te\u0301",  # côté, decomposed
+        "co\u0331te\u0301",  # a mark that composes with nothing stays with its letter
+        "C\u00d4T\u00c9 et co\u0302te\u0301s",
+        "te\u0301\u0331",  # a mark after the value belongs to its last letter
+    ],
+)
+def test_the_end_of_an_ordinary_word_is_never_masked(text):
+    """With "Té" known, a first attempt at issue #197 masked côté written decomposed as
+    "cô<PERSON_2>": the mark before the t passed the whole-word check."""
+    masked = engine.mask([text], {"<PERSON_1>": "Té"}, use_model=False)
+    assert masked.texts == [text]
+
+
+def test_a_two_letter_value_is_still_found_alone():
+    text = "Té, Te\u0301 et c\u00f4t\u00e9."
+    masked = engine.mask([text], {"<PERSON_1>": "Té"}, use_model=False)
+    assert masked.texts == ["<PERSON_1>, <PERSON_1> et c\u00f4t\u00e9."]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Mariette",
+        "mari\u00e9",  # marié, composed
+        "marie\u0301",  # marié, decomposed
+        "Marie\u0331",
+        "AnnaMarie",
+        "Mari\u00adette",  # Mariette with a soft hyphen
+        "Marie\u00adtte",
+        "Mari-\nette",
+        "Ma-\nriette",
+    ],
+)
+def test_an_ordinary_word_that_holds_a_known_value_stays_whole(text):
+    masked = engine.mask([f"Voir {text} demain."], {"<PERSON_1>": "Marie"}, use_model=False)
+    assert masked.texts == [f"Voir {text} demain."]
+
+
+@pytest.mark.parametrize(
+    ("text", "masked_text"),
+    [
+        ("(Marie), «Marie» et Marie.", "(<PERSON_1>), «<PERSON_1>» et <PERSON_1>."),
+        ("Ma-\nrie: oui", "<PERSON_1>: oui"),
+        ("Ma\u00adrie!", "<PERSON_1>!"),
+        ("Marie-Claire", "<PERSON_1>-Claire"),
+        ("marie et MARIE", "<PERSON_2> et <PERSON_3>"),
+    ],
+)
+def test_a_known_value_next_to_punctuation_or_in_another_case(text, masked_text):
+    """Punctuation ends a word as before, and another case still gets its own placeholder."""
+    masked = engine.mask([text], {"<PERSON_1>": "Marie"}, use_model=False)
+    assert masked.texts == [masked_text]
+
+
+@pytest.mark.parametrize(
+    ("known", "text", "masked_text", "found"),
+    [
+        # The variation selector of the heart is a mark, but it follows no letter: it is not
+        # part of the name after it.
+        ("Émile", "\u2764\ufe0fÉmile", "\u2764\ufe0f<PERSON_1>", "Émile"),
+        ("Émile", "Émile\u2764\ufe0f", "<PERSON_1>\u2764\ufe0f", "Émile"),
+        # A soft hyphen joins two parts of a word, but alone it does not go on with the word.
+        ("Marie", "Marie\u00ad.", "<PERSON_1>\u00ad.", "Marie"),
+        ("Marie", "\u00adMarie", "\u00ad<PERSON_1>", "Marie"),
+        # A value first found broken at a line end, then broken by a soft hyphen.
+        ("Zoé Mo- rand", "Zoé Mo\u00adrand", "<PERSON_1>", "Zoé Mo\u00adrand"),
+        # A Hangul vowel after an emoji, in a text that is not in NFC: the emoji stays outside.
+        ("\u1161라", "\U0001f642\u1161라 e\u0301", "\U0001f642<PERSON_1> e\u0301", "\u1161라"),
+    ],
+)
+def test_the_signs_next_to_a_known_value_stay_outside_it(known, text, masked_text, found):
+    masked = engine.mask([text], {"<PERSON_1>": known}, use_model=False)
+    assert masked.texts == [masked_text]
+    [span] = masked.spans[0]
+    assert text[span.start : span.end] == found
+
+
+def test_a_known_value_is_found_in_its_case_that_nfc_would_change():
+    """NFC writes "I" and a combining dot as "İ", which no longer matches the "i" and dot of
+    the value: the text as it is written still matches, ignoring the case."""
+    text = "Chez I\u0307pek."
+    masked = engine.mask([text], {"<PERSON_1>": "i\u0307pek"}, use_model=False)
+    assert masked.texts == ["Chez <PERSON_2>."]
+    assert masked.mapping == {"<PERSON_1>": "i\u0307pek", "<PERSON_2>": "I\u0307pek"}
+
+
+@pytest.mark.parametrize("known", ["Th\u01a1", "Tho\u031b"])  # Thơ, composed and decomposed
+@pytest.mark.parametrize(
+    "text",
+    [
+        "th\u1edf",  # thở, composed
+        "tho\u031b\u0309",  # thở, decomposed: the hook above follows the horn of Thơ
+        "th\u00ado\u031b\u0309",  # with a soft hyphen inside
+        "th\u00ad\u1edf",
+    ],
+)
+def test_a_value_never_ends_inside_the_marks_of_a_letter(known, text):
+    """A value that ends with a mark is not found when another mark of the same letter
+    follows: the letter is another one."""
+    masked = engine.mask([f"Voir {text}."], {"<PERSON_1>": known}, use_model=False)
+    assert masked.texts == [f"Voir {text}."]
+
+
+def test_a_value_that_ends_with_a_mark_is_found_alone():
+    text = "Tho\u031b et Th\u01a1, merci."
+    masked = engine.mask([text], {"<PERSON_1>": "Tho\u031b"}, use_model=False)
+    assert masked.texts == ["<PERSON_1> et <PERSON_1>, merci."]
+    assert [text[s.start : s.end] for s in masked.spans[0]] == ["Tho\u031b", "Th\u01a1"]
+
+
+@pytest.mark.parametrize("value", ["", " - ", "\u00ad", "-\u00ad\n"])
+def test_a_value_without_letters_is_found_nowhere(value):
+    """The search alone (mask() does not search such a value): an empty pattern would match
+    everywhere, and never move on."""
+    assert engine._search_value(value, "a - b\u00ad c") == []
+
+
+def test_detect_finds_a_name_again_after_an_emoji(model):
+    model(("PERSON", "Émile"))
+    assert engine.detect("Émile \u2764\ufe0fÉmile") == [
+        Span(0, 5, "PERSON"),
+        Span(8, 13, "PERSON"),
+    ]
+
+
+@pytest.mark.parametrize("value", ["e\u0301", "a\u0300", "\u00adà"])
+def test_a_value_of_one_letter_in_another_form_is_not_searched(value):
+    """é written as two code points is still one letter: searched, it would match everywhere."""
+    masked = engine.mask(["Il a été à Paris, é à"], {"<PERSON_1>": value}, use_model=False)
+    assert masked.texts == ["Il a été à Paris, é à"]
+
+
 @pytest.mark.parametrize(
     "response",
     ["Bonjour <PERSON_1>", "<PERSON_1><PERSON_1> <PERSON_3> PERSON_1", "", "rien"],

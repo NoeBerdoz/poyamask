@@ -5,8 +5,11 @@ replaced by a placeholder such as <PERSON_1>. The mapping table stays on the dev
 """
 
 import functools
+import itertools
 import os
 import re
+import sys
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -216,22 +219,179 @@ def _find(text: str, predict) -> list[Span]:
     return spans
 
 
-def _pattern(value: str) -> re.Pattern:
-    """Find a value of the model in the text, whole words only, ignoring the case.
+def _ranges(points: list[int]) -> str:
+    """The inside of a character class of `re` that holds these code points."""
+    found: list[list[int]] = []
+    for code in points:
+        if found and found[-1][1] == code - 1:
+            found[-1][1] = code
+        else:
+            found.append([code, code])
+    return "".join(rf"\U{first:08x}-\U{last:08x}" for first, last in found)
 
-    Spaces and hyphens are interchangeable: Jean-Luc and Jean Luc, or a name that a PDF breaks
-    over two lines.
+
+# Combining marks (category M) belong to the letter before them, and so do the vowels and
+# final consonants of a Hangul syllable written as separate jamo. Normalized, a piece of
+# text that starts with any other character never joins the piece before it.
+_MARKS = _ranges(
+    [code for code in range(sys.maxunicode + 1) if unicodedata.category(chr(code))[0] == "M"]
+)
+_JOINS_PREVIOUS = re.compile(rf"[{_MARKS}ᅡ-ᅵᆨ-ᇂ]")
+_MARK = re.compile(rf"[{_MARKS}]")
+# A mark or a soft hyphen goes on with the word it is in, but is not a word by itself.
+_INSIDE = re.compile(rf"[{_MARKS}\u00ad]")
+_LETTER_OR_DIGIT = re.compile(r"\w", re.IGNORECASE)
+# Where a word of a value may be broken: a hyphen at a line end, or a soft hyphen.
+_BREAK = r"(?:-\r?\n|\u00ad)?"
+_SEPARATORS = re.compile(r"[\s-]+")
+# A hyphen and white space between two words of a value: a word that a hyphen broke at a line
+# end, which same_value() has written on one line ("Mo-\nrand" became "Mo- rand").
+_BROKEN = re.compile(r"(?<=[^\s-])-\s+(?=[^\s-])")
+
+
+def _searched(value: str) -> str:
+    """The value as it is searched: in NFC, without soft hyphens."""
+    return unicodedata.normalize("NFC", value).replace("\u00ad", "")
+
+
+def _normalized(text: str) -> tuple[str, list[int] | None, list[int] | None]:
+    """An NFC copy of the text, and for each of its characters the start and the end of the
+    characters of `text` it comes from (None, None when the text is already in NFC).
+
+    The text is cut before each character that does not join the previous one, and each piece
+    is normalized alone, so that a character of the copy comes from one piece only. The
+    characters that NFC leaves as they are at either end of a piece keep their own place, and
+    the others map to all that is left of the piece: a value found in the copy covers no
+    character that is not part of it. The browser engine (web/browser/src/engine.js) cuts and
+    maps the text the same way.
     """
-    words = [re.escape(word) for word in re.split(r"[\s-]+", value) if word]
-    return re.compile(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", re.IGNORECASE)
+    if unicodedata.is_normalized("NFC", text):
+        return text, None, None
+    cuts = [i for i, char in enumerate(text) if i == 0 or not _JOINS_PREVIOUS.match(char)]
+    copy, starts, ends = [], [], []
+    for start, end in itertools.pairwise([*cuts, len(text)]):
+        piece = text[start:end]
+        normal = unicodedata.normalize("NFC", piece)
+        copy.append(normal)
+        if normal == piece:
+            starts += range(start, end)
+            ends += range(start + 1, end + 1)
+            continue
+        same = min(len(piece), len(normal))
+        head = 0
+        while head < same and piece[head] == normal[head]:
+            head += 1
+        tail = 0
+        while tail < same - head and piece[-1 - tail] == normal[-1 - tail]:
+            tail += 1
+        middle = len(normal) - head - tail
+        starts += [*range(start, start + head), *[start + head] * middle, *range(end - tail, end)]
+        ends += [*range(start + 1, start + head + 1), *[end - tail] * middle]
+        ends += range(end - tail + 1, end + 1)
+    return "".join(copy), starts, ends
 
 
-def _spans(text: str, patterns: dict[str, tuple[re.Pattern, str]]) -> list[tuple[int, int, str]]:
+@functools.lru_cache(maxsize=10_000)
+def _pattern(value: str) -> re.Pattern:
+    """Find the letters of a value in the text, ignoring the case (see _whole for the edges).
+
+    The value is searched as it is given: _spans_of gives it in NFC for the NFC copy of the
+    text (_normalized), so that a letter written as a letter and a combining mark is found too.
+    Spaces and hyphens are interchangeable: Jean-Luc and Jean Luc, or a name that a PDF breaks
+    over two lines. A word may be broken by a hyphen at a line end or a soft hyphen, and a word
+    that such a hyphen broke in the value ("Mo- rand") is also found joined or with a soft
+    hyphen.
+    """
+    value = re.sub(r"^[\s-]+|[\s-]+$", "", value.replace("\u00ad", ""))
+    pattern = []
+    for part in re.findall(r"[\s-]+|[^\s-]+", value):
+        if not _SEPARATORS.fullmatch(part):
+            pattern += [
+                (_BREAK if i and not _JOINS_PREVIOUS.match(char) else "") + re.escape(char)
+                for i, char in enumerate(part)
+            ]
+        elif re.fullmatch(r"-\s+", part):
+            pattern.append(r"(?:[\s-]+|\u00ad)?")
+        else:
+            pattern.append(r"[\s-]+")
+    return re.compile("".join(pattern), re.IGNORECASE)
+
+
+def _whole(text: str, start: int, end: int) -> bool:
+    """Whether text[start:end] is a whole word or several, not part of a longer word.
+
+    No letter or digit may come before or after it, also past marks and soft hyphens, and it
+    may not end inside the marks of a letter, whether its last character is the letter or one
+    of its marks: another mark changes the letter. So "Té" is not found in "côté", nor "Thơ"
+    in "thở", written in any form, nor "Marie" before a soft hyphen and more letters. A mark
+    after a character that is not a letter, such as the variation selector of an emoji, is not
+    part of the next word, and a soft hyphen alone does not go on with the word before it.
+    """
+    before = start
+    while before and _INSIDE.match(text, before - 1):
+        before -= 1
+    if before and _LETTER_OR_DIGIT.match(text, before - 1):
+        return False
+    if end < len(text) and _MARK.match(text, end):
+        # The character that the marks at the end of the value belong to.
+        base = end - 1
+        while base > 0 and _MARK.match(text, base):
+            base -= 1
+        if _LETTER_OR_DIGIT.match(text, base):
+            return False
+    after = end
+    while after < len(text) and _INSIDE.match(text, after):
+        after += 1
+    return not (after < len(text) and _LETTER_OR_DIGIT.match(text, after))
+
+
+def _whole_matches(pattern: re.Pattern, text: str) -> Iterator[tuple[int, int]]:
+    """The (start, end) of each place where the pattern finds a whole value, as finditer()
+    would find them with the edges in the pattern. The edges are checked here because `re`
+    cannot look back over any number of marks."""
+    position = 0
+    while match := pattern.search(text, position):
+        start, end = match.span()
+        if _whole(text, start, end):
+            yield start, end
+            position = end
+        else:
+            position = start + 1
+
+
+def _search_value(value: str, text: str) -> list[tuple[int, int]]:
+    """The (start, end) in `text` of each place where the value is found, in order. mask()
+    searches no value without letters, but alone such a value would give an empty pattern,
+    which matches everywhere."""
+    if not _SEPARATORS.sub("", _searched(value)):
+        return []
+    return sorted({(start, end) for start, end, _ in _spans_of(text, {value: ""})})
+
+
+def _spans_of(text: str, values: dict[str, str]) -> list[tuple[int, int, str]]:
+    """The (start, end, label) of each value of `values` (value: label) found in the text,
+    with offsets in the original text."""
+    copy, starts, ends = _normalized(text)
+    spans = []
+    for value, label in values.items():
+        searched = _searched(value)
+        for start, end in _whole_matches(_pattern(searched), copy):
+            if starts is None:
+                spans.append((start, end, label))
+            else:
+                spans.append((starts[start], ends[end - 1], label))
+        # The value and the text as they are written, as before NFC: it composes "I" and a
+        # combining dot into "İ", which no longer matches the "i" and dot of a value.
+        written = value.replace("\u00ad", "")
+        if starts is not None or written != searched:
+            spans += [(start, end, label) for start, end in _whole_matches(_pattern(written), text)]
+    return spans
+
+
+def _spans(text: str, values: dict[str, str]) -> list[tuple[int, int, str]]:
     """Return the (start, end, label) of each value to hide. Regex matches come first."""
     spans = [(span.start, span.end, span.label) for span in rules.find_all(text)]
-    for pattern, label in patterns.values():
-        spans += [(m.start(), m.end(), label) for m in pattern.finditer(text)]
-    return spans
+    return spans + _spans_of(text, values)
 
 
 def _merge(spans: list[tuple[int, int, str]]) -> list[Span]:
@@ -264,14 +424,14 @@ def _detect(
     # A value of an earlier message keeps its label.
     values.update(known)
     # Searched elsewhere, a one-character value would match everywhere.
-    patterns = {
-        value: (_pattern(value), label)
+    searched = {
+        value: label
         for value, label in values.items()
-        if len(value.strip()) > 1 and re.search(r"\w", value)
+        if len(_searched(value).strip()) > 1 and re.search(r"\w", value)
     }
 
     return [
-        _merge(_spans(text, patterns) + [(s.start, s.end, s.label) for s in model_spans])
+        _merge(_spans(text, searched) + [(s.start, s.end, s.label) for s in model_spans])
         for text, model_spans in zip(texts, found, strict=True)
     ]
 
@@ -326,8 +486,21 @@ def same_value(value: str) -> str:
     return " ".join(value.split())
 
 
+def _stored(label: str, value: str) -> str:
+    """The form of a value that the mapping table keeps."""
+    return value if label in EXACT_TYPES else same_value(value)
+
+
 def _key(label: str, value: str) -> tuple[str, str]:
-    return label, value if label in EXACT_TYPES else same_value(value)
+    """The key that finds the placeholder of a value written another way. Besides its white
+    space, a value of a type outside EXACT_TYPES is the same in another Unicode form (NFC)
+    and when a hyphen at a line end or a soft hyphen breaks one of its words. A hyphen
+    followed by white space counts as such a break: same_value() keeps "Mo-\nrand" as
+    "Mo- rand", which is "Morand".
+    """
+    if label in EXACT_TYPES:
+        return label, value
+    return label, same_value(_BROKEN.sub("", _searched(value)))
 
 
 def placeholders_in(text: str) -> set[str]:
@@ -437,7 +610,7 @@ def mask(
                 while f"{label}_{counts[label]}" in taken:
                     counts[label] += 1
                 token = placeholders[key] = exact[label, value] = f"<{label}_{counts[label]}>"
-                mapping[token] = key[1]
+                mapping[token] = _stored(label, value)
             by = "rule" if any(start < e and b < end for b, e in rule_spans) else "model"
             here.append(MaskedSpan(start, end, label, token, by))
             parts += [text[position:start], token]

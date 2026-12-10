@@ -92,16 +92,53 @@ def test_a_detected_span_around_an_issued_token_is_masked_on_both_later_turns(
         assert events["masked"]["history_turns"] == index
 
 
-def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):
+@pytest.mark.parametrize(
+    ("message", "hidden"),
+    [
+        ("Écris à Hans Müller.", "User: Écris à <PERSON_1>."),
+        # The variation selector of the emoji is a mark, but not part of the name after it.
+        ("\u2764\ufe0fHans Müller", "User: \u2764\ufe0f<PERSON_1>\n"),
+    ],
+)
+def test_a_value_found_later_is_hidden_in_the_earlier_turns(monkeypatch, api, llm, message, hidden):
     received, _ = llm
     # The model misses the name in the first message, and finds it in the second.
     monkeypatch.setattr(engine, "ask_model", lambda text: [])
-    _, first = post_message(api, "Écris à Hans Müller.")
-    assert received[0] == "Écris à Hans Müller."
+    _, first = post_message(api, message)
+    assert received[0] == message
     monkeypatch.setattr(engine, "ask_model", find_all(*NAMES))
     post_message(api, "Hans Müller habite où ?", conversation_id=first["read"]["conversation_id"])
     assert "Hans Müller" not in received[1]
-    assert "User: Écris à <PERSON_1>." in received[1]
+    assert hidden in received[1]
+
+
+def test_a_name_in_another_form_is_hidden_in_the_earlier_turns(monkeypatch, api, llm):
+    """Issue #197: the earlier turns are masked again without the model. A name found later
+    is hidden there in any Unicode form, and broken by a hyphen at a line end."""
+    received, replies = llm
+    monkeypatch.setattr(engine, "ask_model", lambda text: [])
+    replies.append("Bonjour Zoe\u0301 Mor\u00adand.")
+    _, first = post_message(api, "Écris à Zoe\u0301 Mo-\nrand.")
+    assert received[0] == "Écris à Zoe\u0301 Mo-\nrand."
+    monkeypatch.setattr(engine, "ask_model", find_all("Zoé Morand"))
+    post_message(api, "Zoé Morand habite où ?", conversation_id=first["read"]["conversation_id"])
+    assert "User: Écris à <PERSON_1>.\nAssistant: Bonjour <PERSON_1>." in received[1]
+    assert all(word not in received[1] for word in ("Zo", "rand"))
+
+
+def test_a_name_first_found_broken_at_a_line_end_is_hidden_joined_later(monkeypatch, api, llm):
+    received, _ = llm
+    monkeypatch.setattr(engine, "ask_model", find_all("Zoé Mo-\nrand"))
+    _, first = post_message(
+        api, "Voici la lettre.", files=[("a.txt", "Signé Zoé Mo-\nrand".encode())]
+    )
+    assert received[0] == "Voici la lettre.\n\nSigné <PERSON_1>"
+    monkeypatch.setattr(engine, "ask_model", lambda text: [])
+    _, second = post_message(
+        api, "Écris à Zoé Morand.", conversation_id=first["read"]["conversation_id"]
+    )
+    assert second["masked"]["texts"] == ["Écris à <PERSON_1>."]
+    assert "Morand" not in received[1]
 
 
 def test_the_oldest_turns_are_left_out_first(monkeypatch, api, llm):
