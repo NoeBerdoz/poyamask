@@ -166,6 +166,8 @@ The frozen protocol of [benchmark-protocol.md](benchmark-protocol.md): the 30 T2
 
 **Reference laptop (Intel Core i5-1130G7).** The official O3 timing of the four delivered points is in [Delivered curve](#delivered-curve). It was measured with `pii_pseudonymizer.o3_reference time`, following the [reference-laptop O3 protocol](distillation.md#reference-laptop-o3-protocol). The GLiNER2-PII rows below come from other CPUs.
 
+**Reference laptop, in the browser.** Measured on 2026-12-10 in Chromium 159.0.8154.58 on the i5-1130G7, with the model https://poyamask.web.app serves (`model.onnx` `45936eba…`, archive `e3f3bf68…`, `pii-student-web` v3), ONNX Runtime Web 1.31.1 (WebAssembly, 4 threads), the same 30 texts and 10 timed calls per text (300 calls). p50 536.3 ms, p95 682.2 ms ([results/browser/browser-latency-i5-1130G7.json](../results/browser/browser-latency-i5-1130G7.json)). This is over the O3 limit of 345.75 ms: the official O3 verdict (desktop, PyTorch int8) stands and this is a limit of the browser version. Two differences from the O3 reference protocol: 5 warm-up calls in total instead of 5 per text, and Chromium in a normal window.
+
 **Apple silicon laptop.** Measured on 2026-11-29 with macOS 27.2.1, Python 3.13.14 and torch 2.15.0. The original rows measure the deployed paths, with the factorized scorer for fp32 and pruned and the non-factorized scorer for pruned-int8. That run had a load average of about 1.3 before it started. The int8 point uses QNNPACK on this CPU.
 
 | Point | Timing mode | Span scorer | p50 (ms) | p95 (ms) | p50 per 100 words (ms) | p95 per 100 words (ms) |
