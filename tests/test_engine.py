@@ -746,6 +746,37 @@ def test_a_known_value_is_found_in_its_case_that_nfc_would_change():
     assert masked.mapping == {"<PERSON_1>": "i\u0307pek", "<PERSON_2>": "I\u0307pek"}
 
 
+@pytest.mark.parametrize("known", ["Th\u01a1", "Tho\u031b"])  # Thơ, composed and decomposed
+@pytest.mark.parametrize(
+    "text",
+    [
+        "th\u1edf",  # thở, composed
+        "tho\u031b\u0309",  # thở, decomposed: the hook above follows the horn of Thơ
+        "th\u00ado\u031b\u0309",  # with a soft hyphen inside
+        "th\u00ad\u1edf",
+    ],
+)
+def test_a_value_never_ends_inside_the_marks_of_a_letter(known, text):
+    """A value that ends with a mark is not found when another mark of the same letter
+    follows: the letter is another one."""
+    masked = engine.mask([f"Voir {text}."], {"<PERSON_1>": known}, use_model=False)
+    assert masked.texts == [f"Voir {text}."]
+
+
+def test_a_value_that_ends_with_a_mark_is_found_alone():
+    text = "Tho\u031b et Th\u01a1, merci."
+    masked = engine.mask([text], {"<PERSON_1>": "Tho\u031b"}, use_model=False)
+    assert masked.texts == ["<PERSON_1> et <PERSON_1>, merci."]
+    assert [text[s.start : s.end] for s in masked.spans[0]] == ["Tho\u031b", "Th\u01a1"]
+
+
+@pytest.mark.parametrize("value", ["", " - ", "\u00ad", "-\u00ad\n"])
+def test_a_value_without_letters_is_found_nowhere(value):
+    """The search alone (mask() does not search such a value): an empty pattern would match
+    everywhere, and never move on."""
+    assert engine._search_value(value, "a - b\u00ad c") == []
+
+
 def test_detect_finds_a_name_again_after_an_emoji(model):
     model(("PERSON", "Émile"))
     assert engine.detect("Émile \u2764\ufe0fÉmile") == [

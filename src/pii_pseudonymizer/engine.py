@@ -320,19 +320,25 @@ def _pattern(value: str) -> re.Pattern:
 def _whole(text: str, start: int, end: int) -> bool:
     """Whether text[start:end] is a whole word or several, not part of a longer word.
 
-    No letter or digit may come before or after it, also past marks and soft hyphens, and no
-    mark may follow its last letter, which the mark changes: "Té" is not found in "côté",
-    written in any form, nor "Marie" before a soft hyphen and more letters. A mark after a
-    character that is not a letter, such as the variation selector of an emoji, is not part of
-    the next word, and a soft hyphen alone does not go on with the word before it.
+    No letter or digit may come before or after it, also past marks and soft hyphens, and it
+    may not end inside the marks of a letter, whether its last character is the letter or one
+    of its marks: another mark changes the letter. So "Té" is not found in "côté", nor "Thơ"
+    in "thở", written in any form, nor "Marie" before a soft hyphen and more letters. A mark
+    after a character that is not a letter, such as the variation selector of an emoji, is not
+    part of the next word, and a soft hyphen alone does not go on with the word before it.
     """
     before = start
     while before and _INSIDE.match(text, before - 1):
         before -= 1
     if before and _LETTER_OR_DIGIT.match(text, before - 1):
         return False
-    if end < len(text) and _MARK.match(text, end) and _LETTER_OR_DIGIT.match(text, end - 1):
-        return False
+    if end < len(text) and _MARK.match(text, end):
+        # The character that the marks at the end of the value belong to.
+        base = end - 1
+        while base > 0 and _MARK.match(text, base):
+            base -= 1
+        if _LETTER_OR_DIGIT.match(text, base):
+            return False
     after = end
     while after < len(text) and _INSIDE.match(text, after):
         after += 1
@@ -354,7 +360,11 @@ def _whole_matches(pattern: re.Pattern, text: str) -> Iterator[tuple[int, int]]:
 
 
 def _search_value(value: str, text: str) -> list[tuple[int, int]]:
-    """The (start, end) in `text` of each place where the value is found, in order."""
+    """The (start, end) in `text` of each place where the value is found, in order. mask()
+    searches no value without letters, but alone such a value would give an empty pattern,
+    which matches everywhere."""
+    if not _SEPARATORS.sub("", _searched(value)):
+        return []
     return sorted({(start, end) for start, end, _ in _spans_of(text, {value: ""})})
 
 
