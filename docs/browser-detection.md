@@ -372,6 +372,88 @@ Under `WEB_RULE` this is **FAIL**. A CI export on the hosted x86_64 runner is a 
 
 **What the verdict does.** On FAIL nothing is registered and the site keeps its champion. The expected web verdict of each scenario (`web_verdict` in `demo_publish.py`: PASS for the delivered student, FAIL for the control) is reported in the Summary and in `web-gate.json` (`expected_verdict`, `expectation_differences`), never used to decide: a genuine control PASS would go through `publish-web` like any other, whose publisher accepts the control's training run and checkpoint and refuses a gate run that mixes the two students' tags. The web gate's identity needs read access to the control's checkpoint: `scripts/deploy/operator/champion-web-control.sh setup` ([setup](gcp-setup.md#automatic-promotion-and-rollback)).
 
+## Web channel results against the SMART goals
+
+### The rules, 10 December 2026
+
+The web app (https://poyamask.web.app) is now what people use. The project reports its SMART results for the desktop app (PyTorch int8). These rules say how we measure the web channel beside it. They are written and committed before any teacher export, browser load or score. The desktop verdicts of [final-results.md](final-results.md) do not change. No limit, threshold or text set moves after a number is seen. Every result is published as it comes, pass or fail.
+
+**The served web model.** `pii-student-web` v3: archive SHA-256 `e3f3bf688b0679dcb5004ab6d413917e6a8386211e1339e8d0905deac9af083f`, `model.onnx` SHA-256 `45936eba2081f40a2ec3f82be0e50771ec35cfa7d3c718c37a89e53f42da4c61`, `tokenizer.json` `71890934…`, `tokenizer_config.json` `233beed1…`, `labels.json` `54c1110d…` (the values of NoeBerdoz/poyamask#198). We take the four files from `https://poyamask.web.app/models/<archive SHA-256>/` and check each SHA-256 before use.
+
+**The teacher.** The O3 size reference of 1,244,444,426 bytes is GLiNER2-PII as published (`1cb4166`, digest `8ba9ef93…`, [final-results.md](final-results.md#earlier-measurement-gliner2-pii-as-published)). The O3 speed ratio of the desktop app was measured against our own fp32 teacher, teacher v2 run 2 (`v2-aug-run2-e1`, archive SHA-256 `425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712`, 1,244,445,146 bytes, the same architecture and 720 bytes larger), at 518.62 ms p95 ([o3-reference-timing.json](../results/o3/o3-reference-timing.json)). The web ratio uses the same teacher as the desktop ratio, so the two ratios can be compared: teacher v2 run 2, with ordered `POLICY31` and the cutoff of 0.40 of its operating point. It is exported to one ONNX graph in fp32 by the student's export path (`scripts/onnx/export_student.py`), with the same inputs, outputs, opset and factorized span scorer, its full vocabulary, no quantization and no other change. Before any timing, the teacher graph must pass the student's fp32 parity check (`scripts/onnx/parity.py`, 25 texts): labelled spans at 0.40 identical on every text.
+
+**Web O3 speed.** In Chromium with ONNX Runtime Web 1.31.1 (WebAssembly, 4 threads), on the reference laptop (the i5-1130G7), with the 30 latency texts of `src/pii_pseudonymizer/latency_ids.txt` and the protocol of NoeBerdoz/poyamask#198 (the page's `?bench=` mode: 5 warm-up calls in total, then 10 timed calls per text, so 300 calls). The served web student and the fp32 teacher graph are timed in the same session on that laptop, each in a fresh browser profile, student first. The web student passes if its p95 is at most two thirds of the teacher's p95 in that session, compared as exact numbers, equality passes. The timing of NoeBerdoz/poyamask#201 (682.2 ms p95) stays on record beside it.
+
+**Fallback, written now.** If the teacher graph cannot load or run in the browser on the reference laptop (out of memory, or a size limit of ONNX Runtime Web), we time both models with native ONNX Runtime 1.32.0 (the version pinned in the `web-export` group of `uv.lock`) at the graph optimization level `basic`, the float path the web gate scores, on the i5-1130G7: the same 30 texts, 5 warm-up calls, 10 timed calls per text, 4 intra-op threads. We report that ratio with the same two-thirds limit, labelled as native ONNX Runtime and not the browser. Timings on an Apple silicon laptop are informative only and decide nothing.
+
+**Web O1.** The served web model is scored alone with the frozen evaluator (`python -m pii_pseudonymizer.evaluate onnx-student`, native ONNX Runtime 1.32.0 at `basic`, the scoring proxy of the [browser-port amendment](#the-browser-port-amendment-7-december-2026)) against the O1 floors of the desktop student, as exact fractions, equality passes:
+
+- T1 (OpenPII-1M, SHA-256 `435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca`): recall at least 95/100 of teacher v1's 7,211/7,275, and at least the published floor of 5,867/7,275. Both counts come from the final evaluation ([final-evaluation.json](../results/t2-final/final-evaluation.json)) and are not measured again.
+- **T2-final stays closed.** It served once, for the final evaluation of 7 December 2026 (README: "Never pull it, read it or train on it"; [distillation.md](distillation.md): "T2-final is read once at the end"; [smart-goals.md](smart-goals.md#models-and-test-sets): "we run the final test only on the selected models"). The web model was not one of them, so it is not scored on T2-final, and the T2-final lines of O1 (published floor, Swiss recall with the regex) and O2 (character precision) have no web result.
+
+This is reporting only. No choice, no model, no threshold and no release depends on it.
+
+### The results, 10 December 2026
+
+All of this ran on an Apple silicon laptop, after the rules above were committed (`a827a6f`).
+
+**The teacher graph.** `scripts/onnx/export_student.py` now also takes the teacher v2 run 2 archive and recognises it by its SHA-256 (`425c8d1a…`). It writes `teacher-fp32.onnx` through the same graph code as the student, prompted with ordered `POLICY31`, and a `labels.json` with the same bytes as the student's.
+
+| Teacher export | Value |
+|---|---|
+| `teacher-fp32.onnx` | 1,226,300,636 bytes, SHA-256 `cb5b446e6cc22f2653b8bb9a688f37b3a0efc9db5c58a24969a7e562f13f83f4` (two exports, same bytes) |
+| Model digest without stack traces (`scripts/onnx/graph_digest.py`) | `1e851bef76a50490634fe90aed6362fb08108a528c93d6621e7f2905d5231663` |
+| Export manifest | [teacher-onnx-export.json](../results/browser/teacher-onnx-export.json) (a later export, `4fdd838e…`, same digest) |
+| `tokenizer.json` (full vocabulary) | 16,020,604 bytes, `f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5` |
+| `tokenizer_config.json`, `labels.json` | `233beed1…`, `54c1110d…`, the same files as the served student's |
+| First GRU instance after 1, 2, 4 or 20 steps | identical (difference 0.0) |
+
+The `.onnx` bytes depend on where the export runs: `torch.onnx.export` writes a stack trace into each node (`pkg.torch.onnx.stack_trace`), with the absolute paths of the Python files and their line numbers. The digest removes only that metadata entry and hashes the rest of the model as ONNX serializes it deterministically, IR version, producer, opsets, other metadata, nodes, weights, types and shapes included. So an export from another folder gives the same digest, while an export with another producer version or IR version gives another one. The student path is unchanged: the script before and after this change exports the delivered student to the same digest (`9c9e046f…`). The two files differ only in their stack traces, which name other script paths and line numbers (a copy of the old script against `scripts/onnx/export_student.py`); with those values cleared, the two serialized models are identical, all 561 nodes included.
+
+**Teacher parity with PyTorch** (`scripts/onnx/parity.py`, the 25 texts of phase 1, cutoff 0.40, on the timed file `cb5b446e…` from source archive `425c8d1a…`, both named in the record). Full numbers: [teacher-onnx-parity.json](../results/browser/teacher-onnx-parity.json).
+
+| Check | Result |
+|---|---|
+| Token ids and gather positions | identical on 25/25 texts (28 chunks) |
+| Count logits | largest difference 5.7e-5; the predicted count is the same everywhere |
+| Span scores after the sigmoid | largest difference 2.0e-5 |
+| Span logits | largest difference 3.7e-3 (relative 9.7e-5); 3.5e-4 where \|logit\| ≤ 10 |
+| Labelled spans at 0.40 with `POLICY31` | **identical on 25/25 texts, 399 spans**, including 8 candidates within 0.01 of the threshold |
+| Masked text of `engine.mask()` | identical on 25/25 texts |
+
+**The teacher in the browser, on an Apple silicon laptop** (informative only, it decides nothing). Headless Chrome 158, ONNX Runtime Web 1.31.1 (WebAssembly, 4 threads, `crossOriginIsolated`), the page's `?bench=approved` mode with a copy of the page whose `src/approved.js` names the model's files (`scripts/onnx/bench_approved.py`). 30 texts, 5 warm-up calls, 300 timed calls each. Student first, then the teacher, each in a fresh profile. The one-minute load average was 17.5 when the student started and 7.3 when the teacher started. The starting conditions differed, so other work on the laptop may have changed either timing; the records cannot say by how much or in which direction. Summary: [web-o3-mac.json](../results/browser/web-o3-mac.json).
+
+| Model | Session start | p50 (ms) | p95 (ms) | Page memory after the timing | Largest sum of resident memory of the profile's Chrome processes, sampled once a second |
+|---|---:|---:|---:|---:|---:|
+| Served web student (`45936eba…`) | 0.25 s | 236.0 | 366.1 | 505 MB | 2.2 GB |
+| fp32 teacher (`cb5b446e…`) | 0.90 s | 352.4 | 562.6 | 3,308 MB | 7.3 GB |
+
+The teacher loads and runs in the browser on this laptop. Two memory observations, both from this laptop only: `performance.measureUserAgentSpecificMemory()` reported 3,308 MB for the page after the timing, and the summed resident memory of all Chrome processes of the profile reached 7.3 GB at the largest of the once-a-second samples. Neither measures the WebAssembly heap by itself, and neither says whether the 16 GB i5-1130G7 with Linux has enough memory: that stays open until the i5 runs the teacher. On this laptop the student's p95 is 0.65 times the teacher's (limit 2/3). This ratio does not count: the web O3 verdict comes from the i5-1130G7 only (rule above). The raw records are [browser-latency-mac-web-student.json](../results/browser/browser-latency-mac-web-student.json) and [browser-latency-mac-teacher-fp32.json](../results/browser/browser-latency-mac-teacher-fp32.json).
+
+**Web O3 speed on the reference laptop: not measured yet.** Whether the browser path or the native fallback applies is decided on the i5-1130G7 only: the fallback is used if the teacher graph cannot load or run there for lack of memory or a size limit of ONNX Runtime Web, with the error kept as evidence. That the teacher runs on this laptop does not decide it. To check that the fallback command works, `scripts/onnx/latency.py --graph-optimization basic` timed both files with native ONNX Runtime 1.32.0 on the same laptop: p95 83.5 ms for the served student and 83.6 ms for the teacher ([native-basic-latency-mac.json](../results/browser/native-basic-latency-mac.json), informative only). At `basic` the student expands its int8 weights to float at every call, so natively it is not faster than the fp32 teacher on this CPU. The i5-1130G7 still has to time the teacher and the served student in one session. Until then the web channel has no O3 speed verdict.
+
+**Web O1 on T1** (native ONNX Runtime 1.32.0 at `basic`, 4 threads). The four files the site serves were downloaded and checked against the SHA-256 of the rules. The served archive itself is not public, so `onnx_student.build_archive` packed the served `model.onnx`, `tokenizer.json` and `labels.json` with a generated manifest (`onnx-student.json`, variant `weight-only-per-channel`, cutoff 0.40) as archive `7074d4ce…`. The scored path does not read the fourth file, `tokenizer_config.json`; it was checked separately (`233beed1…`). T1 was rebuilt with its SHA-256 `435e3d83…`. Records: [web-o1-t1-verdict.json](../results/browser/web-o1-t1-verdict.json), [web-o1-t1/results.csv](../results/browser/web-o1-t1/results.csv).
+
+| Model on T1 | Strict recall | Character precision |
+|---|---:|---:|
+| Served web student (ONNX, `basic`) | 7,164/7,275 (98.5 %) | 71,453/71,981 (99.3 %) |
+| Delivered desktop student (PyTorch int8, final evaluation) | 7,158/7,275 (98.4 %) | 71,382/71,872 (99.3 %) |
+
+| Rule on T1 | Measured | Floor | Verdict |
+|---|---:|---:|---|
+| O1 teacher v1 retention, model only | 7,164/7,211 | 95/100 | PASS |
+| O1 published recall, model only | 7,164/7,275 | 5,867/7,275 | PASS |
+
+**T2-final: closed** by the rule above. The web channel has no T2-final result, so no web verdict for O1's T2-final lines or for O2's character precision.
+
+The evaluator takes the level as `--graph-optimization basic` (default `all`, as before):
+
+```sh
+uv run --group web-export python -m pii_pseudonymizer.evaluate onnx-student \
+  data/test/t1-openpii-1m.jsonl results/browser/web-o1-t1 \
+  --model-file <archive of the served files> --graph-optimization basic
+```
+
 ## The live demonstration
 
 The [Poyamask demo](https://poyamask.web.app) is the desktop app's own page

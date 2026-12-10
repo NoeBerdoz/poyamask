@@ -1,0 +1,53 @@
+{
+  "what": "O1 on T1 for the web channel (reporting only, rules of docs/browser-detection.md, 10 December 2026)",
+  "rules_commit": "a827a6f",
+  "served": {
+    "archive_sha256": "e3f3bf688b0679dcb5004ab6d413917e6a8386211e1339e8d0905deac9af083f",
+    "source": "https://poyamask.web.app/models/e3f3bf688b0679dcb5004ab6d413917e6a8386211e1339e8d0905deac9af083f/",
+    "files_sha256": {
+      "model.onnx": "45936eba2081f40a2ec3f82be0e50771ec35cfa7d3c718c37a89e53f42da4c61",
+      "tokenizer.json": "718909348cb46b92c96a16b891ae827c6cbe7f16fec04c280ca82910f48e735f",
+      "tokenizer_config.json": "233beed1f1095cccfc7907cde31a8d90a0c6aa4fdfaf6493f8e55fd162e81ae6",
+      "labels.json": "54c1110de2e3f7bf742c56ddc2dd48c164595cf8dee375c6a9f109e7c3ec3ebe"
+    },
+    "scored_archive_sha256": "7074d4ce05770b6b332a2180ea33bed18b499eb0593313972e4c130154bff891",
+    "scored_archive_note": "the served model.onnx, tokenizer.json and labels.json packed again with onnx_student.build_archive (variant weight-only-per-channel, threshold 0.4); the served archive itself is not public"
+  },
+  "dataset": {
+    "name": "t1-openpii-1m",
+    "sha256": "435e3d8321c53f8a5dc1c506eb9c096bfbd3227df3ff7a873f5012c4dbc6ffca",
+    "texts": 1000
+  },
+  "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 graph_optimization=basic onnx@7074d4ce05770b6b332a2180ea33bed18b499eb0593313972e4c130154bff891",
+  "cpu": "Apple M5 Max",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "date": "2026-12-10",
+  "benchmark_job": "web-o1-t1-20261210",
+  "recall": "7164/7275",
+  "character_precision": "71453/71981",
+  "floors": {
+    "teacher_v1_t1_recall": "7211/7275",
+    "published_t1_recall": "5867/7275",
+    "source": "results/t2-final/final-evaluation.json"
+  },
+  "checks": [
+    {
+      "rule": "O1 teacher v1 retention, model only",
+      "measured": "7164/7211",
+      "floor": "95/100",
+      "verdict": "PASS"
+    },
+    {
+      "rule": "O1 published recall, model only",
+      "measured": "7164/7275",
+      "floor": "5867/7275",
+      "verdict": "PASS"
+    }
+  ],
+  "desktop_student_t1": {
+    "recall": "7158/7275",
+    "character_precision": "71382/71872",
+    "source": "results/t2-final/final-evaluation.json"
+  },
+  "t2_final": "closed by rule: T2-final served once, for the final evaluation of 7 December 2026; the web model is not scored on it"
+}
