@@ -408,7 +408,7 @@ All of this ran on an Apple silicon laptop, after the rules above were committed
 | `tokenizer_config.json`, `labels.json` | `233beed1…`, `54c1110d…`, the same files as the served student's |
 | First GRU instance after 1, 2, 4 or 20 steps | identical (difference 0.0) |
 
-The `.onnx` bytes depend on where the export runs: `torch.onnx.export` writes a stack trace into each node (`pkg.torch.onnx.stack_trace`), with the absolute paths of the Python files and their line numbers. The digest removes only that metadata entry and hashes the rest of the model as ONNX serializes it deterministically, IR version, producer, opsets, other metadata, nodes, weights, types and shapes included. So an export from another folder gives the same digest, while an export with another producer version or IR version gives another one. The student path is unchanged: the script before and after this change exports the delivered student to the same digest (`9c9e046f…`). The two files differ only in their stack traces, which name other script paths and line numbers (`.pipeline/orig/export_student.py` against `scripts/onnx/export_student.py`); with those values cleared, the two serialized models are identical, all 561 nodes included.
+The `.onnx` bytes depend on where the export runs: `torch.onnx.export` writes a stack trace into each node (`pkg.torch.onnx.stack_trace`), with the absolute paths of the Python files and their line numbers. The digest removes only that metadata entry and hashes the rest of the model as ONNX serializes it deterministically, IR version, producer, opsets, other metadata, nodes, weights, types and shapes included. So an export from another folder gives the same digest, while an export with another producer version or IR version gives another one. The student path is unchanged: the script before and after this change exports the delivered student to the same digest (`9c9e046f…`). The two files differ only in their stack traces, which name other script paths and line numbers (a copy of the old script against `scripts/onnx/export_student.py`); with those values cleared, the two serialized models are identical, all 561 nodes included.
 
 **Teacher parity with PyTorch** (`scripts/onnx/parity.py`, the 25 texts of phase 1, cutoff 0.40, on the timed file `cb5b446e…` from source archive `425c8d1a…`, both named in the record). Full numbers: [teacher-onnx-parity.json](../results/browser/teacher-onnx-parity.json).
 
@@ -417,7 +417,7 @@ The `.onnx` bytes depend on where the export runs: `torch.onnx.export` writes a 
 | Token ids and gather positions | identical on 25/25 texts (28 chunks) |
 | Count logits | largest difference 5.7e-5; the predicted count is the same everywhere |
 | Span scores after the sigmoid | largest difference 2.0e-5 |
-| Span logits | largest difference 3.7e-3 (relative 9.7e-5); 3.6e-4 where \|logit\| ≤ 10 |
+| Span logits | largest difference 3.7e-3 (relative 9.7e-5); 3.5e-4 where \|logit\| ≤ 10 |
 | Labelled spans at 0.40 with `POLICY31` | **identical on 25/25 texts, 399 spans**, including 8 candidates within 0.01 of the threshold |
 | Masked text of `engine.mask()` | identical on 25/25 texts |
 
