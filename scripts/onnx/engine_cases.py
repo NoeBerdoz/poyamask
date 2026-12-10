@@ -80,6 +80,14 @@ PATTERN_VALUES = [
     ),
     ("\u1112\u1161\u11ab", "\ud55c \u1112\u1161\u11ab \u1112\u1161\u11ab\u1100\u1173\u11af"),
     ("\u212bngstr\u00f6m", "\u00c5ngstro\u0308m A\u030angstr\u00f6m"),
+    # A mark after a sign, a soft hyphen at an edge, the case of a dotted I, a Hangul vowel
+    # after an emoji (the review of #197).
+    ("Émile", "\u2764\ufe0fÉmile Émile\u2764\ufe0f Émile \u2764\ufe0fÉmile e\u0301"),
+    ("Marie", "Marie\u00ad. \u00adMarie Marie\u00ad\u0301 Marie\u00adtte"),
+    ("Zoé Mo- rand", "Zoé Mo\u00adrand Zoe\u0301 Mo\u00adrand Zoé Mo\u00ad rand"),
+    ("i\u0307pek", "I\u0307pek \u0130pek i\u0307pek"),
+    ("I\u0307pek", "i\u0307pek I\u0307pek \u0130pek"),
+    ("\u1161라", "\U0001f642\u1161라 e\u0301 \U0001f642\u1161라"),
 ]
 
 

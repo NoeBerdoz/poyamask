@@ -106,6 +106,8 @@ test('the Python tests of a known value in another form are among the replayed c
     'test_an_ordinary_word_that_holds_a_known_value_stays_whole',
     'test_a_known_value_next_to_punctuation_or_in_another_case',
     'test_a_value_of_one_letter_in_another_form_is_not_searched',
+    'test_the_signs_next_to_a_known_value_stay_outside_it',
+    'test_a_known_value_is_found_in_its_case_that_nfc_would_change',
   ]) {
     assert.ok(names.has(name), `${name} is not in engine-cases.json: run scripts/onnx/engine_cases.py`);
   }

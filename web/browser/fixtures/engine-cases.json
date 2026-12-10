@@ -7242,6 +7242,291 @@
    }
   },
   {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[\\xc9mile-\\u2764\\ufe0f\\xc9mile-\\u2764\\ufe0f<PERSON_1>-\\xc9mile]",
+   "kind": "mask",
+   "texts": [
+    "❤️Émile"
+   ],
+   "known": {
+    "<PERSON_1>": "Émile"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "❤️<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Émile"
+    },
+    "spans": [
+     [
+      [
+       2,
+       7,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[\\xc9mile-\\xc9mile\\u2764\\ufe0f-<PERSON_1>\\u2764\\ufe0f-\\xc9mile]",
+   "kind": "mask",
+   "texts": [
+    "Émile❤️"
+   ],
+   "known": {
+    "<PERSON_1>": "Émile"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>❤️"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Émile"
+    },
+    "spans": [
+     [
+      [
+       0,
+       5,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[Marie-Marie\\xad.-<PERSON_1>\\xad.-Marie]",
+   "kind": "mask",
+   "texts": [
+    "Marie­."
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>­."
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       0,
+       5,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[Marie-\\xadMarie-\\xad<PERSON_1>-Marie]",
+   "kind": "mask",
+   "texts": [
+    "­Marie"
+   ],
+   "known": {
+    "<PERSON_1>": "Marie"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "­<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Marie"
+    },
+    "spans": [
+     [
+      [
+       1,
+       6,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[Zo\\xe9 Mo- rand-Zo\\xe9 Mo\\xadrand-<PERSON_1>-Zo\\xe9 Mo\\xadrand]",
+   "kind": "mask",
+   "texts": [
+    "Zoé Mo­rand"
+   ],
+   "known": {
+    "<PERSON_1>": "Zoé Mo- rand"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "<PERSON_1>"
+    ],
+    "mapping": {
+     "<PERSON_1>": "Zoé Mo- rand"
+    },
+    "spans": [
+     [
+      [
+       0,
+       11,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_the_signs_next_to_a_known_value_stay_outside_it[\\u1161\\ub77c-\\U0001f642\\u1161\\ub77c e\\u0301-\\U0001f642<PERSON_1> e\\u0301-\\u1161\\ub77c]",
+   "kind": "mask",
+   "texts": [
+    "🙂ᅡ라 é"
+   ],
+   "known": {
+    "<PERSON_1>": "ᅡ라"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "🙂<PERSON_1> é"
+    ],
+    "mapping": {
+     "<PERSON_1>": "ᅡ라"
+    },
+    "spans": [
+     [
+      [
+       1,
+       3,
+       "PERSON",
+       "<PERSON_1>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_a_known_value_is_found_in_its_case_that_nfc_would_change",
+   "kind": "mask",
+   "texts": [
+    "Chez İpek."
+   ],
+   "known": {
+    "<PERSON_1>": "i̇pek"
+   },
+   "reserved": [],
+   "use_model": false,
+   "keep_issued": false,
+   "chunks": [],
+   "real_detect": true,
+   "result": {
+    "texts": [
+     "Chez <PERSON_2>."
+    ],
+    "mapping": {
+     "<PERSON_1>": "i̇pek",
+     "<PERSON_2>": "İpek"
+    },
+    "spans": [
+     [
+      [
+       5,
+       10,
+       "PERSON",
+       "<PERSON_2>",
+       "model"
+      ]
+     ]
+    ],
+    "model_calls": 0,
+    "reserved": []
+   }
+  },
+  {
+   "test": "test_detect_finds_a_name_again_after_an_emoji",
+   "kind": "detect",
+   "texts": [
+    "Émile ❤️Émile"
+   ],
+   "chunks": [
+    {
+     "chunk": "Émile ❤️Émile",
+     "spans": [
+      [
+       0,
+       5,
+       "PERSON"
+      ]
+     ]
+    }
+   ],
+   "real_detect": true,
+   "result": [
+    [
+     0,
+     5,
+     "PERSON"
+    ],
+    [
+     8,
+     13,
+     "PERSON"
+    ]
+   ]
+  },
+  {
    "test": "test_a_value_of_one_letter_in_another_form_is_not_searched[e\\u0301]",
    "kind": "mask",
    "texts": [
@@ -9957,6 +10242,106 @@
     [
      10,
      19
+    ]
+   ]
+  },
+  {
+   "value": "Émile",
+   "text": "❤️Émile Émile❤️ Émile ❤️Émile é",
+   "matches": [
+    [
+     2,
+     7
+    ],
+    [
+     8,
+     13
+    ],
+    [
+     16,
+     21
+    ],
+    [
+     24,
+     29
+    ]
+   ]
+  },
+  {
+   "value": "Marie",
+   "text": "Marie­. ­Marie Marie­́ Marie­tte",
+   "matches": [
+    [
+     0,
+     5
+    ],
+    [
+     9,
+     14
+    ],
+    [
+     15,
+     20
+    ]
+   ]
+  },
+  {
+   "value": "Zoé Mo- rand",
+   "text": "Zoé Mo­rand Zoé Mo­rand Zoé Mo­ rand",
+   "matches": [
+    [
+     0,
+     11
+    ],
+    [
+     12,
+     24
+    ]
+   ]
+  },
+  {
+   "value": "i̇pek",
+   "text": "İpek İpek i̇pek",
+   "matches": [
+    [
+     0,
+     5
+    ],
+    [
+     11,
+     16
+    ]
+   ]
+  },
+  {
+   "value": "İpek",
+   "text": "i̇pek İpek İpek",
+   "matches": [
+    [
+     0,
+     5
+    ],
+    [
+     6,
+     11
+    ],
+    [
+     12,
+     16
+    ]
+   ]
+  },
+  {
+   "value": "ᅡ라",
+   "text": "🙂ᅡ라 é 🙂ᅡ라",
+   "matches": [
+    [
+     1,
+     3
+    ],
+    [
+     8,
+     10
     ]
    ]
   }
