@@ -10,10 +10,13 @@ import os
 import subprocess
 from pathlib import Path
 
-from pii_pseudonymizer import champion, demo_publish
+from pii_pseudonymizer import champion, demo_publish, engine
 from pii_pseudonymizer import web_delivery as web
+from pii_pseudonymizer.spans import Span
 
 EVIDENCE = web.EVIDENCE / "web-runtime.json"
+WORKER = web.WORK / "worker.json"
+PROMPT = "short-en"
 IDENTITY = ("registered_model", "version", "archive_generation", "archive_sha256", "gate_run_id")
 
 
@@ -28,14 +31,43 @@ def prepare() -> None:
     web.parity_reference(web.CHAMPION_ARCHIVE, digest, web.NATIVE_REFERENCE)
 
 
+def worker_result(digest: str) -> dict:
+    """Replay the single invented chunk's native predictions through Python masking."""
+    reference = json.loads(web.NATIVE_REFERENCE.read_bytes())
+    worker = json.loads(WORKER.read_bytes())
+    if reference["archive_sha256"] != digest or worker["archive_sha256"] != digest:
+        raise web.WebDeliveryError("The worker or native reference used another archive")
+    if worker["id"] != PROMPT:
+        raise web.WebDeliveryError("The worker used another prompt")
+    item = next(t for t in reference["texts"] if t["set"] == "invented" and t["id"] == PROMPT)
+    (chunk,) = item["chunks"]
+
+    def predict(text):
+        if text != item["text"] or chunk["start"] != 0 or chunk["length"] != len(text):
+            raise web.WebDeliveryError("The worker prompt must be one complete native chunk")
+        return [Span(start, end, label) for start, end, label, _ in chunk["spans"]]
+
+    with engine.use_installed_model(predict):
+        native = engine.mask([item["text"]])
+    matched = worker["masked"] == native.texts[0] and worker["masked"] != item["text"]
+    return {"archive_sha256": digest, "id": PROMPT, "matched": matched}
+
+
 def decision(evidence: dict) -> tuple[str, list[dict]]:
-    return web.decide(
+    verdict, checks = web.decide(
         evidence["score"],
         evidence["champion_score"],
         evidence["parity"],
         evidence["champion"]["archive_sha256"],
         evidence["champion"],
     )
+    passed = evidence.get("worker") == {
+        "archive_sha256": evidence["champion"]["archive_sha256"],
+        "id": PROMPT,
+        "matched": True,
+    }
+    checks.append({"name": "staged worker", "passed": passed, "detail": f"{PROMPT} native mask"})
+    return (verdict if passed else "FAIL"), checks
 
 
 def record(commit: str, run_id: str) -> dict:
@@ -45,11 +77,13 @@ def record(commit: str, run_id: str) -> dict:
     evidence = {
         "git_sha": commit,
         "run_id": run_id,
+        "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
         "params_sha256": web.sha256_file(web.PARAMS),
         "champion": {key: current[key] for key in IDENTITY},
         "score": json.loads(web.SCORE_RECORD.read_bytes()),
         "champion_score": json.loads(web.CHAMPION_SCORE.read_bytes()),
         "parity": json.loads(web.BROWSER_PARITY.read_bytes()),
+        "worker": worker_result(current["archive_sha256"]),
     }
     verdict, checks = decision(evidence)
     evidence.update(verdict=verdict, checks=checks)
@@ -66,11 +100,12 @@ def record(commit: str, run_id: str) -> dict:
     return evidence
 
 
-def verify(evidence: dict, publication: dict, commit: str, run_id: str) -> str:
+def verify(evidence: dict, publication: dict, commit: str, run_id: str, run_attempt: str) -> str:
     """Accept only this run's PASS for the exact served version and checkout."""
     if (
         evidence["git_sha"] != commit
         or evidence["run_id"] != run_id
+        or evidence["run_attempt"] != run_attempt
         or evidence["params_sha256"] != web.sha256_file(web.PARAMS)
         or evidence["champion"] != {key: publication[key] for key in IDENTITY}
     ):
@@ -90,6 +125,7 @@ def main() -> None:
     check.add_argument("evidence", type=Path)
     check.add_argument("publication", type=Path)
     check.add_argument("run_id")
+    check.add_argument("run_attempt")
     args = parser.parse_args()
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
@@ -105,6 +141,7 @@ def main() -> None:
                     json.loads(args.publication.read_bytes()),
                     commit,
                     args.run_id,
+                    args.run_attempt,
                 )
             )
     except web.WebDeliveryError as exc:

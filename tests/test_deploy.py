@@ -1567,6 +1567,9 @@ def test_web_runtime_dispatch_waits_for_its_own_successful_run(tmp_path):
     steps = load(".github/workflows/deploy.yml")["jobs"]["site"]["steps"]
     check = next(s for s in steps if s.get("id") == "regate")
     bin_dir = stub_bin(tmp_path, "gh")
+    (bin_dir / "sleep").write_text('#!/bin/sh\ntest "$1" = 15\n')
+    (bin_dir / "sleep").chmod(0o755)
+    responses = tmp_path / "responses.json"
     output = tmp_path / "output"
     run = {
         "id": 123,
@@ -1581,6 +1584,8 @@ def test_web_runtime_dispatch_waits_for_its_own_successful_run(tmp_path):
 
     def dispatch(changes=None, **env):
         output.write_text("")
+        pending = [run | {"status": s, "conclusion": None} for s in ("queued", "in_progress")]
+        responses.write_text(json.dumps([*pending, run | (changes or {})]))
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", check["run"]],
             cwd=tmp_path,
@@ -1591,7 +1596,7 @@ def test_web_runtime_dispatch_waits_for_its_own_successful_run(tmp_path):
                 "GITHUB_SHA": A,
                 "GITHUB_OUTPUT": str(output),
                 "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-                "GATE_RUN": json.dumps(run | (changes or {})),
+                "GATE_RESPONSES": str(responses),
             }
             | env,
             capture_output=True,
@@ -1600,7 +1605,8 @@ def test_web_runtime_dispatch_waits_for_its_own_successful_run(tmp_path):
         )
         return result.returncode, output.read_text(), result.stdout
 
-    assert dispatch()[:2] == (0, "run=123\n")
+    assert dispatch()[:2] == (0, "run=123\nattempt=1\n")
+    assert json.loads(responses.read_text()) == []
     for changes in (
         {"id": 456},
         {"head_sha": B},
@@ -1629,7 +1635,14 @@ def test_runtime_check_cannot_publish_or_queue_another_deploy():
     assert "inputs.scenario == 'check-web-runtime'" in jobs["web-gate"]["if"]
     for name in ("publish", "publish-web"):
         assert "check-web-runtime" not in jobs[name]["if"]
-    for step in jobs["web-gate"]["steps"]:
+    gate = jobs["web-gate"]["steps"]
+    smoke = next(s for s in gate if "worker-smoke.mjs" in s.get("run", ""))
+    assert smoke["if"] == "inputs.scenario == 'check-web-runtime'"
+    assert "stage-hosting.mjs .pipeline/web/champion.tar.gz" in smoke["run"]
+    assert 'worker-smoke.mjs web/.hosting "$digest" .pipeline/web/worker.json' in smoke["run"]
+    record = next(s for s in gate if "runtime_gate.py record" in s.get("run", ""))
+    assert gate.index(smoke) < gate.index(record)
+    for step in gate:
         command = step.get("run", "")
         if "web_delivery export" in command or "GATE_PASSWORD_SECRET" in str(step):
             assert step["if"] == "inputs.scenario != 'check-web-runtime'"
@@ -1642,6 +1655,9 @@ def test_runtime_check_cannot_publish_or_queue_another_deploy():
     download = next(step for step in site if "download-artifact" in step.get("uses", ""))
     assert download["with"]["run-id"] == "${{ steps.regate.outputs.run }}"
     assert download["with"]["name"] == "web-runtime-evidence"
+    verify = next(s for s in site if "runtime_gate.py verify" in s.get("run", ""))
+    assert verify["env"]["ATTEMPT"] == "${{ steps.regate.outputs.attempt }}"
+    assert '"$RUN" "$ATTEMPT"' in verify["run"]
     assert steps["refresh"]["if"] == steps["regate"]["if"]
     order = json.dumps(site)
     markers = (

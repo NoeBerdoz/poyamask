@@ -406,6 +406,7 @@ jobs:
             sleep 15
           done
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "attempt=$(jq -r .run_attempt <<< "$result")" >> "$GITHUB_OUTPUT"
       - name: Download only this web gate's evidence
         if: steps.runtime.outputs.regate == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -421,10 +422,11 @@ jobs:
           GATE_COMMIT: ${{ steps.model.outputs.gate_commit }}
           REGATE: ${{ steps.runtime.outputs.regate }}
           RUN: ${{ steps.regate.outputs.run }}
+          ATTEMPT: ${{ steps.regate.outputs.attempt }}
         run: |
           if [[ "$REGATE" == true ]]; then
             GATE_COMMIT=$(uv run --locked --no-sync python scripts/deploy/runtime_gate.py verify \
-              "$RUNNER_TEMP/runtime/web-runtime.json" "$RUNNER_TEMP/web-publication.json" "$RUN")
+              "$RUNNER_TEMP/runtime/web-runtime.json" "$RUNNER_TEMP/web-publication.json" "$RUN" "$ATTEMPT")
           fi
           python3 scripts/deploy/plan.py same-runtime --repo . \
             --gate "$GATE_COMMIT" --commit "$COMMIT"

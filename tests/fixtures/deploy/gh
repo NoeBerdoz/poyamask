@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "api" else ""
 failing = os.environ.get("GH_FAIL", "").split(",")
@@ -22,6 +23,7 @@ def per_commit(name, sha, default):
 
 if path.endswith("/actions/workflows/demo-publish.yml/dispatches"):
     assert "-X" in sys.argv and "POST" in sys.argv and ".workflow_run_id" in sys.argv
+    assert sys.argv[sys.argv.index("-H") + 1] == "X-GitHub-Api-Version: 2026-03-10"
     assert json.load(sys.stdin) == {"ref": "main", "inputs": {"scenario": "check-web-runtime"}}
     if "dispatch" in failing:
         sys.exit(1)
@@ -29,7 +31,10 @@ if path.endswith("/actions/workflows/demo-publish.yml/dispatches"):
 elif path.endswith("/actions/runs/123"):
     if "read" in failing:
         sys.exit(1)
-    print(os.environ["GATE_RUN"])
+    responses = Path(os.environ["GATE_RESPONSES"])
+    pending = json.loads(responses.read_text())
+    print(json.dumps(pending.pop(0)))
+    responses.write_text(json.dumps(pending))
 elif "/compare/" in path:
     if "compare" in failing:
         sys.exit(1)

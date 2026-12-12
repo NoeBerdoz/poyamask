@@ -306,6 +306,13 @@ jobs:
       - name: Install the pinned browser runtime
         working-directory: approved/web/browser
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Load the champion and mask an invented message with the staged worker
+        if: inputs.scenario == 'check-web-runtime'
+        timeout-minutes: 5
+        run: |
+          digest=$(jq -er .archive_sha256 .pipeline/web/champion.json)
+          node web/stage-hosting.mjs .pipeline/web/champion.tar.gz --sha256 "$digest"
+          node web/e2e/worker-smoke.mjs web/.hosting "$digest" .pipeline/web/worker.json
       - name: Run the parity texts with ONNX Runtime Web in headless Chrome
         run: |
           archive=student-web.tar.gz

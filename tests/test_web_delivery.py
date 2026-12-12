@@ -1131,6 +1131,7 @@ def runtime_check(tmp_path, monkeypatch, params):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     web.WORK.mkdir(parents=True)
     shutil.copyfile(build(tmp_path), web.CHAMPION_ARCHIVE)
     digest = web.sha256_file(web.CHAMPION_ARCHIVE)
@@ -1146,7 +1147,19 @@ def runtime_check(tmp_path, monkeypatch, params):
     for path in (web.SCORE_RECORD, web.CHAMPION_SCORE):
         path.write_text(json.dumps(score(sha256=digest, benchmark_job=path.stem)))
     web.BROWSER_PARITY.write_text(json.dumps(parity(archive_sha256=digest)))
-    web.NATIVE_REFERENCE.write_text("private text")
+    invented = {
+        "set": "invented",
+        "id": "short-en",
+        "text": "Hi Daniel",
+        "chunks": [{"start": 0, "length": 9, "spans": [[3, 9, "first_name", 0.95]]}],
+    }
+    private = {"set": "t2_dev", "text": "private text"}
+    web.NATIVE_REFERENCE.write_text(
+        json.dumps({"archive_sha256": digest, "texts": [private, invented]})
+    )
+    runtime_gate.WORKER.write_text(
+        json.dumps({"archive_sha256": digest, "id": "short-en", "masked": "Hi <PERSON_1>"})
+    )
     return runtime_gate, current
 
 
@@ -1183,7 +1196,10 @@ def test_runtime_gate_requires_the_exact_run_commit_policy_and_champion(runtime_
     evidence = json.loads(gate.EVIDENCE.read_bytes())
     assert list(web.EVIDENCE.iterdir()) == [gate.EVIDENCE]
     assert "private text" not in gate.EVIDENCE.read_text()
-    assert gate.verify(evidence, current, sha, "123") == sha
+    assert "Hi " not in gate.EVIDENCE.read_text()
+    assert gate.verify(evidence, current, sha, "123", "1") == sha
+    with pytest.raises(web.WebDeliveryError, match="differs"):
+        gate.verify(evidence, current, sha, "123", "2")
     for key, other in (
         ("version", 4),
         ("archive_generation", "43"),
@@ -1192,15 +1208,31 @@ def test_runtime_gate_requires_the_exact_run_commit_policy_and_champion(runtime_
         ("registered_model", "another"),
     ):
         with pytest.raises(web.WebDeliveryError, match="differs"):
-            gate.verify(evidence, current | {key: other}, sha, "123")
+            gate.verify(evidence, current | {key: other}, sha, "123", "1")
     for key, other in (("run_id", "124"), ("git_sha", "b" * 40), ("params_sha256", "0" * 64)):
         with pytest.raises(web.WebDeliveryError, match="differs"):
-            gate.verify(evidence | {key: other}, current, sha, "123")
+            gate.verify(evidence | {key: other}, current, sha, "123", "1")
     with pytest.raises(web.WebDeliveryError, match="PASS"):
-        gate.verify(evidence | {"verdict": "FAIL"}, current, sha, "123")
+        gate.verify(evidence | {"verdict": "FAIL"}, current, sha, "123", "1")
+    del evidence["worker"]
+    with pytest.raises(web.WebDeliveryError, match="PASS"):
+        gate.verify(evidence, current, sha, "123", "1")
 
 
-@pytest.mark.parametrize("failure", ["parity", "score", "size"])
+def test_runtime_gate_needs_a_worker_result_for_this_archive_and_prompt(runtime_check):
+    gate, _ = runtime_check
+    result = json.loads(gate.WORKER.read_bytes())
+    for change in ({"id": "other"}, {"archive_sha256": "b" * 64}):
+        gate.WORKER.write_text(json.dumps(result | change))
+        with pytest.raises(web.WebDeliveryError, match="another"):
+            gate.record("a" * 40, "123")
+    gate.WORKER.unlink()
+    with pytest.raises(FileNotFoundError):
+        gate.record("a" * 40, "123")
+    assert not gate.EVIDENCE.exists()
+
+
+@pytest.mark.parametrize("failure", ["parity", "score", "size", "worker"])
 def test_failed_runtime_gate_keeps_evidence_and_cannot_be_called_a_pass(runtime_check, failure):
     gate, current = runtime_check
     digest = current["archive_sha256"]
@@ -1208,6 +1240,9 @@ def test_failed_runtime_gate_keeps_evidence_and_cannot_be_called_a_pass(runtime_
         web.BROWSER_PARITY.write_text(json.dumps(parity(104, archive_sha256=digest)))
     elif failure == "score":
         web.SCORE_RECORD.write_text(json.dumps(score(951, sha256=digest)))
+    elif failure == "worker":
+        result = json.loads(gate.WORKER.read_bytes())
+        gate.WORKER.write_text(json.dumps(result | {"masked": "Hi <CITY_1>"}))
     else:
         web.SCORE_RECORD.write_text(json.dumps(score(sha256=digest, size_bytes=200_000_000)))
     sha = "a" * 40
@@ -1215,4 +1250,4 @@ def test_failed_runtime_gate_keeps_evidence_and_cannot_be_called_a_pass(runtime_
     evidence = json.loads(gate.EVIDENCE.read_bytes())
     assert evidence["verdict"] == "FAIL"
     with pytest.raises(web.WebDeliveryError, match="PASS"):
-        gate.verify(evidence | {"verdict": "PASS"}, current, sha, "123")
+        gate.verify(evidence | {"verdict": "PASS"}, current, sha, "123", "1")
