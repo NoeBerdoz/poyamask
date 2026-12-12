@@ -1,26 +1,28 @@
 ---
 part: 2
 eyebrow: Step 2 of 3, distillation
-clicks: 6
+clicks: 5
 ---
 
-# The student learns from the teacher and true labels
+# *Distillation*: the student learns from teacher and labels
 
 <CalfScene />
 
 <!--
 Target time 1:20. [speaker] Block 2 continues.
 
-The browser needs a smaller student. We copied the teacher's first six layers out of twelve. We also cut the vocabulary.
-[click] Which word is a first name? The black bars show the teacher's confidence. Here, each letter of Marie gets the same soft score. A taller bar means more confidence.
-[click] The student in grey prefers Dupont. Only Marie is correct. The student might split Marie into two pieces. We can still compare the same letters.
-[click] Binary cross-entropy measures two errors. How close are the student's scores to the teacher's for each character? Do the spans match the true labels? Our loss gives each error half the weight.
-[click] We adjust only the student's weights. Watch Marie rise and Dupont fall. The loss drops.
-[click] The teacher gives Dupont some chance. Its scores show uncertainty. True labels give exact boundaries. Learning from both is distillation. Let's test on other texts.
-[click] On our test texts, the student fully hid 88.3 percent of personal values. That's less than the teacher. Can we shrink the download further?
+The browser needs a smaller model, the student. Distillation trains it from our teacher. The student has only 6 of the teacher's 12 layers, so the browser has less work to do.
+[click] Take one example: which word is a first name? The black bars are the teacher's answers: how sure it is, from 0 to 1. It is sure about Marie, and gives Dupont a small chance.
+[click] The labels give the right answer, yes or no. Only Marie is a first name.
+[click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
+[click] Now we train. The student lowers two gaps, half each: to the teacher's answer and to the label. After each small batch of examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
+[click] On our own 100 test texts, the student fully hid 88.3 percent of personal values, a bit less than the teacher. Can we shrink the download further?
 
 If asked
-- The drawing uses three one-word spans. Each candidate has one score for the label first name. For this drawing that score applies to each of its letters. The bars and loss illustrate training. They are not measurements from a run. Each word has a separate weight in this exercise. The sigmoid of that weight sets the grey bar height. The first term averages the errors over letters. The second averages them over whole spans. We take six gradient steps, three per click. This is a short example, with no stopping rule based on the loss shown. In the real model, many spans share weights and each loss uses its own set of scores.
+- Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.
+- The loss in one line: Loss = 0.5 x BCE(student, teacher) per character + 0.5 x BCE(student, labels) per span. BCE is binary cross-entropy.
+- The student might split Marie into two pieces, Ma and rie. We compare the same letters, so the split does not matter.
+- The drawing uses three one-word spans. Each candidate has one score for the label first name. For this drawing that score applies to each of its letters. The bars illustrate training. They are not measurements from a run. Each word has a separate weight in this exercise. The sigmoid of that weight sets the grey bar height. The first term averages the errors over letters. The second averages them over whole spans. We take six gradient steps, three per pass of the counter. This is a short example, with no stopping rule. In the real model, many spans share weights and each loss uses its own set of scores.
 - Each soft target is the highest sigmoid score of any span with that label covering the character. Comparing characters works even if the models split words differently. For example, suppose "Dr Marie" scores 0.6 and "Marie" scores 0.7 for first name. The M gets 0.7. Confidence on near misses is sometimes called dark knowledge. Only the student runs in the app.
 - Each loss term has weight 0.5. We use binary cross-entropy (BCE) for both. One compares student and teacher probabilities for each character. The other compares the student's scores for spans of text with the correct labels, 0 or 1. Each label has its own probability. We use no softmax, KL divergence or temperature.
 - We fixed the training budget ahead of time. We compared both student epochs on separate validation texts. Among eligible checkpoints, we chose the highest weighted recall. The second epoch won. The teacher was v2 run 2. The student starts with the first 6 of its 12 layers (0 to 5), with 82,857 of the 250,112 tokens.

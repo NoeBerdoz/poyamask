@@ -1,11 +1,24 @@
 <script setup lang="ts">
+// Distillation, one idea per click, on the alp: the teacher cow on the left, the student calf on
+// the right.
+//   0  the student has only half the teacher's layers
+//   1  one example, "First name?": the teacher's answers rise as ink bars (how sure it is)
+//   2  the labels come in under the words: the right answer, yes or no
+//   3  the student answers too, in grey, mostly wrong
+//   4  training: the counter of training examples runs through both passes, the student's bars
+//      move toward the teacher's and the labels in six small steps, and the calf walks toward
+//      the cow; one line in words says what the student lowers, half and half
+//   5  the result on our own test texts, teacher and student
+// The bars are an illustration (data/scenes.ts DISTILL_EXAMPLE and distillFrame), not scores
+// from a run, and the slide says so. The counter shows the real training set: DISTILL.rows
+// examples, DISTILL.epochs passes (data/build.ts).
 import { computed } from 'vue'
 import { DISTILL, DISTILL_RECIPE, PUBLISHED, TEACHER_V2 } from '../../data/build'
 import { DISTILLED } from '../../data/distillation'
 import { DISTILL_EXAMPLE as words, distillFrame } from '../../data/scenes'
+import { T2_DEV } from '../../data/testset'
 import { pct } from '../../data/util'
 import { inOutCubic, outCubic } from '../lib/beats'
-import Tex from '../Tex.vue'
 import JourneyScene from './JourneyScene.vue'
 import PaperCow from './PaperCow.vue'
 import { PATCHES } from './cow-shape'
@@ -14,37 +27,41 @@ import { part, rise, show, useJourney, walk } from './journey'
 const ground = 552
 const captions = [
   'With fewer layers, the browser has less work to do.',
-  'Here each span is one word. Its score applies to every letter in it.',
-  'Even if the student splits Marie into Ma and rie, we can compare the same letters.',
-  'Loss is the average of two binary cross-entropy (BCE) errors. Lower is better.',
-  'Only the student\'s weights change. Its score for Marie rises.',
-  'The loss falls in this example. Next we test on other texts.',
+  "The teacher's answer: how sure it is that each word is a first name.",
+  'The label is the right answer: yes or no.',
+  'The student answers too. At first, it is often wrong.',
+  'Example after example, its answers get closer to the teacher and the labels.',
   'With half the layers, the student hid fewer values. Can we shrink the file further?',
 ]
-const { beat, fade } = useJourney([960, 900, 950, 1700, 1700, 1100])
-const soft = computed(() => outCubic(part(beat.value, 0.2, 0.86)))
-const gold = computed(() => outCubic(part(beat.value, 1, 1.76)))
-const math = computed(() => outCubic(part(beat.value, 2.16, 2.84)))
-const result = computed(() => outCubic(part(beat.value, 5.25, 5.96)))
+const { beat, fade } = useJourney([900, 700, 900, 3400, 1100])
+const soft = computed(() => outCubic(part(beat.value, 0.2, 0.9)))
+const gold = computed(() => outCubic(part(beat.value, 1, 1.7)))
+const tries = computed(() => outCubic(part(beat.value, 2, 2.8)))
+const lesson = computed(() => outCubic(part(beat.value, 3, 3.3)) * (1 - part(beat.value, 4, 4.2)))
+const result = computed(() => outCubic(part(beat.value, 4.25, 4.96)))
 const teacherX = 209
-const nameIndex = words.findIndex(item => item.gold)
-const name = words[nameIndex]
-const targets = computed(() => soft.value * (1 - part(beat.value, 2, 2.17)))
-const { alpha } = DISTILL_RECIPE
-const loss = String.raw`\text{Loss} = ${alpha}\,\underbrace{\text{BCE}(\text{student},\,\text{teacher})}_{\text{per character}}
-  + ${1 - alpha}\,\underbrace{\text{BCE}(\text{student},\,\text{true labels})}_{\text{per span}}`
+const half = DISTILL_RECIPE.alpha === 0.5
 
-// Each weight update drives the bar heights, the displayed loss and one
-// stretch of the walk. Pausing between updates keeps the steps visible.
+// Each weight update moves the bars and one stretch of the walk. Pausing between updates keeps
+// the steps visible. Half the updates fall in each pass over the training examples.
 const updates = words[0].weights.length - 1
 const progress = computed(() => {
-  const t = updates * part(beat.value, 3, 5)
+  const t = updates * part(beat.value, 3, 3.92)
   return Math.floor(t) + inOutCubic(part(t % 1, 0, 0.92))
 })
 const frame = computed(() => distillFrame(progress.value))
 const distance = computed(() => 612 * progress.value / updates)
 const calfX = computed(() => 1064 - distance.value)
 const gait = computed(() => walk(distance.value, Number.isInteger(progress.value)))
+
+const rows = Number(DISTILL.rows.replace(/,/g, ''))
+const counter = computed(() => {
+  // a pass stays on its last count until the next one starts moving
+  const seen = (progress.value / updates) * DISTILL.epochs
+  const pass = Math.max(1, Math.min(DISTILL.epochs, Math.ceil(seen)))
+  const inPass = Math.round((seen - (pass - 1)) * rows / 100) * 100
+  return { pass, count: inPass.toLocaleString('en-US') }
+})
 const results = [
   { name: 'Teacher', value: TEACHER_V2.t2dev },
   { name: 'Student', value: DISTILLED.fp32.recall },
@@ -57,17 +74,17 @@ const results = [
       <PaperCow :x="teacherX" :y="ground" :k="2.9 - 0.55 * soft" :look="{ bell: 1.8 }" :head="-3" />
       <PaperCow :x="calfX" :y="ground" :k="2.4 - 0.38 * soft" flip
         :look="{ kind: 'calf', patches: PATCHES[1], stance: gait.stance === 4 ? 5 : gait.stance }"
-        :head="-7 + 4 * progress / updates" :ring="part(beat, 4.7, 5)" :lift="gait.lift" />
+        :head="-7 + 4 * progress / updates" :ring="part(beat, 3.85, 4.1)" :lift="gait.lift" />
     </template>
     <div class="animal" :style="{ left: teacherX + 'px' }">
       <span class="key teacher-ink" :style="show(soft * (1 - result))" />Teacher
     </div>
     <div class="animal" :style="{ left: calfX + 'px' }">
-      <span class="key student-ink" :style="show(gold * (1 - result))" />Student
+      <span class="key student-ink" :style="show(tries * (1 - result))" />Student
     </div>
 
     <div class="architecture" :style="rise(1 - part(beat, 0, 0.2))">
-      We copied the first {{ DISTILL.layers }} of the teacher's {{ PUBLISHED.layers }} encoder layers
+      The student has only {{ DISTILL.layers }} of the teacher's {{ PUBLISHED.layers }} layers
       <div class="layers">
         <div>
           <div v-for="i in PUBLISHED.layers" :key="i" class="layer" :class="{ discarded: i <= PUBLISHED.layers - DISTILL.layers }" />
@@ -83,44 +100,34 @@ const results = [
       </div>
     </div>
 
-    <div class="signals" :style="show(targets)">
-      <div class="signal" :style="{ transform: `translateX(${-230 * gold}px)` }">
-        Teacher's soft score
-        <div class="letters">
-          <span>{{ name.word }}</span>
-          <div class="detail">{{ name.teacher }} per letter</div>
-        </div>
-      </div>
-      <div class="signal answer" :style="rise(gold)">
-        Student's score
-        <div class="letters">
-          <span>{{ name.word.slice(0, 2) }}</span><span>{{ name.word.slice(2) }}</span>
-          <div class="detail">{{ frame.scores[nameIndex].student.toFixed(1) }} per letter</div>
-        </div>
-      </div>
+    <div class="lesson" :style="rise(lesson)">
+      <template v-if="half">The student lowers two gaps, half each: to the teacher's answer and to the label</template>
+      <template v-else>The student lowers two gaps: to the teacher's answer and to the label</template>
     </div>
-    <div class="formula" :style="rise(math)"><Tex :e="loss" /></div>
-    <div class="example" :style="show(soft * (1 - part(beat, 5, 5.23)))">
-      <div class="question">First name?<div class="detail">Illustrative confidence scores</div></div>
-      <div class="truth" :style="rise(gold)">True label</div>
+
+    <div class="example" :style="show(part(beat, 0.1, 0.5) * (1 - part(beat, 4, 4.23)))">
+      <div class="question">First name?<div class="detail">Illustrative scores</div></div>
+      <div class="truth" :style="rise(gold)">Label</div>
       <div class="sentence">
         <div v-for="(item, i) in words" :key="item.word">
           <div class="pair">
             <span class="teacher-ink" :style="{ transform: `scaleY(${item.teacher * soft})` }" />
-            <span class="student-ink" :style="{ transform: `scaleY(${frame.scores[i].student * gold})` }" />
+            <span class="student-ink" :style="{ transform: `scaleY(${frame.scores[i].student * tries})` }" />
           </div>
           <div class="word">{{ item.word }}</div>
           <div class="target" :class="{ correct: item.gold }" :style="rise(gold)">{{ item.gold ? 'Yes' : 'No' }}</div>
         </div>
       </div>
-      <div class="reading" :style="rise(math)">
-        Illustrative loss
-        <div class="figure-num">{{ frame.loss }}</div>
+      <div class="reading" :style="rise(part(beat, 3, 3.2))">
+        Training examples
+        <div class="figure-num">{{ counter.count }}</div>
+        <div class="detail">pass {{ counter.pass }} of {{ DISTILL.epochs }}</div>
       </div>
     </div>
 
     <div class="comparison" :style="rise(result)">
-      Personal values fully hidden on our test texts
+      Personal values fully hidden
+      <div class="where">on our own {{ T2_DEV.texts }} test texts</div>
       <div class="results">
         <div v-for="row in results" :key="row.name">
           <div>{{ row.name }}</div>
@@ -152,7 +159,7 @@ const results = [
 .student-ink {
   background: #858580;
 }
-.architecture, .formula, .example, .comparison {
+.architecture, .lesson, .example, .comparison {
   position: absolute;
   text-align: center;
   width: 100%;
@@ -178,41 +185,10 @@ const results = [
 .layer.discarded {
   background: var(--hair);
 }
-.signals, .signal {
-  position: absolute;
-  width: 100%;
-  top: 165px;
-}
-.signal {
-  top: 0;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 20px;
-  font-size: 24px;
-  text-align: center;
-}
-.letters {
-  width: 155px;
-  font-weight: 500;
-}
-.letters span {
-  padding-left: 0.42em;
-  letter-spacing: 0.42em;
-  border-bottom: 2px solid var(--ink);
-}
-.letters span + span {
-  margin-left: 10px;
-}
-.letters .detail {
-  margin-top: 4px;
-}
-.answer {
-  left: 230px;
-}
-.formula {
-  top: 162px;
-  font-size: 29px;
+.lesson {
+  top: 172px;
+  font-size: 27px;
+  letter-spacing: -0.01em;
 }
 .example {
   top: 239px;
@@ -275,10 +251,14 @@ const results = [
   line-height: 1.1;
 }
 .comparison {
-  top: 317px;
+  top: 300px;
   left: 577px;
   width: 608px;
   font-size: 27px;
+}
+.where {
+  font-size: 22px;
+  color: var(--muted);
 }
 .results {
   margin-top: 16px;
