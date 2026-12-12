@@ -5,7 +5,7 @@
 // stay in the comments and the speaker notes.
 // Each lesson: a short lead (a finding a teammate can read aloud), one plain sentence, the
 // number that carries it (main) against what it is compared with (versus, optional), a
-// reference that says what the number is (ref) and a small picture (pic,
+// reference that says what the number is (ref, optional) and a small picture (pic,
 // components/LessonPicture.vue).
 import { DISTILL, PUBLISHED } from './build'
 import { GPU_TIME } from './cloud'
@@ -14,7 +14,7 @@ import { TEACHER_ONNX_T2DEV, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } fr
 import { fmtCount, pct } from './util'
 
 export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two' | 'home'
-export type Lesson = { lead: string; main: string; versus?: string; ref: string; text: string; pic: LessonPic; source: string }
+export type Lesson = { lead: string; main: string; versus?: string; ref?: string; text: string; pic: LessonPic; source: string }
 
 // whole megabytes with a thousands separator, as said aloud: 1,226 and 150
 const MB = (bytes: number) => Math.round(bytes / 1e6).toLocaleString('en-US')
@@ -37,23 +37,9 @@ export const LESSONS: Lesson[] = [
     text: `We kept ${DISTILL.layers} of the teacher's ${PUBLISHED.layers} layers and stored the weights in 8 bits: ${MB(WEB_TEACHER_ONNX_BYTES)} MB became ${MB(WEB_STUDENT_ONNX_BYTES)} MB.`,
     main: pct(WEB_DUEL.challenger), // 952/1,080 = 88.1 %
     versus: pct(TEACHER_ONNX_T2DEV.recall), // 991/1,080 = 91.8 %
-    ref: 'values hidden in our test texts (T2-dev), student vs teacher',
+    ref: 'values hidden in our test set, student vs teacher',
     pic: 'pair',
     source: 'data/web.ts, data/gate.ts',
-  },
-  {
-    // docs/distillation.md:538-541 (data/cloud.ts GPU_TIME): from 23 November to 3 December the
-    // Vertex GPU wait log recorded 35.9 h of waiting and 22.2 h of computing, said as about 36
-    // and 22. One screen needed six placements, the sixth on Spot in us-central1
-    // (docs/distillation.md:388); both full student runs completed on their first L4 Spot
-    // placement in us-central1 (docs/distillation.md:399-400).
-    lead: 'Getting a GPU took longer than using it',
-    text: 'From 23 November to 3 December, our training jobs spent more time waiting for a free cloud GPU than training.',
-    main: `${Math.round(GPU_TIME.waitH)} h`,
-    versus: `${Math.round(GPU_TIME.computeH)} h`,
-    ref: 'waiting for a GPU vs training, all jobs together',
-    pic: 'alp',
-    source: 'docs/distillation.md',
   },
   {
     // The teacher in ONNX: 991/1,080 on T2-dev with native ONNX Runtime 1.32.0, the same count
@@ -64,12 +50,24 @@ export const LESSONS: Lesson[] = [
     // ENGINE). Agreement can include values both miss, so the slide says "the same values",
     // never "right". The row shows one number (105/105); the teacher's 991 of 1,080 is in the
     // speaker notes, so the two counts do not compete on the slide.
-    lead: 'ONNX lets the same model run in the browser',
-    text: 'ONNX is a common file format for models. Our teacher scored the same in ONNX as in PyTorch, and our student runs in Chrome.',
+    lead: 'One model, converted, runs on different platforms',
+    text: 'We converted our PyTorch model to ONNX for the browser. The teacher scored the same in both formats.',
     main: fmtCount(WEB_DUEL.parity), // 105/105
     ref: 'test texts where Chrome finds the same values as outside the browser',
     pic: 'home',
     source: 'data/gate.ts, data/web.ts',
+  },
+  {
+    // docs/distillation.md:538-541 (data/cloud.ts GPU_TIME): from 23 November to 3 December the
+    // Vertex GPU wait log recorded 35.9 h of waiting and 22.2 h of computing, said as about 36
+    // and 22. One screen needed six placements, the sixth on Spot in us-central1
+    // (docs/distillation.md:388); both full student runs completed on their first L4 Spot
+    // placement in us-central1 (docs/distillation.md:399-400).
+    lead: 'Getting a GPU took longer than using it',
+    text: 'Our training jobs spent more time waiting for a free cloud GPU than training.',
+    main: `${Math.round(GPU_TIME.waitH)} h of waiting for ${Math.round(GPU_TIME.computeH)} h of training`,
+    pic: 'alp',
+    source: 'docs/distillation.md',
   },
 ]
 

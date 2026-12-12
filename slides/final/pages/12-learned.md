@@ -11,8 +11,8 @@ clicks: 2
 Target time 0:30. [speaker] Block 4 continues.
 
 Three lessons. First, a big model can shrink 8 times and stay useful: 1,226 megabytes became 150, and it still hides 88.1 percent of the values, against 91.8 for the teacher.
-[click] Second, getting a GPU took longer than using it: about 36 hours of waiting for 22 hours of training.
-[click] Third, ONNX lets the same model run in the browser. In Chrome, it finds the same values as outside the browser, in 105 of 105 texts.
+[click] Second, we converted from PyTorch to ONNX so the model could run in the browser. Chrome found the same values as outside the browser in 105 of 105 texts.
+[click] Third, getting a GPU took longer than using it: about 36 hours of waiting for 22 hours of training.
 
 If asked: are 88.1 and 91.8 the same test? Yes: T2-dev, 1,080 values, both files in native ONNX Runtime. The web student hides 952, the teacher 991. On T2-final the student hid 80.7 percent, below the public model: that is the missed goal on the goals slide. "Useful" means most of the teacher's result at an eighth of the size, not that the goal was met.
 If asked: what does "the same values" mean? Chrome and native ONNX Runtime marked the same spans in 105 texts: 100 of T2-dev and 5 made up. Agreement can include values both miss. The teacher's ONNX file also hid 991 of 1,080 values, exactly as in PyTorch.

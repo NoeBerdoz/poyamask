@@ -12,12 +12,8 @@ import LessonPicture from './LessonPicture.vue'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
-// a number and its unit stay on one line (a no-break space, written as an escape)
-const nb = (s: string) => s.replace(' ', '\u00a0')
-// in a sentence, a number stays with the word after it: "8 bits", "150 MB", "3 December"
+// Keep each number with the word or unit after it, such as "8 bits", "150 MB" or "36 h".
 const glue = (s: string) => s.replace(/(\d) (?=\S)/g, '$1\u00a0')
-// a name with a hyphen, such as T2-dev, stays on one line
-const parts = (s: string) => s.split(/(\S+-\S+)/).filter(Boolean).map((t) => ({ t, keep: /\S-\S/.test(t) }))
 </script>
 
 <template>
@@ -29,13 +25,13 @@ const parts = (s: string) => s.split(/(\S+-\S+)/).filter(Boolean).map((t) => ({ 
       </div>
       <div class="fig">
         <div class="nums">
-          <span class="figure-num main">{{ nb(l.main) }}</span>
+          <span class="figure-num main" :class="{ phrase: !l.ref }">{{ glue(l.main) }}</span>
           <template v-if="l.versus">
             <span class="vs">vs</span>
-            <span class="figure-num versus">{{ nb(l.versus) }}</span>
+            <span class="figure-num versus">{{ glue(l.versus) }}</span>
           </template>
         </div>
-        <div class="ref"><span v-for="(p, k) in parts(l.ref)" :key="k" :class="{ keep: p.keep }">{{ p.t }}</span></div>
+        <div v-if="l.ref" class="ref">{{ l.ref }}</div>
       </div>
       <LessonPicture class="pic" :kind="l.pic" :width="150" />
     </div>
@@ -80,6 +76,12 @@ const parts = (s: string) => s.split(/(\S+-\S+)/).filter(Boolean).map((t) => ({ 
   font-size: 44px;
   line-height: 1;
 }
+.main.phrase {
+  font-size: 28px;
+  line-height: 1.15;
+  white-space: normal;
+  text-wrap: balance;
+}
 .vs {
   font-size: 20px;
   color: var(--muted);
@@ -88,9 +90,6 @@ const parts = (s: string) => s.split(/(\S+-\S+)/).filter(Boolean).map((t) => ({ 
   font-size: 30px;
   line-height: 1;
   color: var(--muted);
-}
-.keep {
-  white-space: nowrap;
 }
 .ref {
   margin-top: 6px;

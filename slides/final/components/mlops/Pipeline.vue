@@ -13,7 +13,6 @@ type Card = { name: string; tool: string; person?: boolean; check?: boolean }
 const props = defineProps<{
   lanes: { label: string; cards: Card[] }[] // the model road (5 cards), the code road (4), in use (3)
   site: Card
-  note?: string // a line over the code road's last arrow, such as the first real run of the gate again
   legend: { person: string; auto: string; check: string }
 }>()
 
@@ -95,7 +94,6 @@ const labelIn = (r: number) => ({ opacity: clamp01(laneV(r) * 3) })
     </svg>
 
     <div v-for="(lane, r) in lanes" :key="lane.label" class="lane" :style="{ top: ROW_Y[r] - 26 + 'px', left: (r === 2 ? colX(3) : 72) + 'px', ...labelIn(r) }">{{ lane.label }}</div>
-    <div v-if="note" class="note" :style="{ left: colX(3) + COL_W + 16 + 'px', top: midY(1) - 50 + 'px', width: SITE.x - colX(3) - COL_W - 32 + 'px', opacity: clamp01((laneV(1) - 0.75) / 0.25) }">{{ note }}</div>
 
     <template v-for="(cards, r) in cardsAt" :key="'r' + r">
       <div v-for="(c, i) in cards" :key="c.name" class="card" :class="{ check: c.check }"
@@ -153,14 +151,6 @@ const labelIn = (r: number) => ({ opacity: clamp01(laneV(r) * 3) })
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted-2);
-}
-.note {
-  position: absolute;
-  white-space: pre-line;
-  text-align: center;
-  font-size: 15px;
-  line-height: 1.2;
-  color: var(--muted);
 }
 .card {
   position: absolute;

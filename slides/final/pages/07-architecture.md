@@ -15,7 +15,6 @@ clicks: 2
 // Each site deploy repeats the gate while the browser engine differs from the original gate;
 // first real run on December 12th (data/release-roads.ts RUNTIME_GATE). Sentry: data/alert.ts.
 import Pipeline from '../components/mlops/Pipeline.vue'
-import { RUNTIME_GATE } from '../data/release-roads'
 
 const lanes = [
   {
@@ -46,22 +45,21 @@ const lanes = [
     ],
   },
 ]
-const site = { name: 'Site', tool: 'Firebase Hosting: the page and the model files' }
-const note = `First real run on\n${RUNTIME_GATE.date}: passed`
+const site = { name: 'App', tool: 'Firebase Hosting, poyamask.web.app' }
 const legend = { person: 'A person starts it', auto: 'Runs by itself', check: 'A check that can stop it' }
 </script>
 
 # Checks guard both roads to your browser
 
-Two roads lead to the site. A person starts only the marked steps.
+Two roads lead to the app. A person starts only the marked steps.
 
-<Pipeline :lanes="lanes" :site="site" :legend="legend" :note="note" />
+<Pipeline :lanes="lanes" :site="site" :legend="legend" />
 
 <!--
 Target time 0:42. [speaker] Same speaker.
 
 On top, the model road: DVC keeps the data, we start each training job on Vertex AI, and MLflow logs the runs. We start the release workflow. The gate decides, and MLflow registers the champion.
-[click] The code road: every pull request runs style, format and unit tests. A person merges, and the deploy runs by itself. If the browser engine changed, the served model goes through the gate again. It first ran for real on December 12th.
+[click] The code road: every pull request runs style, format and unit tests. A person merges, and the deploy runs by itself. If the browser engine changed, the served model goes through the gate again.
 [click] In use, Sentry watches the masking times, and a person can roll back.
 
 Who does what: a badge means a person starts the step. A person starts each training job and the release workflow, merges each pull request and starts a rollback. You start the install in your browser. The checks, the deploy, the gates, the registration and Sentry run by themselves. Nobody approves a deploy: main is not protected, so a person merges, and the deploy runs only for the merge of a pull request with green CI.
