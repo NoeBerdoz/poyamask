@@ -10,7 +10,7 @@
 //      fine-tuned, with its patches and its bell: our teacher; the ledger (MLflow) writes the
 //      run; the cost of the project on Google Cloud hangs over the card
 //   2  a second job: another bale, the fans turn again, the student calf steps out of the
-//      card, and the teacher turns to it and sends it hearts (distillation)
+//      card, and the teacher turns to it (distillation)
 //   3  the camera moves on: a second herder starts the publish workflow (GitHub Actions); the
 //      calf stands in the workshop's doorway and becomes the int8 student
 //   4  the calf queues at the gate; another student waits there, sent to test the gate (the
@@ -25,7 +25,7 @@
 import { computed, useId } from 'vue'
 import PaperCow from '../../art/PaperCow.vue'
 import PoyaIcon from '../../art/PoyaIcon.vue'
-import { PATCHES, heart, type CowLook } from '../../art/cow-shape'
+import { PATCHES, type CowLook } from '../../art/cow-shape'
 import { meadow, pickSymbols } from '../../art/scene-bits'
 import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../../lib/beats'
 import { BASE_LOOK, FAN, GATE_HINGE, GPU, GRANARY, GRANARY_INSIDE, LEDGER, SHOP, SHOP_INSIDE, TROLLEY, alps, browserFrame, cogPath, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
@@ -141,15 +141,15 @@ function target(n: number): Channels {
   const c: Channels = {
     cam: CAM[n], hay: 1,
     cx: AT.base, head: 0, ring: 0, face: 1, fan: 0, heat: 0, hA: 0, hAo: 0, book: 0, cost: 0, bale: 0,
-    so: 0, sx: X.gpu + 250, ph: 0, love: 0,
+    so: 0, sx: X.gpu + 250, ph: 0,
     hB: 0, hBo: 1, shop: 0,
     card: 0, judge: 0, r0: 0, r1: 0, r2: 0, r3: 0, no: 0, yes: 0, gate: 0, reg: 0,
     xo: 0, xx: AT.other, xred: 0, xface: 1,
     site: 0, curs: 0, cab: 0, prog: 0, check: 0, ready: 0,
   }
   if (n >= 1) Object.assign(c, { cx: AT.teacher, ring: 1, fan: 2, hA: 1, hAo: 1, book: 1, cost: 1, bale: 1 })
-  if (n >= 2) Object.assign(c, { fan: 4, so: 1, sx: AT.calfOut, face: -1, love: 1, book: 2, head: 6, bale: 2 })
-  if (n >= 3) Object.assign(c, { hA: 0, sx: DOOR, ph: 1, shop: 2, hB: 1, love: 0, head: 0 })
+  if (n >= 2) Object.assign(c, { fan: 4, so: 1, sx: AT.calfOut, face: -1, book: 2, head: 6, bale: 2 })
+  if (n >= 3) Object.assign(c, { hA: 0, sx: DOOR, ph: 1, shop: 2, hB: 1, head: 0 })
   if (n >= 4) Object.assign(c, { sx: AT.queue, card: 1, hB: 0, hBo: 0, xo: 1 })
   if (n >= 5) Object.assign(c, { judge: 1, r0: 1, r1: 1, r2: 1, r3: 1, no: 1, xred: 1, xface: -1, xx: AT.otherBack })
   if (n >= 6) Object.assign(c, { judge: 2, no: 0, yes: 1, gate: 1, sx: AT.through, reg: 1, xo: 0, xx: 2520 })
@@ -180,13 +180,11 @@ const beats: Record<number, Seg[]> = {
     { k: 'so', to: 1, at: 0, dur: 1, ease: linear },
     { k: 'sx', to: AT.calfOut, at: 300, dur: 1300, ease: glide },
     { k: 'head', to: 6, at: 900, dur: 600, ease: inOutCubic },
-    { k: 'love', to: 1, at: 1100, dur: 1300, ease: linear },
     { k: 'book', to: 2, at: 1500, dur: 700, ease: inOutCubic },
   ],
   3: [
     { k: 'cam', to: CAM[3], at: 0, dur: 1300, ease: glide },
     { k: 'hA', to: 0, at: 0, dur: 1, ease: linear },
-    { k: 'love', to: 0, at: 0, dur: 300, ease: linear },
     { k: 'head', to: 0, at: 0, dur: 500, ease: inOutCubic },
     { k: 'sx', to: DOOR, at: 80, dur: 1500, ease: glide },
     { k: 'hB', to: 1, at: 900, dur: 150, ease: linear },
@@ -314,26 +312,6 @@ const calfLabel = computed(() => {
 })
 // in the workshop the label stands beside the doorway, as the calf becomes int8
 const shopLabel = computed(() => ({ left: X.shop - 168 + 'px', top: GY - 250 + 'px', ...vis(clicks.value === 3 ? part(ch.ph, 0.6, 1) : 0) }))
-// the hearts the teacher sends to the calf: they leave her muzzle and settle in an arc
-const HEARTS = 5
-const hearts = computed(() => {
-  const out: { t: string; o: number }[] = []
-  const a: [number, number] = [AT.teacher - 0.98 * 52 * K, GY - 38 * K]
-  const b: [number, number] = [AT.calfOut + 92, GY - 92]
-  for (let i = 0; i < HEARTS; i++) {
-    const start = i * 0.12
-    const p = clamp01((ch.love - start) / 0.52)
-    if (p <= 0) continue
-    const rest = (i + 0.5) / HEARTS
-    const t = rest * outCubic(p)
-    const x = a[0] + (b[0] - a[0]) * t
-    const y = a[1] + (b[1] - a[1]) * t - 86 * Math.sin(Math.PI * t)
-    const s = 0.7 + 0.5 * Math.sin(Math.PI * rest)
-    out.push({ t: `translate(${f1(x)} ${f1(y)}) scale(${s.toFixed(3)}) rotate(${(-14 + 28 * rest).toFixed(1)})`, o: Math.min(1, p * 3) })
-  }
-  return out
-})
-const HEART_D = heart(0, 0, 9)
 
 // ---------- the other student, refused ----------
 // It is an int8 student too (the control, exported the same way), so it is drawn as the int8
@@ -398,7 +376,7 @@ const trolley = computed(() => {
     </svg>
 
     <div class="world" :style="{ width: WORLD_W + 'px', transform: `translateX(${f1(-ch.cam)}px)` }">
-      <svg class="art" :width="WORLD_W" height="720" :viewBox="`0 0 ${WORLD_W} 720`" role="img" aria-label="A paper cut: the published model walks behind a big graphics card and comes out as our teacher; the teacher sends hearts to a calf, the student; the calf becomes int8 in a workshop, passes a gate where another calf is refused, and travels by cable from the site to your browser">
+      <svg class="art" :width="WORLD_W" height="720" :viewBox="`0 0 ${WORLD_W} 720`" role="img" aria-label="A paper cut: the published model walks behind a big graphics card and comes out as our teacher; a calf, the student, learns from the teacher; the calf becomes int8 in a workshop, passes a gate where another calf is refused, and travels by cable from the site to your browser">
         <defs v-html="SYMBOLS + BACK + RED_FILTER" />
         <!-- far hill of the village -->
         <path :d="HILL" fill="#dcdad3" />
@@ -478,8 +456,6 @@ const trolley = computed(() => {
         <g :transform="cow.t"><PaperCow :look="cow.look" :x="ch.cx" :y="GY" :k="K" :head="ch.head" :ring="ch.ring" /></g>
         <use href="#m3-gate" :transform="`translate(${X.gate} ${GY}) scale(${GATE_S})`" />
 
-        <!-- the hearts of the teacher for the student -->
-        <path v-for="(h, i) in hearts" :key="'h' + i" :d="HEART_D" :transform="h.t" class="ink" :opacity="h.o" />
 
         <!-- the graphics card, over the cow that walks behind it -->
         <g :transform="`translate(${X.gpu} ${GY})`">
