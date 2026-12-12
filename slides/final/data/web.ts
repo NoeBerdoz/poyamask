@@ -1,5 +1,6 @@
 // The web version (the browser delivery), for the workflow slide, the closing slide and the
 // appendix page "The web version". The gate counts of the web channel are in data/gate.ts (WEB_DUEL).
+import type { Count } from './util'
 
 // The site: Firebase Hosting site "poyamask" (web/firebase.json), https://poyamask.web.app.
 // Hosting serves the page, the worker, the engine and the model files. Most of the page's local
@@ -21,6 +22,23 @@ export const MODEL_BYTES = WEB_STUDENT_ONNX_BYTES + 5196244 + 419 + 711
 // results/browser/teacher-onnx-export-i5-1130G7.json:52-54, model_bytes for 38affe26.
 // docs/browser-detection.md:434 identifies both files by their hashes.
 export const WEB_TEACHER_ONNX_BYTES = 1_226_257_136
+
+// The 32-bit teacher in native ONNX Runtime on T2-dev, the same engine and test texts as the web
+// student's quality (data/gate.ts WEB_DUEL): results/browser/teacher-onnx-t2dev.json, 12 December
+// 2026, onnxruntime 1.32.0 on CPU at graph optimization basic, POLICY31 at 0.40 (the operating
+// point of its PyTorch score), one run after the 25-text parity check ("spans_equal": 25,
+// "masked_text_equal": 25). "strict_recall": "991/1080" and "char_precision": "12417/12990",
+// the same counts as in PyTorch (data/build.ts TEACHER_V2). The scored file (teacher-fp32.onnx,
+// sha256 5f5013b2...) and the file timed in Chrome (38affe26..., WEB_TEACHER_ONNX_BYTES) are two
+// exports of the same checkpoint (425c8d1a...); the timed one passed the same 25-text parity
+// check (results/browser/teacher-onnx-parity-i5-1130G7.json; NoeBerdoz/poyamask#203 and PR
+// NoeBerdoz/poyamask#205).
+export const TEACHER_ONNX_T2DEV = {
+  recall: { n: 991, of: 1080 } as Count,
+  charPrecision: { n: 12417, of: 12990 } as Count,
+  engine: 'ONNX Runtime 1.32.0',
+  parityTexts: 25,
+}
 
 // In the browser: ONNX Runtime Web 1.31.1 (WebAssembly) runs the ONNX export of our student. The
 // worker checks the SHA-256 of every model file before loading it, cache included, and refuses

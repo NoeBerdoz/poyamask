@@ -3,7 +3,10 @@ import { computed, useId } from 'vue'
 import PaperCow from './PaperCow.vue'
 import type { CowLook } from './cow-shape'
 
-const props = defineProps<{ phase: number; student: CowLook; k: number }>()
+// shrink (0 to 1, optional) makes the finished pixel calf smaller in whole screen pixels per
+// square, from the size it has to 40 % of it, so it stays crisp; unit is the screen pixels per
+// unit of the 160 x 120 box. Without shrink the calf keeps its size.
+const props = withDefaults(defineProps<{ phase: number; student: CowLook; k: number; shrink?: number; unit?: number }>(), { shrink: 0, unit: 1 })
 
 // 48 x 40 squares. # is black, o is white, . is open air.
 // The two patches, belly mark, blaze and bell all share this grid.
@@ -63,9 +66,15 @@ function runs(colour: RegExp) {
 }
 const black = runs(/#+/g)
 const white = runs(/o+/g)
-const cell = 1.6 // Two screen pixels per square at 200 px, eight at 4x.
-const left = 80 - cell * rows[0].length / 2
-const top = 112 - cell * rows.length
+const BASE = 1.6 // Two screen pixels per square at 200 px, eight at 4x.
+const cell = computed(() => {
+  if (props.shrink <= 0) return BASE
+  const from = Math.round(BASE * props.unit)
+  const to = Math.max(1, Math.floor(from * 0.4))
+  return Math.round(from + (to - from) * Math.min(1, props.shrink)) / props.unit
+})
+const left = computed(() => 80 - cell.value * rows[0].length / 2)
+const top = computed(() => 112 - cell.value * rows.length)
 
 // Fit the smooth calf to the grid first, keeping its hooves on y = 112.
 // Then replace whole cells from tail to muzzle. The two clips meet on
@@ -81,11 +90,11 @@ const edge = computed(() => {
   // The tip of the muzzle and the tail both reach row 18.
   for (let y = 0; y <= 18; y++) {
     const x = column - offset[y % offset.length]
-    path += `H${left + cell * x}V${top + cell * (y + 1)}`
+    path += `H${left.value + cell.value * x}V${top.value + cell.value * (y + 1)}`
   }
   // Snap the hind legs, front legs and bell as units when the wave reaches them.
   const lower = column < 9 ? 0 : column < 32 ? 19 : column < 39 ? 32 : rows[0].length
-  return path + `H${left + cell * lower}`
+  return path + `H${left.value + cell.value * lower}`
 })
 const changing = computed(() => props.phase > fit && props.phase < 1)
 </script>

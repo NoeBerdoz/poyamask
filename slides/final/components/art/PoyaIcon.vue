@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A 160 x 120 cut, centred on x = 80, with the cows' hooves on y = 112.
 // <PoyaIcon kind="gate" :width="200" :phase="ch.open" />
+// The int8 calf also takes shrink (0 to 1): smaller in whole pixels per square, to 40 %.
 // The scene supplies phase (0 to 1). No clock here, so a still needs no setup.
 import { computed, useId } from 'vue'
 import ChibiCalf from './Int8Calf.vue'
@@ -18,7 +19,7 @@ const herd = {
 }
 
 type Kind = keyof typeof herd | 'int8' | 'data' | 'gpu' | 'training' | 'book' | 'gate' | 'ci' | 'release' | 'host' | 'browser' | 'alert'
-const props = withDefaults(defineProps<{ kind: Kind; variant?: 'chibi'; width?: number; phase?: number }>(), { width: 160 })
+const props = withDefaults(defineProps<{ kind: Kind; variant?: 'chibi'; width?: number; phase?: number; shrink?: number }>(), { width: 160 })
 // Without a phase, show the finished int8 calf. An explicit zero matches the student.
 const v = computed(() => Math.max(0, Math.min(1, props.phase ?? (props.kind === 'int8' ? 1 : 0))))
 
@@ -34,7 +35,7 @@ const hinge = BAND.GATE_HINGE
     <PaperCow v-if="kind === 'teacher' || kind === 'calf'"
       :look="herd[kind].look" :k="herd[kind].k" :x="80" :y="112" :head="-3 + 12 * v" :ring="v" />
     <ChibiCalf v-else-if="kind === 'int8' && variant === 'chibi'" :phase="v" :student="student" :k="herd.calf.k" />
-    <PixelCalf v-else-if="kind === 'int8'" :phase="v" :student="student" :k="herd.calf.k" />
+    <PixelCalf v-else-if="kind === 'int8'" :phase="v" :student="student" :k="herd.calf.k" :shrink="shrink" :unit="width / 160" />
 
     <!-- The hayloft holds a stack of data. The two braced doors slide apart. -->
     <g v-else-if="kind === 'data'">

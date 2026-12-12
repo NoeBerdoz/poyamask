@@ -1,24 +1,30 @@
 <script setup lang="ts">
+// Quantization, one idea per click:
+//   0  the 32-bit student, and the example weight on the ruler
+//   1  divide by the scale: the ruler counts steps
+//   2  round to the nearest step: the weight now fits in 8 bits; the calf turns into the pixel
+//      int8 calf and shrinks to 40 % of its size, in whole pixels per square
+//   3  the result: file size, time in Chrome and values hidden, teacher against web student
 import { computed } from 'vue'
-import { INT8_EXAMPLE, TEACHER_V2 } from '../../data/build'
+import { INT8_EXAMPLE } from '../../data/build'
 import { WEB_DUEL } from '../../data/gate'
 import { WEB_REFERENCE } from '../../data/latency'
 import { WEB_PERCENTILE, WEB_WEIGHT } from '../../data/scenes'
 import { pct, times } from '../../data/util'
-import { WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from '../../data/web'
+import { TEACHER_ONNX_T2DEV, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from '../../data/web'
+import { T2_DEV } from '../../data/testset'
 import { inOutCubic, outCubic } from '../lib/beats'
 import Tex from '../Tex.vue'
 import JourneyScene from './JourneyScene.vue'
 import PoyaIcon from './PoyaIcon.vue'
 import { part, rise, show, useJourney } from './journey'
 
-const { beat, fade } = useJourney([950, 1450, 950, 1250])
+const { beat, fade } = useJourney([950, 1750, 1250])
 const speedup = times(WEB_REFERENCE.teacherP95, WEB_REFERENCE.studentP95, 1)
 const captions = [
   'Even with fewer layers, the file is large. We round matrix weights after training.',
   'Divide the weight by the scale to count how many steps it covers.',
   'Each rounded weight takes a quarter of the space.',
-  'The browser multiplies by the scale and computes in floating point.',
   `Checks run ${speedup} times as fast at the ${WEB_PERCENTILE}th percentile. How do we test each release?`,
 ]
 
@@ -28,52 +34,44 @@ const scaled = weight / scale
 const stored = Math.round(scaled)
 const ticks = Array.from({ length: 6 }, (_, i) => stored - 2 + i)
 const divide = computed(() => outCubic(part(beat.value, 0, 0.78)))
-const phase = computed(() => part(beat.value, 1, 2))
+const phase = computed(() => part(beat.value, 1, 1.74))
 const snap = computed(() => inOutCubic(part(phase.value, 0.14, 0.62)))
-const restore = computed(() => outCubic(part(beat.value, 2, 2.78)))
-const decimals = computed(() => 1 - divide.value + restore.value)
+// once it is all pixels, the calf steps down to 40 % of its size
+const shrink = computed(() => part(beat.value, 1.76, 1.97))
+const decimals = computed(() => 1 - divide.value)
 const position = (v: number) => (v - ticks[0]) / (ticks.length - 1) * 100 + '%'
 const marker = computed(() => position(scaled + (stored - scaled) * snap.value))
 const values = [
   { title: 'Example matrix weight', value: weight, note: 'Before rounding' },
   { title: `${weight} divided by ${scale}`, value: scaled.toFixed(1), note: `Example scale of ${scale} per step` },
-  { title: `Round ${scaled.toFixed(1)} to the nearest integer`, value: stored, note: `Signed int${WEB_WEIGHT.bits} ranges from ${WEB_WEIGHT.min} to ${WEB_WEIGHT.max}` },
-  { title: `${stored} times ${scale}`, value: (stored * scale).toFixed(2), note: `Original weight  ${weight}` },
+  { title: `Round ${scaled.toFixed(1)} to the nearest integer`, value: stored, note: `Stored in ${WEB_WEIGHT.bits} bits instead of ${WEB_WEIGHT.beforeBits}` },
 ]
 // Roll out the previous reading as the next one moves in.
 function reading(i: number) {
-  const t = divide.value + snap.value + restore.value - i
+  const t = divide.value + snap.value - i
   return { ...show(Math.max(0, 1 - Math.abs(t))), transform: `translateY(${-34 * t}px)` }
 }
-const close = computed(() => outCubic(part(beat.value, 3, 3.4)))
-const result = (i: number) => outCubic(part(beat.value, 3.23 + i * 0.085, 3.58 + i * 0.085))
-const example = String.raw`${weight} \xrightarrow{\div\, ${scale}} ${scaled.toFixed(1)} \xrightarrow{\text{round}} ${stored} \xrightarrow{\times\, ${scale}} ${(stored * scale).toFixed(2)}`
+const close = computed(() => outCubic(part(beat.value, 2, 2.4)))
+const result = (i: number) => outCubic(part(beat.value, 2.23 + i * 0.085, 2.58 + i * 0.085))
+const example = String.raw`${weight} \xrightarrow{\div\, ${scale}} ${scaled.toFixed(1)} \xrightarrow{\text{round}} ${stored}`
 
 // Compare only the ONNX graphs. The tokenizer and labels download separately.
 const rounded = (v: number) => Math.round(v).toLocaleString('en-US')
+// Both columns of each row are measured the same way: the files as served, their time in Chrome
+// on the reference laptop, and their quality in native ONNX Runtime on T2-dev.
 const rows = [
   ['Model file', rounded(WEB_TEACHER_ONNX_BYTES / 1e6) + ' MB', rounded(WEB_STUDENT_ONNX_BYTES / 1e6) + ' MB'],
   [`${WEB_PERCENTILE}% of checks finish within`, rounded(WEB_REFERENCE.teacherP95) + ' ms', rounded(WEB_REFERENCE.studentP95) + ' ms'],
-  ['Personal values fully hidden', pct(TEACHER_V2.t2dev), pct(WEB_DUEL.challenger)],
+  ['Personal values fully hidden', pct(TEACHER_ONNX_T2DEV.recall), pct(WEB_DUEL.challenger)],
 ]
 </script>
 
 <template>
   <JourneyScene :ground="514" :beat="beat" :fade="fade" :captions="captions">
-    <PoyaIcon class="student" kind="int8" :phase="phase" :width="500" />
+    <PoyaIcon class="student" kind="int8" :phase="phase" :shrink="shrink" :width="500" />
     <div class="student-name">
-      <div :style="show(1 - snap)">{{ WEB_WEIGHT.beforeBits }}-bit student</div>
-      <div :style="rise(snap)">Student with int{{ WEB_WEIGHT.bits }} weights</div>
-    </div>
-
-    <div class="column-example" :style="reading(1)">
-      <svg width="80" height="74" aria-hidden="true">
-        <g v-for="x in [8, 28, 48, 68]" :key="x" :fill="x === 28 ? 'var(--ink)' : 'var(--hair)'">
-          <rect v-for="y in [5, 24, 43]" :key="y" :x="x" :y="y" width="14" height="14" />
-        </g>
-        <path d="M25 62H45L35 73Z" fill="var(--ink)" />
-      </svg>
-      <div>One column of weights<br>shares one step size.</div>
+      <div :style="show(1 - snap)">{{ WEB_WEIGHT.beforeBits }}-bit weights student</div>
+      <div :style="rise(snap)">int{{ WEB_WEIGHT.bits }} weights student</div>
     </div>
     <div class="ruler" :style="{ ...show(1 - close), transform: `translateY(${-34 * close}px)` }">
       <div v-for="tick in ticks" :key="tick" class="tick" :style="{ left: position(tick) }">
@@ -101,8 +99,8 @@ const rows = [
         <div class="figure-num">{{ student }}</div>
       </div>
       <div class="footnote" :style="rise(result(4))">
-        Timed in Chrome. We checked quality on our test texts<br>
-        in PyTorch (teacher) and native ONNX (web student).
+        Quality: native ONNX Runtime on our own {{ T2_DEV.texts }} test texts.<br>
+        Speed: Chrome on our reference laptop.
       </div>
     </div>
     <div class="recap" :style="rise(result(4))"><Tex :e="example" /></div>
@@ -112,7 +110,7 @@ const rows = [
 <style scoped>
 .student {
   position: absolute;
-  /* Five pixels per cell, with the hooves on the meadow at y = 514. */
+  /* Five pixels per cell, then two once it shrinks, with the hooves on the meadow at y = 514. */
   top: 164px;
   left: 58px;
 }
@@ -128,15 +126,6 @@ const rows = [
 .student-name > div {
   position: absolute;
   width: 100%;
-}
-.column-example {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  left: 110px;
-  top: 181px;
-  font-size: 23px;
 }
 .ruler {
   position: absolute;
