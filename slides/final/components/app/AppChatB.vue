@@ -8,7 +8,8 @@
 // drawn as lines.
 // The column scrolls like the app when the form opens: the form comes into view, its buttons
 // stay below the fold. Pure display: AppDemoB.vue passes the state.
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { onSlideEnter } from '@slidev/client'
 import AppVal from './AppVal.vue'
 import hero from './app-hero.svg?raw'
 import type { Part } from './sim'
@@ -82,9 +83,11 @@ function measure() {
     scrollPx.value = Math.max(0, (a.top - t.top) * k - sent - 8)
   }
 }
-onMounted(() => {
+// Slidev mounts the next slide while it is hidden, when all widths and heights are zero.
+onSlideEnter(async () => {
+  await nextTick()
+  await document.fonts.ready
   measure()
-  document.fonts?.ready.then(measure)
 })
 const turnStyle = computed(() => ({
   ...rise(props.v.turn, 12),

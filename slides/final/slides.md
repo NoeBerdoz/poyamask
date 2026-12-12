@@ -3,6 +3,8 @@ theme: default
 title: Keeping personal data on your device
 info: Final talk, TSM_MachLeData, December 2026. 8 minutes plus 3 minutes of questions, the four of us presenting.
 exportFilename: final
+export:
+  perSlide: true
 canvasWidth: 1280
 aspectRatio: 16/9
 colorSchema: light
