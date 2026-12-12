@@ -1,3 +1,5 @@
+import { DISTILL_RECIPE } from './build'
+
 // Examples for the model chapter. The measured results live in the data files
 // for training, distillation and the web release.
 
@@ -14,31 +16,52 @@ export const EXAMPLE_ROW = [
 // span and type gets a positive target. See also docs/distillation.md:93-94.
 export const SPAN_TARGET = { match: 1, other: 0 }
 
-// Illustrative pair from tests/test_teacher_targets.py:43-48, 76.
-// Use "Dr Marie" and "Marie" for the two nested spans in the test.
-// These are fixture probabilities, independent of the word illustration below.
-export const OVERLAP = { longer: 0.6, shorter: 0.7 }
+// A first-name exercise using the four fixture probabilities in
+// tests/test_teacher_targets.py:43-48, rearranged for this drawing.
+// Three separate one-word candidates, so each span supplies the score
+// for all its letters. These are not predictions from a run.
+const candidates = [
+  { teacher: 0.2, initial: 0.6 },
+  { teacher: 0.7, initial: 0.2 },
+  { teacher: 0.3, initial: 0.7 },
+].map((pair, i) => ({
+  ...pair,
+  word: EXAMPLE_ROW[i].text,
+  gold: EXAMPLE_ROW[i].label === 'First name' ? SPAN_TARGET.match : SPAN_TARGET.other,
+}))
 
-// The distillation scene's example sentence: a made-up person and address, as on the demo
-// slide. Nothing here is real data.
-// The bar heights (0 to 1, how sure a model is that a word is personal) are an ILLUSTRATION,
-// drawn by hand to show the idea: they are not scores from our models, and the slide prints no
-// number for them. Two things are true of the real runs and the drawing keeps them:
-//   - the teacher's scores are soft (between 0 and 1), the right answers are 0 or 1
-//     (docs/distillation.md:80-94, the loss: teacher character probabilities and gold span
-//     labels of zero or one);
-//   - the student ends close to the teacher, not equal to it.
-// right: the label of the value the word belongs to in the right answers (gold spans), or none.
-export type SceneWord = { w: string; right?: string; teacher: number; first: number; learned: number }
-export const DISTILL_EXAMPLE: SceneWord[] = [
-  { w: 'Write', teacher: 0.05, first: 0.42, learned: 0.08 },
-  { w: 'to', teacher: 0.03, first: 0.26, learned: 0.05 },
-  { w: 'Marie', right: 'PERSON', teacher: 0.97, first: 0.58, learned: 0.93 },
-  { w: 'Dupont,', right: 'PERSON', teacher: 0.94, first: 0.3, learned: 0.9 },
-  { w: 'Rue', right: 'ADDRESS', teacher: 0.74, first: 0.16, learned: 0.69 },
-  { w: 'Centrale', right: 'ADDRESS', teacher: 0.88, first: 0.44, learned: 0.83 },
-  { w: '4', right: 'ADDRESS', teacher: 0.62, first: 0.1, learned: 0.57 },
-]
+// docs/distillation.md:84-96 and src/pii_pseudonymizer/student_loss.py:76-88.
+// One logit per candidate. Each letter counts once in the soft loss
+// and each span once in the label loss. The real model shares weights
+// across spans and uses the full text.
+const { alpha } = DISTILL_RECIPE
+const letters = candidates.reduce((sum, item) => sum + item.word.length, 0)
+const sigmoid = (w: number) => 1 / (1 + Math.exp(-w))
+const bce = (p: number, y: number) => -y * Math.log(p) - (1 - y) * Math.log1p(-p)
+export const DISTILL_EXAMPLE = candidates.map(({ word, teacher, initial, gold }) => {
+  const soft = alpha * word.length / letters
+  const hard = (1 - alpha) / candidates.length
+  const weights = [Math.log(initial / (1 - initial))]
+  // Two groups of three updates. The derivative of BCE with respect to
+  // the logit is p - target. Scale the step by the number of candidates.
+  for (let i = 0; i < 6; i++) {
+    const p = sigmoid(weights[i])
+    const gradient = soft * (p - teacher) + hard * (p - gold)
+    weights.push(weights[i] - candidates.length * gradient)
+  }
+  return { word, teacher, gold, weights, soft, hard }
+})
+
+export function distillFrame(step: number) {
+  const scores = DISTILL_EXAMPLE.map(({ teacher, gold, weights, soft, hard }) => {
+    const i = Math.min(Math.floor(step), weights.length - 2)
+    const weight = weights[i] + (step - i) * (weights[i + 1] - weights[i])
+    const student = sigmoid(weight)
+    return { student, loss: soft * bce(student, teacher) + hard * bce(student, gold) }
+  })
+  const loss = scores.reduce((sum, s) => sum + s.loss, 0)
+  return { scores, loss: loss.toFixed(2) }
+}
 
 // The first example weight and scale come from data/build.ts INT8_EXAMPLE.
 // For the web export, one scale per output column, signed int8 and float compute:
