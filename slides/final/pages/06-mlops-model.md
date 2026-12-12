@@ -1,7 +1,7 @@
 ---
 part: 4
 eyebrow: MLOps workflow / the model
-clicks: 7
+clicks: 9
 ---
 
 <script setup lang="ts">
@@ -29,6 +29,9 @@ import { MODEL_BYTES, WEB_FILES } from '../data/web'
 import { DISTILL } from '../data/build'
 import { PROJECT_COST } from '../data/cost'
 import { mb } from '../data/util'
+import { ALERT_RULE, ALERT_TEST } from '../data/alert'
+import { ANSWER } from '../components/app/sim'
+import { COMMENT, REASONS, REASON_PICKED } from '../components/app/sim-b'
 
 const captions = [
   'We start from the published model. DVC keeps one exact version of each data file.',
@@ -39,6 +42,8 @@ const captions = [
   'Another student found more values, but its character precision was lower. Refused.',
   'Our student passes all four checks. MLflow registers it as the new champion.',
   'The workflow publishes the files to Firebase. You click Install. Your browser checks each file.',
+  'In use, Sentry gets the masking time of each message, never the text.',
+  'Thumbs down flags a bad answer. The comment is masked, and the web version saves nothing.',
 ]
 const dvc = {
   name: 'DVC',
@@ -95,6 +100,25 @@ const checks = {
   registry: 'MLflow registers it as the new champion',
   nothing: 'No new version is registered.',
 }
+// Sentry: data/alert.ts (what reaches it, the rule, the one test on the laptop app).
+const sentry = {
+  name: 'Sentry',
+  role: 'Watches the app in use',
+  gets: 'Masking times only, never the text',
+  rule: `E-mails us if the 95th percentile over ${ALERT_RULE.windowMinutes} minutes is above ${ALERT_RULE.thresholdSeconds} s`,
+  test: `Tested on our ${ALERT_TEST.app}: ${ALERT_TEST.p95Seconds} s, the e-mail came`,
+}
+// The thumbs down: the web app's own words (components/app/sim-b.ts REASONS and PRIVACY, the
+// answer of components/app/sim.ts). The web version saves no feedback: web/live/browser-api.js,
+// feedback() answers 501, "Not saved: the browser version keeps no feedback".
+const feedback = {
+  answer: ANSWER.map((p) => (p.v ? { t: p.v.text, red: true } : { t: p.t! })),
+  question: 'What went wrong?',
+  reasons: REASONS,
+  picked: REASON_PICKED,
+  comment: COMMENT.map((p) => (p.v ? { t: p.v.ph, chip: true } : { t: p.t! })),
+  privacy: 'Your comment is pseudonymized here. The browser version does not save feedback.',
+}
 const app = {
   host: 'poyamask.web.app',
   eyebrow: 'Detection model',
@@ -108,22 +132,28 @@ const app = {
 
 # We start the training. Checks decide what reaches you.
 
-<ModelRoad :captions="captions" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" />
+<ModelRoad :captions="captions" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" :feedback="feedback" />
 
 <!--
-Target time 0:52. [speaker] Block 3 starts here: a new speaker. The two roads take about 1:40, and the map after it 0:12.
+Target time 1:10. [speaker] Block 3 starts here: a new speaker. This page takes about 1:10, and the architecture after it about 0:45.
 
 We start from the published model and our data. DVC keeps each version.
-[click] We start a job on Vertex AI. A cloud GPU trains our teacher. The whole project cost 42 dollars on Google Cloud.
-[click] A second job trains the student from the teacher: distillation.
-[click] Then we start the publish workflow. It makes the int8 file and runs the gate.
+[click] We start a job on Vertex AI. A cloud GPU trains our teacher, and MLflow logs the run. The whole project cost 42 dollars on Google Cloud.
+[click] A second job trains the student from the teacher: distillation. MLflow logs it too.
+[click] Then we start the release workflow on GitHub Actions. It makes the int8 file and runs the gate.
 [click] We also send another student, to test the gate.
 [click] This student found more values, but its character precision was lower. Refused.
-[click] Ours passes all four checks. Nobody approves it: it goes to the site.
-[click] The site serves it. You click Install, and your browser checks every file.
+[click] Ours passes all four checks. MLflow registers it as the new champion.
+[click] The workflow puts the files on Firebase. You click Install, and your browser checks every file.
+[click] In use, Sentry gets the masking time of each message, never the text. Above 10 seconds, it e-mails us. We tested that on the laptop app.
+[click] You can also flag a bad answer with thumbs down. The comment is masked, and the web version saves nothing.
 
-Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the publish workflow (Actions, Demo gate and publish, with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. The person in the browser is you, the user.
+Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the release workflow (Actions, Demo gate and publish, a workflow_dispatch with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. Only the re-gate after a browser-engine change starts without a person (architecture slide). The person in the browser is you, the user.
 
+If asked: what does MLflow hold? Every teacher and student training job opens a run in the experiment tsm-training by itself (scripts/training/train.py, tracked_run), with its settings, metrics and files. Every gate run goes to tsm-gates. The web workflow registers the student as pii-student-web and moves the alias champion to the version the site serves. The teacher is not registered by this workflow.
+If asked: what does Sentry get from the web app? The page has no Sentry script. It sends our public backend the masking time and the first 12 characters of the model archive hash, and the full response time only when it restores the answer. The backend passes them to Sentry, tagged channel=web. No text, no file name, no value.
+If asked: does the alert cover the web app? We tested the rule on the laptop app on December 7th: masking took 12.2 seconds at the 95th percentile, Sentry opened issue PYTHON-3 and sent the e-mail. The web times reach Sentry, but we did not test the alert with them.
+If asked: where does the thumbs down go? In the web version, nowhere: the page masks the comment and says so, and sending answers "Not saved: the browser version keeps no feedback" (web/live/browser-api.js, feedback, HTTP 501). The laptop app saves it in a local file, with placeholders instead of values.
 If asked: what does DVC keep? Git holds a small pointer file for each data version; the exact file sits in a Cloud Storage bucket. Our training data (teacher-v1, teacher-v2-aug), the teacher's scores for the student and the test sets (T2-dev, T2-final) are all tracked this way. T2-dev's SHA-256 starts with 17449f07.
 If asked: the cost. Google Cloud billing export, 2 November to 12 December: 42.07 dollars before credits. Training 36.48 (Vertex AI 28.43 and GPU VMs 8.05), then MLflow 4.43, storage 0.53 and hosting 0.63. The education credits paid all of it.
 If asked: what are the four checks? Recall and character precision, each at least the model in use's, as exact fractions on T2-dev, scored in the same job with native ONNX Runtime. The size at most one eighth of the teacher's (1/8 in params.yaml). And Chrome must give the same labelled spans as native ONNX Runtime on 105 texts: 100 test texts and 5 made-up ones. Agreement can include values both miss.
@@ -136,5 +166,5 @@ If asked: why 8 times smaller? The size rule is one eighth of the teacher (1/8 i
 If asked: why is another student at the gate? We sent the control student, trained without the teacher, on purpose, to show the gate can say no. If both had passed, each would be compared with the model in use, not with each other.
 If asked: the download. The page asks for the model files by their SHA-256. The worker checks the SHA-256 of every file, also from the browser cache, and refuses a file that differs by one byte. The four files total about 155 MB, including tokenizer_config.json.
 
-Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
+Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), scripts/training/train.py, params.yaml (tracking, monitoring), data/alert.ts, results/o5/README.md, web/live/timings.js, web/live/browser-api.js (feedback), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
 -->

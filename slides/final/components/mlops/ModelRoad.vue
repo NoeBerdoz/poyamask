@@ -21,6 +21,10 @@
 //      through, and MLflow registers it as the new champion (run 48298624542: WEB_DUEL)
 //   7  the release publishes the model files to Firebase Hosting; you click Install in your
 //      browser, the files come down, each file's hash is checked, the model is ready
+//   8  in use: Sentry gets the masking time of each message, never the text, and e-mails us
+//      when the 95th percentile over 10 minutes is above 10 s (tested on the laptop app)
+//   9  in the app, thumbs down flags a bad answer: a reason, a comment masked on the device;
+//      the web version saves nothing (web/live/browser-api.js, feedback answers 501)
 // Words and numbers come in as props from the page. Red is the refusal (click 5); the pass of
 // click 6 is the one green, for the verdict only.
 import { computed, useId } from 'vue'
@@ -49,11 +53,13 @@ const props = defineProps<{
   cost: { title: string; total: string; parts: string }
   checks: { title: string; chip: string; rows: string[]; refused: string; passed: string; registry: string; nothing: string }
   app: { host: string; eyebrow: string; install: string; download: string; size: string; verify: string; ready: string }
+  sentry: Tool & { gets: string; rule: string; test: string }
+  feedback: { answer: { t: string; red?: boolean }[]; question: string; reasons: string[]; picked: number; comment: { t: string; chip?: boolean }[]; privacy: string }
 }>()
 
 // ---------- the world: one long paper cut, the camera moves along it ----------
 const GY = 560 // the ground line, in slide px
-const WORLD_W = 4400
+const WORLD_W = 4800
 const K = 1.6 // the cows and the herders, px per drawing unit
 const CALF_W = 200 // PoyaIcon box for the calves: 2 px per square of the int8 calf
 const GRS = 0.62 // the granary
@@ -69,6 +75,7 @@ const X = {
   gate: 2770, // middle
   hosting: 3230, // left edge of the Firebase Hosting panel
   browser: 3690, // left edge of the browser window
+  sentry: 4290, // left edge of the Sentry panel
 }
 const GPU_W = 494 * GS
 const GPU_MID = X.gpu + GPU_W / 2
@@ -118,7 +125,7 @@ function circle2(x: number, y: number, r: number) {
 }
 
 // ---------- states ----------
-const CAM = [0, 480, 480, 1640, 2260, 2260, 2260, 3110]
+const CAM = [0, 480, 480, 1640, 2260, 2260, 2260, 3110, 3560, 3560]
 function target(n: number): Channels {
   const c: Channels = {
     cam: CAM[n], hay: 1,
@@ -128,6 +135,7 @@ function target(n: number): Channels {
     card: 0, judge: 0, r0: 0, r1: 0, r2: 0, r3: 0, no: 0, yes: 0, gate: 0, reg: 0,
     xo: 0, xx: AT.other, xred: 0, xface: 1,
     host: 0, files: 0, curs: 0, prog: 0, check: 0, ready: 0,
+    sen: 0, times: 0, fb: 0, pick: 0, typed: 0,
   }
   if (n >= 1) Object.assign(c, { cx: AT.teacher, ring: 1, fan: 2, hA: 1, hAo: 1, cost: 1, bale: 1, mlf: 1, log1: 1 })
   if (n >= 2) Object.assign(c, { fan: 4, so: 1, sx: AT.calfOut, sface: -1, bale: 2, log2: 1, nod: 1, hop: 1 })
@@ -136,6 +144,8 @@ function target(n: number): Channels {
   if (n >= 5) Object.assign(c, { judge: 1, r0: 1, r1: 1, r2: 1, r3: 1, no: 1, xred: 1, xface: -1 })
   if (n >= 6) Object.assign(c, { judge: 2, no: 0, yes: 1, gate: 1, sx: AT.through, reg: 1, xo: 0, xx: AT.otherGone })
   if (n >= 7) Object.assign(c, { sx: AT.inSite, so: 0, card: 0, host: 1, files: 1, curs: 1, prog: 1, check: 1, ready: 1 })
+  if (n >= 8) Object.assign(c, { sen: 1, times: 1 })
+  if (n >= 9) Object.assign(c, { fb: 1, pick: 1, typed: 1 })
   return c
 }
 const tickRows = (at: number, step: number): Seg[] => ['r0', 'r1', 'r2', 'r3'].map((k, i) => ({ k, to: 1, at: at + i * step, dur: step, ease: linear }))
@@ -215,6 +225,16 @@ const beats: Record<number, Seg[]> = {
     { k: 'prog', to: 1, at: 1750, dur: 1000, ease: inOutCubic },
     { k: 'check', to: 1, at: 1950, dur: 900, ease: linear },
     { k: 'ready', to: 1, at: 2800, dur: 350, ease: outCubic },
+  ],
+  8: [
+    { k: 'cam', to: CAM[8], at: 0, dur: 1000, ease: glide },
+    { k: 'sen', to: 1, at: 300, dur: 400, ease: linear },
+    { k: 'times', to: 1, at: 500, dur: 1800, ease: linear },
+  ],
+  9: [
+    { k: 'fb', to: 1, at: 0, dur: 350, ease: linear },
+    { k: 'pick', to: 1, at: 500, dur: 250, ease: linear },
+    { k: 'typed', to: 1, at: 800, dur: 900, ease: linear },
   ],
 }
 const { ch, fade, clicks } = useBeats({
@@ -363,9 +383,21 @@ const fileRow = (i: number, v: number, n: number) => {
   const p = part(v, i / n, (i + 0.8) / n)
   return { ...vis(p), transform: `translateY(${f1((1 - p) * 6)}px)` }
 }
-const BROWSER = { w: 500, h: 292 }
+const BROWSER = { w: 500, h: 304 }
 // the files travel down the dashed line from the site to the browser while the bar fills
 const LINE = { x0: X.hosting + 360, x1: X.browser - 4, y: 352 }
+// the masking times travel from the browser to Sentry, one per message, no text
+const TLINE = { x0: X.browser + BROWSER.w + 8, x1: X.sentry - 6, y: 300 }
+const timeChips = computed(() => [0, 1, 2, 3].map((i) => {
+  const t = part(ch.times, i * 0.2, 0.4 + i * 0.2)
+  return { x: f1(TLINE.x0 + (TLINE.x1 - TLINE.x0) * t), o: t > 0 && t < 1 ? 1 : 0 }
+}))
+const typedComment = computed(() => {
+  // the comment appears word by word, its masked value as one chip
+  const parts = props.feedback.comment
+  const n = Math.round(ch.typed * parts.length)
+  return parts.slice(0, n)
+})
 const chips = computed(() => [0, 1, 2].map((i) => {
   const t = part(ch.prog, i * 0.18, 0.64 + i * 0.18)
   return { x: f1(LINE.x0 + (LINE.x1 - LINE.x0) * t - 10), o: t > 0 && t < 1 ? 1 : 0 }
@@ -447,7 +479,7 @@ const chips = computed(() => [0, 1, 2].map((i) => {
         <circle v-for="(d, i) in [logDot(ch.log1, 0), logDot(ch.log2, 1)]" :key="'ld' + i" :cx="d.cx" :cy="d.cy" r="7" class="log-dot" :style="{ opacity: d.o }" />
 
         <!-- the files travel from the site to the browser -->
-        <g :style="vis(ch.host * onStage((LINE.x0 + LINE.x1) / 2, 40))">
+        <g :style="vis(ch.host * onStage(X.hosting + 180, 160))">
           <path :d="`M${LINE.x0} ${LINE.y}H${LINE.x1}`" class="wire" />
           <path :d="`M${LINE.x1 - 9} ${LINE.y - 6}L${LINE.x1} ${LINE.y}L${LINE.x1 - 9} ${LINE.y + 6}`" class="wire solid" />
           <g v-for="(c, i) in chips" :key="'ch' + i" :transform="`translate(${c.x} ${LINE.y - 12})`" :style="{ opacity: c.o }">
@@ -548,10 +580,30 @@ const chips = computed(() => [0, 1, 2].map((i) => {
         </div>
       </div>
 
+      <!-- Sentry: the masking times of the app in use, and the alert -->
+      <div class="tool" :style="panel(X.sentry, 420, ch.sen, 206)">
+        <div class="tool-name">{{ sentry.name }}</div>
+        <div class="tool-role">{{ sentry.role }}</div>
+        <div class="tool-list">
+          <div class="eyebrow">{{ sentry.gets }}</div>
+          <div class="tool-row alert">
+            <svg width="20" height="20" viewBox="-10 -10 20 20" aria-hidden="true"><path d="M-6 4V-1a6 6 0 0 1 12 0V4L7.5 5.5H-7.5Z M-2 7a2 2 0 0 0 4 0Z" /></svg>
+            <span>{{ sentry.rule }}</span>
+          </div>
+          <div class="tool-row small">{{ sentry.test }}</div>
+        </div>
+      </div>
+      <svg class="times" :width="WORLD_W" height="720" aria-hidden="true" :style="vis(ch.sen)">
+        <path :d="`M${TLINE.x0} ${TLINE.y}H${TLINE.x1}`" class="wire" />
+        <g v-for="(c, i) in timeChips" :key="'tc' + i" :transform="`translate(${c.x} ${TLINE.y})`" :style="{ opacity: c.o }">
+          <circle r="9" class="clock" /><path d="M0 -5V0L3.5 2" class="clock-hand" />
+        </g>
+      </svg>
+
       <!-- your browser: you click Install, the files come down and each one is checked -->
       <div class="browser" :style="{ left: X.browser + 'px', top: '204px', ...vis(ch.host * onStage(X.browser + BROWSER.w / 2, BROWSER.w / 2 - 20)) }">
         <AppBrowser :host="app.host" :w="BROWSER.w" :h="BROWSER.h">
-          <div class="page">
+          <div class="page" :style="vis(1 - ch.fb)">
             <div class="eyebrow">{{ app.eyebrow }}</div>
             <div class="btn" :class="{ pressed: ch.curs > 0.45 && ch.curs < 0.85 }">{{ app.install }}</div>
             <svg class="cursor" width="22" height="28" viewBox="0 0 22 28" :style="{ ...vis(ch.curs > 0 ? 1 : 0), transform: `translate(${f1(330 - 60 * outCubic(part(ch.curs, 0, 0.5)))}px, ${f1(110 - 56 * outCubic(part(ch.curs, 0, 0.5)))}px)` }">
@@ -571,6 +623,22 @@ const chips = computed(() => [0, 1, 2].map((i) => {
             <div class="ready" :style="{ ...vis(ch.ready), transform: `translateY(${f1((1 - ch.ready) * 6)}px)` }">
               <PoyaIcon kind="int8" :width="100" />
               <span><i class="dot" />{{ app.ready }}</span>
+            </div>
+          </div>
+          <!-- in use: thumbs down on an answer, with a reason and a comment masked here -->
+          <div class="page fbpage" :style="vis(ch.fb)">
+            <div class="answer"><span v-for="(p, i) in feedback.answer" :key="i" :class="{ red: p.red }">{{ p.t }}</span></div>
+            <div class="thumbs">
+              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 9h3v8H4ZM8 9l3-6c1.5 0 2.2 1 2 2.4L12.6 8H16a1.5 1.5 0 0 1 1.4 1.9l-1.6 6A1.6 1.6 0 0 1 14.2 17H8Z" class="th" /></svg>
+              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" class="down"><g transform="rotate(180 10 10)"><path d="M4 9h3v8H4ZM8 9l3-6c1.5 0 2.2 1 2 2.4L12.6 8H16a1.5 1.5 0 0 1 1.4 1.9l-1.6 6A1.6 1.6 0 0 1 14.2 17H8Z" class="th on" /></g></svg>
+            </div>
+            <div class="fbcard">
+              <div class="fbq">{{ feedback.question }}</div>
+              <div class="reasons">
+                <span v-for="(r, i) in feedback.reasons" :key="r" class="reason" :class="{ on: i === feedback.picked && ch.pick > 0.5 }"><i />{{ r }}</span>
+              </div>
+              <div class="comment"><template v-for="(p, i) in typedComment" :key="i"><span v-if="p.chip" class="ph">{{ p.t }}</span><span v-else>{{ p.t }}</span></template></div>
+              <div class="privacy" :style="vis(part(ch.typed, 0.7, 1))">{{ feedback.privacy }}</div>
             </div>
           </div>
         </AppBrowser>
@@ -1078,6 +1146,115 @@ const chips = computed(() => [0, 1, 2].map((i) => {
   gap: 10px;
   font-size: 21px;
   font-weight: 500;
+}
+.times {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+.clock {
+  fill: var(--card);
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+.clock-hand {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.alert {
+  align-items: flex-start;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+.alert svg {
+  flex: none;
+  margin-top: 3px;
+  fill: var(--ink);
+}
+.fbpage {
+  padding-top: 10px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.answer {
+  padding: 8px 12px;
+  background: var(--ui);
+  border-radius: 10px;
+  font-size: 16px;
+}
+.thumbs {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 4px 4px;
+}
+.th {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.th.on {
+  fill: var(--ink);
+}
+.fbcard {
+  padding: 8px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+}
+.fbq {
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+.reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 13.5px;
+}
+.reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+}
+.reason i {
+  width: 9px;
+  height: 9px;
+  border: 1.4px solid var(--ink);
+  border-radius: 2px;
+}
+.reason.on {
+  border-color: var(--ink);
+}
+.reason.on i {
+  background: var(--ink);
+}
+.comment {
+  min-height: 26px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  font-size: 15px;
+}
+.ph {
+  padding: 0 5px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--paper);
+  background: var(--ink);
+  border-radius: 4px;
+}
+.privacy {
+  margin-top: 4px;
+  font-size: 13.5px;
+  line-height: 1.3;
+  color: var(--muted);
 }
 .ready :deep(.poya-icon) {
   flex: none;
