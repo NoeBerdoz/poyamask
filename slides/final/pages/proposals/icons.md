@@ -32,34 +32,35 @@ const pipeline = [
   ['browser', 'Browser window'],
   ['alert', 'Sentry alert'],
 ] as const
-const cuts = pickSymbols(['firA', 'firB', 'firE', 'bu'], 'sheet')
-// Keep the flowers clear of the small bell.
-const ground = meadow(0, 1020, 206, 11) + meadow(1020, 1280, 206, 17)
+const cuts = pickSymbols(['firB', 'firE', 'bu'], 'sheet')
+const ground = meadow(0, 320, 266, 11) + 'M320 265H700V268H320Z' + meadow(700, 786, 266, 17)
 </script>
 
 <div class="slidev-layout icon-sheet">
   <svg class="sheet-band" viewBox="0 0 1280 720" aria-hidden="true">
     <defs v-html="cuts" />
     <path :d="ground" fill="var(--ink)" />
-    <use href="#sheet-firB" transform="translate(12 206) scale(1.36)" />
-    <use href="#sheet-firE" transform="translate(39 206)" />
-    <use href="#sheet-firE" transform="translate(323 206) scale(1.2)" />
-    <use href="#sheet-firA" transform="translate(361 206) scale(1.6)" />
-    <use href="#sheet-firB" transform="translate(397 206) scale(.98)" />
-    <use href="#sheet-firE" transform="translate(1180 206)" />
-    <use href="#sheet-firB" transform="translate(1211 206) scale(1.25)" />
-    <use href="#sheet-firA" transform="translate(1257 206) scale(1.9)" />
+    <use href="#sheet-firB" transform="translate(10 266) scale(1.36)" />
+    <use href="#sheet-firE" transform="translate(39 266)" />
+    <use href="#sheet-firE" transform="translate(737 266)" />
+    <use href="#sheet-firB" transform="translate(767 266) scale(1.25)" />
     <use v-for="i in 7" :key="i" href="#sheet-bu" :x="(i - 1) * 192 - 32" y="682" />
   </svg>
   <header>
     <h1>Poya icons</h1>
-    <div class="mono">&lt;PoyaIcon kind="int8"<br>&nbsp; :phase="1" /&gt;</div>
-    <p>For int8, phase 0 is smooth.<br>Phase 1 gives stepped edges.</p>
+    <div>
+      <div class="mono">&lt;PoyaIcon kind="int8" /&gt;</div>
+      <p>Set <span class="mono">:phase="0"</span> for the smooth student calf.<br>At 1 (default), an 8 replaces the bell’s flower.</p>
+    </div>
   </header>
+  <figure class="sheet-zoom">
+    <figcaption>Int8 at 4×</figcaption>
+    <PoyaIcon kind="int8" :width="800" />
+  </figure>
   <div v-for="(group, row) in [models, pipeline]" :key="row" :class="row === 0 ? 'sheet-herd' : 'sheet-pipeline'">
     <figure v-for="[kind, name] in group" :key="kind">
-      <PoyaIcon :kind="kind" :width="row === 0 ? 240 : 160" />
-      <figcaption>{{ name }}<span class="mono">"{{ kind }}"</span></figcaption>
+      <PoyaIcon :kind="kind" :width="row === 0 ? 200 : 132" />
+      <figcaption>{{ name }}<span class="mono">kind="{{ kind }}"</span></figcaption>
     </figure>
   </div>
   <footer class="mono">In each page under slides/final/pages/ &nbsp; import PoyaIcon from '../components/art/PoyaIcon.vue'</footer>
@@ -79,20 +80,25 @@ const ground = meadow(0, 1020, 206, 11) + meadow(1020, 1280, 206, 17)
 }
 .icon-sheet header {
   position: absolute;
-  left: var(--margin);
-  top: 26px;
+  left: 54px;
+  top: 44px;
+  display: flex;
+  align-items: center;
+  gap: 48px;
 }
 .icon-sheet h1 {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 48px;
   line-height: 1.05;
 }
 .icon-sheet header .mono {
   font-size: 17px;
+  line-height: 1.2;
 }
 .icon-sheet header p {
   margin-top: 8px;
   font-size: var(--fs-label);
+  line-height: 1.25;
   color: var(--muted);
 }
 .sheet-herd, .sheet-pipeline {
@@ -100,33 +106,55 @@ const ground = meadow(0, 1020, 206, 11) + meadow(1020, 1280, 206, 17)
   display: grid;
 }
 .sheet-herd {
-  top: 38px;
-  left: 416px;
-  grid-template-columns: repeat(3, 262px);
+  top: 126px;
+  left: 60px;
+  grid-template-columns: repeat(3, 220px);
+}
+.sheet-zoom {
+  position: absolute;
+  left: 810px;
+  top: 18px;
+  width: 420px;
+  height: 320px;
+  overflow: hidden;
+}
+.sheet-zoom figcaption {
+  position: absolute;
+  left: 22px;
+  top: 0;
+  color: var(--muted);
+}
+.sheet-zoom .poya-icon {
+  /* The 800 px frame puts the grid at y = 240 and the hooves at y = 560. */
+  flex: none;
+  margin-top: -240px;
+  max-width: none;
 }
 .sheet-pipeline {
-  inset: 282px 50px auto;
+  inset: 356px 50px auto;
   grid-template-columns: repeat(5, 1fr);
-  row-gap: 26px;
+  row-gap: 13px;
 }
 .icon-sheet figure {
   display: flex;
   flex-direction: column;
   align-items: center;
   margin: 0;
-  gap: 6px;
+  gap: 2px;
   font-size: var(--fs-text);
   line-height: 1.3;
 }
 .sheet-herd figure {
   font-weight: 500;
   gap: 1px;
+  justify-self: center;
 }
 .icon-sheet figcaption {
   text-align: center;
 }
 .icon-sheet figcaption span {
   display: block;
+  white-space: nowrap;
   margin-top: 2px;
   font-size: var(--fs-caption);
   color: var(--muted-2);

@@ -3,8 +3,9 @@
 // <PoyaIcon kind="gate" :width="200" :phase="ch.open" />
 // The scene supplies phase (0 to 1). No clock here, so a still needs no setup.
 import { computed, useId } from 'vue'
-import Int8Calf from './Int8Calf.vue'
+import ChibiCalf from './Int8Calf.vue'
 import PaperCow from './PaperCow.vue'
+import PixelCalf from './PixelCalf.vue'
 import { BAND } from './band-data'
 import { heart, PATCHES, type CowLook } from './cow-shape'
 import { meadow, pickSymbols } from './scene-bits'
@@ -17,7 +18,7 @@ const herd = {
 }
 
 type Kind = keyof typeof herd | 'int8' | 'data' | 'gpu' | 'training' | 'book' | 'gate' | 'ci' | 'release' | 'host' | 'browser' | 'alert'
-const props = withDefaults(defineProps<{ kind: Kind; width?: number; phase?: number }>(), { width: 160 })
+const props = withDefaults(defineProps<{ kind: Kind; variant?: 'chibi'; width?: number; phase?: number }>(), { width: 160 })
 // Without a phase, show the finished int8 calf. An explicit zero matches the student.
 const v = computed(() => Math.max(0, Math.min(1, props.phase ?? (props.kind === 'int8' ? 1 : 0))))
 
@@ -32,7 +33,8 @@ const hinge = BAND.GATE_HINGE
   <svg class="poya-icon" :width="width" :height="width * 0.75" viewBox="0 0 160 120" aria-hidden="true">
     <PaperCow v-if="kind === 'teacher' || kind === 'calf'"
       :look="herd[kind].look" :k="herd[kind].k" :x="80" :y="112" :head="-3 + 12 * v" :ring="v" />
-    <Int8Calf v-else-if="kind === 'int8'" :phase="v" :student="student" :k="herd.calf.k" />
+    <ChibiCalf v-else-if="kind === 'int8' && variant === 'chibi'" :phase="v" :student="student" :k="herd.calf.k" />
+    <PixelCalf v-else-if="kind === 'int8'" :phase="v" :student="student" :k="herd.calf.k" />
 
     <!-- The hayloft holds a stack of data. The two braced doors slide apart. -->
     <g v-else-if="kind === 'data'">
