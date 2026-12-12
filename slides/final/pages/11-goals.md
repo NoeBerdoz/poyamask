@@ -29,11 +29,14 @@ const goals = GOALS.map((g) => {
   ]
   return { id: g.id, name: g.name, status: preview ? PREVIEW[g.id] : g.status, lines }
 })
-// the lede names the pending cow only when a goal is pending
-const lede = `One cow per goal. A bell if met, a storm if missed.${goals.some((g) => g.status === 'pending') ? ' If pending, the cow waits.' : ''}`
+const met = goals.filter((g) => g.status === 'met').length
+const missed = goals.filter((g) => g.status === 'missed')
+const pending = goals.length - met - missed.length
+const missedNames = new Intl.ListFormat('en').format(missed.map((g) => g.name.toLowerCase()))
+const lede = `${met} met, ${missed.length} missed${missedNames ? ` (${missedNames})` : ''}${pending ? `, ${pending} pending` : ''}.`
 </script>
 
-# Our five goals, met or not
+# Our five SMART goals
 
 {{ lede }}
 
@@ -42,7 +45,7 @@ const lede = `One cow per goal. A bell if met, a storm if missed.${goals.some((g
 <!--
 Target time 0:40. [speaker] Block 4 starts here: a new speaker.
 
-Our five goals. One cow per goal.
+Our five SMART goals. Bells for wins, storms for misses.
 [click] Protection: missed. On T2-final, our student hid 80.7 percent, the public model 84.8.
 [click] Utility: missed. 17 of 20 answers stayed right, below 90 percent, and our precision was below the public model's.
 [click] Compression: met. 8 times smaller, and 1.7 times faster at p95, timed in PyTorch on our reference laptop.
