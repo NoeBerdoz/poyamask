@@ -78,7 +78,7 @@ const memLevel = (fig: string) => Number(fig) / (Math.max(2, Number(fig)) * 1.1)
           <svg class="pb-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
             <path class="pb-area" :d="flat(0).area" /><path class="pb-sline" :d="flat(0).line" />
           </svg>
-          <div class="pb-cap"><span v-for="c in v.cpuCard.cap" :key="c">{{ c }}</span></div>
+          <div v-if="v.cpuCard.cap.length" class="pb-cap"><span v-for="c in v.cpuCard.cap" :key="c">{{ c }}</span></div>
         </div>
         <div class="pb-card" data-focus="memory">
           <div class="pb-ct">{{ v.memCard.label }}</div>
@@ -86,7 +86,7 @@ const memLevel = (fig: string) => Number(fig) / (Math.max(2, Number(fig)) * 1.1)
           <svg class="pb-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
             <path class="pb-area" :d="flat(memLevel(v.memCard.fig)).area" /><path class="pb-sline" :d="flat(memLevel(v.memCard.fig)).line" />
           </svg>
-          <div class="pb-cap"><span v-for="c in v.memCard.cap" :key="c">{{ c }}</span></div>
+          <div v-if="v.memCard.cap.length" class="pb-cap"><span v-for="c in v.memCard.cap" :key="c">{{ c }}</span></div>
         </div>
       </div>
     </section>

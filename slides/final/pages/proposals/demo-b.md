@@ -29,7 +29,7 @@ This is the app we built. It runs in desktop and mobile browsers. It lets you us
 If asked: is this the live app? It is a replay of our web app, with made-up data, so the talk does not depend on the network. The real app is at poyamask.web.app, the QR code on the last slide.
 If asked: does it really run on a phone? Our tests open the page at phone size, in Chrome and in WebKit, the engine of Safari.
 If asked: why no CPU figure? No browser gives a web page an honest CPU figure, so the web app shows memory only.
-If asked: what is the memory figure? The memory that the model engine holds in the browser, read the same way in Chrome, Safari and Firefox. 476.6 MB after loading and one message. It changes from one session to the next.
+If asked: what is the memory figure? The memory that the model engine holds in the browser, read the same way in Chrome, Safari and Firefox. 476.6 MB after loading and one message. It changes from one session to the next. In the app, the card says: "Current WebAssembly allocation, including unused space", and "chart shows the last 30 s".
 If asked: where does the feedback go? In the web version, nowhere. The page says so. The laptop app saves it in a local file, with placeholders instead of values.
 If asked: what is an AVS number? The Swiss social security number. A rule finds it and checks its checksum.
 If asked: how good is the model in the browser? With the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum. A missed value can still go through, so use made-up data.

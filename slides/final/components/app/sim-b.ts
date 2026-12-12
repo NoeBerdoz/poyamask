@@ -49,14 +49,13 @@ export const COMMENT_TEXT = COMMENT.map((p) => p.t ?? p.v!.text).join('')
 export const PRIVACY = 'Your comment is pseudonymized here. The browser version does not save feedback. It would read:'
 
 // The Pilot panel: the memory card as the web app prints it since PR #213 (data/web-memory.ts).
-// The app's caption is "Current WebAssembly allocation, including unused space", a middle dot,
-// "chart shows the last 30 s"; the slide sets it on two lines, without the dot (keyboard
-// characters only).
+// The app's caption ("Current WebAssembly allocation, including unused space", a middle dot,
+// "chart shows the last 30 s") is left off the slide as noise; the notes give it if asked.
 export const MEMORY = {
   label: WEB_MEMORY.label,
   fig: memoryMb(WEB_MEMORY.bytes),
   unit: 'MB',
-  cap: ['Current WebAssembly allocation, including unused space', 'chart shows the last 30 s'],
+  cap: [] as string[],
 }
 // The CPU card as the app drew it in a browser before PR #213 (only with SHOW_CPU)
 export const CPU = { label: 'CPU, this app', fig: '-', unit: '%', cap: ['not available here'] }
