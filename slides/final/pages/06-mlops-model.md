@@ -7,7 +7,7 @@ clicks: 7
 <script setup lang="ts">
 // Slide 6, first of three: the model's road from the published model to your browser. The second
 // page (07-mlops-code.md) shows the code's road and production; 08-mlops-overview.md sums both up.
-// Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the three
+// Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the four
 // model files a visitor downloads), data/build.ts (DISTILL.layers) and data/cost.ts
 // (PROJECT_COST, the Google Cloud bill of the whole project). The refusal on click 5 is the web
 // gate's real one: run 48360099580 (data/gate.ts WEB_REFUSAL); the pass on click 6 is run
@@ -28,7 +28,7 @@ const captions = [
   'A second job trains a smaller student from the teacher. This is distillation.',
   'We start the publish workflow. It turns the student into int8, then runs the gate.',
   'To test the gate, we also send another student. Each is compared with the model in use.',
-  'Another student found more values, but masked more normal words. Refused.',
+  'Another student found more values, but its character precision was lower. Refused.',
   'Our student passes all four checks. No person approves: the workflow puts it on the site.',
   'The site serves the new model. You click Install. Your browser checks each file.',
 ]
@@ -57,7 +57,7 @@ const checks = {
   chip: `${T2_DEV.values.toLocaleString('en-US')} values to find`,
   rows: [
     'Finds as many values as the model in use',
-    'Masks as few normal words as that model',
+    'Matches or beats its character precision',
     'At least 8 times smaller than the teacher',
     'Same values in Chrome as on the server',
   ],
@@ -89,7 +89,7 @@ We start from the published model and our data. DVC keeps each version.
 [click] A second job trains the student from the teacher: distillation.
 [click] Then we start the publish workflow. It makes the int8 file and runs the gate.
 [click] We also send another student, to test the gate.
-[click] This student found more values, but masked normal words too. Refused.
+[click] This student found more values, but its character precision was lower. Refused.
 [click] Ours passes all four checks. Nobody approves it: it goes to the site.
 [click] The site serves it. You click Install, and your browser checks every file.
 
@@ -105,7 +105,7 @@ If asked: a weaker model on the laptop app's gate, run 48320036911: the teacher 
 If asked: why no approval? The gate compares with the model in use, on the same machine, so it cannot pass with lower scores on this test. People review the code that defines the gate, and a person can roll back.
 If asked: why 8 times smaller? The size rule is one eighth of the teacher (1/8 in params.yaml): the full teacher file is about 1.24 GB, so the limit is 155,555,553 bytes, about 155.6 MB (the gate's log, data/gate.ts). The student keeps 6 of 12 layers, and int8 stores most weights in 1 byte instead of 4.
 If asked: why is another student at the gate? We sent the control student, trained without the teacher, on purpose, to show the gate can say no. If both had passed, each would be compared with the model in use, not with each other.
-If asked: the download. The page asks for the model files by their SHA-256. The worker checks the SHA-256 of every file, also from the browser cache, and refuses a file that differs by one byte. The three files are about 155 MB.
+If asked: the download. The page asks for the model files by their SHA-256. The worker checks the SHA-256 of every file, also from the browser cache, and refuses a file that differs by one byte. The four files total about 155 MB, including tokenizer_config.json.
 
 Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
 -->

@@ -2,7 +2,7 @@
 // 08-mlops-overview.md) that the other data files do not hold yet.
 
 // The browser runtime check before a code deploy, merged on 12 December 2026 in
-// NoeBerdoz/poyamask#215 (issue NoeBerdoz/poyamask#214). When a merge on main changes the browser engine
+// NoeBerdoz/poyamask#215 (issue NoeBerdoz/poyamask#214). While the browser engine differs from the original gate
 // (web/browser/src/, worker.js, the npm manifest and lock, tokenizer_config.json), the site job of
 // Deploy code (.github/workflows/deploy.yml, step "Compare the browser runtime with the registered
 // web gate") starts Demo gate and publish in check-web-runtime mode on the model the site serves,

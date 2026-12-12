@@ -8,14 +8,14 @@
 // "rewrites" of web/firebase.json; docs/browser-detection.md, "The live demonstration").
 export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app', backend: 'pii-backend-public' }
 
-// What a visitor downloads for the model: the three files of the web champion's archive, from
+// The three files of the web champion's archive, from
 // run 48298624542, web-gate-evidence/web-gate.json "files": model.onnx 149,531,376 bytes,
 // tokenizer.json 5,196,244 and labels.json 419, together 154,728,039 bytes (about 155 MB). The
-// runtime and the page come on top. Since 10 December 2026 the site serves pii-student-web v5
+// worker also checks tokenizer_config.json (711 bytes). Since 10 December the site serves v5
 // (run 48651436770, archive 4628a111..., data/gate.ts WEB_RELEASE): the same model.onnx, and
 // the same sizes for the three files (https://poyamask.web.app/src/approved.js).
 export const WEB_STUDENT_ONNX_BYTES = 149_531_376
-export const MODEL_BYTES = WEB_STUDENT_ONNX_BYTES + 5196244 + 419
+export const MODEL_BYTES = WEB_STUDENT_ONNX_BYTES + 5196244 + 419 + 711
 
 // Compare only the two ONNX graphs timed in Chrome (data/latency.ts WEB_REFERENCE).
 // results/browser/teacher-onnx-export-i5-1130G7.json:52-54, model_bytes for 38affe26.

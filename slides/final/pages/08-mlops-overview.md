@@ -11,8 +11,8 @@ eyebrow: MLOps workflow / the whole map
 // dispatches the publish workflow (.github/workflows/demo-publish.yml), merges each pull request
 // and dispatches a rollback (rollback.yml, or deploy.yml with an older commit); a visitor clicks
 // Install in the app. CI (ci.yml), Deploy code (deploy.yml), the gate, the registration in
-// MLflow, the site's deploy and Sentry's alert run by themselves. The gate again runs only when a
-// merge changes the code that runs the model in the browser (data/release-roads.ts RUNTIME_GATE).
+// MLflow, the site's deploy and Sentry's alert run by themselves. Each site deploy repeats the gate
+// while the browser engine differs from the original gate (data/release-roads.ts RUNTIME_GATE).
 import MlopsMap from '../components/mlops/MlopsMap.vue'
 
 const rows = [
@@ -33,7 +33,7 @@ const rows = [
       { name: 'Checks', note: 'Style, format, tests', kind: 'auto' },
       { name: 'Merge', note: 'Pull request', kind: 'person' },
       { name: 'Deploy', note: 'Deploy code', kind: 'auto' },
-      { name: 'Gate again', note: 'Only for new in-browser code', kind: 'gate' },
+      { name: 'Gate again', note: 'If the browser engine differs', kind: 'gate' },
     ],
   },
   {

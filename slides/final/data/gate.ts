@@ -105,7 +105,7 @@ export const WEB_DUEL = {
 // the previous one in the same job: 952/1080 each (12019/12688 characters), and Chrome agreed
 // with native ONNX Runtime on 105/105 texts. So WEB_DUEL's counts still hold for the served file.
 // https://poyamask.web.app/src/approved.js, read on 10 December 2026, names this archive. The
-// three file sizes data/web.ts MODEL_BYTES sums (model.onnx, tokenizer.json, labels.json) match
+// three archive file sizes in data/web.ts (model.onnx, tokenizer.json, labels.json) match
 // this release; the site also serves a separately pinned tokenizer_config.json.
 export const WEB_RELEASE = { run: '48651436770', version: 5, archive: '4628a111' }
 

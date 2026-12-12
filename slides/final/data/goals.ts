@@ -73,7 +73,7 @@ export const GOALS: Goal[] = [
     // Earlier, non-reference CPU, kept off the slide: 2.2 times faster at p95 on an Intel Core
     // i7-1355U (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP).
     // The speed is the PyTorch student's on that laptop: since 9 December the talk presents the
-    // web app, so the slide line says "on our laptop". The web file passed the same speed rule in
+    // web app, so the slide names PyTorch. The web file passed the same speed rule in
     // Chrome on that laptop (data/latency.ts WEB_REFERENCE): it is in the notes, not on the slide,
     // and it does not change this verdict.
     id: 'O3',
@@ -81,7 +81,7 @@ export const GOALS: Goal[] = [
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'met',
     note: '8.07 times smaller than the teacher. In PyTorch on our reference laptop, 1.7 times faster at p95.',
-    done: ['8.07 times smaller', '1.7 times faster on our laptop'],
+    done: ['8.07 times smaller', '1.7 times faster in PyTorch'],
   },
   {
     // docs/smart-goals.md, O4: the app adds 0 leaks and restores 100 % of the intact placeholders.
