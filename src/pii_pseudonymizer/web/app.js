@@ -40,7 +40,6 @@
     busy: false,
     cpu: Array(60).fill(0),
     ram: Array(60).fill(0),
-    totalBytes: 0,
     masking: null,
     lastTurn: null,
     loadStart: null,
@@ -1192,9 +1191,11 @@
 
   function spark(svg, data, max) {
     const n = data.length
-    const points = data.map((v, i) => [(i / (n - 1)) * 100, 30 - (Math.min(max, v) / max) * 28 - 1])
+    // Draw only the readings since the last gap. Missing samples are not zeroes.
+    const first = data.lastIndexOf(null) + 1
+    const points = data.slice(first).map((v, i) => [((first + i) / (n - 1)) * 100, 30 - (Math.min(max, v) / max) * 28 - 1])
     const d = 'M' + points.map((p) => p[0].toFixed(2) + ' ' + p[1].toFixed(2)).join('L')
-    $('.area', svg).setAttribute('d', d + 'L100 30L0 30Z')
+    $('.area', svg).setAttribute('d', d + `L100 30L${points[0][0]} 30Z`)
     $('.line', svg).setAttribute('d', d)
   }
 
@@ -1203,19 +1204,28 @@
       const reply = await api('/api/metrics')
       if (reply.ok) {
         const m = await reply.json()
-        // null: a figure this runtime cannot measure (the browser version has no CPU figure).
-        const cpu = m.cpu_percent, rss = m.rss_bytes
-        state.cpu.push(cpu ?? 0); state.cpu.shift()
-        state.ram.push((rss ?? 0) / 1024 ** 3); state.ram.shift()
-        state.totalBytes = m.total_bytes
-        $('#cpuFig').textContent = cpu == null ? '-' : cpu.toFixed(0)
-        $('#ramFig').textContent = rss == null ? '-' : (rss / 1024 ** 3).toFixed(2)
-        spark($('#cpuSpark'), state.cpu, 100)
-        spark($('#ramSpark'), state.ram, Math.max(2, ...state.ram) * 1.1)
-        $('#cpuCap').textContent = cpu == null ? 'not available here'
-          : { masking: 'high while it checks your text', loading: 'high while the model loads' }[m.phase] || (cpu < 20 ? 'quiet, last 30 s' : 'last 30 s')
-        $('#ramCap').textContent = rss == null ? 'not available here'
-          : m.total_bytes == null ? 'this page, last 30 s' : `of ${Math.round(m.total_bytes / 1024 ** 3)} GB, last 30 s`
+        const cpu = m.cpu_percent, bytes = m.wasm_bytes ?? m.rss_bytes
+        $('.proc').hidden = cpu == null && bytes == null
+        $('#cpuCard').hidden = cpu == null
+        $('#ramCard').hidden = bytes == null
+        state.cpu.push(cpu); state.cpu.shift()
+        if (cpu != null) {
+          $('#cpuFig').textContent = cpu.toFixed(0)
+          spark($('#cpuSpark'), state.cpu, 100)
+          const caption = { masking: 'high while it checks your text', loading: 'high while the model loads' }
+          $('#cpuCap').textContent = caption[m.phase] || (cpu < 20 ? 'quiet, last 30 s' : 'last 30 s')
+        }
+        const wasm = m.wasm_bytes != null
+        const memory = bytes == null ? null : bytes / (wasm ? 1e6 : 1024 ** 3)
+        state.ram.push(memory); state.ram.shift()
+        if (memory != null) {
+          $('#ramFig').textContent = memory.toFixed(wasm ? 1 : 2)
+          $('#ramUnit').textContent = wasm ? 'MB' : 'GB'
+          spark($('#ramSpark'), state.ram, Math.max(2, ...state.ram) * 1.1)
+          $('#ramCap').textContent = wasm
+            ? 'Current WebAssembly allocation, including unused space · chart shows the last 30 s'
+            : `of ${Math.round(m.total_bytes / 1024 ** 3)} GB, last 30 s`
+        }
         if (!state.masking && m.masking.count) showStats(m.masking, false)
       }
     } catch { /* the status poll says when the app is gone */ }
