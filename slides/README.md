@@ -32,7 +32,7 @@ The final deck follows the same design rules as the seminar deck (`seminar/THEME
 
 Each slide lives in its own file in `final/pages/`. The order is in `final/slides.md`. After the cover, we show how the web app masks a message and puts the values back in the reply. The demo is a replay in a browser window (`final/components/app/`).
 
-We then show how we fine-tune a published model, teach a smaller student by distillation and round its weights for the browser. The MLOps slides follow the model through the quality gate and the code through its checks, deployment and monitoring. A map shows where the two paths meet (`final/components/mlops/`). We finish with our five SMART goals, what we learned and Questions. The procession art is in `final/components/art/`.
+We then show how we fine-tune a published model, teach a smaller student by distillation and round its weights for the browser. The MLOps slides follow the model through training, the quality gate and its delivery to the browser, then show the whole pipeline on one page: the model road, the code road with its checks and deployment, and the app in use with monitoring (`final/components/mlops/`). We finish with our five SMART goals, what we learned and Questions. The procession art is in `final/components/art/`.
 
 Every number on a slide comes from `final/data/*.ts`. Each value has a comment that names its source file and line, such as `docs/distillation.md` or `params.yaml`. A number we do not have yet stays a visible "to measure" chip.
 

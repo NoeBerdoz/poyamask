@@ -1,4 +1,4 @@
-// The paper cuts of the two MLOps roads (ModelRoad, CodeRoad), drawn at the scale of the
+// The paper cuts of the MLOps model road (ModelRoad), drawn at the scale of the
 // build scenes and in the grammar of the procession band (band-data.ts): closed shapes cut from
 // the ink (--pa-ink), the paper (--pa-hole) showing through each cut, hearts, dotted bands and
 // friezes as ornaments. Each piece stands on y = 0 and grows up (y < 0), in screen pixels; the
