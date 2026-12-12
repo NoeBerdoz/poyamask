@@ -68,10 +68,6 @@ src: ./pages/05-workflow.md
 ---
 
 ---
-src: ./pages/10-t2final.md
----
-
----
 src: ./pages/11-goals.md
 ---
 
@@ -84,15 +80,15 @@ src: ./pages/13-questions.md
 ---
 
 ---
+src: ./pages/10-t2final.md
+---
+
+---
 src: ./pages/appendix-architecture.md
 ---
 
 ---
 src: ./pages/appendix-backup-app.md
----
-
----
-src: ./pages/appendix-mlops.md
 ---
 
 ---
