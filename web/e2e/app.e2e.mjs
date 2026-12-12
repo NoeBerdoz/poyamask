@@ -640,13 +640,16 @@ test('phone viewport 390 x 844', { timeout: 300_000 }, async (t) => {
       const node = document.querySelector('#panel');
       const box = node.getBoundingClientRect();
       const open = document.querySelector('#openPanel').getAttribute('aria-expanded') === 'true';
-      // Open, and settled inside the screen once its slide ends.
-      const inside = box.left >= -1 && box.right <= innerWidth + 1 && box.top >= -1 && box.top < innerHeight && box.height > 100;
+      // The top edge enters first. Wait for the bottom edge too, so Close
+      // has stopped moving by the time the test clicks it.
+      const inside = box.left >= -1 && box.right <= innerWidth + 1 &&
+        box.top >= -1 && box.bottom <= innerHeight + 1 && box.height > 100;
       return open && inside && { left: box.left, right: box.right, top: box.top, height: box.height, rows: document.querySelectorAll('#ledger li').length };
     },
     { timeout: 5000, what: 'the masking sheet to open inside the screen' },
   );
   assert.ok(panel.rows > 0, 'the sheet lists the masked values');
+  await checkEngineMemory();
   now = await overflow();
   assert.deepEqual(now.wide, [], 'no horizontal scroll with the sheet open');
   await page.click('#closePanel');
