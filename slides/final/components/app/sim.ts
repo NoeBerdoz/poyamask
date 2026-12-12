@@ -21,7 +21,6 @@ export type Part = { t?: string; v?: Val }
 // the name by the model and the number by a rule (the backup still, public/web-restored.png).
 export const PERSON: Val = { text: 'Marie Dupont', ph: '<PERSON_1>', type: 'PERSON', by: 'model' }
 export const AVS: Val = { text: '756.1234.5678.97', ph: '<AVS_1>', type: 'AVS', by: 'rule' }
-export const VALUES = [PERSON, AVS]
 
 export const PROMPT: Part[] = [{ t: 'Write a contract reminder to ' }, { v: PERSON }, { t: ', AVS ' }, { v: AVS }, { t: '.' }]
 export const ANSWER: Part[] = [{ t: 'Dear ' }, { v: PERSON }, { t: ', please sign and return your contract (AVS ' }, { v: AVS }, { t: ').' }]
