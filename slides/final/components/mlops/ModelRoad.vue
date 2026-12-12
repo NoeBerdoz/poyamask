@@ -23,11 +23,11 @@
 //      files travel by cable to your browser, each file is checked, the model is ready
 // Words and numbers come in as props from the page. The one red is the refusal (click 5).
 import { computed, useId } from 'vue'
-import PaperCow from '../../art/PaperCow.vue'
-import PoyaIcon from '../../art/PoyaIcon.vue'
-import { PATCHES, type CowLook } from '../../art/cow-shape'
-import { meadow, pickSymbols } from '../../art/scene-bits'
-import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../../lib/beats'
+import PaperCow from '../art/PaperCow.vue'
+import PoyaIcon from '../art/PoyaIcon.vue'
+import { PATCHES, type CowLook } from '../art/cow-shape'
+import { meadow, pickSymbols } from '../art/scene-bits'
+import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
 import { BASE_LOOK, FAN, GATE_HINGE, GPU, GRANARY, GRANARY_INSIDE, LEDGER, SHOP, SHOP_INSIDE, TROLLEY, alps, browserFrame, cogPath, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
 
 // Pans and walks: in-out, with a little speed from the first frame, so a click shows at once.

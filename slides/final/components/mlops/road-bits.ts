@@ -4,7 +4,7 @@
 //   bar(...)       a bar with round ends, for the cut lines of code
 //   roundRect(...) a rounded rectangle, as a closed path
 //   ENVELOPE       the alert's e-mail, 34 x 24, centred on 0
-import { poly } from '../../art/cow-shape'
+import { poly } from '../art/cow-shape'
 
 // a bar with round ends, as a closed path
 export function bar(x: number, y: number, w: number, t: number): string {

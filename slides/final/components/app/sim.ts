@@ -1,4 +1,4 @@
-// The script of the simulated web app on the demo slide (pages/02-demo.md, <AppDemo />).
+// The script of the simulated web app on the demo slide (pages/02-demo.md, <AppDemoB />).
 //
 // What the user types and what the cloud model answers are made up, with the person and the AVS
 // number used on the workflow slide. The app is drawn as an illustration of the real one, the
@@ -6,7 +6,7 @@
 // web/live/browser-api.js): the prompt, the answer, the values and their placeholders are what
 // the real app shows for this prompt; most other interface text is drawn as lines.
 //
-// The replay shows no masking time, CPU or memory figure: it is a replay, not a measurement. The
+// The replay shows model memory (sim-b.ts), with no CPU or masking time figure. The
 // model file the site serves was timed in Chrome on the reference laptop (data/latency.ts,
 // WEB_REFERENCE); the notes of pages/02-demo.md give that result.
 

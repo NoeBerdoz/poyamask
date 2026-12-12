@@ -30,11 +30,13 @@ We fill in the numbers in two files. `seminar/data/baseline.ts` holds the v0 bas
 
 The final deck follows the same design rules as the seminar deck (`seminar/THEME.md`): paper, ink, one red, Instrument Sans and Fragment Mono. Its fonts, `style.css`, layouts and basic components are copies in `final/`, so the seminar deck stays unchanged.
 
-Each slide lives in its own file in `final/pages/`. The order in `final/slides.md` goes from the browser demo to the three model steps. We fine-tune a published model, teach a smaller student by distillation and round its weights for the browser. The MLOps workflow and quality gate lead to the goals and lessons. The T2-final results follow Questions in the appendix. The cover, the gate, the scenes, the goals and the closing slide carry the procession art (`final/components/art/`), and the demo slide simulates our web app in a browser window (`final/components/app/`). The presented slides stay light: no source line at their foot. The sources of each slide are in its speaker notes and in the reader appendix after the questions, whose pages keep a source line.
+Each slide lives in its own file in `final/pages/`. The order is in `final/slides.md`. After the cover, we show how the web app masks a message and puts the values back in the reply. The demo is a replay in a browser window (`final/components/app/`).
+
+We then show how we fine-tune a published model, teach a smaller student by distillation and round its weights for the browser. The MLOps slides follow the model through the quality gate and the code through its checks, deployment and monitoring. A map shows where the two paths meet (`final/components/mlops/`). We finish with our five SMART goals, what we learned and Questions. The procession art is in `final/components/art/`.
 
 Every number on a slide comes from `final/data/*.ts`. Each value has a comment that names its source file and line, such as `docs/distillation.md` or `params.yaml`. A number we do not have yet stays a visible "to measure" chip.
 
-The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The pages after "Questions?" are a backup still for the live demo and an appendix for readers.
+The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The notes also give the sources for the presented slides. The appendix after "Questions?" starts with the T2-final results and includes a backup still of the web app.
 
 The closing slide carries a QR code that opens the web app, https://poyamask.web.app. It is a static file, `final/public/qr-poyamask.svg`. To write it again, run `node final/scripts/qr.mjs` from `slides/`: it uses `uqr`, which `@slidev/cli` already depends on.
 

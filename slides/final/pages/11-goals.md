@@ -40,7 +40,7 @@ const lede = `One cow per goal. A bell if met, a storm if missed.${goals.some((g
 <GoalsFeast :goals="goals" :preview="preview" />
 
 <!--
-Target time 0:40. [speaker] Block 4 continues.
+Target time 0:40. [speaker] Block 4 starts here: a new speaker.
 
 Our five goals. One cow per goal.
 [click] Protection: missed. On T2-final, our student hid 80.7 percent, the public model 84.8.
@@ -50,6 +50,7 @@ Our five goals. One cow per goal.
 [click] MLOps: met. All five demo scenarios passed, and the Sentry slowdown alert fired. So three met, two missed.
 
 Counts, T2-final, 1,121 values: our student hid 905, the public model 951. Character precision: our student 11,723 of 12,898 (90.9 percent), the public model 12,051 of 13,120 (91.9 percent). Paired utility: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T1: our student 7,158 of 7,275, teacher v1 7,211, the public model 5,867. Swiss IDs with the regex: 266 of 266.
+If asked, T2-final: on 100 new texts, the PyTorch student hid 905 of 1,121 values. That is 95 percent of the public model's result (951), below the score we needed to match. The same student trained without the teacher hid 844 (75.3 percent). Learning from the teacher added 5.4 percentage points. With our rules, we hid all 266 Swiss identifiers. Source: data/t2final.ts (T2F and T2F_FRAME), results/t2-final/final-evaluation.json (lines 202-206, 479-483, 1057-1059, 1162 and 998-999).
 If asked, O1: T1 passed, the teacher ratio passed on both test sets, and so did the Swiss check. Only the public-model floor on T2-final failed.
 If asked, O3 speed: on the reference laptop, an Intel Core i5-1130G7, the PyTorch student takes 304 ms at p95, the teacher 519 ms. The limit is two thirds, 346 ms. The web app passed the same rule in Chrome on that laptop: its file takes 587 ms at p95, the teacher 1,536 ms, so 0.38 of the teacher's time. The official O3 result stays the PyTorch one.
 If asked, O4: four generated requests with 100 planted values, and everything that left the laptop captured: the backend request, the LLM payload and Sentry. With our student, 0 app leaks and 111 of 111 values put back. With the public model, 112 of 112.

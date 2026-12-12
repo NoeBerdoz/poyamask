@@ -5,8 +5,8 @@ clicks: 7
 ---
 
 <script setup lang="ts">
-// Slide 7, first of two: the model's road from the published model to your browser. The second
-// page (mlops3-code.md) shows the code's road and production; mlops3-overview.md sums both up.
+// Slide 6, first of three: the model's road from the published model to your browser. The second
+// page (07-mlops-code.md) shows the code's road and production; 08-mlops-overview.md sums both up.
 // Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the three
 // model files a visitor downloads), data/build.ts (DISTILL.layers) and data/release-roads.ts
 // (CLOUD_COST, the Google Cloud bill of the whole project). The refusal on click 5 is the web
@@ -15,12 +15,12 @@ clicks: 7
 // dispatches it with a scenario; on PASS publish-web registers, deploys and moves the alias
 // without approval), docs/distillation.md and docs/cloud-training.md (a person launches each
 // Vertex AI job with cloud_training).
-import ModelRoad from '../../components/proposals/mlops3/ModelRoad.vue'
-import { T2_DEV } from '../../data/testset'
-import { MODEL_BYTES } from '../../data/web'
-import { DISTILL } from '../../data/build'
-import { CLOUD_COST } from '../../data/release-roads'
-import { mb } from '../../data/util'
+import ModelRoad from '../components/mlops/ModelRoad.vue'
+import { T2_DEV } from '../data/testset'
+import { MODEL_BYTES } from '../data/web'
+import { DISTILL } from '../data/build'
+import { CLOUD_COST } from '../data/release-roads'
+import { mb } from '../data/util'
 
 const captions = [
   'We start from the published model. DVC keeps one exact version of each data file.',
@@ -82,7 +82,7 @@ const app = {
 <ModelRoad :captions="captions" :stations="stations" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" />
 
 <!--
-Target time 0:52. [speaker] Block 3 starts here: a new speaker. With the next page, slide 7 takes about 1:40, and the map after it 0:12.
+Target time 0:52. [speaker] Block 3 starts here: a new speaker. The two roads take about 1:40, and the map after it 0:12.
 
 We start from the published model and our data. DVC keeps each version.
 [click] We start a job on Vertex AI. A cloud GPU trains our teacher. The whole project cost 42 dollars on Google Cloud.

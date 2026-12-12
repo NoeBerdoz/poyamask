@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The running chrome of every slide, read from its frontmatter:
-//   masthead  the part on the left ("02 / Training", from part: 2, plus an optional eyebrow:),
+//   masthead  the page number, part name and optional eyebrow on the left,
 //             the talk on the right, and a hairline under both
 //   footer    the rail of the five parts and the slide number. A source in small print
 //             (source:) shows only on the reader appendix (pages without part:); on the
@@ -30,20 +30,20 @@ const part = computed(() => {
 })
 const pad = (n: number) => String(n).padStart(2, '0')
 
+const num = computed(() => pad(Number(unref($page))))
 const left = computed(() => {
   if (fm.value.left) return String(fm.value.left)
   if (layout.value === 'cover') return 'TSM_MachLeData / MSE HES-SO'
   const extra = fm.value.eyebrow ? String(fm.value.eyebrow) : ''
-  if (part.value) return [pad(part.value), PARTS[part.value - 1], extra].filter(Boolean).join(' / ')
+  if (part.value) return [num.value, PARTS[part.value - 1], extra].filter(Boolean).join(' / ')
   return extra || String(fm.value.section ?? '')
 })
 const right = computed(() => {
   if (fm.value.right) return String(fm.value.right)
-  if (layout.value === 'cover') return 'Final Talk / December 12th 2026'
+  if (layout.value === 'cover') return 'Final Talk / December 14th 2026'
   return 'On-device PII pseudonymizer'
 })
 const source = computed(() => (fm.value.source && !part.value ? String(fm.value.source) : ''))
-const num = computed(() => pad(Number(unref($page))))
 </script>
 
 <template>

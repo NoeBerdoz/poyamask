@@ -1,4 +1,4 @@
-// The script of demo slide B (pages/proposals/demo-b.md, <AppDemoB />): what the app's own lines
+// The script of demo slide B (pages/02-demo.md, <AppDemoB />): what the app's own lines
 // say at each step, the feedback the user gives, and the figures of the Pilot panel.
 //
 // The prompt, the answer and the two values are the ones of ./sim.ts. The other texts are the

@@ -142,7 +142,7 @@ const rows = [
 </style>
 
 <!--
-Target time 0:40. [speaker] Block 4 starts here: a new speaker.
+Appendix, for questions. [speaker] Whoever takes the question.
 
 T2-final is 100 new texts, read once on December 7th. Our student hid 80.7 percent, the big public model 84.8. That is 95 percent of its result, from a model 8 times smaller, and 1.7 times faster on our reference laptop.
 [click] The control student learned without the teacher, only from the right answers: 75.3. So the teacher added 5 points. Our first teacher: 73.1.

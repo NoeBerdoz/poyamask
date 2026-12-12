@@ -4,7 +4,7 @@
 // friezes as ornaments. Each piece stands on y = 0 and grows up (y < 0), in screen pixels; the
 // scene places it. A piece returns its ink and its cuts as two paths, plus the points the scene
 // needs (a doorway, a window, a fan's centre). Parts that move are separate pieces.
-import { band, circle, heart, poly, smooth, type Pt } from '../../art/cow-shape'
+import { band, circle, heart, poly, smooth, type Pt } from '../art/cow-shape'
 
 export type Cut = { ink: string; holes: string }
 

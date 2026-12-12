@@ -1,4 +1,4 @@
-// The memory card of the web app's Pilot, for the demo slide (pages/proposals/demo-b.md).
+// The memory card of the web app's Pilot, for the demo slide (pages/02-demo.md).
 //
 // No browser gives a page an honest CPU figure, so the web app hides its CPU card. Its memory card,
 // "Model engine memory", shows the WebAssembly allocation of the model engine, read in the worker,

@@ -19,9 +19,9 @@ src: ./pages/01-cover.md
 Talk plan for the four speaker blocks. The notes mark each handoff with [speaker].
   Block 1  Cover and simulated browser demo                       0:10 + 0:40
   Block 2  Fine-tuning, distillation and quantization              0:55 + 1:20 + 1:10
-  Block 3  MLOps workflow, release gate and overview               1:35 + 0:15
-  Block 4  Goals, lessons and questions                            0:50 + 0:30 + 0:05
-Allow 7:30 in total. Rehearse with clicks before the talk.
+  Block 3  Model road, code road and overview                     0:52 + 0:50 + 0:12
+  Block 4  Goals, lessons and questions                            0:40 + 0:30 + 0:05
+The slide targets total 7:24. Rehearse with clicks before the talk.
 The QR code opens https://poyamask.web.app for questions.
 Browser timing and the official PyTorch O3 timing are separate measurements.
 Every number comes from data/*.ts, which names the source file and line of each one.
@@ -45,7 +45,15 @@ src: ./pages/05b-quantize-scene.md
 ---
 
 ---
-src: ./pages/05-workflow.md
+src: ./pages/06-mlops-model.md
+---
+
+---
+src: ./pages/07-mlops-code.md
+---
+
+---
+src: ./pages/08-mlops-overview.md
 ---
 
 ---

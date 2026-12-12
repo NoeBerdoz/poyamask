@@ -21,10 +21,10 @@
 //      commit (deploy.yml, input commit)
 // Words and numbers come in as props from the page. The one red is the alert (click 5).
 import { computed } from 'vue'
-import PoyaIcon from '../../art/PoyaIcon.vue'
-import { BELL } from '../../art/cow-shape'
-import { meadow, pickSymbols } from '../../art/scene-bits'
-import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../../lib/beats'
+import PoyaIcon from '../art/PoyaIcon.vue'
+import { BELL } from '../art/cow-shape'
+import { meadow, pickSymbols } from '../art/scene-bits'
+import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
 import { CHECK_POST, GATE_HINGE, YOKE, alps, browserFrame, checkMark, cogPath, fence, gateLeafShapes, noticeBoard, swing } from './poya-kit'
 import { ENVELOPE, bar } from './road-bits'
 

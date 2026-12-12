@@ -4,7 +4,7 @@ eyebrow: MLOps workflow / the whole map
 ---
 
 <script setup lang="ts">
-// Slide 7, the closing map after the two roads (mlops3-model.md, mlops3-code.md): every step of
+// Slide 8, the closing map after the two roads (06-mlops-model.md, 07-mlops-code.md): every step of
 // both roads and of production on one trail map, the steps a person starts told apart from the
 // ones that run by themselves. Who starts what, as on the two road pages: a person adds the data
 // versions to DVC, launches each Vertex AI job (docs/cloud-training.md, cloud_training),
@@ -13,7 +13,7 @@ eyebrow: MLOps workflow / the whole map
 // Install in the app. CI (ci.yml), Deploy code (deploy.yml), the gate, the registration in
 // MLflow, the site's deploy and Sentry's alert run by themselves. The gate again runs only when a
 // merge changes the code that runs the model in the browser (data/release-roads.ts RUNTIME_GATE).
-import MlopsMap from '../../components/proposals/mlops3/MlopsMap.vue'
+import MlopsMap from '../components/mlops/MlopsMap.vue'
 
 const rows = [
   {

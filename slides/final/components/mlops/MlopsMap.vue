@@ -9,9 +9,9 @@
 // <MlopsMap :rows="rows" :site="site" :legend="legend" /> with rows = [{ label, stops }],
 // stop = { name, note, kind: 'person' | 'auto' | 'gate' | 'book' | 'alert' }.
 import { computed } from 'vue'
-import { pickSymbols } from '../../art/scene-bits'
-import { BELL, circle, poly, type Pt } from '../../art/cow-shape'
-import { useBeats, linear, type Channels } from '../../lib/beats'
+import { pickSymbols } from '../art/scene-bits'
+import { BELL, circle, poly, type Pt } from '../art/cow-shape'
+import { useBeats, linear, type Channels } from '../lib/beats'
 import { cogPath, rect, rrect } from './poya-kit'
 
 type Kind = 'person' | 'auto' | 'gate' | 'book' | 'alert'

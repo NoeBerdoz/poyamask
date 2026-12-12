@@ -5,9 +5,9 @@ clicks: 6
 ---
 
 <script setup lang="ts">
-// Slide 7, second of two: the code's road (merge, checks, deploy, the gate again for a new
+// Slide 7, second of three: the code's road (merge, checks, deploy, the gate again for a new
 // browser engine) and what Sentry watches once the app is in use. The first page
-// (mlops3-model.md) shows the model's road; mlops3-overview.md sums both up.
+// (06-mlops-model.md) shows the model's road; 08-mlops-overview.md sums both up.
 // Workflows: .github/workflows/ci.yml (on every pull request and every push to main: steps Lint,
 // Check formatting, Run tests), deploy.yml (Deploy code: runs after CI succeeds on main, for the
 // merge of a pull request; the step names are shown as they are written there, in the order of
@@ -17,9 +17,9 @@ clicks: 6
 // 2026). Numbers: data/alert.ts (the alert rule, 10 seconds, 1 message in 20, 10 minutes,
 // params.yaml:194-196; the one test, December 7th, on the laptop app, results/o5/README.md). The
 // Sentry bars are drawn, not measured: no value is printed on them.
-import CodeRoad from '../../components/proposals/mlops3/CodeRoad.vue'
-import { ALERT_RULE, ALERT_TEST } from '../../data/alert'
-import { RUNTIME_GATE } from '../../data/release-roads'
+import CodeRoad from '../components/mlops/CodeRoad.vue'
+import { ALERT_RULE, ALERT_TEST } from '../data/alert'
+import { RUNTIME_GATE } from '../data/release-roads'
 
 const captions = [
   'Each pull request runs three checks by itself: style, format and unit tests.',
