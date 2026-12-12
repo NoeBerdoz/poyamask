@@ -11,6 +11,7 @@ import * as ort from './node_modules/onnxruntime-web/dist/ort.wasm.min.mjs';
 
 import * as engine from './src/engine.js';
 import { MODELS, THRESHOLD } from './src/model.js';
+import { wasmBytes } from './src/ort-wasm.js';
 import { OnnxStudent } from './src/shell.js';
 
 const CACHE = 'pii-model-files-v1';
@@ -103,7 +104,10 @@ async function load({ model = 'approved', threads }) {
     JSON.parse(decoder.decode(buffers.tokenizerConfig)),
   );
   post({ type: 'progress', received: total, total, starting: true });
-  ort.env.wasm.wasmPaths = new URL('./node_modules/onnxruntime-web/dist/', self.location.href).href;
+  ort.env.wasm.wasmPaths = {
+    mjs: new URL('./src/ort-wasm.js', import.meta.url).href,
+    wasm: new URL('./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', import.meta.url).href,
+  };
   ort.env.wasm.numThreads = threads ?? Math.min(4, navigator.hardwareConcurrency || 1);
   const started = performance.now();
   const session = await ort.InferenceSession.create(new Uint8Array(buffers.model), {
@@ -180,12 +184,14 @@ const handlers = { load, detect, mask, bench, forget };
 
 self.onmessage = async ({ data }) => {
   try {
-    post({ type: 'result', id: data.id, result: await handlers[data.type](data) });
+    const result = await handlers[data.type](data);
+    post({ type: 'result', id: data.id, result, wasmBytes: student ? wasmBytes() : null });
   } catch (error) {
     const refused = error instanceof Refused;
     post({
       type: 'error',
       id: data.id,
+      wasmBytes: student ? wasmBytes() : null,
       refused,
       message: error.message,
       ...(refused ? { file: error.file, expected: error.expected, found: error.found } : {}),

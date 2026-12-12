@@ -58,7 +58,7 @@
       <button class="icon-btn side-toggle" id="openSide" type="button" aria-controls="side" aria-expanded="false" aria-label="Menu: conversations and model" title="Conversations and model"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg></button>
       <h1 id="title">New conversation</h1>
       <span class="eyebrow head-note">Personal data is replaced on this laptop</span>
-      <button class="panel-toggle" id="openPanel" type="button" aria-controls="panel" aria-expanded="false">Masking<b class="fig panel-count" id="panelCount" hidden></b></button>
+      <button class="panel-toggle" id="openPanel" type="button" aria-controls="panel" aria-expanded="false"><span id="panelLabel">Masking</span><b class="fig panel-count" id="panelCount" hidden></b></button>
     </header>
     <div class="scroll" id="scroll">
       <div class="hero layer" id="hero">
@@ -113,9 +113,9 @@
         <div class="types" id="types"></div>
         <div class="types-empty" id="typesEmpty">No message yet.</div>
       </div>
-      <div class="proc">
-        <div><div class="chart-h"><span class="ct">CPU, this app</span></div><span class="big fig"><span id="cpuFig">0</span><small>%</small></span><svg class="spark" id="cpuSpark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg><span class="cap" id="cpuCap">last 30 s</span></div>
-        <div><div class="chart-h"><span class="ct">Memory, this app</span></div><span class="big fig"><span id="ramFig">0.00</span><small>GB</small></span><svg class="spark" id="ramSpark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg><span class="cap" id="ramCap">last 30 s</span></div>
+      <div class="proc" hidden>
+        <div id="cpuCard"><div class="chart-h"><span class="ct">CPU, this app</span></div><span class="big fig"><span id="cpuFig">0</span><small>%</small></span><svg class="spark" id="cpuSpark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg><span class="cap" id="cpuCap">last 30 s</span></div>
+        <div id="ramCard"><div class="chart-h"><span class="ct">Memory, this app</span></div><span class="big fig"><span id="ramFig">0.00</span><small id="ramUnit">GB</small></span><svg class="spark" id="ramSpark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="area"/><path class="line"/></svg><span class="cap" id="ramCap">last 30 s</span></div>
       </div>
       <div class="trip"><span>LLM round trip <b class="fig" id="tripFig">-</b></span><span>No prompt content in these numbers</span></div>
     </section>
