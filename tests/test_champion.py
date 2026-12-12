@@ -820,7 +820,11 @@ def test_hosting_writers_share_one_lock_and_put_the_release_back_on_failure(work
 
 def test_rollback_workflow_checks_before_it_moves_and_redeploys_the_web_site():
     workflow = load("rollback.yml")
-    assert workflow["concurrency"]["group"] == load("demo-publish.yml")["concurrency"]["group"]
+    assert workflow["concurrency"]["group"] == "demo-model-publish"
+    assert load("demo-publish.yml")["concurrency"]["group"] == (
+        "${{ inputs.scenario == 'check-web-runtime' && 'check-web-runtime' "
+        "|| 'demo-model-publish' }}"
+    )
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert inputs["channel"]["options"] == ["desktop", "web"]
     jobs = workflow["jobs"]

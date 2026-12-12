@@ -488,7 +488,7 @@ def test_dispatch_choices_and_publisher_match_the_scenarios():
         (ROOT / ".github/workflows/demo-publish.yml").read_bytes(), Loader=yaml.BaseLoader
     )
     options = workflow["on"]["workflow_dispatch"]["inputs"]["scenario"]["options"]
-    assert options == list(demo.SCENARIOS)
+    assert options == [*demo.SCENARIOS, "check-web-runtime"]
     publish = workflow["jobs"]["publish"]
     assert "needs.gate.outputs.verdict == 'PASS'" in publish["if"]
     assert publish["environment"] == "model-publish"

@@ -365,6 +365,23 @@ def test_same_runtime_refuses_a_browser_runtime_the_gate_did_not_check(repo):
     assert code == 1 and "not a commit" in err
 
 
+def test_runtime_plan_only_regates_a_known_change(repo):
+    path, first, second, third = repo
+
+    def check(gate, commit):
+        return run_cli("runtime-plan", "--repo", str(path), "--gate", gate, "--commit", commit)
+
+    assert check(first, second) == (0, "regate=false\n", "")
+    assert check(second, third) == (0, "regate=true\n", "")
+    for file in ("worker.js", "src/ort-wasm.js", "src/modèle.js", "package-lock.json"):
+        new = commit_file(path, f"web/browser/{file}", "changed")
+        assert check(third, new) == (0, "regate=true\n", "")
+        third = new
+    for bad in ("", "main", "f" * 40):
+        assert check(bad, third)[:2] == (1, "")
+        assert check(third, bad)[:2] == (1, "")
+
+
 def test_serving_revision_cli_fails_on_a_split(tmp_path):
     service = tmp_path / "service.json"
     service.write_text(
@@ -417,6 +434,8 @@ def test_deploy_jobs_order_environment_and_permissions():
         expected = {"contents": "read", "id-token": "write"}
         if name == "changes":
             expected |= {"actions": "read", "pull-requests": "read"}
+        if name == "site":
+            expected["actions"] = "write"
         assert job["permissions"] == expected, name
         for step in job["steps"]:
             if step.get("uses", "").startswith("actions/checkout"):
@@ -432,7 +451,7 @@ def test_deploy_jobs_order_environment_and_permissions():
     assert accounts == {
         "changes": ["${{ vars[env.WEB_ACCOUNT_VAR] }}", "${{ vars[env.BACKEND_ACCOUNT_VAR] }}"],
         "backends": ["${{ vars[env.BACKEND_ACCOUNT_VAR] }}"],
-        "site": ["${{ vars[env.WEB_ACCOUNT_VAR] }}"],
+        "site": ["${{ vars[env.WEB_ACCOUNT_VAR] }}"] * 2,
     }
     # The backend job reads no GitHub secret: the demo token comes from Secret Manager.
     assert "secrets" not in json.dumps(backends)
@@ -1540,3 +1559,115 @@ def test_a_rollback_target_needs_ci_and_a_merged_pull_request_for_its_gate(job, 
     assert code == 0 and "The owner dispatched this rollback" in log
     code, log = run(gate="")
     assert code == 1 and "does not record its gate commit" in log
+
+
+def test_web_runtime_dispatch_waits_for_its_own_successful_run(tmp_path):
+    if not shutil.which("bash") or not shutil.which("jq"):
+        pytest.skip("needs bash and jq")
+    steps = load(".github/workflows/deploy.yml")["jobs"]["site"]["steps"]
+    check = next(s for s in steps if s.get("id") == "regate")
+    bin_dir = stub_bin(tmp_path, "gh")
+    (bin_dir / "sleep").write_text('#!/bin/sh\ntest "$1" = 15\n')
+    (bin_dir / "sleep").chmod(0o755)
+    responses = tmp_path / "responses.json"
+    output = tmp_path / "output"
+    run = {
+        "id": 123,
+        "head_sha": A,
+        "head_branch": "main",
+        "path": ".github/workflows/demo-publish.yml",
+        "event": "workflow_dispatch",
+        "run_attempt": 1,
+        "status": "completed",
+        "conclusion": "success",
+    }
+
+    def dispatch(changes=None, **env):
+        output.write_text("")
+        pending = [run | {"status": s, "conclusion": None} for s in ("queued", "in_progress")]
+        responses.write_text(json.dumps([*pending, run | (changes or {})]))
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", check["run"]],
+            cwd=tmp_path,
+            env=os.environ
+            | {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "test/project",
+                "GITHUB_SHA": A,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+                "GATE_RESPONSES": str(responses),
+            }
+            | env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return result.returncode, output.read_text(), result.stdout
+
+    assert dispatch()[:2] == (0, "run=123\nattempt=1\n")
+    assert json.loads(responses.read_text()) == []
+    for changes in (
+        {"id": 456},
+        {"head_sha": B},
+        {"head_branch": "other"},
+        {"event": "pull_request"},
+        {"path": ".github/workflows/other.yml"},
+        {"run_attempt": 2},
+        {"conclusion": "failure"},
+        {"conclusion": "cancelled"},
+    ):
+        code, outputs, log = dispatch(changes)
+        assert code == 1 and not outputs and "not deployed" in log
+    for env in ({"DISPATCH_ID": "null"}, {"GH_FAIL": "dispatch"}, {"GH_FAIL": "read"}):
+        assert dispatch(**env)[:2] == (1, "")
+
+
+def test_runtime_check_cannot_publish_or_queue_another_deploy():
+    deploy = load(".github/workflows/deploy.yml")
+    demo = load(".github/workflows/demo-publish.yml")
+    title = demo["run-name"].replace("${{ inputs.scenario }}", "check-web-runtime")
+    assert f"display_title != '{title}'" in deploy["jobs"]["changes"]["if"]
+    assert f"display_title == '{title}'" in deploy["concurrency"]["group"]
+    jobs = demo["jobs"]
+    revision = next(s for s in jobs["revision"]["steps"] if s.get("id") == "revision")
+    assert "inputs.scenario == 'check-web-runtime' && github.sha" in revision["env"]["DEMO_REV"]
+    assert "inputs.scenario == 'check-web-runtime'" in jobs["web-gate"]["if"]
+    for name in ("publish", "publish-web"):
+        assert "check-web-runtime" not in jobs[name]["if"]
+    gate = jobs["web-gate"]["steps"]
+    smoke = next(s for s in gate if "worker-smoke.mjs" in s.get("run", ""))
+    assert smoke["if"] == "inputs.scenario == 'check-web-runtime'"
+    assert "stage-hosting.mjs .pipeline/web/champion.tar.gz" in smoke["run"]
+    assert 'worker-smoke.mjs web/.hosting "$digest" .pipeline/web/worker.json' in smoke["run"]
+    record = next(s for s in gate if "runtime_gate.py record" in s.get("run", ""))
+    assert gate.index(smoke) < gate.index(record)
+    for step in gate:
+        command = step.get("run", "")
+        if "web_delivery export" in command or "GATE_PASSWORD_SECRET" in str(step):
+            assert step["if"] == "inputs.scenario != 'check-web-runtime'"
+        if "runtime_gate.py" in command:
+            assert step["if"] == "inputs.scenario == 'check-web-runtime'"
+    site = deploy["jobs"]["site"]["steps"]
+    steps = {step.get("id"): step for step in site}
+    assert steps["runtime"]["if"] == "needs.changes.outputs.commit == github.sha"
+    assert steps["regate"]["if"] == "steps.runtime.outputs.regate == 'true'"
+    download = next(step for step in site if "download-artifact" in step.get("uses", ""))
+    assert download["with"]["run-id"] == "${{ steps.regate.outputs.run }}"
+    assert download["with"]["name"] == "web-runtime-evidence"
+    verify = next(s for s in site if "runtime_gate.py verify" in s.get("run", ""))
+    assert verify["env"]["ATTEMPT"] == "${{ steps.regate.outputs.attempt }}"
+    assert '"$RUN" "$ATTEMPT"' in verify["run"]
+    assert steps["refresh"]["if"] == steps["regate"]["if"]
+    order = json.dumps(site)
+    markers = (
+        "fetch-current",
+        "runtime-plan",
+        "dispatches",
+        "download-artifact",
+        "runtime_gate.py verify",
+        "plan.py same-runtime",
+        "./code/.github/actions/deploy-site",
+    )
+    positions = [order.index(marker) for marker in markers]
+    assert positions == sorted(positions)
