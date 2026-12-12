@@ -50,7 +50,7 @@ const result = (i: number) => outCubic(part(beat.value, 3.23 + i * 0.085, 3.58 +
 const example = String.raw`${weight} \xrightarrow{\div\, ${scale}} ${scaled.toFixed(1)} \xrightarrow{\text{round}} ${stored} \xrightarrow{\times\, ${scale}} ${(stored * scale).toFixed(2)}`
 
 // Compare only the ONNX graphs. The tokenizer and labels download separately.
-const rounded = (v: number) => Math.round(v).toLocaleString('de-CH')
+const rounded = (v: number) => Math.round(v).toLocaleString('en-US')
 const rows = [
   ['Model file', rounded(WEB_TEACHER_ONNX_BYTES / 1e6) + ' MB', rounded(WEB_STUDENT_ONNX_BYTES / 1e6) + ' MB'],
   [`${WEB_PERCENTILE}% of checks finish within`, rounded(WEB_REFERENCE.teacherP95) + ' ms', rounded(WEB_REFERENCE.studentP95) + ' ms'],

@@ -29,7 +29,7 @@ const rows = [
 
 # Our small student reached *{{ pct(T2F_FRAME.studentOfPublished, 0) }} of the public model*
 
-{{ T2_FINAL.texts }} texts we never used before, {{ T2_FINAL.values.toLocaleString('de-CH') }} personal values, one run on {{ T2_FINAL.date.replace(', 2026', '') }}.
+{{ T2_FINAL.texts }} texts we never used before, {{ T2_FINAL.values.toLocaleString('en-US') }} personal values, one run on {{ T2_FINAL.date.replace(', 2026', '') }}.
 
 <div class="t2f">
   <CountRows title="Share of the values hidden, model alone" :rows="rows" :max="T2_FINAL.values" :marker="{ value: T2F.published.hidden.n, label: `public model ${pct(T2F.published.hidden)}` }" :track="260" :label-width="290" />
