@@ -3,7 +3,7 @@
 // #panel), drawn as an illustration of the real one. Text, in the app's words: the section
 // title, each value found in red with its placeholder and how it was found, "1 by the model /
 // 1 by rules", and the memory card of the Pilot, "Model engine memory", as the browser version
-// prints it since PR #213 (the optional CPU card shows what it printed before). The masking-time chart and the round trip are
+// prints it since PR NoeBerdoz/poyamask#213 (the optional CPU card shows what it printed before). The masking-time chart and the round trip are
 // drawn as lines: the replay has no single-message time to show.
 // The CPU card is off by default (sim-b.ts, SHOW_CPU): the memory card then takes the whole row.
 // Pure display: AppDemoB.vue passes the state.

@@ -9,7 +9,7 @@ import { AVS, PERSON, type Part, type Val } from './sim'
 import { WEB_MEMORY, memoryMb } from '../../data/web-memory'
 
 // The CPU card. No browser gives a page an honest CPU figure, so the web app hides it and shows
-// memory only (NoeBerdoz/poyamask#212, PR #213). Set to true to draw the card as the app drew it
+// memory only (NoeBerdoz/poyamask#212, PR NoeBerdoz/poyamask#213). Set to true to draw the card as the app drew it
 // before that PR: "-" and "not available here". Without it the memory card takes the whole row.
 export const SHOW_CPU = false
 
@@ -48,7 +48,7 @@ export const COMMENT_TEXT = COMMENT.map((p) => p.t ?? p.v!.text).join('')
 // The browser version's line above the preview (browser-api.js, the last lines)
 export const PRIVACY = 'Your comment is pseudonymized here. The browser version does not save feedback. It would read:'
 
-// The Pilot panel: the memory card as the web app prints it since PR #213 (data/web-memory.ts).
+// The Pilot panel: the memory card as the web app prints it since PR NoeBerdoz/poyamask#213 (data/web-memory.ts).
 // The app's caption ("Current WebAssembly allocation, including unused space", a middle dot,
 // "chart shows the last 30 s") is left off the slide as noise; the notes give it if asked.
 export const MEMORY = {
@@ -57,6 +57,5 @@ export const MEMORY = {
   unit: 'MB',
   cap: [] as string[],
 }
-// The CPU card as the app drew it in a browser before PR #213 (only with SHOW_CPU)
+// The CPU card as the app drew it in a browser before PR NoeBerdoz/poyamask#213 (only with SHOW_CPU)
 export const CPU = { label: 'CPU, this app', fig: '-', unit: '%', cap: ['not available here'] }
-
