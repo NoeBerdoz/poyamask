@@ -7,8 +7,8 @@ import { PATCHES, type Pt } from './cow-shape'
 import { part } from './journey'
 
 const props = withDefaults(defineProps<{
-  x: number; y: number; k: number; progress?: number; stance?: number; lift?: number; ring?: number
-}>(), { progress: 0 })
+  x: number; y: number; k: number; progress?: number; stance?: number; lift?: number; head?: number; ring?: number
+}>(), { progress: 0, head: -3 })
 
 const centres: Pt[] = [[43, -44], [45, -27], [68, -48]]
 const patches = computed(() => PATCHES[0].map((outline, i) => {
@@ -20,7 +20,7 @@ const patches = computed(() => PATCHES[0].map((outline, i) => {
 </script>
 
 <template>
-  <PaperCow :x="x" :y="y" :k="k" :lift="lift" :head="-3" :ring="ring"
+  <PaperCow :x="x" :y="y" :k="k" :lift="lift" :head="head" :ring="ring"
     :look="{ patches, stance, collar: progress > 0.45, bell: 1.8 * part(progress, 0.45, 1),
       face: progress < 0.5 ? 'black' : 'white' }" />
 </template>

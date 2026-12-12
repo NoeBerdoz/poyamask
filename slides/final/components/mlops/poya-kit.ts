@@ -3,7 +3,7 @@
 // the ink (--pa-ink), the paper (--pa-hole) showing through each cut, hearts, dotted bands and
 // friezes as ornaments. Each piece stands on y = 0 and grows up (y < 0), in screen pixels; the
 // scene places it. A piece returns its ink and its cuts as two paths, plus the points the scene
-// needs (a doorway, a window, a fan's centre). Parts that move are separate pieces.
+// needs (a doorway, a window). Parts that move are separate pieces.
 import { band, circle, heart, poly, smooth, type Pt } from '../art/cow-shape'
 
 export type Cut = { ink: string; holes: string }
@@ -36,16 +36,6 @@ export function frieze(x0: number, x1: number, y: number, step: number, w: numbe
     d += poly([[x - w / 2, y], [x + w / 2, y], [x, y + h]])
   }
   return d
-}
-// a small six-petal edelweiss, as on the bell of the band's cows
-export function edelweiss(cx: number, cy: number, r: number): string {
-  let d = ''
-  for (let i = 0; i < 6; i++) {
-    const a = (i * Math.PI) / 3 - Math.PI / 2
-    const p = (t: number, s: number): Pt => [cx + Math.cos(a + s) * r * t, cy + Math.sin(a + s) * r * t]
-    d += smooth([p(0.22, 0), p(0.62, -0.42), p(1, 0), p(0.62, 0.42)], 0.45)
-  }
-  return d + circle(cx, cy, r * 0.2)
 }
 function rng(seed: number) {
   let s = seed >>> 0
@@ -229,68 +219,6 @@ export function swing(shapes: { ink: Pt[][]; holes: Pt[][] }, hx: number, a: num
   const toPath = (list: Pt[][], round: boolean) => list.map((pts) => (round && pts.length === 8 ? smooth(pts.map(map), 0.45) : poly(pts.map(map)))).join('')
   return { ink: toPath(shapes.ink, false), holes: toPath(shapes.holes, true) }
 }
-
-// ---------------------------------------------------------------- the graphics card (Vertex AI)
-// A large graphics card planted upright in a slot in the meadow, its fans facing us: the I/O
-// bracket on the left with heart vents, the shroud with three fans and an edelweiss between
-// them, the heat sink fins along the top, the power socket, the gold fingers in the slot. A cow
-// walks behind it and comes out trained. 500 wide, about 268 high. The fans are drawn by fan().
-export const GPU = (() => {
-  const W = 500
-  let ink = '', holes = ''
-  // the slot in the meadow: a long socket with its latch
-  ink += poly([[36, 0], [446, 0], [446, -30], [36, -30]])
-  holes += rect(44, -25, 394, 2) + rect(44, -9, 394, 1.6)
-  for (let x = 54; x < 432; x += 14) holes += rect(x, -20, 6, 7)
-  ink += poly([[446, -30], [462, -30], [466, -18], [462, 0], [446, 0]])
-  // the board under the shroud, its edge and the gold fingers going into the slot
-  ink += poly([[28, -30], [482, -30], [482, -50], [28, -50]])
-  for (let x = 70; x < 420; x += 9) holes += rect(x, -48, 4.6, 14)
-  holes += rect(286, -48, 10, 16)
-  // the I/O bracket: a tall plate with a bent tab, heart vents and the display sockets
-  ink += poly([[0, -6], [20, -6], [20, -262], [-12, -262], [-12, -250], [0, -250]])
-  holes += circle(-4, -256, 2.6)
-  for (let i = 0; i < 6; i++) holes += heart(10, -232 + i * 21, 5.2)
-  holes += rrect(5, -96, 10, 18, 2) + rrect(5, -74, 10, 18, 2) + rrect(5, -52, 10, 14, 2)
-  // the heat sink: fins standing along the top edge, and their stack showing at the right end
-  for (let x = 48; x < 470; x += 7) ink += rect(x, -262, 3.6, 22)
-  ink += rect(40, -246, 440, 8)
-  // the shroud, with its chamfered corners and a cut line along its edge
-  const shroud: Pt[] = [[26, -240], [452, -240], [486, -212], [486, -66], [470, -50], [56, -50], [26, -78]]
-  ink += poly(shroud)
-  const inner: Pt[] = [[36, -231], [448, -231], [476, -208], [476, -70], [466, -60], [60, -60], [36, -82]]
-  holes += band([...inner, inner[0]], 2)
-  // a frieze of small triangles along the shroud's top, as under a chalet's eaves
-  holes += frieze(70, 440, -231, 12, 6.5, 6.5)
-  // the fans' rims
-  const FANS: Pt[] = [[124, -145], [262, -145], [400, -145]]
-  for (const [fx, fy] of FANS) holes += circle(fx, fy, 63)
-  // an edelweiss medallion between the fans, and small diamonds above and below it
-  for (const mx of [193, 331]) {
-    holes += poly([[mx, -213], [mx + 4, -205], [mx, -197], [mx - 4, -205]])
-    holes += poly([[mx, -93], [mx + 4, -85], [mx, -77], [mx - 4, -85]])
-    holes += circle(mx, -145, 7.5)
-  }
-  // the power socket on the top edge, with its eight pins
-  ink += rect(396, -276, 54, 22)
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) holes += rect(401 + i * 12.5, -272 + j * 9, 7, 5.5)
-  // screws on the shroud
-  for (const [sx, sy] of [[46, -222], [462, -84], [70, -70]] as Pt[]) holes += circle(sx, sy, 2.6)
-  return { ink, holes, W, H: 276, FANS, FAN_R: 59 }
-})()
-
-// One fan, centred on 0: nine curved blades cut round a hub with an edelweiss. Rotate it.
-export const FAN = (() => {
-  let holes = ''
-  for (let i = 0; i < 9; i++) {
-    const a = (i * 2 * Math.PI) / 9
-    const rot = ([x, y]: Pt): Pt => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]
-    holes += smooth(([[-3, -15], [-16, -27], [-17, -41], [-8, -52], [3, -54], [-3, -45], [-1, -32], [6, -19]] as Pt[]).map(rot), 0.55)
-  }
-  holes += circle(0, 0, 15)
-  // disc: the dark fan under the blades; hub: the ink hub and its paper edelweiss
-  return { disc: circle(0, 0, 59), holes, ink: circle(0, 0, 12), hub: edelweiss(0, 0, 10) }
-})()
 
 // ---------------------------------------------------------------- the ledger (MLflow)
 // The alp's ledger on a carved lectern: an open book with lines and a small bar chart on its
@@ -496,16 +424,6 @@ export const TROLLEY = (() => {
   holes += heart(39, 46, 3.6)
   return { ink, holes }
 })()
-
-// ---------------------------------------------------------------- the cows of this road
-// The published model, as the model chapter draws it: almost all black, a few small white
-// patches, no bell and no collar.
-export const BASE_PATCHES: Pt[][] = [
-  [[16, -52], [19.5, -55], [23.5, -53.6], [23, -49.6], [18.6, -48.6]],
-  [[44, -40.4], [47.6, -43], [51.8, -41.4], [51, -37.4], [46.4, -36.6]],
-  [[66.6, -50.6], [69, -52.4], [71.4, -50.6], [69.6, -48]],
-]
-export const BASE_LOOK = { patches: BASE_PATCHES, bell: 0, collar: false, face: 'black' as const }
 
 // ---------------------------------------------------------------- the notice boards
 // A village notice board: a framed board under a small shingled gable roof, on two posts with

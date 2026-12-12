@@ -23,12 +23,12 @@
 //      files travel by cable to your browser, each file is checked, the model is ready
 // Words and numbers come in as props from the page. The one red is the refusal (click 5).
 import { computed, useId } from 'vue'
-import PaperCow from '../art/PaperCow.vue'
+import BaseCow from '../art/BaseCow.vue'
+import GpuCard from '../art/GpuCard.vue'
 import PoyaIcon from '../art/PoyaIcon.vue'
-import { PATCHES, type CowLook } from '../art/cow-shape'
 import { meadow, pickSymbols } from '../art/scene-bits'
 import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
-import { BASE_LOOK, FAN, GATE_HINGE, GPU, GRANARY, GRANARY_INSIDE, LEDGER, SHOP, SHOP_INSIDE, TROLLEY, alps, browserFrame, cogPath, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
+import { GATE_HINGE, GRANARY, GRANARY_INSIDE, LEDGER, SHOP, SHOP_INSIDE, TROLLEY, alps, browserFrame, cogPath, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
 
 // Pans and walks: in-out, with a little speed from the first frame, so a click shows at once.
 const glide = (t: number) => 0.2 * t + 0.8 * inOutCubic(t)
@@ -275,18 +275,12 @@ const granLeaves = computed(() => {
 })
 
 // ---------- the cow: the published model, then our teacher ----------
-const LOOKS: Record<string, CowLook> = {}
-function lookOf(teacher: boolean, stance: number): CowLook {
-  const key = `${teacher}-${stance}`
-  if (!LOOKS[key]) LOOKS[key] = teacher ? { stance, patches: PATCHES[0], bell: 1.8 } : { ...BASE_LOOK, stance }
-  return LOOKS[key]
-}
 const GPU_MID = X.gpu + 250
 const cow = computed(() => {
   const moving = Math.abs(ch.cx - end.value.cx) > 0.5
-  const look = lookOf(ch.cx > GPU_MID, moving ? Math.floor(ch.cx / 17) % 4 : 4)
+  const stance = moving ? Math.floor(ch.cx / 17) % 4 : 4
   const face = Math.abs(ch.face) < 0.05 ? 0.05 * Math.sign(ch.face || 1) : ch.face
-  return { look, t: `translate(${f1(ch.cx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.cx)} 0)` }
+  return { stance, t: `translate(${f1(ch.cx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.cx)} 0)` }
 })
 const cowLabel = computed(() => {
   const teacher = ch.cx > GPU_MID
@@ -453,20 +447,13 @@ const trolley = computed(() => {
         <g :transform="calf.t" :style="vis(ch.so)">
           <PoyaIcon kind="int8" :width="CALF_W" :phase="ch.ph" />
         </g>
-        <g :transform="cow.t"><PaperCow :look="cow.look" :x="ch.cx" :y="GY" :k="K" :head="ch.head" :ring="ch.ring" /></g>
+        <g :transform="cow.t"><BaseCow :progress="ch.cx > GPU_MID ? 1 : 0" :stance="cow.stance" :x="ch.cx" :y="GY" :k="K" :head="ch.head" :ring="ch.ring" /></g>
         <use href="#m3-gate" :transform="`translate(${X.gate} ${GY}) scale(${GATE_S})`" />
 
 
         <!-- the graphics card, over the cow that walks behind it -->
         <g :transform="`translate(${X.gpu} ${GY})`">
-          <path :d="GPU.ink" class="ink" />
-          <path :d="GPU.holes" class="hole" />
-          <g v-for="(fp, i) in GPU.FANS" :key="'fan' + i" :transform="`translate(${fp[0]} ${fp[1]}) rotate(${f1((ch.fan * 360 + i * 40) % 360)})`">
-            <path :d="FAN.disc" class="ink" />
-            <path :d="FAN.holes" class="hole" />
-            <path :d="FAN.ink" class="ink" />
-            <path :d="FAN.hub" class="hole" />
-          </g>
+          <GpuCard :turns="ch.fan" />
           <!-- warm air over the fins while a job runs -->
           <g :style="vis(Math.sin(Math.PI * ch.heat))">
             <path v-for="(hx, i) in [120, 250, 380]" :key="'ht' + i" :d="`M${hx} -282c-10 -12 10 -20 0 -32c-10 -12 10 -20 0 -32`" class="steam" :transform="`translate(0 ${f1(-10 * ch.heat)})`" />

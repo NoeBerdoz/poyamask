@@ -27,11 +27,3 @@ export const RUNTIME_GATE = {
   gateJobMinutes: 5, // 5 min 27 s
   parityTexts: 105,
 }
-
-// The cost of the whole project on Google Cloud. Google Cloud billing export, queried
-// 12 December 2026 10:40, slides/final/scripts/cost.sql (rows from 2 November to 12 December
-// 2026, gross cost before credits): training USD 36.48 (Vertex AI 28.43 and GPU VMs 8.05),
-// MLflow 4.43, storage 0.53 and hosting 0.63, together USD 5.59 besides training; total USD
-// 42.07. The education credits covered it all: net about USD 0. The same values as PROJECT_COST
-// on the branches that update data/cost.ts.
-export const CLOUD_COST = { totalUsd: '42.07', trainingUsd: '36.48', otherUsd: '5.59', coveredBy: 'education credits' }

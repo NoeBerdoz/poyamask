@@ -8,8 +8,8 @@ clicks: 7
 // Slide 6, first of three: the model's road from the published model to your browser. The second
 // page (07-mlops-code.md) shows the code's road and production; 08-mlops-overview.md sums both up.
 // Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the three
-// model files a visitor downloads), data/build.ts (DISTILL.layers) and data/release-roads.ts
-// (CLOUD_COST, the Google Cloud bill of the whole project). The refusal on click 5 is the web
+// model files a visitor downloads), data/build.ts (DISTILL.layers) and data/cost.ts
+// (PROJECT_COST, the Google Cloud bill of the whole project). The refusal on click 5 is the web
 // gate's real one: run 48360099580 (data/gate.ts WEB_REFUSAL); the pass on click 6 is run
 // 48298624542 (WEB_DUEL). Who starts what: .github/workflows/demo-publish.yml (a person
 // dispatches it with a scenario; on PASS publish-web registers, deploys and moves the alias
@@ -19,7 +19,7 @@ import ModelRoad from '../components/mlops/ModelRoad.vue'
 import { T2_DEV } from '../data/testset'
 import { MODEL_BYTES } from '../data/web'
 import { DISTILL } from '../data/build'
-import { CLOUD_COST } from '../data/release-roads'
+import { PROJECT_COST } from '../data/cost'
 import { mb } from '../data/util'
 
 const captions = [
@@ -51,7 +51,7 @@ const who = {
   refused: { eyebrow: 'Another student', text: 'refused' },
 }
 const person = { train: 'We start the job', train2: 'We start a second job', release: 'We click Run' }
-const cost = { title: 'Total cost of the project on Google Cloud', total: `$${CLOUD_COST.totalUsd}`, parts: `$${CLOUD_COST.trainingUsd} for training, $${CLOUD_COST.otherUsd} for MLflow, storage and hosting` }
+const cost = { title: 'Total cost of the project on Google Cloud', total: `$${PROJECT_COST.grossUsd}`, parts: `$${PROJECT_COST.trainingUsd} for training, $${PROJECT_COST.nonTrainingUsd} for MLflow, storage and hosting` }
 const checks = {
   title: 'The gate checks',
   chip: `${T2_DEV.values.toLocaleString('en-US')} values to find`,
@@ -107,5 +107,5 @@ If asked: why 8 times smaller? The size rule is one eighth of the teacher (1/8 i
 If asked: why is another student at the gate? We sent the control student, trained without the teacher, on purpose, to show the gate can say no. If both had passed, each would be compared with the model in use, not with each other.
 If asked: the download. The page asks for the model files by their SHA-256. The worker checks the SHA-256 of every file, also from the browser cache, and refuses a file that differs by one byte. The three files are about 155 MB.
 
-Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/release-roads.ts (CLOUD_COST).
+Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
 -->
