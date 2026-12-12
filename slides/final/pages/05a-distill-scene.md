@@ -15,12 +15,12 @@ The browser needs a smaller model, the student. Distillation trains it from our 
 [click] Take one example: which word is a first name? The black bars are the teacher's answers: how sure it is, from 0 to 1. It is sure about Marie, and gives Dupont a small chance.
 [click] The labels give the right answer, yes or no. Only Marie is a first name.
 [click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
-[click] Now we train. The student lowers two gaps, half each: to the teacher's answer and to the label. After each small batch of examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
+[click] Now we train. The student learns from both, with equal weight: the teacher's answers and the labels. After each small batch of examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
 [click] On our own 100 test texts, the student fully hid 88.3 percent of personal values, a bit less than the teacher. Can we shrink the download further?
 
 If asked
 - Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.
-- The loss in one line: Loss = 0.5 x BCE(student, teacher) per character + 0.5 x BCE(student, labels) per span. BCE is binary cross-entropy.
+- The loss in one line: Loss = 0.5 x BCE(student, teacher) per character + 0.5 x BCE(student, labels) per span. BCE is binary cross-entropy. Each term measures a gap: to the teacher's answer, and to the label.
 - The student might split Marie into two pieces, Ma and rie. We compare the same letters, so the split does not matter.
 - The drawing uses three one-word spans. Each candidate has one score for the label first name. For this drawing that score applies to each of its letters. The bars illustrate training. They are not measurements from a run. Each word has a separate weight in this exercise. The sigmoid of that weight sets the grey bar height. The first term averages the errors over letters. The second averages them over whole spans. We take six gradient steps, three per pass of the counter. This is a short example, with no stopping rule. In the real model, many spans share weights and each loss uses its own set of scores.
 - Each soft target is the highest sigmoid score of any span with that label covering the character. Comparing characters works even if the models split words differently. For example, suppose "Dr Marie" scores 0.6 and "Marie" scores 0.7 for first name. The M gets 0.7. Confidence on near misses is sometimes called dark knowledge. Only the student runs in the app.

@@ -7,7 +7,7 @@
 //   3  the student answers too, in grey, mostly wrong
 //   4  training: the counter of training examples runs through both passes, the student's bars
 //      move toward the teacher's and the labels in six small steps, and the calf walks toward
-//      the cow; one line in words says what the student lowers, half and half
+//      the cow; one line in words says that it learns from both, with equal weight
 //   5  the result on our own test texts, teacher and student
 // The bars are an illustration (data/scenes.ts DISTILL_EXAMPLE and distillFrame), not scores
 // from a run, and the slide says so. The counter shows the real training set: DISTILL.rows
@@ -101,8 +101,8 @@ const results = [
     </div>
 
     <div class="lesson" :style="rise(lesson)">
-      <template v-if="half">The student lowers two gaps, half each: to the teacher's answer and to the label</template>
-      <template v-else>The student lowers two gaps: to the teacher's answer and to the label</template>
+      <template v-if="half">It learns from both, with equal weight: the teacher's answers and the labels</template>
+      <template v-else>It learns from both: the teacher's answers and the labels</template>
     </div>
 
     <div class="example" :style="show(part(beat, 0.1, 0.5) * (1 - part(beat, 4, 4.23)))">
@@ -121,7 +121,7 @@ const results = [
       <div class="reading" :style="rise(part(beat, 3, 3.2))">
         Training examples
         <div class="figure-num">{{ counter.count }}</div>
-        <div class="detail">pass {{ counter.pass }} of {{ DISTILL.epochs }}</div>
+        <div class="detail">of {{ DISTILL.rows }}, pass {{ counter.pass }} of {{ DISTILL.epochs }}</div>
       </div>
     </div>
 
