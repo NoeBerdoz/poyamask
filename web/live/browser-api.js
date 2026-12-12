@@ -705,6 +705,7 @@ const say = (selector, text) => {
   if (node) node.textContent = text;
 };
 say('#histLabel', 'Conversations in this tab');
+say('#panelLabel', 'Masking & Pilot');
 // The page runs on any device, a phone too: the values stay on "this device", not "this laptop".
 // app.js reads data-place for the texts it writes itself.
 document.documentElement.dataset.place = 'this device';

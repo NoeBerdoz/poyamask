@@ -344,6 +344,52 @@ test('first visit: no model, Send points at the model card and sends nothing', {
   });
 });
 
+test('Pilot only makes room for available resource readings', async (t) => {
+  // Use a separate tab so these samples never enter the other scenarios' charts.
+  const tab = await chrome.newPage();
+  t.after(() => tab.close());
+  await tab.goto(site.url);
+  await tab.eval(() => {
+    const original = window.fetch;
+    window.fetch = (path, init) => path === '/api/metrics'
+      ? Promise.resolve(Response.json({ ...window.readings, masking: { count: 0 } }))
+      : original(path, init);
+  });
+  const sample = (cpu_percent, rss_bytes, total_bytes = null) =>
+    tab.eval((values) => { window.readings = values; }, { cpu_percent, rss_bytes, total_bytes });
+
+  await sample(0, 1024 ** 3, 16 * 1024 ** 3);
+  await tab.waitFor(() => document.querySelector('#ramCap').textContent === 'of 16 GB, last 30 s');
+  assert.equal(await tab.eval(() => document.querySelector('#cpuFig').innerText), '0');
+  assert.ok(await tab.eval(() => document.querySelector('#cpuSpark').clientWidth));
+
+  await sample(null, null);
+  await tab.waitFor(() => !document.querySelector('.proc').offsetHeight, { timeout: 3000, what: 'no empty row' });
+
+  await sample(null, 1800000);
+  await tab.waitFor(() => document.querySelector('#ramCap').textContent.includes('this page'));
+  const checkMemory = async () => {
+    const row = await tab.eval(() => ({
+      text: document.querySelector('.proc').innerText,
+      width: document.querySelector('.proc').clientWidth,
+      graph: document.querySelector('#ramSpark').clientWidth,
+    }));
+    assert.doesNotMatch(row.text, /CPU|%|not available/);
+    assert.match(row.text, /1\.8MB/);
+    assert.ok(row.width > 0);
+    assert.equal(row.graph, row.width);
+  };
+  await checkMemory();
+  await tab.viewport({ width: 390, height: 844, mobile: true });
+  await tab.eval(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await tab.click('#openPanel');
+  await tab.waitFor(() => document.querySelector('#openPanel').getAttribute('aria-expanded') === 'true');
+  await checkMemory();
+  await sample(null, null);
+  await tab.waitFor(() => !document.querySelector('.proc').offsetHeight, { timeout: 3000, what: 'no empty row on phone' });
+  assert.deepEqual(tab.problems, []);
+});
+
 test('a corrupted model download is refused', { timeout: 180_000 }, async () => {
   site.corrupt = 'model.onnx';
   const problemsBefore = page.problems.length;
