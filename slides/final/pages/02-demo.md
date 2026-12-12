@@ -1,7 +1,7 @@
 ---
 part: 1
 left: 02 / Our app in the browser
-clicks: 5
+clicks: 6
 ---
 
 # We mask detected personal data *before* it leaves your device
@@ -19,7 +19,8 @@ clicks: 5
 <!--
 Target time 0:40. [speaker] Block 1 continues. This replay is the demo inside the 8 minutes, and it opens the talk. The real web app is shown only in the questions, if someone asks. The QR code on the last slide opens it.
 
-This is the app we built. It runs in desktop and mobile browsers. The browser replaces the personal values it finds before your message leaves your device.
+This is the app we built. The browser replaces the personal values it finds before your message leaves your device.
+[click] It runs in desktop and mobile browsers.
 [click] We type a made-up name and AVS number.
 [click] Our model finds the name, a rule finds the number. The cloud AI gets placeholders for both.
 [click] The answer comes back, and the browser puts the real values back.

@@ -201,7 +201,7 @@ const press = (p: number) => ({ transform: `scale(${(1 - 0.12 * Math.sin(Math.PI
       </article>
     </div>
 
-    <div class="cb-composer">
+    <div class="cb-composer" data-focus="composer">
       <div class="cb-ta">
         <template v-if="v.typed">{{ v.typed }}<span v-if="v.caret" class="cb-caret" /></template>
         <span v-else class="cb-line" style="width: 38%; margin-top: 10px" aria-hidden="true" />

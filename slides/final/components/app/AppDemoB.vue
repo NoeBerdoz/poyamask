@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // Demo slide B: our web app (https://poyamask.web.app), replayed in a browser window.
-//   0  the app at its address: it runs in desktop and mobile browsers
-//   1  a prompt with a made-up name and AVS number is typed and sent
-//   2  the app finds both on the device (the name by our model, the number by a rule) and
+//   0  the app alone, nothing framed
+//   1  the frame comes in on the address: it runs in desktop and mobile browsers
+//   2  a prompt with a made-up name and AVS number is typed, framed while it is typed, and sent;
+//      the frame follows the message
+//   3  the app finds both on the device (the name by our model, the number by a rule) and
 //      replaces them with placeholders; only this text goes to the cloud AI
-//   3  the answer comes back with placeholders; the browser puts the real values back
-//   4  the Pilot: the model engine's memory, measured live
-//   5  thumbs down: the app asks what went wrong, with its reasons; the comment is masked in the
+//   4  the answer comes back with placeholders; the browser puts the real values back
+//   5  the Pilot: the model engine's memory, measured live
+//   6  thumbs down: the app asks what went wrong, with its reasons; the comment is masked in the
 //      browser before the preview, and the browser version says that it saves nothing
 // One ink frame follows the action from click to click, with a short label in plain words: the
 // only text on the slide that is not the app's own. It is measured on the page as it moves, so it
@@ -14,7 +16,7 @@
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show the end of each click.
 // The page is laid out at 1031 x 411 and scaled to 1.1, as on the current demo slide.
-// Use: <AppDemoB /> in a page with clicks: 5; <AppDemoB :cpu="true" /> draws the old CPU card.
+// Use: <AppDemoB /> in a page with clicks: 6; <AppDemoB :cpu="true" /> draws the old CPU card.
 // Texts: ./sim.ts and ./sim-b.ts. Memory: data/web-memory.ts. The site: data/web.ts.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
@@ -36,29 +38,34 @@ const REST: Channels = {
 }
 function target(n: number): Channels {
   const c = { ...REST }
-  if (n >= 1) Object.assign(c, { typed: 1, sent: 1, stage: 1, scan: 1, focus: 1 })
-  if (n >= 2) Object.assign(c, { found: 1, stage: 3, mask: 1, bot: 1, asSent: 1, trail: 3, focus: 2 })
-  if (n >= 3) Object.assign(c, { stage: 0, answer: 1, restore: 1, asSent: 0, trail: 4, actions: 1, focus: 3 })
-  if (n >= 4) Object.assign(c, { focus: 4 })
-  if (n >= 5) Object.assign(c, { down: 1, fb: 1, pick: 1, ctyped: 1, prev: 1, scroll: 1, focus: 5 })
+  if (n >= 1) Object.assign(c, { focus: 1 })
+  if (n >= 2) Object.assign(c, { typed: 1, sent: 1, stage: 1, scan: 1, focus: 3 })
+  if (n >= 3) Object.assign(c, { found: 1, stage: 3, mask: 1, bot: 1, asSent: 1, trail: 3, focus: 4 })
+  if (n >= 4) Object.assign(c, { stage: 0, answer: 1, restore: 1, asSent: 0, trail: 4, actions: 1, focus: 5 })
+  if (n >= 5) Object.assign(c, { focus: 6 })
+  if (n >= 6) Object.assign(c, { down: 1, fb: 1, pick: 1, ctyped: 1, prev: 1, scroll: 1, focus: 7 })
   return c
 }
 const at = (k: string, to: number, start: number, dur = 0, ease = linear): Seg => ({ k, to, at: start, dur, ease })
 const beats: Record<number, Seg[]> = {
-  // Type and send: the first letter appears at once; the frame follows the message
-  1: [
-    at('typed', 1, 0, 1000),
-    at('spress', 1, 1000, 80),
-    at('spress', 0, 1100, 240),
-    at('sent', 1, 1080, 460, linear),
-    at('stage', 1, 1080),
-    at('focus', 1, 1080, 560, inOutCubic),
-    at('scan', 1, 1300, 560, inOutCubic),
+  // The frame comes in on the address bar
+  1: [at('focus', 1, 0, 420, outCubic)],
+  // Type and send: the frame moves to the prompt as the first letters appear, holds it while
+  // it is typed, then follows the message
+  2: [
+    at('focus', 2, 0, 420, inOutCubic),
+    at('typed', 1, 0, 1500),
+    at('spress', 1, 1500, 80),
+    at('spress', 0, 1600, 240),
+    at('sent', 1, 1580, 460, linear),
+    at('stage', 1, 1580),
+    at('focus', 3, 1580, 560, inOutCubic),
+    at('scan', 1, 1800, 560, inOutCubic),
   ],
   // Find, then replace and send: red values, the Masking panel, then the placeholders
-  2: [
+  3: [
     at('found', 1, 0, 450),
-    at('focus', 2, 0, 520, inOutCubic),
+    at('focus', 4, 0, 520, inOutCubic),
     at('trail', 1, 200, 300, outCubic),
     at('stage', 2, 700),
     at('mask', 1, 700, 760),
@@ -69,24 +76,24 @@ const beats: Record<number, Seg[]> = {
     at('bot', 1, 1500, 420, inOutCubic),
   ],
   // The answer: placeholders first, then the real values come back in the browser
-  3: [
+  4: [
     at('answer', 1, 0, 420, linear),
     at('asSent', 0, 0, 340, inOutCubic),
     at('stage', 4, 0),
-    at('focus', 3, 0, 520, inOutCubic),
+    at('focus', 5, 0, 520, inOutCubic),
     at('restore', 1, 380, 1200),
     at('trail', 4, 1450, 300, outCubic),
     at('stage', 0, 1600),
     at('actions', 1, 1500, 300, outCubic),
   ],
   // The Pilot: the frame moves to the memory card
-  4: [at('focus', 4, 0, 560, inOutCubic)],
+  5: [at('focus', 6, 0, 560, inOutCubic)],
   // Thumbs down: the form opens, a reason is ticked, the comment is typed and masked
-  5: [
+  6: [
     at('down', 1, 0, 260, linear),
     at('fb', 1, 120, 520, inOutCubic),
     at('scroll', 1, 120, 560, inOutCubic),
-    at('focus', 5, 160, 560, inOutCubic),
+    at('focus', 7, 160, 560, inOutCubic),
     at('pick', 1, 700, 260, linear),
     at('ctyped', 1, 900, 800, linear),
     at('prev', 1, 1800, 320, outCubic),
@@ -153,12 +160,16 @@ const panel = computed(() => ({
 
 // Where the frame goes at each click, and its label: on the frame's edge, where it hides nothing
 // the room must read. A target is a data-focus name in the app, or a selector (the address field
-// of the browser bar). Click 3 has no label: the app's own line, "Values put back on this
+// of the browser bar). Stop 0 frames nothing: the opening shows the app alone, and click 1
+// fades the frame in on the address. The prompt being typed has no label: its own words are
+// inside the frame. Click 4 has no label: the app's own line, "Values put back on this
 // device", is inside the frame.
 type Tab = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'side-right'
 type Stop = { on: string[]; label: string; tab: Tab }
 const STOPS: Stop[] = [
+  { on: [], label: '', tab: 'top-right' },
   { on: ['.br-address'], label: 'Our app, in desktop and mobile browsers', tab: 'side-right' },
+  { on: ['composer'], label: '', tab: 'top-right' },
   { on: ['bubble'], label: 'A made-up name and AVS number', tab: 'top-right' },
   { on: ['masking'], label: 'Found and masked on this device', tab: 'bottom-left' },
   { on: ['who', 'answer'], label: '', tab: 'top-right' },
@@ -202,10 +213,20 @@ function boxOf(names: string[]): Box | null {
   const y = Math.max(L.y0, y0 - PAD)
   return { x, y, w: Math.min(L.x1, x1 + PAD) - x, h: Math.min(L.y1, y1 + PAD) - y }
 }
-const frame = ref<{ box: Box; label: string; tab: Tab; o: number } | null>(null)
+const frame = ref<{ box: Box; label: string; tab: Tab; o: number; fo: number } | null>(null)
 let raf = 0
 function follow() {
   const f = Math.max(0, Math.min(STOPS.length - 1, ch.focus))
+  if (f < 1) {
+    // the frame comes in on the first stop: it fades in and closes in from a little wider
+    const b = boxOf(STOPS[1].on)
+    const g = 12 * (1 - f)
+    frame.value = b && f > 0.001
+      ? { box: { x: b.x - g, y: b.y - g, w: b.w + 2 * g, h: b.h + 2 * g }, label: STOPS[1].label, tab: STOPS[1].tab, o: f, fo: f }
+      : null
+    raf = requestAnimationFrame(follow)
+    return
+  }
   const i = Math.floor(f)
   const j = Math.min(STOPS.length - 1, i + 1)
   const t = f - i
@@ -219,6 +240,7 @@ function follow() {
       label: near.label,
       tab: near.tab,
       o: Math.min(1, Math.abs(t - 0.5) * 2.4),
+      fo: 1,
     }
   }
   raf = requestAnimationFrame(follow)
@@ -229,7 +251,7 @@ onMounted(() => {
 onBeforeUnmount(() => cancelAnimationFrame(raf))
 const frameStyle = computed(() => {
   const b = frame.value?.box
-  return b ? { transform: `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px)`, width: `${b.w.toFixed(1)}px`, height: `${b.h.toFixed(1)}px` } : { display: 'none' }
+  return b ? { transform: `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px)`, width: `${b.w.toFixed(1)}px`, height: `${b.h.toFixed(1)}px`, opacity: frame.value?.fo ?? 1 } : { display: 'none' }
 })
 </script>
 
