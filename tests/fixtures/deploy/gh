@@ -7,6 +7,7 @@ model an error body), PULL_<sha prefix> or PULL the merged pull request number (
 COMPARE_STATUS the compare status.
 """
 
+import json
 import os
 import re
 import sys
@@ -19,7 +20,17 @@ def per_commit(name, sha, default):
     return os.environ.get(f"{name}_{sha[:7]}", os.environ.get(name, default))
 
 
-if "/compare/" in path:
+if path.endswith("/actions/workflows/demo-publish.yml/dispatches"):
+    assert "-X" in sys.argv and "POST" in sys.argv and ".workflow_run_id" in sys.argv
+    assert json.load(sys.stdin) == {"ref": "main", "inputs": {"scenario": "check-web-runtime"}}
+    if "dispatch" in failing:
+        sys.exit(1)
+    print(os.environ.get("DISPATCH_ID", "123"))
+elif path.endswith("/actions/runs/123"):
+    if "read" in failing:
+        sys.exit(1)
+    print(os.environ["GATE_RUN"])
+elif "/compare/" in path:
     if "compare" in failing:
         sys.exit(1)
     print(os.environ.get("COMPARE_STATUS", "identical"))

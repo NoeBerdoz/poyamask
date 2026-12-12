@@ -13,6 +13,7 @@ on:
           - missing-evaluation
           - publish-delivered-student
           - publish-control-student
+          - check-web-runtime
       web:
         description: Also gate the web channel and deploy the site if it wins (the two students)
         type: boolean
@@ -21,7 +22,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: demo-model-publish
+  # The site job waits for this read-only check while holding the Hosting lock.
+  # A publication or rollback may already hold demo-model-publish and need Hosting.
+  group: ${{ inputs.scenario == 'check-web-runtime' && 'check-web-runtime' || 'demo-model-publish' }}
   cancel-in-progress: false
 
 env:
@@ -68,7 +71,8 @@ jobs:
           echo "::error::Dispatch this workflow from main."
           exit 1
 
-  # DEMO_REV is a variable of the training-gate environment: every other job runs its code.
+  # Model scenarios use DEMO_REV. The site check runs on the dispatched main commit,
+  # subject to the same CI and merge checks. The waiting deploy checks the SHA too.
   revision:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -90,7 +94,7 @@ jobs:
         id: revision
         working-directory: workflow
         env:
-          DEMO_REV: ${{ vars[env.REVISION_VAR] }}
+          DEMO_REV: ${{ inputs.scenario == 'check-web-runtime' && github.sha || vars[env.REVISION_VAR] }}
         run: |
           if ! [[ "$DEMO_REV" =~ ^[0-9a-f]{40}$ ]] ||
               ! git merge-base --is-ancestor "$DEMO_REV" "$GITHUB_SHA"; then
@@ -135,7 +139,7 @@ jobs:
 
   gate:
     needs: revision
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.scenario != 'check-web-runtime'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: training-gate
@@ -223,9 +227,10 @@ jobs:
   web-gate:
     needs: revision
     if: >-
-      github.ref == 'refs/heads/main' && inputs.web &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.scenario == 'check-web-runtime' || (inputs.web &&
       (inputs.scenario == 'publish-delivered-student' ||
-      inputs.scenario == 'publish-control-student')
+      inputs.scenario == 'publish-control-student')))
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: training-gate
@@ -271,20 +276,28 @@ jobs:
           uv run --locked --no-sync python -m pii_pseudonymizer.champion fetch \
             --record .pipeline/web/champion.json --out .pipeline/web/champion.tar.gz
       - name: Fetch T2-dev and the scenario student's fp32 checkpoint
+        if: inputs.scenario != 'check-web-runtime'
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch \
             --scenario "$SCENARIO"
       - name: Export the browser archive with the committed code
+        if: inputs.scenario != 'check-web-runtime'
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery export \
             --scenario "$SCENARIO"
           df -h
-      - name: Score the challenger and the champion on T2-dev with native ONNX Runtime at basic
+      - name: Score the exported challenger on T2-dev with native ONNX Runtime at basic
+        if: inputs.scenario != 'check-web-runtime'
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score
-          uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score --champion
       - name: Write the native spans of the 105 parity texts
+        if: inputs.scenario != 'check-web-runtime'
         run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery parity-reference
+      - name: Fetch T2-dev, score the served archive as challenger and write its native spans
+        if: inputs.scenario == 'check-web-runtime'
+        run: uv run --locked --no-sync python scripts/deploy/runtime_gate.py prepare
+      - name: Score the champion independently on the same runner
+        run: uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery score --champion
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
@@ -295,11 +308,21 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run the parity texts with ONNX Runtime Web in headless Chrome
         run: |
-          digest=$(python3 -c 'import json; print(json.load(open(".pipeline/web/export.json"))["archive_sha256"])')
-          node web/browser/test/browser-parity.mjs --archive .pipeline/web/student-web.tar.gz \
+          archive=student-web.tar.gz
+          record=export.json
+          if [[ "$SCENARIO" == check-web-runtime ]]; then
+            archive=champion.tar.gz
+            record=champion.json
+          fi
+          digest=$(jq -er .archive_sha256 ".pipeline/web/$record")
+          node web/browser/test/browser-parity.mjs --archive ".pipeline/web/$archive" \
             --sha256 "$digest" --reference .pipeline/web/native-reference.json \
             --out .pipeline/web/browser-parity.json
+      - name: Record the web runtime verdict for the served archive
+        if: inputs.scenario == 'check-web-runtime'
+        run: uv run --locked --no-sync python scripts/deploy/runtime_gate.py record
       - name: Record the champion/challenger web verdict and report the scenario's expectation
+        if: inputs.scenario != 'check-web-runtime'
         id: record
         env:
           MLFLOW_TRACKING_URI: ${{ secrets[env.TRACKING_URI_SECRET] }}
@@ -312,12 +335,12 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: web-gate-evidence
+          name: ${{ inputs.scenario == 'check-web-runtime' && 'web-runtime-evidence' || 'web-gate-evidence' }}
           path: approved/.pipeline/web-evidence/
           include-hidden-files: true
           if-no-files-found: error
       - name: Upload the gated web archive
-        if: steps.record.outputs.web_verdict == 'PASS'
+        if: inputs.scenario != 'check-web-runtime' && steps.record.outputs.web_verdict == 'PASS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: web-onnx-archive

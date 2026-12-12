@@ -1232,7 +1232,7 @@ is still deployed by hand ([Deploy](#deploy)).
 - **After CI on `main`.** When the CI workflow finishes with success for a push to
   `main`, the workflow deploys that commit. If a newer commit is already on `main`,
   the run does nothing: the newer commit's own CI run deploys it.
-- **After a model publication.** When `demo-publish.yml` finishes with success,
+- **After a model publication.** When a model scenario of `demo-publish.yml` finishes with success,
   the workflow deploys the head of `main` if CI passed on it. `publish-web` stages
   the site with the code of `DEMO_REV`, which can be older than `main`, so this run
   puts the newest site code back, with the model `publish-web` just released. If
@@ -1276,7 +1276,7 @@ to `main` deploys only if the owner dispatches the run himself.
 | --- | --- |
 | `changes` | Runs the checks above, then reads the commit each target runs: the `commit-sha` label of the Cloud Run revision that serves all the traffic, and `commit <sha>` in the message of the live Hosting release. It fetches `main` again, so that a newer deployed commit is always known. A target is deployed when the files it is built from changed since that commit, or when no commit is recorded. The site is built from `web/**` and `src/pii_pseudonymizer/web/**`. The backends are built from `src/pii_pseudonymizer/**` except `web/`, `Dockerfile`, `.gcloudignore`, `pyproject.toml`, `uv.lock` and `params.yaml`, which the backend reads at run time. A run started by another workflow never deploys a commit older than the one a target runs, and stops if a target runs a commit that is not on `main`. A dispatch may do both: that is how a rollback works. The plan is in the run's Summary. |
 | `backends` | For `pii-backend-public`, then `pii-backend-demo`. Reads the revision that serves all the traffic (the old one) and its settings. `gcloud run deploy --source` builds the commit's `Dockerfile` and creates a revision with no traffic, labelled `commit-sha=<sha>`, whose name suffix `r<run id>-<attempt>` and traffic tag `c-<run id>-<attempt>` are unique to the run. It refuses to start if any traffic tag is already on the service. The new revision must have the old revision's service account, environment variables and secret references: the script compares the two revisions, not the service template. It probes the candidate URL. On the public backend, `POST /api/timings` with valid times must answer 204 and with invalid times 422. The probe never calls `/api/answer`, whose Gemini quota is shared. On the demo backend, `GET /models/demo/latest` with the token from Secret Manager must answer 200 with a positive version and a 64-hex SHA-256, the same as the live service before the deploy. Only then does all the traffic move to that exact revision, by name, and the live URL gets the same probe again. |
-| `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Resolves the web champion as the gates do (`champion.py`): the exact version the `champion` alias of `pii-student-web` names, or before the first promotion the newest verified version of `WEB_BOOTSTRAP_SHA256`, rechecked with the publication's checks (a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered). The served archive must be the champion's, and when the live release message names a `pii-student-web` version it must be the champion's version, since two versions can hold the same bytes. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Refuses the deploy if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
+| `site` | Runs after `backends` when both run, and only if they succeeded. Reads the live Hosting release and the archive SHA-256 that the live `src/approved.js` names. Resolves the web champion as the gates do (`champion.py`): the exact version the `champion` alias of `pii-student-web` names, or before the first promotion the newest verified version of `WEB_BOOTSTRAP_SHA256`, rechecked with the publication's checks (a READY version that is not archived, whose web gate run records PASS for its SHA-256 under the committed `params.yaml`, and whose run, source and tags are the ones `publish-web` registered). The served archive must be the champion's, and when the live release message names a `pii-student-web` version it must be the champion's version, since two versions can hold the same bytes. Downloads that exact generation and checks its SHA-256 and every file against the archive's manifest. Requires a fresh web PASS on the head of main if the browser runtime (`web/browser/src/`, `worker.js`, `package.json`, `package-lock.json`, `tokenizer_config.json`) differs from the commit the web gate ran at. Then the shared steps of `.github/actions/deploy-site`, also used by `publish-web`: stage the site with the commit's code, dry-run, check that the live release is still the one it read, deploy, and check that the live site serves the staged `index.html`, the `src/approved.js` of the record and the four model files. |
 
 **When a backend deploy fails.** Before it changes anything, the script records,
 in the runner's temporary folder, the revision that serves, the name of the
@@ -1328,10 +1328,16 @@ serve with the published model is refused too: a commit that changes `params.yam
 makes every gate of the published model differ from the approved policy, so the
 candidate offers no model and its probe fails.
 
-A change of the browser runtime is a new model and runtime pair, which only the
-gate can approve. The `site` job refuses it with a message that names the files.
-Set `DEMO_REV` to a commit that includes the change and run `demo-publish.yml`
-with the `web` input on. Its completion triggers the code deployment again.
+**When the browser runtime changes on main**, only the `site` job gets
+`actions: write` to start `demo-publish.yml` with `check-web-runtime`. That
+workflow already has access to frozen T2-dev in `training-gate`. It checks the
+dispatch commit and runs only the web gate on the champion. It takes neither
+the publication lock nor the Hosting lock. Its completion skips the follow-up
+deploy. The waiting `site` job checks the exact run, commit, version, generation,
+archive and [web gate evidence](browser-detection.md#a-browser-runtime-change-on-main)
+before it refreshes its Hosting token and stages the site. If main moved before
+the dispatch, the check fails and the newer commit's CI handles deployment.
+No secret, grant or change to `DEMO_REV` is needed.
 
 **One Hosting writer at a time.** The `site` job and `publish-web` share the
 concurrency group `hosting-poyamask`, from reading the served model to the live
@@ -1555,7 +1561,7 @@ deployment stops until the site serves it.
 
 ### `DEMO_REV` stays manual
 
-The code deployment does not change `DEMO_REV`. `DEMO_REV` is the code the gate
+The code deployment does not change `DEMO_REV`. `DEMO_REV` is the code the model gate
 runs, the code that exports and scores the web archive, and the code `publish-web`
 stages and deploys the site with, including the shared deploy steps. Moving it with
 every push would change what the next gate runs without the owner choosing it. It
