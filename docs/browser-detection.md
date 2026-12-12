@@ -373,6 +373,16 @@ Under `WEB_RULE` this is **FAIL**. A CI export on the hosted x86_64 runner is a 
 
 **What the verdict does.** On FAIL nothing is registered and the site keeps its champion. The expected web verdict of each scenario (`web_verdict` in `demo_publish.py`: PASS for the delivered student, FAIL for the control) is reported in the Summary and in `web-gate.json` (`expected_verdict`, `expectation_differences`), never used to decide: a genuine control PASS would go through `publish-web` like any other, whose publisher accepts the control's training run and checkpoint and refuses a gate run that mixes the two students' tags. The web gate's identity needs read access to the control's checkpoint: `scripts/deploy/operator/champion-web-control.sh setup` ([setup](gcp-setup.md#automatic-promotion-and-rollback)).
 
+### A browser runtime change on main
+
+When **Deploy code** stages a site, it compares `web/browser/src/`, `worker.js`, the npm manifest and lock, and `tokenizer_config.json` with the commit that gated the served web champion. If they differ, the site job starts **Demo gate and publish** with `check-web-runtime` at the head of `main`. No one needs to move `DEMO_REV` or publish a student again.
+
+The web gate fetches the champion's registered generation. It scores those same bytes twice on frozen T2-dev, once on each side of the comparison. The usual recall, character precision and size checks apply. Headless Chrome must agree with native ONNX Runtime on all 105 texts.
+
+The parity page starts ONNX Runtime itself. To check the site's own startup and masking, the gate also stages the champion with `web/stage-hosting.mjs` at the deploy commit. In a fresh Chrome profile, `web/e2e/worker-smoke.mjs` loads the model through the page and sends the invented `short-en` prompt. The worker must run the model. The message received by the local stand-in for `/api/answer` must match the Python engine's mask using the native predictions for that prompt.
+
+Actions keeps the scores, parity, worker result, verdict, commit, archive SHA-256, run ID and attempt in `web-runtime-evidence/web-runtime.json`. The texts stay on the runner. The deploy checks that evidence before staging for release. A different run attempt, commit or champion, a missing result or a FAIL stops the deploy. The registered version keeps its original gate. Until a model publication uses the new runtime, each site deploy that differs from that gate checks the pair again.
+
 ## Web channel results against the SMART goals
 
 ### The rules, 10 December 2026

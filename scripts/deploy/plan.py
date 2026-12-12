@@ -11,14 +11,15 @@ between that commit and the commit to deploy, or when nothing is recorded.
     python3 scripts/deploy/plan.py decide --repo <git dir> --commit <sha> --event <name>
         [--force] [--main <ref>] --revision <service>=<revision.json> ... --release <release.json>
     python3 scripts/deploy/plan.py served-archive <site origin>
+    python3 scripts/deploy/plan.py runtime-plan --repo <git dir> --gate <sha> --commit <sha>
     python3 scripts/deploy/plan.py same-runtime --repo <git dir> --gate <sha> --commit <sha>
 
 `serving-revision` prints the revision that gets all the traffic of a `gcloud run services
 describe` JSON. `live-release` writes the live release of the site. `decide` prints the
 `key=value` lines of the job outputs; `--main` is a freshly fetched `origin/main`.
 `served-archive` prints the SHA-256 of the web model the live site serves, from its
-`src/approved.js`. `same-runtime` refuses a site deploy whose browser runtime differs from the
-one the model's web gate ran with.
+`src/approved.js`. `runtime-plan` reports whether to run the web gate. `same-runtime` still
+requires the runtime of a verified gate.
 """
 
 from __future__ import annotations
@@ -216,10 +217,11 @@ class Git:
         return result.returncode == 0
 
     def changed(self, before: str, after: str) -> list[str]:
-        result = self._run("diff", "--name-only", "--no-renames", before, after)
+        # Without -z Git quotes some paths, hiding their web/browser/src/ prefix.
+        result = self._run("diff", "--name-only", "--no-renames", "-z", before, after, "--")
         if result.returncode != 0:
             raise PlanError("git diff failed")
-        return [line for line in result.stdout.splitlines() if line]
+        return [path for path in result.stdout.split("\0") if path]
 
 
 def decide(
@@ -314,10 +316,11 @@ def main(argv: list[str] | None = None) -> None:
     deciding.add_argument("--release", type=Path, required=True)
     served = commands.add_parser("served-archive")
     served.add_argument("origin")
-    runtime = commands.add_parser("same-runtime")
-    runtime.add_argument("--repo", type=Path, required=True)
-    runtime.add_argument("--gate", required=True)
-    runtime.add_argument("--commit", required=True)
+    for command in ("runtime-plan", "same-runtime"):
+        runtime = commands.add_parser(command)
+        runtime.add_argument("--repo", type=Path, required=True)
+        runtime.add_argument("--gate", required=True)
+        runtime.add_argument("--commit", required=True)
     args = parser.parse_args(argv)
     try:
         match args.command:
@@ -352,17 +355,20 @@ def main(argv: list[str] | None = None) -> None:
                         handle.write(summary(args.commit, decisions))
             case "served-archive":
                 print(served_archive(args.origin))
-            case "same-runtime":
+            case "runtime-plan" | "same-runtime":
                 git = Git(args.repo)
                 for commit in (args.gate, args.commit):
                     if not COMMIT.fullmatch(commit) or not git.known(commit):
                         raise PlanError(f"{commit} is not a commit of this repository")
                 changed = runtime_paths(git.changed(args.gate, args.commit))
+                if args.command == "runtime-plan":
+                    print(f"regate={str(bool(changed)).lower()}")
+                    return
                 if changed:
                     raise PlanError(
                         f"The browser runtime changed since the web gate ran at {args.gate} "
-                        f"({', '.join(changed)}). Set DEMO_REV to a commit that includes the "
-                        "change and publish the web model again with demo-publish.yml."
+                        f"({', '.join(changed)}). No matching web PASS from demo-publish.yml. "
+                        "The site was not deployed."
                     )
                 print(f"The browser runtime is the one the web gate checked at {args.gate}.")
     except PlanError as exc:
