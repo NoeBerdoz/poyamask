@@ -1,6 +1,24 @@
 // Examples for the model chapter. The measured results live in the data files
 // for training, distillation and the web release.
 
+// Illustrative row. The age is the example in docs/baselines.md:126.
+// The labels follow src/pii_pseudonymizer/teacher_labels.py:13-17.
+export const EXAMPLE_ROW = [
+  { text: 'Dr', label: 'Title', added: true },
+  { text: 'Marie', label: 'First name', added: false },
+  { text: 'Dupont', label: 'Last name', added: false },
+  { text: '64', label: 'Age', added: true },
+]
+
+// GLiNER2 2.1.0, gliner2/models/span/model.py:677-715. Only a matching
+// span and type gets a positive target. See also docs/distillation.md:93-94.
+export const SPAN_TARGET = { match: 1, other: 0 }
+
+// Illustrative pair from tests/test_teacher_targets.py:43-48, 76.
+// Use "Dr Marie" and "Marie" for the two nested spans in the test.
+// These are fixture probabilities, independent of the word illustration below.
+export const OVERLAP = { longer: 0.6, shorter: 0.7 }
+
 // The distillation scene's example sentence: a made-up person and address, as on the demo
 // slide. Nothing here is real data.
 // The bar heights (0 to 1, how sure a model is that a word is personal) are an ILLUSTRATION,
@@ -22,12 +40,11 @@ export const DISTILL_EXAMPLE: SceneWord[] = [
   { w: '4', right: 'ADDRESS', teacher: 0.62, first: 0.1, learned: 0.57 },
 ]
 
-export const SCENE_TEXT = { scores: 'Illustrative word scores' }
-
 // The first example weight and scale come from data/build.ts INT8_EXAMPLE.
 // For the web export, one scale per output column, signed int8 and float compute:
-// scripts/onnx/quantize_student.py:24-27, 85-90 and docs/browser-detection.md:241, 253, 279.
-export const WEB_WEIGHT = { beforeBits: 32, bits: 8, min: -128, max: 127 }
+// scripts/onnx/quantize_student.py:24-27, 85-90, 109-114 and docs/browser-detection.md:241, 253, 279.
+// The scale uses the column's largest absolute weight (floored at 1e-12).
+export const WEB_WEIGHT = { beforeBits: 32, bits: 8, min: -128, max: 127, divisor: 127.5, zero: 0 }
 
 // The timing column in data/latency.ts WEB_REFERENCE is the 95th percentile
 // (docs/browser-detection.md:434), with the teacher and student in Chrome.

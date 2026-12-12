@@ -1,111 +1,200 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import JourneyScene from './JourneyScene.vue'
-import PoyaIcon from './PoyaIcon.vue'
-import PaperCow from './PaperCow.vue'
-import { part, rise, show, useJourney, walk } from './journey'
-import { inOutCubic, outCubic } from '../lib/beats'
-import { PUBLISHED, TEACHER_V2 } from '../../data/build'
+import { PUBLISHED, TABLE_VALUES, TEACHER_V1, TEACHER_V2, V1_WRONG } from '../../data/build'
+import { EXAMPLE_ROW, SPAN_TARGET } from '../../data/scenes'
+import { T2_DEV } from '../../data/testset'
 import { pct } from '../../data/util'
+import { inOutCubic, outCubic } from '../lib/beats'
+import Tex from '../Tex.vue'
+import BaseCow from './BaseCow.vue'
+import JourneyScene from './JourneyScene.vue'
+import { part, rise, show, useJourney, walk } from './journey'
 
-const ground = 447
+const ground = 474
+const tableGains = TABLE_VALUES.first - (TABLE_VALUES.published - V1_WRONG.lostInTables)
 const captions = [
-  'The published model could find names but had no label for titles like "Dr".',
-  'We added labels for titles and ages. We also added tables to the training texts.',
-  'Our teacher can now hide titles like "Dr". How well does it hide personal data?',
-  'Choose training examples and labels that match the texts users check.',
+  'First we improve detection. Then we make the model smaller.',
+  'We marked the start and end of each value. This stretch of text is a span.',
+  'Training adjusts weights in the encoder that reads text and the head that scores spans.',
+  `In tables alone we lost ${V1_WRONG.lostInTables} and gained ${tableGains}. We had no tables in training.`,
+  'One dataset never marked titles. We stopped penalizing the model for finding them there.',
+  `Check what the model forgets. We still hid ${TABLE_VALUES.published - TABLE_VALUES.revised} fewer values in tables than GLiNER2-PII.`,
 ]
-const { beat, fade } = useJourney([950, 1850, 800])
-const open = computed(() => outCubic(part(beat.value, 0, 0.95)))
-const send = computed(() => outCubic(part(beat.value, 1, 1.65)))
-const travel = computed(() => inOutCubic(part(beat.value, 1.04, 1.94)))
-const published = computed(() => 640 - 244 * open.value - 144 * send.value)
-const gpu = computed(() => 640 + 244 * (open.value - send.value))
-const teacher = computed(() => published.value + (1028 - published.value) * travel.value)
-const gait = computed(() => walk(teacher.value - published.value, travel.value === 0 || travel.value === 1))
-const trained = computed(() => outCubic(part(beat.value, 1.52, 2)))
-const score = computed(() => outCubic(part(beat.value, 2, 2.75)))
-const fans = computed(() => part(beat.value, 0, 1) + part(beat.value, 1, 2))
+const { beat, fade } = useJourney([840, 760, 800, 1900, 900])
+const labels = computed(() => outCubic(part(beat.value, 0, 0.8)))
+const travel = computed(() => inOutCubic(part(beat.value, 3, 3.85)))
+const training = computed(() => inOutCubic(part(beat.value, 3.28, 3.86)))
+const gait = computed(() => walk(744 * travel.value, travel.value === 0 || travel.value === 1))
+const score = computed(() => outCubic(part(beat.value, 4, 4.76)))
+const stages = [
+  { name: PUBLISHED.name, detail: 'Published model', count: PUBLISHED.t2dev },
+  { name: 'First attempt', detail: 'Our first attempt', count: TEACHER_V1.t2dev },
+  { name: 'Our teacher', detail: 'Revised training', count: TEACHER_V2.t2dev },
+]
+const step = (i: number) => rise(outCubic(part(beat.value, i - 0.78, i - 0.15)) * (1 - part(beat.value, i, i + 0.2)))
 </script>
 
 <template>
   <JourneyScene :ground="ground" :beat="beat" :fade="fade" :captions="captions">
     <template #herd>
-      <!-- The moving cow gains its bell behind the fans. A pale print stays at the start. -->
-      <g :opacity="0.5 * send">
-        <PaperCow :x="published" :y="ground" :k="3.1" :look="{ bell: 0, collar: false }" />
+      <g :opacity="part(travel, 0.05, 0.4)">
+        <BaseCow :x="268" :y="ground" :k="3.1" />
       </g>
-      <PaperCow :x="teacher" :y="ground" :k="3.1" :lift="gait.lift" :ring="part(beat, 1.8, 2)"
-        :head="-3 + 9 * Math.sin(Math.PI * score)"
-        :look="{ stance: gait.stance, bell: 1.8 * trained, collar: travel > 0.5 }" />
+      <BaseCow :x="268 + 744 * travel" :y="ground" :k="3.1" :progress="training"
+        :stance="gait.stance" :lift="gait.lift" :ring="part(beat, 3.82, 4)" />
     </template>
-    <div class="training" :style="{ left: gpu + 'px', ...show(open), transform: `scale(${0.7 + 0.3 * open})` }">
-      <PoyaIcon v-for="i in [1, 0]" :key="i" class="card-cut" kind="gpu" :width="290"
-        :phase="fans / 2" :style="{ left: -159 + i * 28 + 'px', bottom: 2 + i * 32 + 'px' }" />
+
+    <div class="example" :style="show(1 - part(beat, 1, 1.2))">
+      <div class="heading" :style="step(0)">Which labels does the model already have?</div>
+      <div class="heading" :style="step(1)">We added labels for titles and ages</div>
+      <div class="sample">
+        <div v-for="field in EXAMPLE_ROW" :key="field.label">
+          <div class="value">{{ field.text }}</div>
+          <div class="bracket" :style="{ transform: 'scaleX(' + (field.added ? labels : 1) + ')' }" />
+          <div v-if="field.added" class="missing" :style="show(1 - labels)">No label</div>
+          <div :style="rise(field.added ? labels : 1)">{{ field.label }}</div>
+        </div>
+      </div>
     </div>
-    <div class="station" :style="{ left: published + 'px' }">
-      <div class="station-name">{{ PUBLISHED.name }}</div>
-      <div class="explain" :style="show(1 - score)">As published</div>
-      <div class="score figure-num baseline" :style="rise(score)">{{ pct(PUBLISHED.t2dev) }}</div>
+
+    <div class="example" :style="step(2)">
+      <div class="heading">Is this whole span a title?</div>
+      <div class="targets">
+        <div>Dr <span>Yes ({{ SPAN_TARGET.match }})</span></div>
+        <div>Dr Marie <span>No ({{ SPAN_TARGET.other }})</span></div>
+      </div>
+      <Tex e="\text{Span loss} = \text{BCE}(\text{predicted probability},\,\text{target})" />
+      <div class="detail">Binary cross-entropy (BCE) penalizes confident mistakes.</div>
     </div>
-    <div class="station" :style="{ left: gpu + 'px', ...show(open) }">
-      <div class="station-name">Vertex AI</div>
-      <div class="explain">Training on cloud GPUs</div>
+
+    <div class="example" :style="step(3)">
+      <div class="heading">Training without tables hid fewer values</div>
+      <div class="numbers">
+        <div v-for="stage in stages.slice(0, 2)" :key="stage.name">
+          <div class="figure-num">{{ pct(stage.count) }}</div>{{ stage.detail }}
+        </div>
+      </div>
+      <div class="detail">We missed {{ V1_WRONG.lost }} values we used to hide and hid {{ V1_WRONG.gained }} new ones.</div>
     </div>
-    <div class="metric" :style="rise(score)">
-      Personal values fully hidden on our test texts
-      <div class="explain">A full name counts as one value.</div>
+
+    <div class="middle" :style="rise(outCubic(part(beat, 3.65, 4)) * (1 - score))">
+      <div class="heading">New training mix</div>
+      <div class="figure-num">{{ TEACHER_V2.rows.toLocaleString('de-CH') }}</div>
+      examples, now including<br>{{ TEACHER_V2.tables }} tables and<br>{{ TEACHER_V2.extracts }} document extracts
     </div>
-    <div class="station" :style="{ left: '1028px', ...show(trained) }">
-      <div class="station-name">Our teacher</div>
-      <div class="explain" :style="show(1 - score)">After several training runs</div>
-      <div class="score figure-num" :style="rise(score)">{{ pct(TEACHER_V2.t2dev) }}</div>
+    <div class="middle outcome" :style="rise(score)">
+      <div class="heading">Personal values<br>fully hidden</div>
+      <div class="detail">T2-dev / PyTorch model alone<br>{{ T2_DEV.values.toLocaleString('de-CH') }} values in {{ T2_DEV.texts }} texts</div>
+      <div class="detail">In tables alone, out of {{ TABLE_VALUES.of }}</div>
+      <div class="heading">{{ TABLE_VALUES.published }} → {{ TABLE_VALUES.first }} → {{ TABLE_VALUES.revised }}</div>
     </div>
+
+    <div v-for="(stage, i) in stages" :key="stage.name" class="station"
+      :style="{ left: (268 + i * 372) + 'px', ...show([1, score, training][i]) }">
+      <div class="heading">{{ stage.name }}</div>
+      <div class="desc" :style="show(1 - score)">{{ stage.detail }}</div>
+      <div class="figure-num" :style="rise(score)">{{ pct(stage.count) }}</div>
+    </div>
+    <div class="measure" :style="step(3)">Share of {{ T2_DEV.values.toLocaleString('de-CH') }} values fully hidden in PyTorch<br>Development set (T2-dev)</div>
+    <div class="measure" :style="step(1)">Example of a labelled row</div>
   </JourneyScene>
 </template>
 
 <style scoped>
-.training {
+.example, .middle, .station, .measure {
   position: absolute;
-  top: 447px;
-}
-.card-cut {
-  position: absolute;
-  max-width: none;
-  filter: drop-shadow(0 -3px var(--paper)) drop-shadow(3px 0 var(--paper));
-}
-.station {
-  position: absolute;
-  top: 463px;
-  width: 380px;
-  transform: translateX(-50%);
   text-align: center;
+  font-size: 23px;
 }
-.station-name {
+.example {
+  left: 484px;
+  width: 700px;
+  top: 223px;
+}
+.heading {
   font-size: 28px;
   font-weight: 500;
   letter-spacing: -0.015em;
 }
-.explain {
-  font-size: 21px;
-  line-height: 1.25;
+.heading + .heading {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.sample, .targets, .numbers {
+  display: flex;
+  justify-content: center;
+  gap: 36px;
+  margin: 24px 0;
+}
+.sample > div {
+  position: relative;
+  min-width: 104px;
+}
+.value {
+  font-size: 44px;
+  font-weight: 500;
+}
+.bracket {
+  height: 10px;
+  margin: 5px 0 8px;
+  border: 2px solid var(--ink);
+  border-top: 0;
+}
+.missing {
+  position: absolute;
+  width: 100%;
   color: var(--muted);
 }
-.metric {
-  position: absolute;
-  top: 164px;
-  width: 100%;
-  text-align: center;
-  font-size: 26px;
+.targets {
+  font-size: 34px;
+  gap: 54px;
 }
-.score {
-  position: absolute;
-  top: 42px;
-  width: 100%;
-  font-size: 62px;
-  line-height: 1;
-}
-.baseline {
+.targets span {
+  margin-left: 9px;
+  font-size: 24px;
   color: var(--muted);
+}
+.detail, .desc {
+  font-size: 22px;
+  color: var(--muted);
+}
+.detail {
+  margin-top: 10px;
+}
+.numbers {
+  gap: 68px;
+  margin: 20px 0;
+}
+.figure-num {
+  font-size: 59px;
+  line-height: 1.1;
+}
+.middle {
+  left: 458px;
+  width: 364px;
+  top: 242px;
+}
+.middle .figure-num {
+  margin: 8px 0;
+}
+.outcome {
+  top: 218px;
+}
+.outcome .detail + .detail {
+  margin-top: 19px;
+}
+.station {
+  width: 356px;
+  top: 490px;
+  transform: translateX(-50%);
+}
+.desc {
+  position: absolute;
+  width: 100%;
+}
+.measure {
+  top: 508px;
+  left: 484px;
+  width: 700px;
 }
 </style>

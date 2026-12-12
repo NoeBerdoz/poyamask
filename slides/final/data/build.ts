@@ -1,4 +1,4 @@
-// How we built the model: the big picture and the three build slides (fine-tune, distill,
+// How we built the model: the three build slides (fine-tune, distill,
 // quantize). Sizes and T2-dev counts not repeated here come from data/size.ts and
 // data/distillation.ts. T2-dev counts are exact strict recall on our development set
 // (1,080 personal values in 100 texts, data/testset.ts), model alone.
@@ -57,6 +57,7 @@ export const V1_WRONG = {
   // :251 "The teacher misses 165 entities that GLiNER2-PII finds"; :253 "74 of the 165 lost
   // entities are in the CSV files of T2" ("No tables in training").
   lost: 165,
+  gained: 71, // docs/teacher.md:251, 959 - 165 + 71 = 865.
   lostInTables: 74,
   // :254 "None of the 35,424 OpenPII-1M dates of the subset has the dd.mm.yyyy form" ("No Swiss
   // dates in training"); :255 121 CH or LI IBANs in 50,000 rows ("Few Swiss IBANs").
@@ -68,6 +69,10 @@ export const V1_WRONG = {
   // :251 "the longer the training, the more the teacher forgets what GLiNER2-PII already did well".
 }
 export const TEACHER_V2 = {
+  // docs/teacher.md:7 and models/teacher-v2/training.json:29, 50,000 rows in the subset.
+  rows: 50_000,
+  // docs/distillation.md:448, teacher v2 run 2 on T2-dev, model alone.
+  charPrecision: { n: 12_417, of: 12_990 } as Count,
   // T1 OpenPII-1M, same sample as WHY_FINETUNE. results/recall_per_type.csv
   // lines 1811 and 1828, teacher-v2-fp32, archive 425c8d1a.
   ages: { n: 356, of: 379 } as Count,
@@ -95,6 +100,12 @@ export const TEACHER_V2 = {
 // rates, subset hash, row count, epochs, machine and scheduling to MLflow and training.json.
 // docs/architecture.md:74: MLflow tracks each run, parameters, metrics and artifacts.
 
+// Fully hidden values in T2-dev tables, model alone. Published and first attempt:
+// results/teacher-v2/diagnosis-swiss/breakdown.json:5272-5288 (csv, gold,
+// published-0.50 and teacher-0.50). Revised teacher:
+// results/teacher-v2/stage2-v2-run2/v2-promotion.md:67, CSV model.
+export const TABLE_VALUES = { of: 216, published: 200, first: 137, revised: 189 }
+
 // Step 2, distillation.
 export const DISTILL = {
   // docs/distillation.md:9: the student keeps 6 of the teacher's 12 encoder layers.
@@ -105,23 +116,23 @@ export const DISTILL = {
   rows: '50’000',
   // docs/distillation.md:86-87: loss = alpha x (match the teacher's character scores) +
   // (1 - alpha) x (match the gold labels). Alpha 0.7 (docs/distillation.md:370) was the
-  // teacher-v1 screens. The teacher-v2 screens locked student-first-full-a5 (docs/distillation.md:372-394,
-  // table "Screens using teacher v2") and the full run used alpha 0.5 (docs/distillation.md:472, :882).
+  // teacher-v1 screens. The teacher-v2 screens locked student-first-full-a5 (docs/distillation.md:391-414,
+  // table "Screens using teacher v2") and the full run used alpha 0.5 (params.yaml:148).
   // docs/distillation.md:96-97: alpha 0 for the gold-only control, same start, data and steps.
   alpha: 0.5,
-  // docs/distillation.md:399-408: both full runs completed on their first placement, an L4 Spot
+  // docs/distillation.md:418-428: both full runs completed on their first placement, an L4 Spot
   // worker in us-central1; 2 epochs; distilled 3,694.1 s (61.6 min), control 3,540.9 s (59.0 min).
   gpu: 'Spot L4',
   minutes: '61.6',
   controlMinutes: '59.0',
   epochs: 2,
-  // docs/distillation.md:301 and 355: eight screens first, 1 epoch each on a T4, 48 to 52 min.
+  // docs/distillation.md:320 and 393-407. All eight screens using teacher v2 completed.
   screens: 8,
 }
 
 // The distillation recipe we used, for the theory on the distillation slide and the appendix.
 // Delivered student: params.yaml:142-149 (delivery: init first, vocabulary full, alpha 0.5,
-// ptq-int8, threshold 0.40), locked as student-first-full-a5 (docs/distillation.md:394).
+// ptq-int8, threshold 0.40), locked as student-first-full-a5 (docs/distillation.md:400).
 export const DISTILL_RECIPE = {
   // docs/distillation.md:84-88, the loss:
   //   L = alpha * BCE(student character probabilities, teacher character probabilities)
@@ -151,24 +162,23 @@ export const DISTILL_RECIPE = {
 // How int8 works in our files (PTQ, dynamic): src/pii_pseudonymizer/quantization.py:182-185
 // (quantize_dynamic with default_dynamic_qconfig for nn.Linear and
 // float_qparams_weight_only_qconfig for the word embedding), the same scheme as the QAT run
-// simulated (docs/distillation.md:889-895):
+// simulated (docs/distillation.md:906-914):
 //   - linear weights: signed int8, symmetric, one scale per matrix (per tensor), zero point 0.
 //     PyTorch's observer, which src/pii_pseudonymizer/student_qat.py:22-28 reproduces (and
 //     tests/test_student_qat.py:22-30 checks against PTQ): scale = max(max|w| / 127.5, float32
 //     epsilon), integer = clamp(round(w / scale), -128, 127), weight ~ scale x integer;
 //   - the inputs of those layers: unsigned int8, scaled on the fly for each input while the
 //     model runs (dynamic), so no calibration set for them; the detection cutoff of each PTQ
-//     export was calibrated separately on validation data (docs/distillation.md:411-417);
+//     export was calibrated separately on validation data (docs/distillation.md:430-436);
 //   - the word table: unsigned int8 with its own scale and zero point for each row (affine, not
 //     the symmetric rule above);
 //   - the six feed-forward output projections keep float activations (their weights stay int8):
 //     one outlier would set the scale of the whole input (docs/baselines.md:151,
-//     src/pii_pseudonymizer/quantize_gliner2.py:30, docs/distillation.md:891-892);
-//   - biases, norms and relative-position weights stay in floating point (docs/distillation.md:894).
-// The illustration on the quantization slide: four made-up weights of one matrix, not ours, and
-// a chosen round scale of 0.01 (PyTorch's rule would give 1.27 / 127.5 = 0.00996; the slide keeps
-// 0.01 to stay readable, and the notes and the theory appendix say so). Each weight becomes
-// round(weight / scale): 82, -31, 5, -127, all inside -128 to 127.
+//     src/pii_pseudonymizer/quantize_gliner2.py:30, docs/distillation.md:908-909);
+//   - biases, norms and relative-position weights stay in floating point (docs/distillation.md:910-911).
+// Illustrative weights for the appendix, with a chosen scale of 0.01.
+// The web slide uses the first weight only. Its example column maximum
+// follows from scale × 127.5 (scripts/onnx/quantize_student.py:85-90).
 export const INT8_EXAMPLE = {
   weights: [0.823, -0.314, 0.052, -1.27],
   scale: 0.01,

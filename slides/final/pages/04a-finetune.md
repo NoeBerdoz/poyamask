@@ -1,29 +1,36 @@
 ---
 part: 2
 eyebrow: Step 1 of 3, fine-tuning
-clicks: 3
+clicks: 5
 ---
 
-# We fine-tuned a published model to make *our teacher*
+# We fine-tuned a model to find *more personal data*
+
+How did we make our model fit in your browser?
 
 <FineTuneScene />
 
 <!--
-Target time 0:50. [speaker] Block 2 starts here. New speaker.
+Target time 1:00. [speaker] Block 2 starts here. New speaker.
 
-GLiNER2-PII could already find names. Its labels left out ages and titles like "Doctor".
-[click] We added labels for titles and ages. Our training texts had no tables, so we added labelled tables too.
-[click] We trained it on graphics cards in Google's cloud. Training compares guesses with labels and adjusts the weights, the numbers inside the model. Our teacher could now find titles too.
-[click] We tested both models on our own texts. A full name counts as one value. After several runs, our teacher fully hid 91.8 percent of all personal values. That beat the published model. Choose examples and labels that match the texts users check.
+How did we fit the model in your browser? First we trained a teacher. GLiNER2 already found names. We reused that skill.
+[click] We added labels for titles and ages. Each example marks a span, where a value starts and ends.
+[click] Is "Dr" a title? Yes. Is "Dr Marie" a title? No. Binary cross-entropy measures the error for each span and label. We adjusted the weights that read text and score spans.
+[click] Our first attempt got worse. Tables held almost half the new misses. We had trained without tables.
+[click] We added tables and document extracts. One dataset never marked titles. We stopped penalizing the model for finding them there.
+[click] Our teacher fully hid 91.8 percent of personal values. It still missed more in tables. Check what the model forgets.
 
 If asked
-- We compared the models alone on the same 100 T2-dev texts. Out of 1,080 values the published model hid 959, teacher v1 hid 865 (80.1 percent) and teacher v2 hid 991.
-- On a separate public sample, T1 OpenPII-1M, GLiNER2-PII found 67 of 461 titles (14.5 percent) and 19 of 379 ages (5.0 percent). The teacher found 460 of 461 titles and 356 of 379 ages.
-- These were selected checkpoints. An early v1 job stopped at update 4,012. The completed v1 run took 2 hours 39 minutes on Vertex AI. It made two passes over 50,000 rows, with 40,000 OpenPII-1M sentences and 10,000 Gretel finance documents. DVC tracked data versions. MLflow logged the recipe and data hash for each job. The v1 run was dae301b6.
-- V1 lost 165 values the published model found. Of those, 74 were in CSV tables. Training had no tables, no Swiss dates like 01.01.2025 in the OpenPII sample and only 121 Swiss or Liechtenstein IBANs. Longer training erased more of what the model knew. It also treated missing labels as negative examples, even for types a dataset never marked.
-- In v2 run 2 we replaced 5,000 rows with 3,000 tables, 1,500 document extracts and 500 short texts. Each row taught only the types its source marked. We trained for one pass at a decreasing learning rate and asked for 31 of 35 labels at a cutoff of 0.40. Several things changed together, so we cannot isolate one cause.
+- Google Cloud cost USD 42.07 in total. Training cost USD 36.48. MLflow, storage and hosting cost USD 5.59 together. Education credits covered the bill from November 2 to December 12, 2026. Training included USD 28.43 for managed jobs and USD 8.05 for GPU machines. MLflow cost USD 4.43, storage USD 0.53 and hosting USD 0.63. The export rounds credits to about USD 42.08 and net cost to zero.
+- The published list had 42 labels. It had no specific title or age label. Another label could still cover a value. On the separate OpenPII sample it hid 67 of 461 titles and 19 of 379 ages. Our teacher hid 460 titles and 356 ages. The row on screen illustrates the labels.
+- We started from the published weights each time. GLiNER2 reads label names with the text. It scores possible spans for each label independently. A sigmoid turns the score into a probability. For a true span, the loss is minus the log of that probability. For a negative, use the probability of no match. The trainer randomly drops about half the negatives. It ignores invalid spans.
+- Full fine-tuning lets gradients update the encoder and task heads. The encoder used a lower learning rate. Our first run used two passes over 40,000 sentences and 10,000 finance documents. It lost 165 values the published model found and gained 71, a net loss of 94. Tables held 20 percent of values and 74 of those 165 losses. The model also hid 11 new values in tables, so it lost 63 there overall.
+- In the revised set we replaced 5,000 of 50,000 rows, including 500 short texts. We trained each row only on types its source marked, plus any added Swiss examples. An unmarked type had previously counted as a negative. We trained for one pass and used 31 prompts at a cutoff of 0.40. Several changes could explain the gain.
+- We counted each value once, only when the model alone hid all its non-space characters. On the same 100 development texts (T2-dev), the published model hid 959 of 1,080 values (88.8 percent), our first attempt 865 (80.1 percent) and our chosen teacher 991 (91.8 percent). In tables, we went from 200 to 137 to 189 of 216. We still hid 11 fewer than the published model there. We saved T2-final for the end.
 
 Sources
-- data/build.ts PUBLISHED, WHY_FINETUNE, TEACHER_V1, V1_WRONG and TEACHER_V2. See docs/teacher.md lines 3-9, 52, 83, 124, 143-146, 195, 213, 241 and 249-264.
-- data/testset.ts T2_DEV, docs/test-set-decision.md lines 43-51, docs/evaluation.md lines 128-130, results/recall_per_type.csv lines 181, 198, 1811 and 1828 and docs/baselines.md line 126.
+- data/build.ts, data/scenes.ts, data/testset.ts and data/cost.ts PROJECT_COST. The billing export query is in slides/final/scripts/cost.sql, run December 12 at 10:40.
+- Table counts from results/teacher-v2/diagnosis-swiss/breakdown.json lines 5272-5288 and results/teacher-v2/stage2-v2-run2/v2-promotion.md line 67.
+- docs/baselines.md lines 75-90 and 122-126, docs/teacher.md lines 7-9, 52, 83, 124, 143-146, 241 and 249-264, docs/distillation.md lines 446-448, results/recall_per_type.csv rows 181, 198, 1811 and 1828.
+- params.yaml training.runs.v2-aug, models/teacher-v2/training.json, src/pii_pseudonymizer/teacher_labels.py to_example and scripts/training/train.py lines 507-551. GLiNER2 2.1.0 (uv.lock), gliner2/models/span/model.py lines 366-380 and 667-715.
 -->

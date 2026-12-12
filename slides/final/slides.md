@@ -16,39 +16,20 @@ src: ./pages/01-cover.md
 ---
 
 <!--
-The talk in four speaker blocks (who speaks is not decided yet, [speaker] in the notes):
-  block 1  cover, our app in the browser (the demo), the big picture   about 1:20
-  block 2  how we built the model: fine-tune, the calf learns from the
-           cow (distillation, with its loss), the big cow becomes small
-           (quantization, with how int8 works, PTQ against QAT)          about 2:25
-  block 3  the MLOps workflow one step per click                         about 1:10
-  block 4  T2-final, goals, the lesson slide, questions                  about 1:55
-Targets: 0:10, 0:35, 0:35 / 0:40, 1:00, 0:45 / 1:10 / 0:40, 0:40, 0:30, 0:05.
-Total 6:50, the demo slide included, against an 8:00 limit: about 1:10 left for the animations
-and pauses. The simulation on the demo slide is the demo inside the talk: our web app,
-https://poyamask.web.app, in a browser window. The real web app is shown only in the questions,
-and the QR code on the closing slide opens it.
-December 9th: the talk presents the web app, not the laptop app. Where data stays is "your
-device" or "the browser". Numbers measured with the PyTorch student on a laptop (the speed of
-goal O3, the T2-final run, the O4 leak test) stay laptop numbers and say so.
-December 7th cut: the demo replaced the recap as slide 2 (it shows the same prompt trip, so the
-recap went), and the two lesson slides became one with three lessons.
-Time one real read-through aloud, with the clicks, and write it here:
-measured read-through: [to measure].
-The order tells one story: what we built, the big picture, how we built the model step by step
-(each step as MLOps: versioned data, a cloud job, MLflow, a check), how a model reaches the
-browser through the gate, and what came out. The app comes first, so the audience sees what we
-built before how.
+Talk plan for the four speaker blocks. The notes mark each handoff with [speaker].
+  Block 1  Cover and simulated browser demo                       0:10 + 0:40
+  Block 2  Fine-tuning, distillation and quantization              1:00 + 1:30 + 1:20
+  Block 3  MLOps workflow and release gate                         1:35
+  Block 4  Goals, lessons and questions                            0:50 + 0:30 + 0:05
+Allow 7:40 in total. Rehearse with clicks before the talk.
+The QR code opens https://poyamask.web.app for questions.
+Browser timing and the official PyTorch O3 timing are separate measurements.
 Every number comes from data/*.ts, which names the source file and line of each one.
 The pages after Questions are a reader appendix: not presented.
 -->
 
 ---
 src: ./pages/02-demo.md
----
-
----
-src: ./pages/03-big-picture.md
 ---
 
 ---
