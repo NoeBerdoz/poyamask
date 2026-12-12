@@ -59,7 +59,7 @@ const rows = [
 
 <template>
   <JourneyScene :ground="514" :beat="beat" :fade="fade" :captions="captions">
-    <PoyaIcon class="student" kind="int8" :phase="phase" :width="600" />
+    <PoyaIcon class="student" kind="int8" :phase="phase" :width="500" />
     <div class="student-name">
       <div :style="show(1 - snap)">{{ WEB_WEIGHT.beforeBits }}-bit student</div>
       <div :style="rise(snap)">Student with int{{ WEB_WEIGHT.bits }} weights</div>
@@ -103,8 +103,9 @@ const rows = [
 <style scoped>
 .student {
   position: absolute;
-  top: 94px;
-  left: 8px;
+  /* Five pixels per cell, with the hooves on the meadow at y = 514. */
+  top: 164px;
+  left: 58px;
 }
 .student-name, .speed {
   position: absolute;

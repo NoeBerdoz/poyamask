@@ -21,7 +21,8 @@ const spacing = computed(() => 456 - 100 * progress(1) - 68 * progress(2))
 const end = computed(() => 640 + spacing.value * (progress(0) + progress(1) + progress(2)) / 2)
 const width = computed(() => 452 - 122 * progress(0) - 42 * progress(1) - 36 * progress(2))
 const x = (i: number) => 1280 - end.value + spacing.value * i
-const browserWidth = computed(() => width.value - 30 * progress(0))
+// The inset occupies 140 of the frame's 160 units. Its grid settles at 4, 3, then 2 px per cell.
+const browserWidth = computed(() => (400 - 100 * progress(0) - 100 * progress(1)) * 160 / 140)
 const reveal = (i: number) => outCubic(part(beat.value, i + 0.23, i + 0.95))
 </script>
 
@@ -29,7 +30,8 @@ const reveal = (i: number) => outCubic(part(beat.value, i + 0.23, i + 0.95))
   <JourneyScene :ground="ground" :beat="beat" :fade="fade">
     <div v-for="(step, i) in steps" :key="step.kind" class="stop"
       :style="{ left: x(i) + 'px', ...show(reveal(i)) }">
-      <PoyaIcon class="cut" :kind="step.kind" :width="width" :phase="step.kind === 'int8' ? part(beat, i + 0.28, i + 1) : Math.sin(Math.PI * reveal(i))"
+      <PoyaIcon class="cut" :kind="step.kind" :width="step.kind === 'int8' ? 200 : width"
+        :phase="step.kind === 'int8' ? part(beat, i + 0.28, i + 1) : Math.sin(Math.PI * reveal(i))"
         :style="{ transform: `translate(-50%, 6.67%) scale(${0.55 + 0.45 * reveal(i)})` }" />
       <div class="map-label">
         <div class="eyebrow">Step {{ i + 1 }}</div>
@@ -44,7 +46,7 @@ const reveal = (i: number) => outCubic(part(beat.value, i + 0.23, i + 0.95))
         <PoyaIcon kind="browser" />
         <rect x="51" y="40" width="72" height="60" fill="var(--paper)" />
         <path :d="browserGrass" transform="scale(.5)" fill="var(--ink)" />
-        <PoyaIcon kind="int8" :width="140" x="15" y="2" :phase="1" />
+        <PoyaIcon kind="int8" :width="140" x="15" />
       </svg>
       <div class="map-label" :style="show(1 - part(beat, 0, 0.2))">
         <div class="verb">We train in the cloud. Your browser checks the text.</div>
