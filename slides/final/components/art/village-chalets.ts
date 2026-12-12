@@ -2,7 +2,8 @@
 // of the cover (band-data.ts, pb-chalet): low, wide roofs with shingles cut in two rows, a
 // heart under the ridge, rows of teardrops, balconies of heart-cut boards, four-pane windows
 // and a stone base with an arched door, as on the farms of a Poya. They take the place of the
-// band's five village houses (pb-gh0 to pb-gh4) in the scene ArrivalScene.vue draws.
+// band's five village houses (pb-gh0 to pb-gh4) in the scene ArrivalScene.vue draws; the
+// lesson slide's picture "home" (LessonPicture.vue) shows the alp chalet alone.
 // Units as on the band: a chalet stands on y = 0 with its middle at x = 0, y grows downward.
 // Every shape is a closed clockwise path (cow-shape.ts), so the shapes of one layer merge.
 // Each chalet is three layers: ink (the cut paper), holes (the paper seen through a cut) and
@@ -225,4 +226,10 @@ export function villageChalets(gy: number): string {
     fir('firH', 4990, gy, 0.85) +
     place(granary(), 5060, gy, 1)
   )
+}
+
+// One chalet alone, as SVG markup on the ground line gy, for a small picture
+const CHALETS = { farm, alpine, granary }
+export function chalet(kind: keyof typeof CHALETS, x: number, gy: number, k: number): string {
+  return place(CHALETS[kind](), x, gy, k)
 }
