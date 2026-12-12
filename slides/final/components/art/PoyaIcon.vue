@@ -3,22 +3,23 @@
 // <PoyaIcon kind="gate" :width="200" :phase="ch.open" />
 // The scene supplies phase (0 to 1). No clock here, so a still needs no setup.
 import { computed, useId } from 'vue'
+import Int8Calf from './Int8Calf.vue'
 import PaperCow from './PaperCow.vue'
 import { BAND } from './band-data'
 import { heart, PATCHES, type CowLook } from './cow-shape'
 import { meadow, pickSymbols } from './scene-bits'
 
-// Keep CalfScene's two animals. The same calf shrinks and reaches the browser.
+// Keep CalfScene's two animals, including the starting pose for quantization.
 const student: CowLook = { kind: 'calf', stance: 5, patches: PATCHES[1] }
 const herd = {
   teacher: { k: 1.4, look: { patches: PATCHES[0], bell: 1.8 } },
   calf: { k: 1.4 * 2.4 / 3.1, look: student },
-  int8: { k: .6, look: student },
 }
 
-type Kind = keyof typeof herd | 'data' | 'gpu' | 'training' | 'book' | 'gate' | 'ci' | 'release' | 'host' | 'browser' | 'alert'
-const props = withDefaults(defineProps<{ kind: Kind; width?: number; phase?: number }>(), { width: 160, phase: 0 })
-const v = computed(() => Math.max(0, Math.min(1, props.phase)))
+type Kind = keyof typeof herd | 'int8' | 'data' | 'gpu' | 'training' | 'book' | 'gate' | 'ci' | 'release' | 'host' | 'browser' | 'alert'
+const props = withDefaults(defineProps<{ kind: Kind; width?: number; phase?: number }>(), { width: 160 })
+// Without a phase, show the finished int8 calf. An explicit zero matches the student.
+const v = computed(() => Math.max(0, Math.min(1, props.phase ?? (props.kind === 'int8' ? 1 : 0))))
 
 // A slide and its preview can both have a gate or a browser.
 const id = useId()
@@ -29,8 +30,9 @@ const hinge = BAND.GATE_HINGE
 
 <template>
   <svg class="poya-icon" :width="width" :height="width * 0.75" viewBox="0 0 160 120" aria-hidden="true">
-    <PaperCow v-if="kind === 'teacher' || kind === 'calf' || kind === 'int8'"
+    <PaperCow v-if="kind === 'teacher' || kind === 'calf'"
       :look="herd[kind].look" :k="herd[kind].k" :x="80" :y="112" :head="-3 + 12 * v" :ring="v" />
+    <Int8Calf v-else-if="kind === 'int8'" :phase="v" :student="student" :k="herd.calf.k" />
 
     <!-- The hayloft holds a stack of data. The two braced doors slide apart. -->
     <g v-else-if="kind === 'data'">

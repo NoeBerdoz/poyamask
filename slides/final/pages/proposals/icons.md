@@ -33,7 +33,8 @@ const pipeline = [
   ['alert', 'Sentry alert'],
 ] as const
 const cuts = pickSymbols(['firA', 'firB', 'firE', 'bu'], 'sheet')
-const ground = meadow(0, 1280, 206, 11)
+// Keep the flowers clear of the small bell.
+const ground = meadow(0, 1020, 206, 11) + meadow(1020, 1280, 206, 17)
 </script>
 
 <div class="slidev-layout icon-sheet">
@@ -52,8 +53,8 @@ const ground = meadow(0, 1280, 206, 11)
   </svg>
   <header>
     <h1>Poya icons</h1>
-    <div class="mono">&lt;PoyaIcon kind="gate"<br>&nbsp; :width="160" /&gt;</div>
-    <p>Use equal widths to keep<br>the cows in proportion.</p>
+    <div class="mono">&lt;PoyaIcon kind="int8"<br>&nbsp; :phase="1" /&gt;</div>
+    <p>For int8, phase 0 is smooth.<br>Phase 1 gives stepped edges.</p>
   </header>
   <div v-for="(group, row) in [models, pipeline]" :key="row" :class="row === 0 ? 'sheet-herd' : 'sheet-pipeline'">
     <figure v-for="[kind, name] in group" :key="kind">
