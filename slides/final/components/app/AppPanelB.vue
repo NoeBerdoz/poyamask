@@ -2,8 +2,8 @@
 // The right column of demo slide B: the Masking and Pilot panel of our web app (web/index.html
 // #panel), drawn as an illustration of the real one. Text, in the app's words: the section
 // title, each value found in red with its placeholder and how it was found, "1 by the model /
-// 1 by rules", and the memory card of the Pilot, "Memory, this app", as the browser version
-// prints it (decimal MB since PR #213; the optional CPU card shows what it printed before). The masking-time chart and the round trip are
+// 1 by rules", and the memory card of the Pilot, "Model engine memory", as the browser version
+// prints it since PR #213 (the optional CPU card shows what it printed before). The masking-time chart and the round trip are
 // drawn as lines: the replay has no single-message time to show.
 // The CPU card is off by default (sim-b.ts, SHOW_CPU): the memory card then takes the whole row.
 // Pure display: AppDemoB.vue passes the state.
@@ -17,8 +17,8 @@ export type PanelViewB = {
   byModel: number
   byRule: number
   cpu: boolean
-  cpuCard: { fig: string; unit: string; cap: string[] }
-  memCard: { fig: string; unit: string; cap: string[] }
+  cpuCard: { label: string; fig: string; unit: string; cap: string[] }
+  memCard: { label: string; fig: string; unit: string; cap: string[] }
 }
 defineProps<{ v: PanelViewB }>()
 
@@ -73,7 +73,7 @@ const memLevel = (fig: string) => Number(fig) / (Math.max(2, Number(fig)) * 1.1)
       </div>
       <div class="pb-proc" :class="{ 'pb-one': !v.cpu }">
         <div v-if="v.cpu" class="pb-card" data-focus="cpu">
-          <div class="pb-ct">CPU, this app</div>
+          <div class="pb-ct">{{ v.cpuCard.label }}</div>
           <div class="pb-big"><span class="pb-fig">{{ v.cpuCard.fig }}</span><small>{{ v.cpuCard.unit }}</small></div>
           <svg class="pb-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
             <path class="pb-area" :d="flat(0).area" /><path class="pb-sline" :d="flat(0).line" />
@@ -81,7 +81,7 @@ const memLevel = (fig: string) => Number(fig) / (Math.max(2, Number(fig)) * 1.1)
           <div class="pb-cap"><span v-for="c in v.cpuCard.cap" :key="c">{{ c }}</span></div>
         </div>
         <div class="pb-card" data-focus="memory">
-          <div class="pb-ct">Memory, this app</div>
+          <div class="pb-ct">{{ v.memCard.label }}</div>
           <div class="pb-big"><span class="pb-fig">{{ v.memCard.fig }}</span><small>{{ v.memCard.unit }}</small></div>
           <svg class="pb-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
             <path class="pb-area" :d="flat(memLevel(v.memCard.fig)).area" /><path class="pb-sline" :d="flat(memLevel(v.memCard.fig)).line" />
@@ -288,7 +288,7 @@ const memLevel = (fig: string) => Number(fig) / (Math.max(2, Number(fig)) * 1.1)
 }
 .pb-cap {
   margin-top: 3px;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.3;
   color: var(--muted-2);
 }

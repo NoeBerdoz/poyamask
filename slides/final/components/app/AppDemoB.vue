@@ -1,20 +1,20 @@
 <script setup lang="ts">
-// Demo slide B: our web app (https://poyamask.web.app), simulated in a browser window.
-//   0  the app is open, the model stored in the browser; the Pilot shows the page's memory,
-//      measured by Chrome (no CPU card: a page has no honest CPU figure, PR #213)
-//   1  a prompt with a made-up name and AVS number is typed and sent; the app finds both on the
-//      device, the name by our model and the number by a rule
-//   2  the values become placeholders; the trail says what was sent: only this text
+// Demo slide B: our web app (https://poyamask.web.app), replayed in a browser window.
+//   0  the app at its address: it runs in desktop and mobile browsers
+//   1  a prompt with a made-up name and AVS number is typed and sent
+//   2  the app finds both on the device (the name by our model, the number by a rule) and
+//      replaces them with placeholders; only this text goes to the cloud AI
 //   3  the answer comes back with placeholders; the browser puts the real values back
-//   4  thumbs down: the app asks what went wrong, with its reasons; the comment is masked in the
+//   4  the Pilot: the model engine's memory, measured live
+//   5  thumbs down: the app asks what went wrong, with its reasons; the comment is masked in the
 //      browser before the preview, and the browser version says that it saves nothing
 // One ink frame follows the action from click to click, with a short label in plain words: the
 // only text on the slide that is not the app's own. It is measured on the page as it moves, so it
-// keeps hold of what it frames.
+// keeps hold of what it frames. It lives over the whole window, so it can reach the address bar.
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show the end of each click.
 // The page is laid out at 1031 x 411 and scaled to 1.1, as on the current demo slide.
-// Use: <AppDemoB /> in a page with clicks: 4; <AppDemoB :cpu="true" /> draws the old CPU card.
+// Use: <AppDemoB /> in a page with clicks: 5; <AppDemoB :cpu="true" /> draws the old CPU card.
 // Texts: ./sim.ts and ./sim-b.ts. Memory: data/web-memory.ts. The site: data/web.ts.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
@@ -36,36 +36,37 @@ const REST: Channels = {
 }
 function target(n: number): Channels {
   const c = { ...REST }
-  if (n >= 1) Object.assign(c, { typed: 1, sent: 1, stage: 1, scan: 1, found: 1, trail: 1, focus: 1 })
-  if (n >= 2) Object.assign(c, { stage: 3, mask: 1, bot: 1, asSent: 1, trail: 3, focus: 2 })
+  if (n >= 1) Object.assign(c, { typed: 1, sent: 1, stage: 1, scan: 1, focus: 1 })
+  if (n >= 2) Object.assign(c, { found: 1, stage: 3, mask: 1, bot: 1, asSent: 1, trail: 3, focus: 2 })
   if (n >= 3) Object.assign(c, { stage: 0, answer: 1, restore: 1, asSent: 0, trail: 4, actions: 1, focus: 3 })
-  if (n >= 4) Object.assign(c, { down: 1, fb: 1, pick: 1, ctyped: 1, prev: 1, scroll: 1, focus: 4 })
+  if (n >= 4) Object.assign(c, { focus: 4 })
+  if (n >= 5) Object.assign(c, { down: 1, fb: 1, pick: 1, ctyped: 1, prev: 1, scroll: 1, focus: 5 })
   return c
 }
 const at = (k: string, to: number, start: number, dur = 0, ease = linear): Seg => ({ k, to, at: start, dur, ease })
 const beats: Record<number, Seg[]> = {
-  // Type, Send, find: the first letter appears at once; the frame moves to the Masking panel
+  // Type and send: the first letter appears at once; the frame follows the message
   1: [
     at('typed', 1, 0, 1000),
     at('spress', 1, 1000, 80),
     at('spress', 0, 1100, 240),
     at('sent', 1, 1080, 460, linear),
     at('stage', 1, 1080),
-    at('scan', 1, 1180, 560, inOutCubic),
-    at('found', 1, 1640, 450),
-    at('trail', 1, 1700, 300, outCubic),
-    at('focus', 1, 1640, 560, inOutCubic),
+    at('focus', 1, 1080, 560, inOutCubic),
+    at('scan', 1, 1300, 560, inOutCubic),
   ],
-  // Replace and send: the values fold into their placeholders, the trail reaches "Sent"
+  // Find, then replace and send: red values, the Masking panel, then the placeholders
   2: [
-    at('stage', 2, 0),
-    at('mask', 1, 0, 760),
+    at('found', 1, 0, 450),
     at('focus', 2, 0, 520, inOutCubic),
-    at('trail', 2, 260, 260, outCubic),
-    at('asSent', 1, 420, 380, inOutCubic),
-    at('trail', 3, 760, 260, outCubic),
-    at('stage', 3, 820),
-    at('bot', 1, 820, 420, inOutCubic),
+    at('trail', 1, 200, 300, outCubic),
+    at('stage', 2, 700),
+    at('mask', 1, 700, 760),
+    at('trail', 2, 950, 260, outCubic),
+    at('asSent', 1, 1100, 380, inOutCubic),
+    at('trail', 3, 1450, 260, outCubic),
+    at('stage', 3, 1500),
+    at('bot', 1, 1500, 420, inOutCubic),
   ],
   // The answer: placeholders first, then the real values come back in the browser
   3: [
@@ -78,12 +79,14 @@ const beats: Record<number, Seg[]> = {
     at('stage', 0, 1600),
     at('actions', 1, 1500, 300, outCubic),
   ],
+  // The Pilot: the frame moves to the memory card
+  4: [at('focus', 4, 0, 560, inOutCubic)],
   // Thumbs down: the form opens, a reason is ticked, the comment is typed and masked
-  4: [
+  5: [
     at('down', 1, 0, 260, linear),
     at('fb', 1, 120, 520, inOutCubic),
     at('scroll', 1, 120, 560, inOutCubic),
-    at('focus', 4, 160, 560, inOutCubic),
+    at('focus', 5, 160, 560, inOutCubic),
     at('pick', 1, 700, 260, linear),
     at('ctyped', 1, 900, 800, linear),
     at('prev', 1, 1800, 320, outCubic),
@@ -148,22 +151,22 @@ const panel = computed(() => ({
 
 // ---------- the frame that follows the action ----------
 
-// Where the frame goes at each click, and its label: on the frame's top or bottom edge, at its
-// left or right end, where it hides nothing the room must read. Click 3 has no label: the app's
-// own line, "Values put back on this device", is inside the frame.
-type Tab = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+// Where the frame goes at each click, and its label: on the frame's edge, where it hides nothing
+// the room must read. A target is a data-focus name in the app, or a selector (the address field
+// of the browser bar). Click 3 has no label: the app's own line, "Values put back on this
+// device", is inside the frame.
+type Tab = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'side-right'
 type Stop = { on: string[]; label: string; tab: Tab }
 const STOPS: Stop[] = [
-  { on: ['cpu', 'memory'], label: 'Measured live by Chrome', tab: 'top-right' },
-  { on: ['masking'], label: 'Found on this device', tab: 'bottom-left' },
-  { on: ['bubble', 'trail'], label: 'Only this text is sent', tab: 'top-right' },
+  { on: ['.br-address'], label: 'Our app, in desktop and mobile browsers', tab: 'side-right' },
+  { on: ['bubble'], label: 'A made-up name and AVS number', tab: 'top-right' },
+  { on: ['masking'], label: 'Found and masked on this device', tab: 'bottom-left' },
   { on: ['who', 'answer'], label: '', tab: 'top-right' },
+  { on: ['memory'], label: 'Measured live', tab: 'top-left' },
   { on: ['feedback'], label: 'Comment masked here, not saved', tab: 'top-right' },
 ]
-const PAD = 6
-const W = 1031
-const H = 411
-const EDGE = 3 // the frame stays inside the page, so the window never cuts it
+const PAD = 7 // the frame's distance from what it frames, in slide pixels
+const INSET = 3 // a frame on the page stays this far inside the window's page area
 
 const root = ref<HTMLElement | null>(null)
 type Box = { x: number; y: number; w: number; h: number }
@@ -172,25 +175,32 @@ function boxOf(names: string[]): Box | null {
   if (!el) return null
   const r0 = el.getBoundingClientRect()
   if (!r0.width) return null
-  const k = W / r0.width
+  const k = el.offsetWidth / r0.width // screen pixels to slide pixels
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  let lim: DOMRect | null = null
   for (const name of names) {
-    const node = el.querySelector(`[data-focus="${name}"]`)
+    const node = el.querySelector(name.startsWith('.') ? name : `[data-focus="${name}"]`)
     if (!node) continue
     const r = node.getBoundingClientRect()
     // what sits in a scrolled column is framed only where it shows
     const clip = node.closest('[data-clip]')?.getBoundingClientRect()
-    const top = clip ? Math.max(r.top, clip.top + PAD + 1) : r.top
-    const bottom = clip ? Math.min(r.bottom, clip.bottom - PAD - 1) : r.bottom
+    const pad = PAD / k
+    const top = clip ? Math.max(r.top, clip.top + pad + 1) : r.top
+    const bottom = clip ? Math.min(r.bottom, clip.bottom - pad - 1) : r.bottom
     x0 = Math.min(x0, (r.left - r0.left) * k)
     y0 = Math.min(y0, (top - r0.top) * k)
     x1 = Math.max(x1, (r.right - r0.left) * k)
     y1 = Math.max(y1, (bottom - r0.top) * k)
+    lim = node.closest('.br-view')?.getBoundingClientRect() ?? lim
   }
   if (x0 === Infinity) return null
-  const x = Math.max(EDGE, x0 - PAD)
-  const y = Math.max(EDGE, y0 - PAD)
-  return { x, y, w: Math.min(W - EDGE, x1 + PAD) - x, h: Math.min(H - EDGE, y1 + PAD) - y }
+  // a frame on the page stays inside the page area, under the browser bar
+  const L = lim
+    ? { x0: (lim.left - r0.left) * k + INSET, y0: (lim.top - r0.top) * k + INSET, x1: (lim.right - r0.left) * k - INSET, y1: (lim.bottom - r0.top) * k - INSET }
+    : { x0: 0, y0: 0, x1: Infinity, y1: Infinity }
+  const x = Math.max(L.x0, x0 - PAD)
+  const y = Math.max(L.y0, y0 - PAD)
+  return { x, y, w: Math.min(L.x1, x1 + PAD) - x, h: Math.min(L.y1, y1 + PAD) - y }
 }
 const frame = ref<{ box: Box; label: string; tab: Tab; o: number } | null>(null)
 let raf = 0
@@ -224,45 +234,24 @@ const frameStyle = computed(() => {
 </script>
 
 <template>
-  <div class="bd-demo" :style="{ opacity: fade }">
+  <div ref="root" class="bd-demo" :style="{ opacity: fade }">
     <AppBrowser :host="SITE.host" :w="1031" :h="411" :scale="1.1">
-      <template #bar>
-        <span class="bd-sim"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.8v8.4L10 6z" /></svg>Simulated replay</span>
-      </template>
-      <div ref="root" class="bd-app">
+      <div class="bd-app">
         <AppSide />
         <AppChatB :v="chat" />
         <AppPanelB :v="panel" />
-        <div v-if="frame" class="bd-frame" :style="frameStyle" aria-hidden="true">
-          <span v-if="frame.label" class="bd-tab" :class="frame.tab.split('-').map((c) => 'bd-' + c)" :style="{ opacity: frame.o }">{{ frame.label }}</span>
-        </div>
       </div>
     </AppBrowser>
+    <div v-if="frame" class="bd-frame" :style="frameStyle" aria-hidden="true">
+      <span v-if="frame.label" class="bd-tab" :class="frame.tab.split('-').map((c) => 'bd-' + c)" :style="{ opacity: frame.o }">{{ frame.label }}</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .bd-demo {
+  position: relative;
   margin-top: 18px;
-}
-.bd-sim {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 15px 0 12px;
-  border: 1.5px solid var(--ink);
-  border-radius: 16px;
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.bd-sim svg {
-  width: 12px;
-  height: 12px;
-  fill: var(--ink);
 }
 .bd-app {
   position: absolute;
@@ -292,11 +281,11 @@ const frameStyle = computed(() => {
   position: absolute;
   display: inline-flex;
   align-items: center;
-  height: 27px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 12px;
   background: var(--ink);
   color: var(--paper);
-  font-size: 16.5px;
+  font-size: 18px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -312,9 +301,18 @@ const frameStyle = computed(() => {
   border-radius: 0 0 7px 7px;
 }
 .bd-left {
-  left: 12px;
+  left: 13px;
 }
 .bd-right {
-  right: 12px;
+  right: 13px;
+}
+/* beside the frame, centred on it: for the address field, whose right side is free */
+.bd-side.bd-right {
+  right: auto;
+  left: 100%;
+  top: 50%;
+  margin-left: -2px;
+  transform: translateY(-50%);
+  border-radius: 0 7px 7px 0;
 }
 </style>

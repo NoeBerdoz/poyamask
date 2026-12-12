@@ -38,18 +38,26 @@ export const REASONS = [
 ]
 export const REASON_PICKED = 2
 
-// The comment the user types, with the name already known in this conversation. The page masks
-// it in the browser before it shows the preview (browser-api.js, feedbackPreview: the known values
-// are searched again, so the name gets its earlier placeholder).
-export const COMMENT: Part[] = [{ t: 'The letter forgets the date for ' }, { v: PERSON }, { t: '.' }]
+// The comment the user types. The answer printed the AVS number in the letter, so the user asks to
+// leave it out, and types the number to say which one: that is why the app masks a comment. The
+// page masks it in the browser before it shows the preview (browser-api.js, feedbackPreview: the
+// values known in this conversation are searched again, so the number gets its earlier
+// placeholder; the AVS rule finds it too).
+export const COMMENT: Part[] = [{ t: 'Do not put ' }, { v: AVS }, { t: ' in the letter.' }]
 export const COMMENT_TEXT = COMMENT.map((p) => p.t ?? p.v!.text).join('')
 // The browser version's line above the preview (browser-api.js, the last lines)
 export const PRIVACY = 'Your comment is pseudonymized here. The browser version does not save feedback. It would read:'
 
-// The Pilot panel: memory as the app prints it for a page (PR #213: decimal MB, one decimal). The
-// app's caption is "Latest estimate for this page", a middle dot, "chart shows the last 30 s";
-// the slide sets it on two lines, without the dot (keyboard characters only).
-export const MEMORY = { fig: memoryMb(WEB_MEMORY.bytes), unit: 'MB', cap: ['Latest estimate for this page', 'chart shows the last 30 s'] }
+// The Pilot panel: the memory card as the web app prints it since PR #213 (data/web-memory.ts).
+// The app's caption is "Current WebAssembly allocation, including unused space", a middle dot,
+// "chart shows the last 30 s"; the slide sets it on two lines, without the dot (keyboard
+// characters only).
+export const MEMORY = {
+  label: WEB_MEMORY.label,
+  fig: memoryMb(WEB_MEMORY.bytes),
+  unit: 'MB',
+  cap: ['Current WebAssembly allocation, including unused space', 'chart shows the last 30 s'],
+}
 // The CPU card as the app drew it in a browser before PR #213 (only with SHOW_CPU)
-export const CPU = { fig: '-', unit: '%', cap: ['not available here'] }
+export const CPU = { label: 'CPU, this app', fig: '-', unit: '%', cap: ['not available here'] }
 
