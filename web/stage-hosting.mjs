@@ -62,7 +62,7 @@ const staged = await mkdtemp(join(dirname(output), '.hosting-'));
 const unpacked = await mkdtemp(join(dirname(output), '.archive-'));
 const assets = [
   'worker.js',
-  'src/engine.js', 'src/model.js', 'src/pyre.js', 'src/rules.js', 'src/shell.js', 'src/unicode.js',
+  'src/engine.js', 'src/model.js', 'src/ort-wasm.js', 'src/pyre.js', 'src/rules.js', 'src/shell.js', 'src/unicode.js',
   'node_modules/@huggingface/tokenizers/dist/tokenizers.min.mjs',
   'node_modules/onnxruntime-web/dist/ort.wasm.min.mjs',
   'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',

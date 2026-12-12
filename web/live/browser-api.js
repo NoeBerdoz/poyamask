@@ -51,10 +51,12 @@ function call(type, payload = {}) {
       const waiting = pending.get(data.id);
       if (!waiting) return;
       pending.delete(data.id);
+      model.wasmBytes = data.wasmBytes ?? null;
       if (data.type === 'error') waiting.reject(data);
       else waiting.resolve(data.result);
     };
     worker.onerror = () => {
+      model.wasmBytes = null;
       for (const waiting of pending.values()) waiting.reject({ message: 'The detection worker stopped.' });
       pending.clear();
     };
@@ -70,6 +72,7 @@ const model = {
   state: 'needs-install', // or 'loading', 'ready'
   loadingSince: null,
   loadSeconds: null,
+  wasmBytes: null,
   installing: false,
   progress: null, // InstallProgress of model_delivery.py
   outcome: null, // { tone, message } of the last install or load
@@ -288,23 +291,10 @@ function maskingStats() {
   };
 }
 
-// The browser has no CPU figure for a page. Chrome measures the memory of a cross-origin
-// isolated page, workers included; the figure is refreshed in the background.
-let memoryBytes = null;
-async function measureMemory() {
-  if (!crossOriginIsolated || !performance.measureUserAgentSpecificMemory) return;
-  try {
-    memoryBytes = (await performance.measureUserAgentSpecificMemory()).bytes;
-  } catch {
-    memoryBytes = null;
-  }
-  setTimeout(measureMemory, 5000);
-}
-measureMemory();
-
 function metrics() {
   const phase = model.state === 'loading' ? 'loading' : session.phase;
-  return json({ cpu_percent: null, rss_bytes: memoryBytes, total_bytes: null, phase, masking: maskingStats() });
+  const wasm_bytes = model.state === 'ready' ? model.wasmBytes : null;
+  return json({ cpu_percent: null, rss_bytes: null, total_bytes: null, wasm_bytes, phase, masking: maskingStats() });
 }
 
 // ---------- conversations: chat.Conversations ----------
@@ -705,6 +695,8 @@ const say = (selector, text) => {
   if (node) node.textContent = text;
 };
 say('#histLabel', 'Conversations in this tab');
+say('#panelLabel', 'Masking & stats');
+say('#ramCard .ct', 'Model engine memory');
 // The page runs on any device, a phone too: the values stay on "this device", not "this laptop".
 // app.js reads data-place for the texts it writes itself.
 document.documentElement.dataset.place = 'this device';
