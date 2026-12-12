@@ -1,43 +1,50 @@
 <script setup lang="ts">
-// The model's road, from the published model to your browser, as one long paper cut that
-// the camera follows. A herder marks each step a person starts; from the publish workflow
-// on, the model goes on alone. One idea per click:
+// The model's road, from the published model to your browser, as one long paper cut that the
+// camera follows. The tools are named large, each with its role in a few words; the drawings
+// stay small. A herder marks each step a person starts; from the release workflow on, the model
+// goes on alone. One idea per click:
 //   0  the published model (almost all black, no bell) waits by the granary, where DVC keeps
-//      every version of each data file: the granary's doors open on its bales, and a bale
-//      waits on the hay cable that runs to the graphics card
-//   1  a herder comes to the card and starts the job: a bale of data rides the cable into the
-//      card, the cow walks behind the card (Vertex AI), the fans turn and it comes out
-//      fine-tuned, with its patches and its bell: our teacher; the ledger (MLflow) writes the
-//      run; the cost of the project on Google Cloud hangs over the card
-//   2  a second job: another bale, the fans turn again, the student calf steps out of the
-//      card, and the teacher turns to it (distillation)
-//   3  the camera moves on: a second herder starts the publish workflow (GitHub Actions); the
-//      calf stands in the workshop's doorway and becomes the int8 student
+//      every version of each data file; a bale of data waits on the cable to the graphics card
+//   1  a herder starts the job: a bale rides into the card, the cow walks behind the card
+//      (Vertex AI) and comes out as our teacher, facing on; the run is logged in MLflow; the
+//      cost of the project on Google Cloud hangs over the card
+//   2  a second job: another bale, the fans turn, the student calf comes out of the card, walks
+//      in front of the teacher to its right and turns to face it; the teacher nods, the calf
+//      hops (distillation); the student's run is logged in MLflow too
+//   3  the camera moves on: a second herder starts the release workflow (GitHub Actions); its
+//      steps tick, the calf becomes the int8 student as "Quantize to int8" ticks
 //   4  the calf queues at the gate; another student waits there, sent to test the gate (the
 //      control student, an int8 file too); the card of the four checks comes in
 //   5  the checks fill for that student: one red cross, refused; it turns red and turns back
 //      (the web gate's real refusal, run 48360099580: data/gate.ts WEB_REFUSAL)
-//   6  our student steps up: four ticks, the gate swings open, it walks through, and MLflow
-//      registers a new version (run 48298624542: WEB_DUEL)
-//   7  the village: the calf goes into the site (Firebase), you click Install, the model's
-//      files travel by cable to your browser, each file is checked, the model is ready
-// Words and numbers come in as props from the page. The one red is the refusal (click 5).
+//   6  our student steps up: four ticks, the verdict in green, the gate swings open, it walks
+//      through, and MLflow registers it as the new champion (run 48298624542: WEB_DUEL)
+//   7  the release publishes the model files to Firebase Hosting; you click Install in your
+//      browser, the files come down, each file's hash is checked, the model is ready
+// Words and numbers come in as props from the page. Red is the refusal (click 5); the pass of
+// click 6 is the one green, for the verdict only.
 import { computed, useId } from 'vue'
+import AppBrowser from '../app/AppBrowser.vue'
 import BaseCow from '../art/BaseCow.vue'
 import GpuCard from '../art/GpuCard.vue'
 import PoyaIcon from '../art/PoyaIcon.vue'
 import { meadow, pickSymbols } from '../art/scene-bits'
 import { useBeats, inOutCubic, linear, outCubic, type Channels, type Seg } from '../lib/beats'
-import { GATE_HINGE, GRANARY, GRANARY_INSIDE, LEDGER, SHOP, SHOP_INSIDE, TROLLEY, alps, browserFrame, cogPath, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
+import { GATE_HINGE, GRANARY, GRANARY_INSIDE, alps, fence, gateLeafShapes, leafShapes, pulley, rrect, swing } from './poya-kit'
 
 // Pans and walks: in-out, with a little speed from the first frame, so a click shows at once.
 const glide = (t: number) => 0.2 * t + 0.8 * inOutCubic(t)
 
+type Tool = { name: string; role: string }
 type Label = { eyebrow: string; text: string }
 const props = defineProps<{
   captions: string[] // one line per click, 0 to 7, under the headline
-  stations: { data: Label; training: Label; mlflow: Label; release: Label; gate: Label; site: Label; browser: Label }
-  who: { published: Label; teacher: Label; student: Label; int8: Label; other: Label; refused: Label; shop: string }
+  stations: { training: Tool; gate: Tool; browser: Tool }
+  dvc: Tool & { holds: string }
+  mlflow: Tool & { experiment: string; runs: string[]; logged: string }
+  actions: Tool & { workflow: string; steps: string[]; waiting: string }
+  hosting: Tool & { from: string; files: { name: string; size: string }[] }
+  who: { published: Label; teacher: Label; student: Label; int8: Label; other: Label; refused: Label }
   person: { train: string; train2: string; release: string }
   cost: { title: string; total: string; parts: string }
   checks: { title: string; chip: string; rows: string[]; refused: string; passed: string; registry: string; nothing: string }
@@ -45,43 +52,35 @@ const props = defineProps<{
 }>()
 
 // ---------- the world: one long paper cut, the camera moves along it ----------
-const GY = 590 // the ground line, in slide px
-const WORLD_W = 4500
-const K = 2.2 // the cows and the herders, px per drawing unit
-const CALF_W = 300 // PoyaIcon box for the calves: 3 px per square of the int8 calf
+const GY = 560 // the ground line, in slide px
+const WORLD_W = 4400
+const K = 1.6 // the cows and the herders, px per drawing unit
+const CALF_W = 200 // PoyaIcon box for the calves: 2 px per square of the int8 calf
+const GRS = 0.62 // the granary
+const GS = 0.7 // the graphics card
+const GATE_S = 1 // the band's gate, px per band unit
 const X = {
-  granary: 50, // left edge
-  herderA: 690,
-  gpu: 760, // left edge (500 wide)
-  ledger: 1730,
-  herderB: 2402,
-  shop: 2030, // left edge (340 wide)
-  gate: 2950, // middle
-  chalet: 3780, // middle
-  browser: 4040, // left edge
+  granary: 60, // left edge (300 x GRS wide)
+  herderA: 520,
+  gpu: 590, // left edge (about 494 x GS wide)
+  mlflow: 1330, // left edge of the MLflow panel
+  herderB: 1790,
+  actions: 2110, // left edge of the GitHub Actions panel
+  gate: 2770, // middle
+  hosting: 3230, // left edge of the Firebase Hosting panel
+  browser: 3690, // left edge of the browser window
 }
-const DOOR = X.shop + (SHOP.DOOR.x0 + SHOP.DOOR.x1) / 2
-const AT = { base: 520, teacher: 1610, calfOut: 1330, queue: 2520, other: 2720, otherBack: 2720, gateStop: 2790, through: 3230, inSite: 3780 }
-const GATE_S = 1.35 // the band's gate, px per band unit
-const CHALET_S = 2.1
-const SYMBOLS = pickSymbols(['manStop', 'manStand', 'manLead', 'manDrive', 'firA', 'firB', 'firC', 'firD', 'firE', 'firF', 'gate', 'gh0', 'treeL', 'chalet', 'houseA'], 'm3')
+const GPU_W = 494 * GS
+const GPU_MID = X.gpu + GPU_W / 2
+const AT = { base: 400, teacher: 1060, calfOut: 1300, shop: 2330, queue: 2400, other: 2575, otherGone: 2400, gateStop: 2690, through: 2960, inSite: 3170 }
+const SYMBOLS = pickSymbols(['manStop', 'manStand', 'firA', 'firC', 'firE', 'firF', 'gate'], 'm3')
 const GROUND = meadow(-100, WORLD_W + 100, GY, 31)
 const FIRS = [
-  { n: 'firF', x: 6, k: 1.25 }, { n: 'firE', x: 30, k: 1.1 },
-  { n: 'firA', x: 2398, k: 1.3 }, { n: 'firC', x: 2420, k: 1 },
-  { n: 'firF', x: 3360, k: 1.2 }, { n: 'firE', x: 3384, k: 1.0 }, { n: 'firC', x: 3402, k: 0.9 },
-  { n: 'firD', x: 3990, k: 1.0 }, { n: 'firE', x: 4006, k: 0.8 },
-  { n: 'firD', x: 4482, k: 1.15 }, { n: 'firE', x: 4462, k: 0.9 },
+  { n: 'firF', x: 8, k: 0.95 }, { n: 'firE', x: 30, k: 0.8 },
+  { n: 'firA', x: 1640, k: 0.95 }, { n: 'firC', x: 1662, k: 0.75 },
+  { n: 'firF', x: 3080, k: 0.9 }, { n: 'firE', x: 3100, k: 0.75 },
 ]
-const FENCES = [{ x0: 2436, x1: 2806 }]
-// far away on the hill: small houses and firs, cut small, so the village has depth
-const BACK = pickSymbols(['houseA', 'houseB', 'firB', 'firE'], 'm3b')
-const HILL = (() => {
-  let d = `M${3120} ${GY}`
-  for (let x = 3120; x <= WORLD_W + 40; x += 20) d += `L${x} ${(GY - 52 - 18 * Math.sin((x - 3120) / 260) - 6 * Math.sin(x / 47)).toFixed(1)}`
-  return d + `L${WORLD_W + 40} ${GY}Z`
-})()
-const hillY = (x: number) => GY - 52 - 18 * Math.sin((x - 3120) / 260) - 6 * Math.sin(x / 47)
+const FENCES = [{ x0: 2330, x1: 2700 }]
 
 // the Alps behind it all, drifting slower than the camera
 const PARA = 0.3
@@ -91,29 +90,12 @@ const ALPS = alps(-120, ALPS_W, [150, 480, 820, 1180, 1520, 1900], 29)
 // the granary's door leaves and the gate's leaf, swung in perspective
 const GRAN_LEAF = leafShapes(47, GRANARY.DOOR.y1, GRANARY.DOOR.y0)
 const GATE_LEAF = gateLeafShapes()
-const WHEEL = cogPath(30)
-const FRAME = browserFrame(420, 336)
 const PULLEY = pulley(12)
-// the cable: from the round window of the chalet to the pulley over the browser's frame
-const MAST = { x: 30, h: 34 } // the mast on the browser's frame that holds the cable's end
-const CABLE = { a: [X.chalet, GY - 87.5 * CHALET_S] as [number, number], b: [X.browser + MAST.x, GY - FRAME.H - MAST.h] as [number, number], sag: 40 }
-const cableAt = (t: number): [number, number] => {
-  const [ax, ay] = CABLE.a, [bx, by] = CABLE.b
-  return [ax + (bx - ax) * t, ay + (by - ay) * t + CABLE.sag * 4 * t * (1 - t)]
-}
-const CABLE_D = (() => {
-  let d = ''
-  for (let i = 0; i <= 24; i++) {
-    const [x, y] = cableAt(i / 24)
-    d += `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`
-  }
-  return d
-})()
 
 // The hay cable: from the granary's gable to the bracket of the graphics card; a bale of data
 // rides it into each training job (bale: 0 waiting at the granary, 1 after the first job, 2
 // after the second).
-const HAY = { a: [X.granary + 166, GY - 294] as [number, number], b: [X.gpu - 4, GY - 256] as [number, number], sag: 10 }
+const HAY = { a: [X.granary + 166 * GRS, GY - 294 * GRS] as [number, number], b: [X.gpu - 3, GY - 256 * GS] as [number, number], sag: 8 }
 const hayAt = (t: number): [number, number] => {
   const [ax, ay] = HAY.a, [bx, by] = HAY.b
   return [ax + (bx - ax) * t, ay + (by - ay) * t + HAY.sag * 4 * t * (1 - t)]
@@ -127,8 +109,8 @@ const HAY_D = (() => {
   return d
 })()
 const BALE = (() => {
-  let ink = circle2(-6, -2, 4) + circle2(6, -2, 4) + 'M-1 1h2v12h-2Z' + rrect(-17, 12, 34, 24, 5)
-  let holes = 'M-9 17h8v1.2h-8ZM2 22h9v1.2h-9ZM-11 28h8v1.2h-8ZM4 30h7v1.2h-7Z' + 'M-1.1 12h2.2v24h-2.2Z'
+  const ink = circle2(-6, -2, 4) + circle2(6, -2, 4) + 'M-1 1h2v12h-2Z' + rrect(-17, 12, 34, 24, 5)
+  const holes = 'M-9 17h8v1.2h-8ZM2 22h9v1.2h-9ZM-11 28h8v1.2h-8ZM4 30h7v1.2h-7Z' + 'M-1.1 12h2.2v24h-2.2Z'
   return { ink, holes }
 })()
 function circle2(x: number, y: number, r: number) {
@@ -136,24 +118,24 @@ function circle2(x: number, y: number, r: number) {
 }
 
 // ---------- states ----------
-const CAM = [0, 640, 640, 1300, 2405, 2405, 2405, 3220]
+const CAM = [0, 480, 480, 1640, 2260, 2260, 2260, 3110]
 function target(n: number): Channels {
   const c: Channels = {
     cam: CAM[n], hay: 1,
-    cx: AT.base, head: 0, ring: 0, face: 1, fan: 0, heat: 0, hA: 0, hAo: 0, book: 0, cost: 0, bale: 0,
-    so: 0, sx: X.gpu + 250, ph: 0,
-    hB: 0, hBo: 1, shop: 0,
+    cx: AT.base, nod: 0, ring: 0, fan: 0, heat: 0, hA: 0, hAo: 0, cost: 0, bale: 0, mlf: 0, log1: 0, log2: 0,
+    so: 0, sx: X.gpu + GPU_W / 2, sface: 1, hop: 0, ph: 0,
+    hB: 0, hBo: 1, act: 0, a0: 0, a1: 0,
     card: 0, judge: 0, r0: 0, r1: 0, r2: 0, r3: 0, no: 0, yes: 0, gate: 0, reg: 0,
     xo: 0, xx: AT.other, xred: 0, xface: 1,
-    site: 0, curs: 0, cab: 0, prog: 0, check: 0, ready: 0,
+    host: 0, files: 0, curs: 0, prog: 0, check: 0, ready: 0,
   }
-  if (n >= 1) Object.assign(c, { cx: AT.teacher, ring: 1, fan: 2, hA: 1, hAo: 1, book: 1, cost: 1, bale: 1 })
-  if (n >= 2) Object.assign(c, { fan: 4, so: 1, sx: AT.calfOut, face: -1, book: 2, head: 6, bale: 2 })
-  if (n >= 3) Object.assign(c, { hA: 0, sx: DOOR, ph: 1, shop: 2, hB: 1, head: 0 })
+  if (n >= 1) Object.assign(c, { cx: AT.teacher, ring: 1, fan: 2, hA: 1, hAo: 1, cost: 1, bale: 1, mlf: 1, log1: 1 })
+  if (n >= 2) Object.assign(c, { fan: 4, so: 1, sx: AT.calfOut, sface: -1, bale: 2, log2: 1, nod: 1, hop: 1 })
+  if (n >= 3) Object.assign(c, { hA: 0, sx: AT.shop, sface: 1, ph: 1, hB: 1, act: 1, a0: 1, a1: 1 })
   if (n >= 4) Object.assign(c, { sx: AT.queue, card: 1, hB: 0, hBo: 0, xo: 1 })
-  if (n >= 5) Object.assign(c, { judge: 1, r0: 1, r1: 1, r2: 1, r3: 1, no: 1, xred: 1, xface: -1, xx: AT.otherBack })
-  if (n >= 6) Object.assign(c, { judge: 2, no: 0, yes: 1, gate: 1, sx: AT.through, reg: 1, xo: 0, xx: 2520 })
-  if (n >= 7) Object.assign(c, { sx: AT.inSite, so: 0, card: 0, site: 1, curs: 1, cab: 1, prog: 1, check: 1, ready: 1 })
+  if (n >= 5) Object.assign(c, { judge: 1, r0: 1, r1: 1, r2: 1, r3: 1, no: 1, xred: 1, xface: -1 })
+  if (n >= 6) Object.assign(c, { judge: 2, no: 0, yes: 1, gate: 1, sx: AT.through, reg: 1, xo: 0, xx: AT.otherGone })
+  if (n >= 7) Object.assign(c, { sx: AT.inSite, so: 0, card: 0, host: 1, files: 1, curs: 1, prog: 1, check: 1, ready: 1 })
   return c
 }
 const tickRows = (at: number, step: number): Seg[] => ['r0', 'r1', 'r2', 'r3'].map((k, i) => ({ k, to: 1, at: at + i * step, dur: step, ease: linear }))
@@ -162,34 +144,37 @@ const beats: Record<number, Seg[]> = {
     { k: 'hA', to: 1, at: 0, dur: 120, ease: linear },
     { k: 'hAo', to: 1, at: 0, dur: 260, ease: linear },
     { k: 'bale', to: 1, at: 0, dur: 1100, ease: inOutCubic },
-    { k: 'cam', to: CAM[1], at: 0, dur: 2000, ease: glide },
-    { k: 'cx', to: AT.teacher, at: 60, dur: 2380, ease: glide },
-    { k: 'fan', to: 2, at: 0, dur: 2450, ease: linear },
-    { k: 'heat', to: 1, at: 200, dur: 2200, ease: linear },
-    { k: 'book', to: 1, at: 1700, dur: 700, ease: inOutCubic },
-    { k: 'ring', to: 1, at: 2000, dur: 600, ease: linear },
-    { k: 'cost', to: 1, at: 1900, dur: 500, ease: outCubic },
+    { k: 'cam', to: CAM[1], at: 0, dur: 1600, ease: glide },
+    { k: 'cx', to: AT.teacher, at: 60, dur: 2100, ease: glide },
+    { k: 'fan', to: 2, at: 0, dur: 2200, ease: linear },
+    { k: 'heat', to: 1, at: 200, dur: 1900, ease: linear },
+    { k: 'ring', to: 1, at: 1800, dur: 600, ease: linear },
+    { k: 'cost', to: 1, at: 1700, dur: 500, ease: outCubic },
+    { k: 'mlf', to: 1, at: 1500, dur: 400, ease: linear },
+    { k: 'log1', to: 1, at: 1900, dur: 900, ease: linear },
   ],
   2: [
-    { k: 'cam', to: CAM[2], at: 0, dur: 900, ease: glide },
     { k: 'bale', to: 2, at: 0, dur: 1000, ease: inOutCubic },
-    { k: 'face', to: -1, at: 0, dur: 500, ease: inOutCubic },
-    { k: 'fan', to: 4, at: 0, dur: 1900, ease: linear },
+    { k: 'fan', to: 4, at: 0, dur: 1700, ease: linear },
     { k: 'heat', to: 0, at: 0, dur: 1, ease: linear },
-    { k: 'heat', to: 1, at: 1, dur: 1800, ease: linear },
+    { k: 'heat', to: 1, at: 1, dur: 1600, ease: linear },
     { k: 'so', to: 1, at: 0, dur: 1, ease: linear },
-    { k: 'sx', to: AT.calfOut, at: 300, dur: 1300, ease: glide },
-    { k: 'head', to: 6, at: 900, dur: 600, ease: inOutCubic },
-    { k: 'book', to: 2, at: 1500, dur: 700, ease: inOutCubic },
+    { k: 'sx', to: AT.calfOut, at: 250, dur: 1350, ease: glide },
+    { k: 'log2', to: 1, at: 1300, dur: 900, ease: linear },
+    { k: 'sface', to: -1, at: 1650, dur: 350, ease: inOutCubic },
+    { k: 'nod', to: 1, at: 2000, dur: 1100, ease: linear },
+    { k: 'hop', to: 1, at: 2150, dur: 900, ease: linear },
   ],
   3: [
     { k: 'cam', to: CAM[3], at: 0, dur: 1300, ease: glide },
     { k: 'hA', to: 0, at: 0, dur: 1, ease: linear },
-    { k: 'head', to: 0, at: 0, dur: 500, ease: inOutCubic },
-    { k: 'sx', to: DOOR, at: 80, dur: 1500, ease: glide },
-    { k: 'hB', to: 1, at: 900, dur: 150, ease: linear },
-    { k: 'shop', to: 2, at: 900, dur: 1600, ease: linear },
-    { k: 'ph', to: 1, at: 1450, dur: 1050, ease: linear },
+    { k: 'sface', to: 1, at: 0, dur: 300, ease: inOutCubic },
+    { k: 'sx', to: AT.shop, at: 200, dur: 1500, ease: glide },
+    { k: 'hB', to: 1, at: 700, dur: 150, ease: linear },
+    { k: 'act', to: 1, at: 500, dur: 400, ease: linear },
+    { k: 'a0', to: 1, at: 1300, dur: 250, ease: outCubic },
+    { k: 'ph', to: 1, at: 1600, dur: 1000, ease: linear },
+    { k: 'a1', to: 1, at: 2350, dur: 250, ease: outCubic },
   ],
   4: [
     { k: 'cam', to: CAM[4], at: 0, dur: 1300, ease: glide },
@@ -211,7 +196,7 @@ const beats: Record<number, Seg[]> = {
     { k: 'no', to: 0, at: 0, dur: 1, ease: linear },
     ...['r0', 'r1', 'r2', 'r3'].map((k) => ({ k, to: 0, at: 0, dur: 1, ease: linear })),
     { k: 'xo', to: 0, at: 0, dur: 400, ease: linear },
-    { k: 'xx', to: 2520, at: 0, dur: 700, ease: glide },
+    { k: 'xx', to: AT.otherGone, at: 0, dur: 700, ease: glide },
     { k: 'sx', to: AT.gateStop, at: 0, dur: 650, ease: glide },
     ...tickRows(350, 200),
     { k: 'yes', to: 1, at: 1150, dur: 300, ease: outCubic },
@@ -223,20 +208,20 @@ const beats: Record<number, Seg[]> = {
     { k: 'cam', to: CAM[7], at: 0, dur: 1000, ease: glide },
     { k: 'card', to: 0, at: 0, dur: 300, ease: linear },
     { k: 'sx', to: AT.inSite, at: 0, dur: 900, ease: glide },
-    { k: 'so', to: 0, at: 650, dur: 300, ease: linear },
-    { k: 'site', to: 1, at: 600, dur: 700, ease: linear },
-    { k: 'curs', to: 1, at: 750, dur: 400, ease: linear },
-    { k: 'cab', to: 1, at: 1050, dur: 1000, ease: inOutCubic },
-    { k: 'prog', to: 1, at: 1100, dur: 1000, ease: inOutCubic },
-    { k: 'check', to: 1, at: 2050, dur: 300, ease: outCubic },
-    { k: 'ready', to: 1, at: 2120, dur: 350, ease: outCubic },
+    { k: 'host', to: 1, at: 250, dur: 400, ease: linear },
+    { k: 'so', to: 0, at: 800, dur: 300, ease: linear },
+    { k: 'files', to: 1, at: 800, dur: 700, ease: linear },
+    { k: 'curs', to: 1, at: 1450, dur: 400, ease: linear },
+    { k: 'prog', to: 1, at: 1750, dur: 1000, ease: inOutCubic },
+    { k: 'check', to: 1, at: 1950, dur: 900, ease: linear },
+    { k: 'ready', to: 1, at: 2800, dur: 350, ease: outCubic },
   ],
 }
 const { ch, fade, clicks } = useBeats({
   target,
   beats,
   entry: {
-    from: { cx: 330, hay: 0 },
+    from: { cx: 250, hay: 0 },
     segs: [
       { k: 'cx', to: AT.base, at: 150, dur: 1400, ease: glide },
       { k: 'hay', to: 1, at: 450, dur: 900, ease: inOutCubic },
@@ -251,12 +236,17 @@ const part = (v: number, a: number, b: number) => clamp01((v - a) / (b - a))
 const vis = (v: number) => ({ opacity: v, visibility: v > 0.001 ? ('visible' as const) : ('hidden' as const) })
 const f1 = (v: number) => v.toFixed(1)
 const backdrop = computed(() => `translateX(${f1(-ch.cam * PARA)}px)`)
-// a plaque fades as the camera's edge reaches it, so no text is ever cut in half
+// a label or a panel fades as the camera's edge reaches it, so no text is ever cut in half
 const onStage = (mid: number, half = 140) => {
   const room = Math.min(mid - half - ch.cam, ch.cam + 1280 - (mid + half))
   return clamp01((room + 30) / 50)
 }
 const plaque = (mid: number, show = 1, half = 140) => ({ left: mid - 150 + 'px', ...vis(show * onStage(mid, half)) })
+const panel = (left: number, width: number, show: number, top: number) => ({
+  left: left + 'px', top: top + 'px', width: width + 'px',
+  ...vis(show * onStage(left + width / 2, width / 2 - 20)),
+  transform: `translateY(${f1((1 - clamp01(show)) * 8)}px)`,
+})
 
 // ---------- the herders ----------
 function herder(x: number, signal: number) {
@@ -265,8 +255,8 @@ function herder(x: number, signal: number) {
 }
 const herderA = computed(() => ({ ...herder(X.herderA, ch.hA), o: ch.hAo }))
 const herderB = computed(() => ({ ...herder(X.herderB, ch.hB), o: ch.hBo }))
-const sayA = computed(() => ({ text: clicks.value >= 2 ? props.person.train2 : props.person.train, style: { left: X.herderA - 40 + 'px', top: GY - 88 * K - 52 + 'px', ...vis(ch.hA * ch.hAo * onStage(X.herderA + 40, 30)) } }))
-const sayB = computed(() => ({ text: props.person.release, style: { left: X.herderB - 40 + 'px', top: GY - 88 * K - 52 + 'px', ...vis(ch.hB * onStage(X.herderB + 40, 80)) } }))
+const sayA = computed(() => ({ text: clicks.value >= 2 ? props.person.train2 : props.person.train, style: { left: X.herderA - 40 + 'px', top: GY - 88 * K - 50 + 'px', ...vis(ch.hA * ch.hAo * onStage(X.herderA + 40, 30)) } }))
+const sayB = computed(() => ({ text: props.person.release, style: { left: X.herderB - 40 + 'px', top: GY - 88 * K - 50 + 'px', ...vis(ch.hB * onStage(X.herderB + 60, 60)) } }))
 
 // ---------- the granary ----------
 const granLeaves = computed(() => {
@@ -274,38 +264,42 @@ const granLeaves = computed(() => {
   return [swing(GRAN_LEAF, GRANARY.DOOR.x0, a, 1, 900, -126), swing(GRAN_LEAF, GRANARY.DOOR.x1, a, -1, 900, -126)]
 })
 
-// ---------- the cow: the published model, then our teacher ----------
-const GPU_MID = X.gpu + 250
+// ---------- the cow: the published model, then our teacher, who stays facing on ----------
 const cow = computed(() => {
   const moving = Math.abs(ch.cx - end.value.cx) > 0.5
-  const stance = moving ? Math.floor(ch.cx / 17) % 4 : 4
-  const face = Math.abs(ch.face) < 0.05 ? 0.05 * Math.sign(ch.face || 1) : ch.face
-  return { stance, t: `translate(${f1(ch.cx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.cx)} 0)` }
+  return { stance: moving ? Math.floor(ch.cx / 12) % 4 : 4 }
 })
+// two nods while the student hops: the head goes down and up twice
+const cowHead = computed(() => -3 + (ch.nod > 0 && ch.nod < 1 ? 8 * Math.abs(Math.sin(2 * Math.PI * ch.nod)) : 0))
 const cowLabel = computed(() => {
   const teacher = ch.cx > GPU_MID
   // hidden while the cow walks behind the card, and as soon as it starts walking to it
-  const behind = (ch.cx > X.gpu - 130 && ch.cx < X.gpu + 640) || (clicks.value >= 1 && !teacher)
-  return { l: teacher ? props.who.teacher : props.who.published, style: { left: f1(ch.cx - 150) + 'px', top: GY - 76 * K - 62 + 'px', ...vis(behind ? 0 : 1) } }
+  const behind = (ch.cx > X.gpu - 90 && ch.cx < X.gpu + GPU_W + 100) || (clicks.value >= 1 && !teacher)
+  return { l: teacher ? props.who.teacher : props.who.published, style: { left: f1(ch.cx - 120) + 'px', top: GY - 76 * K - 44 + 'px', ...vis(behind ? 0 : onStage(ch.cx, 110)) } }
 })
 
 // ---------- the student calf: smooth, then int8 ----------
 const CS = CALF_W / 160
 const calf = computed(() => {
   const moving = Math.abs(ch.sx - end.value.sx) > 0.5
-  const bob = moving ? -Math.abs(Math.sin(ch.sx / 11)) * 4 : 0
-  return { t: `translate(${Math.round(ch.sx - 80 * CS)} ${Math.round(GY - 120 * CS + bob)})` }
+  const bob = moving ? -Math.abs(Math.sin(ch.sx / 9)) * 3 : 0
+  // two small hops while the teacher nods
+  const hop = ch.hop > 0 && ch.hop < 1 ? -12 * Math.abs(Math.sin(2 * Math.PI * ch.hop)) : 0
+  const face = Math.abs(ch.sface) < 0.05 ? 0.05 * Math.sign(ch.sface || 1) : ch.sface
+  return {
+    flip: `translate(${f1(ch.sx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.sx)} 0)`,
+    t: `translate(${Math.round(ch.sx - 80 * CS)} ${Math.round(GY - 120 * CS + bob + hop)})`,
+  }
 })
 const calfLabel = computed(() => {
   const n = clicks.value
   // on click 2 only once the calf has stepped out of the card
-  const out = n !== 2 || ch.sx > X.gpu + 520
+  const out = n !== 2 || ch.sx > X.gpu + GPU_W + 40
   const show = (n === 2 || n === 4 || n === 5) && ch.so > 0.5 && out
   const l = n >= 4 ? props.who.int8 : props.who.student
-  return { l, style: { left: f1(ch.sx - 150 + 10) + 'px', top: GY - 128 * CS - 8 + 'px', ...vis(show ? 1 : 0) } }
+  const w = n >= 4 ? 180 : 240
+  return { l, style: { left: f1(ch.sx - w / 2) + 'px', width: w + 'px', top: GY - 128 * CS - 6 + 'px', ...vis(show ? 1 : 0) } }
 })
-// in the workshop the label stands beside the doorway, as the calf becomes int8
-const shopLabel = computed(() => ({ left: X.shop - 168 + 'px', top: GY - 250 + 'px', ...vis(clicks.value === 3 ? part(ch.ph, 0.6, 1) : 0) }))
 
 // ---------- the other student, refused ----------
 // It is an int8 student too (the control, exported the same way), so it is drawn as the int8
@@ -314,7 +308,7 @@ const uid = useId()
 const RED_FILTER = `<filter id="${uid}-red" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.145 0 0 0 0.855 0 0.839 0 0 0.161 0 0 0.89 0 0.11 0 0 0 1 0"/></filter>`
 const other = computed(() => {
   const moving = Math.abs(ch.xx - end.value.xx) > 0.5
-  const bob = moving ? -Math.abs(Math.sin(ch.xx / 11)) * 4 : 0
+  const bob = moving ? -Math.abs(Math.sin(ch.xx / 9)) * 3 : 0
   const face = Math.abs(ch.xface) < 0.05 ? 0.05 * Math.sign(ch.xface || 1) : ch.xface
   return {
     flip: `translate(${f1(ch.xx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.xx)} 0)`,
@@ -323,7 +317,7 @@ const other = computed(() => {
 })
 const otherLabel = computed(() => ({
   l: ch.xred > 0.5 ? props.who.refused : props.who.other,
-  style: { left: f1(ch.xx - 100) + 'px', top: GY - 128 * CS - 8 + 'px', ...vis(ch.xo * (clicks.value >= 4 && clicks.value <= 5 ? 1 : 0)) },
+  style: { left: f1(ch.xx - 90) + 'px', top: GY - 128 * CS - 6 + 'px', ...vis(ch.xo * (clicks.value >= 4 && clicks.value <= 5 ? 1 : 0)) },
 }))
 
 // ---------- the gate ----------
@@ -337,20 +331,45 @@ const marks = computed(() => {
   })
 })
 
-// ---------- the village: the parcel rides the cable to the browser ----------
+// ---------- the bale of data on its cable ----------
 const bale = computed(() => {
   const v = ch.bale
   const p = v - Math.floor(v)
   // waiting at the granary before the first job; riding during a job; gone into the card after
   const show = v < 0.001 || (p > 0.001 && p < 0.97)
   const [x, y] = hayAt(0.1 + 0.86 * (v < 0.001 ? 0 : p))
-  return { t: `translate(${f1(x)} ${f1(y)})`, o: show ? 1 : 0 }
+  return { t: `translate(${f1(x)} ${f1(y)}) scale(0.8)`, o: show ? 1 : 0 }
 })
-const trolley = computed(() => {
-  const t = ch.cab
-  const [x, y] = cableAt(0.05 + 0.67 * t)
-  return { t: `translate(${f1(x)} ${f1(y)})`, o: t > 0 ? 1 : 0 }
-})
+
+// ---------- MLflow: each training run is logged as it ends ----------
+// A run's dot flies from the top of the card to its row in the panel, then the row shows.
+const MLF_TOP = 206
+const LOG_FROM: [number, number] = [X.gpu + GPU_W - 30, GY - 276 * GS + 6]
+const logDot = (v: number, row: number) => {
+  const t = outCubic(part(v, 0, 0.65))
+  const to: [number, number] = [X.mlflow + 26, MLF_TOP + 122 + row * 30]
+  const lift = 70
+  const x = LOG_FROM[0] + (to[0] - LOG_FROM[0]) * t
+  const y = LOG_FROM[1] + (to[1] - LOG_FROM[1]) * t - lift * 4 * t * (1 - t)
+  return { cx: f1(x), cy: f1(y), o: v > 0 && v < 0.7 ? 1 : 0 }
+}
+const runRow = (v: number) => ({ ...vis(part(v, 0.6, 1)), transform: `translateX(${f1((1 - part(v, 0.6, 1)) * -8)}px)` })
+
+// ---------- GitHub Actions: the release workflow's steps ----------
+const stepState = computed(() => [ch.a0, ch.a1, 0, 0])
+
+// ---------- Firebase Hosting and the browser ----------
+const fileRow = (i: number, v: number, n: number) => {
+  const p = part(v, i / n, (i + 0.8) / n)
+  return { ...vis(p), transform: `translateY(${f1((1 - p) * 6)}px)` }
+}
+const BROWSER = { w: 500, h: 292 }
+// the files travel down the dashed line from the site to the browser while the bar fills
+const LINE = { x0: X.hosting + 360, x1: X.browser - 4, y: 352 }
+const chips = computed(() => [0, 1, 2].map((i) => {
+  const t = part(ch.prog, i * 0.18, 0.64 + i * 0.18)
+  return { x: f1(LINE.x0 + (LINE.x1 - LINE.x0) * t - 10), o: t > 0 && t < 1 ? 1 : 0 }
+}))
 </script>
 
 <template>
@@ -362,27 +381,22 @@ const trolley = computed(() => {
     <!-- the Alps, far behind, drifting slower than the road -->
     <svg class="alps" :width="ALPS_W" height="720" :style="{ transform: backdrop }" aria-hidden="true">
       <g :transform="`translate(0 ${GY})`">
-        <path :d="ALPS.far" fill="#e9e8e2" />
-        <path :d="ALPS.near" fill="#dcdad3" />
+        <path :d="ALPS.far" fill="#ecebe5" />
+        <path :d="ALPS.near" fill="#e2e0d9" />
         <path :d="ALPS.snow" fill="var(--paper)" />
         <path :d="ALPS.ridges" fill="var(--paper)" />
       </g>
     </svg>
 
     <div class="world" :style="{ width: WORLD_W + 'px', transform: `translateX(${f1(-ch.cam)}px)` }">
-      <svg class="art" :width="WORLD_W" height="720" :viewBox="`0 0 ${WORLD_W} 720`" role="img" aria-label="A paper cut: the published model walks behind a big graphics card and comes out as our teacher; a calf, the student, learns from the teacher; the calf becomes int8 in a workshop, passes a gate where another calf is refused, and travels by cable from the site to your browser">
-        <defs v-html="SYMBOLS + BACK + RED_FILTER" />
-        <!-- far hill of the village -->
-        <path :d="HILL" fill="#dcdad3" />
-        <use v-for="(h, i) in [3440, 3560, 3960]" :key="'bh' + i" :href="i === 1 ? '#m3b-houseB' : '#m3b-houseA'" :transform="`translate(${h} ${f1(hillY(h) + 4)}) scale(1.1)`" />
-        <use v-for="(fx, i) in [3336, 3358, 3610, 3632, 4000]" :key="'bf' + i" href="#m3b-firE" :transform="`translate(${fx} ${f1(hillY(fx) + 3)}) scale(1.2)`" />
-
+      <svg class="art" :width="WORLD_W" height="720" :viewBox="`0 0 ${WORLD_W} 720`" role="img" aria-label="A paper cut: the published model walks behind a graphics card and comes out as our teacher; a calf, the student, comes out after it and learns from the teacher; the release workflow turns the calf into int8, the gate refuses another calf and lets ours through, and the model files go to the site and down to your browser">
+        <defs v-html="SYMBOLS + RED_FILTER" />
         <use v-for="(f, i) in FIRS" :key="'f' + i" :href="`#m3-${f.n}`" :transform="`translate(${f.x} ${GY}) scale(${f.k})`" />
-        <g v-for="(fe, i) in FENCES" :key="'fe' + i" :transform="`translate(0 ${GY})`"><path :d="fence(fe.x0, fe.x1)" class="ink" /></g>
+        <g v-for="(fe, i) in FENCES" :key="'fe' + i" :transform="`translate(0 ${GY}) scale(1 0.75)`"><path :d="fence(fe.x0, fe.x1)" class="ink" /></g>
         <path :d="GROUND" class="ink" />
 
         <!-- the granary: DVC's versions of the data -->
-        <g :transform="`translate(${X.granary} ${GY})`">
+        <g :transform="`translate(${X.granary} ${GY}) scale(${GRS})`">
           <path :d="GRANARY.ink" class="ink" />
           <path :d="GRANARY.holes" class="hole" />
           <path :d="GRANARY_INSIDE.room" class="room" />
@@ -394,40 +408,10 @@ const trolley = computed(() => {
 
         <!-- the hay cable from the granary to the card, and a bale riding it -->
         <path :d="HAY_D" class="cable" />
-        <g :transform="`translate(${HAY.a[0]} ${HAY.a[1]})`"><path :d="PULLEY.ink" class="ink" /><path :d="PULLEY.holes" class="hole" /></g>
+        <g :transform="`translate(${HAY.a[0]} ${HAY.a[1]}) scale(0.8)`"><path :d="PULLEY.ink" class="ink" /><path :d="PULLEY.holes" class="hole" /></g>
         <g :transform="bale.t" :style="{ opacity: bale.o }"><path :d="BALE.ink" class="ink" /><path :d="BALE.holes" class="hole" /></g>
 
-        <!-- the ledger: MLflow -->
-        <g :transform="`translate(${X.ledger} ${GY})`">
-          <path :d="LEDGER.ink" class="ink" />
-          <path :d="LEDGER.holes" class="hole" />
-          <path :d="LEDGER.lines" class="ink" />
-          <path :d="LEDGER.chart" class="ink" />
-          <path v-for="i in 2" :key="'ln' + i" :d="`M${LEDGER.LINE.a[0]} ${LEDGER.LINE.a[1] + (i - 1) * 7}L${LEDGER.LINE.b[0]} ${LEDGER.LINE.b[1] + (i - 1) * 7}`" class="pen" pathLength="1" :style="{ strokeDashoffset: 1 - clamp01(ch.book - (i - 1)) }" />
-        </g>
-
-        <!-- the workshop of the publish workflow, its wheel turning in the gable -->
-        <g :transform="`translate(${X.shop} ${GY})`">
-          <path :d="SHOP.ink" class="ink" />
-          <path :d="SHOP.holes" class="hole" />
-          <path :d="SHOP_INSIDE.room" class="room" />
-          <path :d="SHOP_INSIDE.planks" class="plank" />
-          <path :d="SHOP_INSIDE.ink" class="ink" />
-          <path :d="SHOP_INSIDE.holes" class="hole" />
-          <path :d="SHOP.over" class="ink" />
-          <g :transform="`translate(${SHOP.WINDOW.x} ${SHOP.WINDOW.y}) rotate(${f1(ch.shop * 180)})`">
-            <path :d="WHEEL.ink" class="ink" /><path :d="WHEEL.holes" class="hole" />
-          </g>
-        </g>
-
-        <!-- the workshop label's leader, to the calf in the doorway -->
-        <g :style="vis(clicks === 3 ? part(ch.ph, 0.6, 1) : 0)">
-          <path :d="`M${X.shop - 12} ${GY - 214}C${X.shop + 30} ${GY - 214} ${X.shop + 60} ${GY - 196} ${X.shop + 96} ${GY - 166}`" class="leader-halo" />
-          <path :d="`M${X.shop - 12} ${GY - 214}C${X.shop + 30} ${GY - 214} ${X.shop + 60} ${GY - 196} ${X.shop + 96} ${GY - 166}`" class="leader" />
-          <circle :cx="X.shop + 96" :cy="GY - 166" r="3.5" class="ink" />
-        </g>
-
-        <!-- the herders: a person starts the training jobs, another the publish workflow -->
+        <!-- the herders: a person starts the training jobs, another the release workflow -->
         <g :style="vis(herderA.o)">
           <use :href="herderA.href" :transform="herderA.t" class="cut" :stroke-width="(2.6 / K).toFixed(2)" />
           <use :href="herderA.href" :transform="herderA.t" />
@@ -437,22 +421,21 @@ const trolley = computed(() => {
           <use :href="herderB.href" :transform="herderB.t" />
         </g>
 
-        <!-- the gate's leaf (behind the calves), then the calves, then the gate's posts -->
+        <!-- the gate's leaf (behind the calves), then the cow, the calves, the gate's posts -->
         <g :transform="`translate(${X.gate} ${GY}) scale(${GATE_S})`">
           <path :d="gateLeaf.ink" class="ink" /><path :d="gateLeaf.holes" class="hole" />
         </g>
+        <BaseCow :progress="ch.cx > GPU_MID ? 1 : 0" :stance="cow.stance" :x="ch.cx" :y="GY" :k="K" :head="cowHead" :ring="ch.ring" />
         <g :style="vis(ch.xo)" :filter="ch.xred > 0.5 ? `url(#${uid}-red)` : undefined">
           <g :transform="other.flip"><g :transform="other.t"><PoyaIcon kind="int8" :width="CALF_W" /></g></g>
         </g>
-        <g :transform="calf.t" :style="vis(ch.so)">
-          <PoyaIcon kind="int8" :width="CALF_W" :phase="ch.ph" />
+        <g :style="vis(ch.so)">
+          <g :transform="calf.flip"><g :transform="calf.t"><PoyaIcon kind="int8" :width="CALF_W" :phase="ch.ph" /></g></g>
         </g>
-        <g :transform="cow.t"><BaseCow :progress="ch.cx > GPU_MID ? 1 : 0" :stance="cow.stance" :x="ch.cx" :y="GY" :k="K" :head="ch.head" :ring="ch.ring" /></g>
         <use href="#m3-gate" :transform="`translate(${X.gate} ${GY}) scale(${GATE_S})`" />
 
-
-        <!-- the graphics card, over the cow that walks behind it -->
-        <g :transform="`translate(${X.gpu} ${GY})`">
+        <!-- the graphics card, over the cow and the calf that walk behind it -->
+        <g :transform="`translate(${X.gpu} ${GY}) scale(${GS})`">
           <GpuCard :turns="ch.fan" />
           <!-- warm air over the fins while a job runs -->
           <g :style="vis(Math.sin(Math.PI * ch.heat))">
@@ -460,45 +443,76 @@ const trolley = computed(() => {
           </g>
         </g>
 
-        <!-- the village: the site, the cable, the browser -->
-        <g :transform="`translate(${X.chalet} ${GY}) scale(${CHALET_S})`"><use href="#m3-gh0" /></g>
-        <path :d="CABLE_D" class="cable" />
-        <g :transform="`translate(${CABLE.a[0]} ${CABLE.a[1]}) rotate(${f1(ch.cab * 720)})`"><path :d="PULLEY.ink" class="ink" /><path :d="PULLEY.holes" class="hole" /></g>
-        <g :transform="`translate(${X.browser} ${GY})`">
-          <path :d="FRAME.ink" class="ink" />
-          <path :d="FRAME.holes" class="hole" />
-          <path :d="`M${MAST.x - 3} ${-FRAME.H + 4}h6v${-MAST.h - 4}h-6Z`" class="ink" />
-          <g :transform="`translate(${MAST.x} ${-FRAME.H - MAST.h}) rotate(${f1(ch.cab * 720)})`"><path :d="PULLEY.ink" class="ink" /><path :d="PULLEY.holes" class="hole" /></g>
+        <!-- a finished run flies to MLflow -->
+        <circle v-for="(d, i) in [logDot(ch.log1, 0), logDot(ch.log2, 1)]" :key="'ld' + i" :cx="d.cx" :cy="d.cy" r="7" class="log-dot" :style="{ opacity: d.o }" />
+
+        <!-- the files travel from the site to the browser -->
+        <g :style="vis(ch.host * onStage((LINE.x0 + LINE.x1) / 2, 40))">
+          <path :d="`M${LINE.x0} ${LINE.y}H${LINE.x1}`" class="wire" />
+          <path :d="`M${LINE.x1 - 9} ${LINE.y - 6}L${LINE.x1} ${LINE.y}L${LINE.x1 - 9} ${LINE.y + 6}`" class="wire solid" />
+          <g v-for="(c, i) in chips" :key="'ch' + i" :transform="`translate(${c.x} ${LINE.y - 12})`" :style="{ opacity: c.o }">
+            <path d="M0 0h14l6 6v18h-20Z" class="chip-file" /><path d="M14 0v6h6" class="chip-fold" />
+          </g>
         </g>
-        <g :transform="trolley.t" :style="{ opacity: trolley.o }"><path :d="TROLLEY.ink" class="ink" /><path :d="TROLLEY.holes" class="hole" /></g>
       </svg>
 
-      <!-- the stations, named under the ground -->
-      <div class="station" :style="plaque(X.granary + 150)"><span class="eyebrow">{{ stations.data.eyebrow }}</span><span>{{ stations.data.text }}</span></div>
-      <div class="station" :style="plaque(GPU_MID)"><span class="eyebrow">{{ stations.training.eyebrow }}</span><span>{{ stations.training.text }}</span></div>
-      <div class="station" :style="plaque(X.ledger + 75, clicks >= 1 ? 1 : 0, 80)"><span class="eyebrow">{{ stations.mlflow.eyebrow }}</span><span>{{ stations.mlflow.text }}</span></div>
-      <div class="station" :style="plaque(DOOR)"><span class="eyebrow">{{ stations.release.eyebrow }}</span><span>{{ stations.release.text }}</span></div>
-      <div class="station" :style="plaque(X.gate)"><span class="eyebrow">{{ stations.gate.eyebrow }}</span><span>{{ stations.gate.text }}</span></div>
-      <div class="station" :style="plaque(X.chalet)"><span class="eyebrow">{{ stations.site.eyebrow }}</span><span>{{ stations.site.text }}</span></div>
-      <div class="station" :style="plaque(X.browser + 210)"><span class="eyebrow">{{ stations.browser.eyebrow }}</span><span>{{ stations.browser.text }}</span></div>
+      <!-- the tools, named under the ground, each with its role -->
+      <div class="station" :style="plaque(GPU_MID)"><b>{{ stations.training.name }}</b><span>{{ stations.training.role }}</span></div>
+      <div class="station" :style="plaque(X.gate, clicks >= 4 ? 1 : 0)"><b>{{ stations.gate.name }}</b><span>{{ stations.gate.role }}</span></div>
+      <div class="station" :style="plaque(X.browser + BROWSER.w / 2, ch.host)"><b>{{ stations.browser.name }}</b><span>{{ stations.browser.role }}</span></div>
 
       <!-- who is who -->
       <div class="who" :style="cowLabel.style"><b>{{ cowLabel.l.eyebrow }}</b><span>{{ cowLabel.l.text }}</span></div>
       <div class="who" :style="calfLabel.style"><b>{{ calfLabel.l.eyebrow }}</b><span>{{ calfLabel.l.text }}</span></div>
-      <div class="who side" :style="shopLabel"><b>{{ who.int8.eyebrow }}</b><span>{{ who.shop }}</span></div>
       <div class="who narrow" :class="{ red: ch.xred > 0.5 }" :style="otherLabel.style"><b>{{ otherLabel.l.eyebrow }}</b><span>{{ otherLabel.l.text }}</span></div>
       <div class="say" :style="sayA.style">{{ sayA.text }}</div>
       <div class="say" :style="sayB.style">{{ sayB.text }}</div>
 
+      <!-- DVC: the data files it keeps a version of -->
+      <div class="tool" :style="panel(X.granary - 20, 420, 1, 206)">
+        <div class="tool-name">{{ dvc.name }}</div>
+        <div class="tool-role">{{ dvc.role }}</div>
+        <div class="tool-list"><div class="tool-row small">{{ dvc.holds }}</div></div>
+      </div>
+
       <!-- what Google Cloud cost us, on a tag over the card -->
-      <div class="cost" :style="{ left: GPU_MID - 240 + 'px', top: 204 + 'px', ...vis(ch.cost), transform: `translateY(${f1((1 - ch.cost) * 8)}px)` }">
+      <div class="cost" :style="{ left: GPU_MID - 225 + 'px', top: 204 + 'px', ...vis(ch.cost * onStage(GPU_MID, 200)), transform: `translateY(${f1((1 - ch.cost) * 8)}px)` }">
         <span class="eyebrow">{{ cost.title }}</span>
         <span class="total figure-num">{{ cost.total }}</span>
         <span class="parts">{{ cost.parts }}</span>
       </div>
 
+      <!-- MLflow: the training runs it logs -->
+      <div class="tool" :style="panel(X.mlflow, 340, ch.mlf, MLF_TOP)">
+        <div class="tool-name">{{ mlflow.name }}</div>
+        <div class="tool-role">{{ mlflow.role }}</div>
+        <div class="tool-list">
+          <div class="eyebrow">{{ mlflow.experiment }}</div>
+          <div v-for="(run, i) in mlflow.runs" :key="run" class="tool-row" :style="runRow(i === 0 ? ch.log1 : ch.log2)">
+            <i class="run-dot" /><span>{{ run }}</span><span class="state">{{ mlflow.logged }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- GitHub Actions: the release workflow and its steps -->
+      <div class="tool" :style="panel(X.actions, 440, ch.act, 204)">
+        <div class="tool-name"><svg class="gha" width="24" height="24" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5" /><path d="M-3.5 -5.5 L5.5 0 L-3.5 5.5 Z" /></svg>{{ actions.name }}</div>
+        <div class="tool-role">{{ actions.role }}</div>
+        <div class="tool-list">
+          <div class="eyebrow">{{ actions.workflow }}</div>
+          <div v-for="(step, i) in actions.steps" :key="step" class="tool-row wf-step">
+            <svg width="20" height="20" viewBox="-10 -10 20 20" aria-hidden="true">
+              <circle r="8.5" :class="stepState[i] > 0.5 ? 'done' : 'todo'" />
+              <path v-if="stepState[i] > 0" d="M-4 0.3 L-1.2 3.1 L4.3 -3" pathLength="1" class="step-tick" :style="{ strokeDashoffset: 1 - stepState[i] }" />
+            </svg>
+            <span>{{ step }}</span>
+            <span v-if="stepState[i] < 0.5" class="state">{{ actions.waiting }}</span>
+          </div>
+        </div>
+      </div>
+
       <!-- the four checks, over the queue at the gate -->
-      <div class="checks" :style="{ left: X.gate + 168 + 'px', ...vis(ch.card), transform: `translateY(${f1((1 - ch.card) * 10)}px)` }">
+      <div class="checks" :style="{ left: X.gate + 170 + 'px', ...vis(ch.card), transform: `translateY(${f1((1 - ch.card) * 10)}px)` }">
         <div class="head"><span class="eyebrow ink">{{ checks.title }}</span><span class="chip figure-num">{{ checks.chip }}</span></div>
         <div v-for="(m, i) in marks" :key="i" class="row">
           <svg class="box" width="26" height="26" viewBox="-13 -13 26 26" :style="{ transform: `scale(${m.pop.toFixed(3)})` }">
@@ -513,35 +527,54 @@ const trolley = computed(() => {
         </div>
         <div v-if="ch.judge > 0.5" class="verdict">
           <span class="red" :style="vis(ch.no)">{{ checks.refused }}</span>
-          <span :style="vis(ch.yes)">{{ checks.passed }}</span>
+          <span class="green" :style="vis(ch.yes)">{{ checks.passed }}</span>
         </div>
         <div v-if="ch.judge > 0.5" class="after">
           <span class="nothing" :style="vis(ch.no)">{{ checks.nothing }}</span>
-          <span class="reg" :style="{ ...vis(ch.reg), transform: `translateY(${f1((1 - ch.reg) * 6)}px)` }"><PoyaIcon kind="book" :width="46" :phase="ch.reg" />{{ checks.registry }}</span>
+          <span class="reg" :style="{ ...vis(ch.reg), transform: `translateY(${f1((1 - ch.reg) * 6)}px)` }">{{ checks.registry }}</span>
         </div>
       </div>
 
-      <!-- the app in the browser: you click Install, the files come down and are checked -->
-      <div class="page" :style="{ left: X.browser + FRAME.PAGE.x + 'px', top: GY + FRAME.PAGE.y + 'px', width: FRAME.PAGE.w + 'px', height: FRAME.PAGE.h + 'px' }">
-        <div class="eyebrow">{{ app.eyebrow }}</div>
-        <div class="btn" :class="{ pressed: ch.curs > 0.45 && ch.curs < 0.85, done: ch.prog > 0.12 }">{{ app.install }}</div>
-        <svg class="cursor" width="22" height="28" viewBox="0 0 22 28" :style="{ ...vis(ch.curs > 0 ? 1 : 0), transform: `translate(${f1(320 - 60 * outCubic(part(ch.curs, 0, 0.5)))}px, ${f1(120 - 62 * outCubic(part(ch.curs, 0, 0.5)))}px)` }">
-          <path d="M2 2 L2 22 L7.5 17 L11 25 L14.5 23.5 L11 15.6 L18.5 15.6 Z" />
-        </svg>
-        <div class="dl" :style="vis(part(ch.prog, 0.05, 0.2))">
-          <div class="dl-line"><span>{{ app.download }}</span><span class="figure-num">{{ app.size }}</span></div>
-          <div class="track"><div class="fill" :style="{ width: (ch.prog * 100).toFixed(1) + '%' }" /></div>
-          <div class="dl-line check" :style="vis(ch.check)">
-            <svg width="22" height="22" viewBox="-11 -11 22 22"><circle r="10" /><path d="M-5 0.3 L-1.6 3.7 L5.2 -3.9" pathLength="1" :style="{ strokeDashoffset: 1 - ch.check }" /></svg>
-            <span>{{ app.verify }}</span>
+      <!-- Firebase Hosting: the model files the release published -->
+      <div class="tool" :style="panel(X.hosting, 360, ch.host, 226)">
+        <div class="tool-name">{{ hosting.name }}</div>
+        <div class="tool-role">{{ hosting.role }}</div>
+        <div class="tool-list">
+          <div class="eyebrow">{{ hosting.from }}</div>
+          <div v-for="(file, i) in hosting.files" :key="file.name" class="tool-row file" :style="fileRow(i, ch.files, hosting.files.length)">
+            <svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true"><path d="M1 1h9l5 5v13H1Z" class="file-ico" /><path d="M10 1v5h5" class="file-fold" /></svg>
+            <span class="mono">{{ file.name }}</span><span class="state figure-num">{{ file.size }}</span>
           </div>
         </div>
-        <div class="ready" :style="{ ...vis(ch.ready), transform: `translateY(${f1((1 - ch.ready) * 8)}px)` }">
-          <PoyaIcon kind="int8" :width="200" />
-          <span><i class="dot" />{{ app.ready }}</span>
-        </div>
       </div>
-      <div class="host" :style="{ left: X.browser + FRAME.BAR.x + 'px', top: GY + FRAME.BAR.y + 'px', width: FRAME.BAR.w + 'px', height: FRAME.BAR.h + 'px' }">{{ app.host }}</div>
+
+      <!-- your browser: you click Install, the files come down and each one is checked -->
+      <div class="browser" :style="{ left: X.browser + 'px', top: '204px', ...vis(ch.host * onStage(X.browser + BROWSER.w / 2, BROWSER.w / 2 - 20)) }">
+        <AppBrowser :host="app.host" :w="BROWSER.w" :h="BROWSER.h">
+          <div class="page">
+            <div class="eyebrow">{{ app.eyebrow }}</div>
+            <div class="btn" :class="{ pressed: ch.curs > 0.45 && ch.curs < 0.85 }">{{ app.install }}</div>
+            <svg class="cursor" width="22" height="28" viewBox="0 0 22 28" :style="{ ...vis(ch.curs > 0 ? 1 : 0), transform: `translate(${f1(330 - 60 * outCubic(part(ch.curs, 0, 0.5)))}px, ${f1(110 - 56 * outCubic(part(ch.curs, 0, 0.5)))}px)` }">
+              <path d="M2 2 L2 22 L7.5 17 L11 25 L14.5 23.5 L11 15.6 L18.5 15.6 Z" />
+            </svg>
+            <div class="dl" :style="vis(part(ch.prog, 0.02, 0.15))">
+              <div class="dl-line"><span>{{ app.download }}</span><span class="figure-num">{{ app.size }}</span></div>
+              <div class="track"><div class="fill" :style="{ width: (ch.prog * 100).toFixed(1) + '%' }" /></div>
+              <div class="checked">
+                <div v-for="(file, i) in hosting.files" :key="file.name" class="ck" :style="vis(part(ch.check, i / 4, (i + 0.6) / 4))">
+                  <svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="8" /><path d="M-4 0.3 L-1.3 3 L4 -3" /></svg>
+                  <span class="mono">{{ file.name }}</span>
+                </div>
+              </div>
+              <div class="verify" :style="vis(part(ch.check, 0.8, 1))">{{ app.verify }}</div>
+            </div>
+            <div class="ready" :style="{ ...vis(ch.ready), transform: `translateY(${f1((1 - ch.ready) * 6)}px)` }">
+              <PoyaIcon kind="int8" :width="100" />
+              <span><i class="dot" />{{ app.ready }}</span>
+            </div>
+          </div>
+        </AppBrowser>
+      </div>
     </div>
   </div>
 </template>
@@ -556,6 +589,8 @@ const trolley = computed(() => {
   --pa-hole: var(--paper);
   --pa-red: var(--ink);
   --pa-crown: var(--ink);
+  /* the pass of the gate: a calm green, for the verdict only */
+  --green: #2f7a4b;
 }
 .cap {
   position: absolute;
@@ -613,22 +648,9 @@ const trolley = computed(() => {
 .plank {
   fill: #d3d0c8;
 }
-.bracket {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 5;
-  stroke-linejoin: round;
-}
 .cut {
   stroke: var(--paper);
   stroke-linejoin: round;
-}
-.pen {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-dasharray: 1;
 }
 .steam {
   fill: none;
@@ -639,31 +661,40 @@ const trolley = computed(() => {
 .cable {
   fill: none;
   stroke: var(--ink);
-  stroke-width: 2.4;
+  stroke-width: 2;
 }
-.other.refused {
-  --pa-ink: var(--red);
+.log-dot {
+  fill: var(--ink);
+  stroke: var(--paper);
+  stroke-width: 2.5;
 }
+.wire {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-dasharray: 3 6;
+  stroke-linecap: round;
+}
+.wire.solid {
+  stroke-dasharray: none;
+  stroke-linejoin: round;
+}
+.chip-file {
+  fill: var(--card);
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.chip-fold {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+
+/* the tools under the ground: the name large, the role in a few words */
 .station {
   position: absolute;
-  top: 600px;
-  width: 300px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  font-size: 20px;
-  line-height: 1.28;
-  color: var(--muted);
-}
-.station .eyebrow {
-  font-size: 14px;
-  letter-spacing: 0.12em;
-  color: var(--ink);
-  margin-bottom: 3px;
-}
-.who {
-  position: absolute;
+  top: 572px;
   width: 300px;
   display: flex;
   flex-direction: column;
@@ -671,31 +702,142 @@ const trolley = computed(() => {
   text-align: center;
   line-height: 1.25;
 }
+.station b {
+  font-size: 25px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.station span {
+  font-size: 18px;
+  color: var(--muted);
+}
+
+/* a tool's panel: its name, its role, then what it holds */
+.tool {
+  position: absolute;
+  padding: 12px 16px 12px;
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  box-shadow: 0 1px 0 rgba(22, 22, 22, 0.04), 0 18px 36px -24px rgba(22, 22, 22, 0.4);
+}
+.tool-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.tool-role {
+  margin-top: 2px;
+  font-size: 18px;
+  line-height: 1.25;
+  color: var(--muted);
+}
+.tool-list {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+}
+.tool-list .eyebrow {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 18px;
+  line-height: 1.6;
+}
+.tool-row.small {
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.tool-row .state {
+  margin-left: auto;
+  font-size: 16px;
+  color: var(--muted);
+}
+.run-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink);
+  flex: none;
+}
+.gha circle {
+  fill: var(--ink);
+}
+.gha path {
+  fill: var(--paper);
+}
+.wf-step svg {
+  flex: none;
+}
+.wf-step circle.todo {
+  fill: none;
+  stroke: var(--muted-2);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 3;
+}
+.wf-step circle.done {
+  fill: var(--ink);
+}
+.step-tick {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+.mono {
+  font-family: var(--mono);
+  font-size: 15px;
+}
+.file svg {
+  flex: none;
+}
+.file-ico {
+  fill: var(--card);
+  stroke: var(--ink);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.file-fold {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.who {
+  position: absolute;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: 1.22;
+}
 .who b {
   font-weight: 500;
-  font-size: 21px;
+  font-size: 20px;
+}
+.who b,
+.who span {
+  text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper), 0 0 6px var(--paper);
 }
 .who span {
-  font-size: 19px;
+  font-size: 17px;
   color: var(--muted);
 }
 .who.narrow {
-  width: 200px;
-}
-.who.side {
-  width: 150px;
-  align-items: flex-end;
-  text-align: right;
-}
-.leader {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.6;
-}
-.leader-halo {
-  fill: none;
-  stroke: var(--paper);
-  stroke-width: 5;
+  width: 180px;
 }
 .who.red b,
 .who.red span {
@@ -726,12 +868,12 @@ const trolley = computed(() => {
 }
 .cost {
   position: absolute;
-  width: 480px;
+  width: 450px;
   display: grid;
   grid-template-columns: auto 1fr;
-  column-gap: 16px;
+  column-gap: 14px;
   align-items: center;
-  padding: 10px 18px 12px;
+  padding: 9px 16px 11px;
   background: var(--card);
   border: 1px solid var(--hair);
   border-radius: 10px;
@@ -739,23 +881,22 @@ const trolley = computed(() => {
 }
 .cost .eyebrow {
   grid-column: 1 / -1;
-}
-.cost .eyebrow {
   color: var(--ink);
+  font-size: 12px;
 }
 .cost .total {
-  font-size: 40px;
+  font-size: 36px;
   line-height: 1.05;
 }
 .cost .parts {
-  font-size: 19px;
-  line-height: 1.3;
+  font-size: 17px;
+  line-height: 1.28;
   color: var(--muted);
 }
 .checks {
   position: absolute;
-  top: 212px;
-  width: 520px;
+  top: 206px;
+  width: 470px;
   padding: 11px 18px 10px;
   background: var(--card);
   border: 1px solid var(--hair);
@@ -771,13 +912,8 @@ const trolley = computed(() => {
 .eyebrow.ink {
   color: var(--ink);
 }
-.against {
-  font-size: 19px;
-  color: var(--muted);
-  margin: 1px 0 2px;
-}
 .chip {
-  font-size: 18px;
+  font-size: 17px;
   border: 1px solid var(--ink);
   border-radius: 5px;
   padding: 0 8px;
@@ -785,8 +921,8 @@ const trolley = computed(() => {
 .row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 20px;
+  gap: 11px;
+  font-size: 19px;
   line-height: 1.36;
 }
 .box {
@@ -818,6 +954,9 @@ const trolley = computed(() => {
 .red {
   color: var(--red);
 }
+.green {
+  color: var(--green);
+}
 .verdict {
   display: grid;
   margin-top: 4px;
@@ -826,46 +965,33 @@ const trolley = computed(() => {
   font-size: 21px;
   font-weight: 500;
 }
-.verdict > span {
+.verdict > span,
+.after > span {
   grid-area: 1 / 1;
 }
 .after {
   display: grid;
   margin-top: 2px;
-  font-size: 20px;
-  line-height: 1.25;
+  font-size: 19px;
+  line-height: 1.3;
   color: var(--muted);
 }
-.after > span {
-  grid-area: 1 / 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-}
-.reg :deep(.poya-icon) {
-  flex: none;
+
+/* the browser window and its page */
+.browser {
+  position: absolute;
 }
 .page {
   position: absolute;
-  padding: 12px 16px;
+  inset: 0;
+  padding: 14px 18px;
   background: var(--card);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.host {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  padding: 0 14px;
-  font-size: 17px;
-  color: var(--ink);
 }
 .btn {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  top: 38px;
+  left: 18px;
+  right: 18px;
+  top: 40px;
   padding: 8px 14px;
   white-space: nowrap;
   font-size: 17px;
@@ -877,15 +1003,13 @@ const trolley = computed(() => {
   transition: transform 90ms;
 }
 .btn.pressed {
-  transform: scale(0.96);
-}
-.btn.done {
-  background: var(--ink);
+  transform: scale(0.97);
 }
 .cursor {
   position: absolute;
   left: 0;
   top: 0;
+  z-index: 2;
   fill: var(--card);
   stroke: var(--ink);
   stroke-width: 1.6;
@@ -893,38 +1017,20 @@ const trolley = computed(() => {
 }
 .dl {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  top: 82px;
+  left: 18px;
+  right: 18px;
+  top: 92px;
 }
 .dl-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 19px;
-}
-.dl-line.check {
-  justify-content: flex-start;
-  margin-top: 6px;
-}
-.dl-line.check svg {
-  flex: none;
-}
-.dl-line.check circle {
-  fill: var(--ink);
-}
-.dl-line.check path {
-  fill: none;
-  stroke: var(--paper);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 1;
+  font-size: 18px;
 }
 .track {
   height: 8px;
-  margin-top: 6px;
+  margin-top: 5px;
   border-radius: 4px;
   background: var(--wash);
   overflow: hidden;
@@ -933,24 +1039,52 @@ const trolley = computed(() => {
   height: 100%;
   background: var(--ink);
 }
+.checked {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  margin-top: 9px;
+}
+.ck {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ck .mono {
+  font-size: 14px;
+}
+.ck circle {
+  fill: var(--ink);
+}
+.ck path {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.verify {
+  margin-top: 6px;
+  font-size: 16px;
+  color: var(--muted);
+}
 .ready {
   position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 2px;
+  left: 18px;
+  bottom: 10px;
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 10px;
   font-size: 21px;
   font-weight: 500;
 }
 .ready :deep(.poya-icon) {
   flex: none;
-  margin: 0 0 -4px -24px;
+  margin-bottom: -6px;
 }
 .ready > span {
-  padding-bottom: 16px;
-  white-space: nowrap;
+  padding-bottom: 6px;
 }
 .ready .dot {
   display: inline-block;

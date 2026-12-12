@@ -16,7 +16,14 @@ export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app',
 // (run 48651436770, archive 4628a111..., data/gate.ts WEB_RELEASE): the same model.onnx, and
 // the same sizes for the three files (https://poyamask.web.app/src/approved.js).
 export const WEB_STUDENT_ONNX_BYTES = 149_531_376
-export const MODEL_BYTES = WEB_STUDENT_ONNX_BYTES + 5196244 + 419 + 711
+// The four files the browser downloads and checks, as the model road slide lists them.
+export const WEB_FILES = [
+  { name: 'model.onnx', bytes: WEB_STUDENT_ONNX_BYTES },
+  { name: 'tokenizer.json', bytes: 5_196_244 },
+  { name: 'labels.json', bytes: 419 },
+  { name: 'tokenizer_config.json', bytes: 711 },
+]
+export const MODEL_BYTES = WEB_FILES.reduce((sum, file) => sum + file.bytes, 0)
 
 // Compare only the two ONNX graphs timed in Chrome (data/latency.ts WEB_REFERENCE).
 // results/browser/teacher-onnx-export-i5-1130G7.json:52-54, model_bytes for 38affe26.

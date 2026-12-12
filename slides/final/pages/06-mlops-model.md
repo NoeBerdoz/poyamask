@@ -15,42 +15,71 @@ clicks: 7
 // dispatches it with a scenario; on PASS publish-web registers, deploys and moves the alias
 // without approval), docs/distillation.md and docs/cloud-training.md (a person launches each
 // Vertex AI job with cloud_training).
+// MLflow: train.py opens a tracked run in the experiment tsm-training for every teacher and student
+// training job (scripts/training/train.py, tracked_run("training"); params.yaml tracking.experiments);
+// the web workflow registers the student as pii-student-web and moves the alias champion
+// (docs/model-registry.md, "The champion alias"). The steps of the release workflow:
+// .github/workflows/demo-publish.yml, job web-gate (export the browser archive, int8 in
+// scripts/onnx/quantize_student.py, score against the champion, Chrome parity) and job publish-web
+// (register in pii-student-web, deploy the site to Firebase Hosting, move the alias). The four
+// files: data/web.ts WEB_FILES.
 import ModelRoad from '../components/mlops/ModelRoad.vue'
 import { T2_DEV } from '../data/testset'
-import { MODEL_BYTES } from '../data/web'
+import { MODEL_BYTES, WEB_FILES } from '../data/web'
 import { DISTILL } from '../data/build'
 import { PROJECT_COST } from '../data/cost'
 import { mb } from '../data/util'
 
 const captions = [
   'We start from the published model. DVC keeps one exact version of each data file.',
-  'We start a job on Vertex AI. A cloud GPU trains it on our data. Out comes our teacher.',
-  'A second job trains a smaller student from the teacher. This is distillation.',
-  'We start the publish workflow. It turns the student into int8, then runs the gate.',
+  'We start a job on Vertex AI. A cloud GPU trains our teacher. MLflow logs the run.',
+  'A second job trains a smaller student from the teacher: distillation. MLflow logs it too.',
+  'We start the release workflow on GitHub Actions. It turns the student into int8.',
   'To test the gate, we also send another student. Each is compared with the model in use.',
   'Another student found more values, but its character precision was lower. Refused.',
-  'Our student passes all four checks. No person approves: the workflow puts it on the site.',
-  'The site serves the new model. You click Install. Your browser checks each file.',
+  'Our student passes all four checks. MLflow registers it as the new champion.',
+  'The workflow publishes the files to Firebase. You click Install. Your browser checks each file.',
 ]
+const dvc = {
+  name: 'DVC',
+  role: 'Keeps every version of our data',
+  holds: "Our training texts, the teacher's scores for the student and our test texts",
+}
 const stations = {
-  data: { eyebrow: 'Data / DVC', text: 'We keep every version' },
-  training: { eyebrow: 'Training / Vertex AI', text: 'A cloud GPU. We start each job.' },
-  mlflow: { eyebrow: 'MLflow', text: 'Records each run' },
-  release: { eyebrow: 'Publish / GitHub Actions', text: 'We start it. It makes the int8 file.' },
-  gate: { eyebrow: 'Quality gate', text: 'Part of the publish workflow' },
-  site: { eyebrow: 'Site / Firebase', text: 'Serves the model that passed' },
-  browser: { eyebrow: 'Your browser', text: 'Checks each file, then runs it' },
+  training: { name: 'Vertex AI', role: 'A cloud GPU. We start each job.' },
+  gate: { name: 'Quality gate', role: 'A step of the release workflow' },
+  browser: { name: 'Your browser', role: 'Downloads and checks each file' },
+}
+const mlflow = {
+  name: 'MLflow',
+  role: 'Logs every run, registers models',
+  experiment: 'Logged automatically',
+  runs: ['Teacher training run', 'Student training run'],
+  logged: 'logged',
+}
+const actions = {
+  name: 'GitHub Actions',
+  role: 'Runs our release workflow',
+  workflow: 'Demo gate and publish',
+  steps: ['Export the student to ONNX', 'Quantize it to int8', 'Web gate: four checks', 'Publish: MLflow and Firebase'],
+  waiting: 'next',
+}
+const size = (bytes: number) => (bytes >= 1e6 ? `${mb(bytes)} MB` : `${bytes} B`)
+const hosting = {
+  name: 'Firebase Hosting',
+  role: 'Serves the model files',
+  from: 'Published by the release workflow',
+  files: WEB_FILES.map((file) => ({ name: file.name, size: size(file.bytes) })),
 }
 const who = {
   published: { eyebrow: 'Published model', text: 'GLiNER2-PII, open source' },
   teacher: { eyebrow: 'Our teacher', text: 'fine-tuned on our data' },
   student: { eyebrow: 'Our student', text: `${DISTILL.layers} of 12 layers` },
   int8: { eyebrow: 'Our student', text: 'int8 file' },
-  shop: 'now in int8',
   other: { eyebrow: 'Another student', text: 'trained without the teacher' },
   refused: { eyebrow: 'Another student', text: 'refused' },
 }
-const person = { train: 'We start the job', train2: 'We start a second job', release: 'We click Run' }
+const person = { train: 'We start the job', train2: 'We start a second job', release: 'We start the release workflow' }
 const cost = { title: 'Total cost of the project on Google Cloud', total: `$${PROJECT_COST.grossUsd}`, parts: `$${PROJECT_COST.trainingUsd} for training, $${PROJECT_COST.nonTrainingUsd} for MLflow, storage and hosting` }
 const checks = {
   title: 'The gate checks',
@@ -62,8 +91,8 @@ const checks = {
     'Same values in Chrome as on the server',
   ],
   refused: 'Refused. The site keeps its model.',
-  passed: 'Passed. The gate approves it, not a person.',
-  registry: 'MLflow registers it as a new version',
+  passed: 'Passed. The gate approves it.',
+  registry: 'MLflow registers it as the new champion',
   nothing: 'No new version is registered.',
 }
 const app = {
@@ -79,7 +108,7 @@ const app = {
 
 # We start the training. Checks decide what reaches you.
 
-<ModelRoad :captions="captions" :stations="stations" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" />
+<ModelRoad :captions="captions" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" />
 
 <!--
 Target time 0:52. [speaker] Block 3 starts here: a new speaker. The two roads take about 1:40, and the map after it 0:12.
