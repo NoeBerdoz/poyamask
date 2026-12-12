@@ -443,7 +443,11 @@ test('install the model: a slow first byte, then progress, then ready', { timeou
   site.slowStart = { file: 'model.onnx', ms: SLOW_START_MS };
   try {
     await page.click('#install');
-    // The model is requested and held: the card says so, with no percentage.
+    // The card can say "Preparing" while the worker still checks the small files.
+    // Check the UI during the server's hold on model.onnx.
+    const deadline = Date.now() + 30_000;
+    while (!site.held && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(site.held, 1, 'the server received the model request');
     const waiting = await page.waitFor(
       () => {
         const track = document.querySelector('#downloadTrack');
@@ -507,6 +511,7 @@ async function checkEngineMemory() {
 }
 
 test('typed prompt with a name and an AVS number', { timeout: 300_000 }, async (t) => {
+  await waitReady();
   await checkEngineMemory();
   site.answer = scriptedAnswer;
   const result = await send({
