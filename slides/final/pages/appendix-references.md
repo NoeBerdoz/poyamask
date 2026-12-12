@@ -6,35 +6,49 @@ eyebrow: Appendix for readers
 
 <div class="refs label refs-two">
 
-Hinton, G., Vinyals, O. and Dean, J. (2015). Distilling the knowledge in a neural network. arXiv:1503.02531.
+**Models** / Zaratiana, U. et al. (2025). GLiNER2. arXiv:2507.18546. Zaratiana, U. et al. (2026). GLiNER2-PII. arXiv:2605.09973. Model at huggingface.co/fastino/gliner2-privacy-filter-PII-multi.
 
-Sanh, V., Debut, L., Chaumond, J. and Wolf, T. (2019). DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter. arXiv:1910.01108.
+**Training data** / Ai4Privacy. OpenPII-1M. Watson, A. et al. (2024). Gretel financial documents. Hugging Face datasets ai4privacy/pii-masking-openpii-1m and gretelai/synthetic_pii_finance_multilingual.
 
-Jacob, B. et al. (2018). Quantization and training of neural networks for efficient integer-arithmetic-only inference. CVPR 2018. arXiv:1712.05877.
+**Distillation** / Hinton, G., Vinyals, O. and Dean, J. (2015). Distilling the knowledge in a neural network. arXiv:1503.02531. Sanh, V. et al. (2019). DistilBERT. arXiv:1910.01108.
 
-Zaratiana, U. et al. (2025). GLiNER2: An efficient multi-task information extraction system with schema-driven interface. arXiv:2507.18546. Model card at huggingface.co/fastino/gliner2-privacy-filter-PII-multi.
+**Vocabulary** / Abdaoui, A. et al. (2020). Load what you need. ACL Anthology 2020.sustainlp-1.16.
 
-ai4privacy. OpenPII-1M and open-pii-masking-500k. huggingface.co/datasets/ai4privacy.
+**Quantization** / Jacob, B. et al. (2018). Integer-only inference. CVPR, arXiv:1712.05877. Nagel, M. et al. (2021). A white paper on neural network quantization. arXiv:2106.08295.
 
-Regulation (EU) 2016/679, General Data Protection Regulation (GDPR), Article 4(5) and Recital 26.
+**Outliers and rounding** / Bondarenko, Y. et al. (2021). Transformer quantization. ACL Anthology 2021.emnlp-main.627. Bengio, Y. et al. (2013). Straight-through estimator. arXiv:1308.3432.
 
-Our repository, github.com/NoeBerdoz/poyamask: docs/final-results.md, docs/distillation.md, docs/smart-goals.md, docs/demonstration.md, docs/benchmark-protocol.md, params.yaml, results/t2-final/final-evaluation.json, results/o2/pseudonymized-fb867e9755cc44b6aecf731d0ed08f2a.json, results/o3/o3-reference-timing.json, results/o4.md, results/o5/README.md.
+**Personal data** / GDPR, Article 4(5) and Recital 26. Centrale de compensation (2026). AVS number, zas.admin.ch/fr/numero-avs-identificateur. ISO 13616-1:2020, IBAN structure.
 
-Demonstration evidence: NoeBerdoz/poyamask#67, comments of December 6th and 7th, 2026, with the public GitHub Actions runs 47454047655, 47456065842, 47454069327 and 47675775444. Old-policy release run: 47450043902. First release run under the paired champion rule (NoeBerdoz/poyamask#154): 47696280393.
+**Our tests** / github.com/NoeBerdoz/poyamask. T1-Swiss, T2-dev and T2-final, the O2 prompts and the release tests. See docs/test-set-decision.md, docs/smart-goals.md and docs/benchmark-protocol.md.
 
-Tools: DVC (dvc.org), MLflow (mlflow.org), Vertex AI (cloud.google.com/vertex-ai), GitHub Actions, Sentry (sentry.io), PyTorch (pytorch.org), Slidev (sli.dev).
+**Results** / docs/final-results.md, docs/distillation.md, params.yaml and results/ (t2-final/final-evaluation.json, o2, o3/o3-reference-timing.json, o4.md and o5/README.md).
+
+**Demonstration** / docs/demonstration.md and NoeBerdoz/poyamask#67. GitHub Actions runs 47454047655, 47456065842, 47454069327 and 47675775444. Release before and after NoeBerdoz/poyamask#154: 47450043902 and 47696280393.
+
+**Training and delivery** / Debian, Python, PyTorch (pytorch.org), QNNPACK, oneDNN, Git, DVC (dvc.org), MLflow (mlflow.org), GitHub Actions (google-github-actions/auth), Ruff, pytest and Sentry (sentry.io).
+
+**Google Cloud** / Vertex AI, Compute Engine, Networking, Cloud Storage, Cloud Run, Cloud Build, Artifact Registry and Workload Identity Federation. Billing export in BigQuery (slides/final/scripts/cost.sql).
+
+**Web app** / poyamask.web.app. Firebase Hosting (firebase.google.com), Gemini (ai.google.dev), ONNX Runtime and ONNX Runtime Web (onnxruntime.ai), JavaScript, WebAssembly, Chrome (Chromium) and PDF.js.
+
+**Slides** / Slidev (sli.dev).
 
 </div>
 
 <style>
-.refs-two {
+.slidev-layout .refs-two {
   max-width: none;
   columns: 2;
   column-gap: 48px;
-  font-size: 17px;
+  margin-top: 18px;
 }
-.refs-two p {
+.slidev-layout .refs-two p {
   break-inside: avoid;
+  font-size: 16px;
+  line-height: 1.28;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
 }
 </style>
 
