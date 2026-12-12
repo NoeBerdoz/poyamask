@@ -14,7 +14,13 @@ export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app',
 // runtime and the page come on top. Since 10 December 2026 the site serves pii-student-web v5
 // (run 48651436770, archive 4628a111..., data/gate.ts WEB_RELEASE): the same model.onnx, and
 // the same sizes for the three files (https://poyamask.web.app/src/approved.js).
-export const MODEL_BYTES = 149531376 + 5196244 + 419
+export const WEB_STUDENT_ONNX_BYTES = 149_531_376
+export const MODEL_BYTES = WEB_STUDENT_ONNX_BYTES + 5196244 + 419
+
+// Compare only the two ONNX graphs timed in Chrome (data/latency.ts WEB_REFERENCE).
+// results/browser/teacher-onnx-export-i5-1130G7.json:52-54, model_bytes for 38affe26.
+// docs/browser-detection.md:434 identifies both files by their hashes.
+export const WEB_TEACHER_ONNX_BYTES = 1_226_257_136
 
 // In the browser: ONNX Runtime Web 1.31.1 (WebAssembly) runs the ONNX export of our student. The
 // worker checks the SHA-256 of every model file before loading it, cache included, and refuses

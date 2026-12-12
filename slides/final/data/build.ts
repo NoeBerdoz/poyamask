@@ -68,6 +68,10 @@ export const V1_WRONG = {
   // :251 "the longer the training, the more the teacher forgets what GLiNER2-PII already did well".
 }
 export const TEACHER_V2 = {
+  // T1 OpenPII-1M, same sample as WHY_FINETUNE. results/recall_per_type.csv
+  // lines 1811 and 1828, teacher-v2-fp32, archive 425c8d1a.
+  ages: { n: 356, of: 379 } as Count,
+  titles: { n: 460, of: 461 } as Count,
   // models/teacher-v2/training.json:38 "machine": "l4" (one NVIDIA L4, Vertex AI custom job)
   gpu: 'L4',
   // docs/teacher.md:7: the 50,000-row subset kept 45,000 rows and replaced 5,000 with 3,000

@@ -1,6 +1,5 @@
-// The two build scenes (pages/05a-distill-scene.md and pages/05b-quantize-scene.md): what the
-// pictures need that the other data files do not hold. Every measured number of those slides
-// comes from data/distillation.ts, data/size.ts and data/build.ts, each with its source line.
+// Examples for the model chapter. The measured results live in the data files
+// for training, distillation and the web release.
 
 // The distillation scene's example sentence: a made-up person and address, as on the demo
 // slide. Nothing here is real data.
@@ -23,12 +22,13 @@ export const DISTILL_EXAMPLE: SceneWord[] = [
   { w: '4', right: 'ADDRESS', teacher: 0.62, first: 0.1, learned: 0.57 },
 ]
 
-// The quantization scene's four weights and their scale: data/build.ts INT8_EXAMPLE, next to
-// the comment on how our int8 files are built.
+export const SCENE_TEXT = { scores: 'Illustrative word scores' }
 
-// Labels the pictures must show, so the drawn parts never read as measurements.
-//   scores    next to the distillation bars, visible on every click (the bars are drawn by hand);
-//             scoresShort is what fits today in the bars' top label without touching a bar
-//   unit      the distillation counter counts training examples, not sentences: the 50,000
-//             rows include tables and document extracts (docs/teacher.md:7), over two epochs
-export const SCENE_TEXT = { scores: 'Illustrative word scores', scoresShort: 'Illustrative', unit: 'examples' }
+// The first example weight and scale come from data/build.ts INT8_EXAMPLE.
+// For the web export, one scale per output column, signed int8 and float compute:
+// scripts/onnx/quantize_student.py:24-27, 85-90 and docs/browser-detection.md:241, 253, 279.
+export const WEB_WEIGHT = { beforeBits: 32, bits: 8, min: -128, max: 127 }
+
+// The timing column in data/latency.ts WEB_REFERENCE is the 95th percentile
+// (docs/browser-detection.md:434), with the teacher and student in Chrome.
+export const WEB_PERCENTILE = 95

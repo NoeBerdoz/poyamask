@@ -40,6 +40,7 @@ export const PROJECT_COST = {
   hosting: { grossUsd: '0.63', creditsUsd: '-0.63' },
   storage: { grossUsd: '0.53', creditsUsd: '-0.46' },
   trainingUsd: '36.48',
+  nonTrainingUsd: '5.59', // MLflow 4.43 + storage 0.53 + hosting 0.63
   trainingPercent: 87,
   grossUsd: '42.07',
   approxCreditsUsd: '-42.08',
