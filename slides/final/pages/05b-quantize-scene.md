@@ -17,7 +17,7 @@ Target time 1:10. [speaker] Block 2 continues.
 
 The student still stores each weight in 32 bits. To shrink the download, we round most weights after training. This is called quantization.
 [click] Take this matrix weight, 0.823. The scale is like the distance between marks on a ruler. Here we divide by 0.01. That gives 82.3 steps.
-[click] We round to the nearest whole step, 82. It fits in eight bits instead of 32, so each rounded weight takes a quarter of the space. We lose a little precision.
+[click] We round to the nearest whole step, 82. It fits in eight bits instead of 32, so each rounded weight takes a quarter of the space. The calf shrinks with the file. We lose a little precision.
 [click] Fewer layers also mean less work. Distillation and quantization together cut the file to 150 megabytes. At the 95th percentile, checks ran 2.6 times as fast in Chrome. We checked quality outside Chrome, in ONNX Runtime. The demo model fully hid 88.1 percent of values, below the teacher. How do we check each release?
 
 If asked
