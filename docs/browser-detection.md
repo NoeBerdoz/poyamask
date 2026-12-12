@@ -481,9 +481,12 @@ A file with more than 2,000,000 characters of text, a PDF with more than 500 pag
 one that takes more than 30 seconds is refused with a message.
 It differs from the desktop app in three places. It saves no
 feedback: the thumbs answer that nothing is saved, and the comment preview still
-masks the comment in the page. The CPU figure is not available, and the memory
-figure is Chrome's estimate for the page and its worker. Conversations are gone
-when the tab is reloaded.
+masks the comment in the page. Pilot hides CPU and shows the size of the model
+engine's WebAssembly memory in decimal MB, including unused space. The worker
+reads the shared buffer once after loading and again after each request. The
+card stays hidden until a reading is available. This figure excludes the rest
+of the page and differs from the page estimate in the timing tables above.
+Conversations are gone when the tab is reloaded.
 
 - Anyone can open the demo without an access code. There is no per-IP limit.
   The endpoint accepts up to 14,000 characters and does not log prompts or answers.

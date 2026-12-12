@@ -14,6 +14,7 @@ const FILES = [
   'src/approved.js',
   'src/engine.js',
   'src/model.js',
+  'src/ort-wasm.js',
   'src/pyre.js',
   'src/rules.js',
   'src/shell.js',

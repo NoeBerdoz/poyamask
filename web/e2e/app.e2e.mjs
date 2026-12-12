@@ -302,6 +302,7 @@ test('first visit: no model, Send points at the model card and sends nothing', {
   await page.goto(`${site.url}/`);
   await page.waitFor(() => ['failed', 'ready'].includes(document.querySelector('#app').dataset.s), { what: 'the first screen' });
   assert.equal(await appState(), 'failed', 'a new browser has no model');
+  assert.equal((await metrics()).wasm_bytes, null);
   assert.equal(await page.eval(() => crossOriginIsolated), true, 'the page is cross-origin isolated');
   const install = await page.eval(() => {
     const button = document.querySelector('#install');
@@ -355,19 +356,18 @@ test('Pilot only makes room for available resource readings', async (t) => {
       ? Promise.resolve(Response.json({ ...window.readings, masking: { count: 0 } }))
       : original(path, init);
   });
-  const sample = (cpu_percent, rss_bytes, total_bytes = null) =>
-    tab.eval((values) => { window.readings = values; }, { cpu_percent, rss_bytes, total_bytes });
+  const sample = (readings) => tab.eval((values) => { window.readings = values; }, readings);
 
-  await sample(0, 1024 ** 3, 16 * 1024 ** 3);
+  await sample({ cpu_percent: 0, rss_bytes: 1024 ** 3, total_bytes: 16 * 1024 ** 3 });
   await tab.waitFor(() => document.querySelector('#ramCap').textContent === 'of 16 GB, last 30 s');
   assert.equal(await tab.eval(() => document.querySelector('#cpuFig').innerText), '0');
   assert.ok(await tab.eval(() => document.querySelector('#cpuSpark').clientWidth));
 
-  await sample(null, null);
+  await sample({ cpu_percent: null, rss_bytes: null, wasm_bytes: null });
   await tab.waitFor(() => !document.querySelector('.proc').offsetHeight, { timeout: 3000, what: 'no empty row' });
 
-  await sample(null, 1800000);
-  await tab.waitFor(() => document.querySelector('#ramCap').textContent.includes('this page'));
+  await sample({ cpu_percent: null, rss_bytes: null, wasm_bytes: 397_148_160 });
+  await tab.waitFor(() => document.querySelector('#ramCap').textContent.includes('WebAssembly'));
   const checkMemory = async () => {
     const row = await tab.eval(() => ({
       text: document.querySelector('.proc').innerText,
@@ -375,7 +375,9 @@ test('Pilot only makes room for available resource readings', async (t) => {
       graph: document.querySelector('#ramSpark').clientWidth,
     }));
     assert.doesNotMatch(row.text, /CPU|%|not available/);
-    assert.match(row.text, /1\.8MB/);
+    assert.match(row.text, /Model engine memory/);
+    assert.match(row.text, /397\.1MB/);
+    assert.match(row.text, /unused space/);
     assert.ok(row.width > 0);
     assert.equal(row.graph, row.width);
   };
@@ -385,7 +387,7 @@ test('Pilot only makes room for available resource readings', async (t) => {
   await tab.click('#openPanel');
   await tab.waitFor(() => document.querySelector('#openPanel').getAttribute('aria-expanded') === 'true');
   await checkMemory();
-  await sample(null, null);
+  await sample({ cpu_percent: null, rss_bytes: null, wasm_bytes: null });
   await tab.waitFor(() => !document.querySelector('.proc').offsetHeight, { timeout: 3000, what: 'no empty row on phone' });
   assert.deepEqual(tab.problems, []);
 });
@@ -488,12 +490,30 @@ test('install the model: a slow first byte, then progress, then ready', { timeou
   assert.match(card.status, /ready/i);
 });
 
+function metrics() {
+  return page.eval(async () => (await fetch('/api/metrics')).json());
+}
+
+async function checkEngineMemory() {
+  const { wasm_bytes, rss_bytes } = await metrics();
+  assert.equal(rss_bytes, null);
+  const modelBytes = await page.eval(async () => (await import('/src/model.js')).MODELS.approved.files.model.bytes);
+  assert.ok(wasm_bytes >= modelBytes, 'the engine can hold the served ONNX model');
+  assert.equal(wasm_bytes % 65536, 0, 'whole WebAssembly pages');
+  await page.waitFor(
+    (expected) => document.querySelector('#ramFig').textContent === expected,
+    { args: [(wasm_bytes / 1e6).toFixed(1)], timeout: 3000, what: 'the model engine reading' },
+  );
+}
+
 test('typed prompt with a name and an AVS number', { timeout: 300_000 }, async (t) => {
+  await checkEngineMemory();
   site.answer = scriptedAnswer;
   const result = await send({
     prompt: 'Please write a short thank-you note to Anna Keller and Marc Dubois. Her AVS number is 756.1234.5678.97.',
   });
   await checkMessage(t, result, ['Anna', 'Keller', 'Marc', 'Dubois', '756.1234.5678.97']);
+  await checkEngineMemory();
 });
 
 for (const name of ['notes.txt', 'contacts.csv', 'letter.docx', 'referral.pdf']) {
@@ -531,6 +551,7 @@ test('reload uses the stored model', { timeout: 180_000 }, async () => {
   const from = site.requests.length;
   await page.reload();
   await waitReady();
+  await checkEngineMemory();
   const fetched = site.requests.slice(from).filter((path) => path.startsWith('/models/'));
   assert.deepEqual(fetched, [], 'no model file downloaded again');
   const card = await page.eval(() => ({

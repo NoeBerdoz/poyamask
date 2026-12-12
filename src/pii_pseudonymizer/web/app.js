@@ -1204,11 +1204,10 @@
       const reply = await api('/api/metrics')
       if (reply.ok) {
         const m = await reply.json()
-        const cpu = m.cpu_percent, rss = m.rss_bytes
-        // A page can get its first memory estimate well after the first poll.
-        $('.proc').hidden = cpu == null && rss == null
+        const cpu = m.cpu_percent, bytes = m.wasm_bytes ?? m.rss_bytes
+        $('.proc').hidden = cpu == null && bytes == null
         $('#cpuCard').hidden = cpu == null
-        $('#ramCard').hidden = rss == null
+        $('#ramCard').hidden = bytes == null
         state.cpu.push(cpu); state.cpu.shift()
         if (cpu != null) {
           $('#cpuFig').textContent = cpu.toFixed(0)
@@ -1216,15 +1215,15 @@
           const caption = { masking: 'high while it checks your text', loading: 'high while the model loads' }
           $('#cpuCap').textContent = caption[m.phase] || (cpu < 20 ? 'quiet, last 30 s' : 'last 30 s')
         }
-        const page = m.total_bytes == null
-        const memory = rss == null ? null : rss / (page ? 1e6 : 1024 ** 3)
+        const wasm = m.wasm_bytes != null
+        const memory = bytes == null ? null : bytes / (wasm ? 1e6 : 1024 ** 3)
         state.ram.push(memory); state.ram.shift()
         if (memory != null) {
-          $('#ramFig').textContent = memory.toFixed(page ? 1 : 2)
-          $('#ramUnit').textContent = page ? 'MB' : 'GB'
+          $('#ramFig').textContent = memory.toFixed(wasm ? 1 : 2)
+          $('#ramUnit').textContent = wasm ? 'MB' : 'GB'
           spark($('#ramSpark'), state.ram, Math.max(2, ...state.ram) * 1.1)
-          $('#ramCap').textContent = page
-            ? 'Latest estimate for this page · chart shows the last 30 s'
+          $('#ramCap').textContent = wasm
+            ? 'Current WebAssembly allocation, including unused space · chart shows the last 30 s'
             : `of ${Math.round(m.total_bytes / 1024 ** 3)} GB, last 30 s`
         }
         if (!state.masking && m.masking.count) showStats(m.masking, false)
