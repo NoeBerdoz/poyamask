@@ -43,7 +43,16 @@ def fake_model(monkeypatch, tmp_path):
 
     monkeypatch.setattr(engine, "ask_model", find("Marie Dupont"))
     monkeypatch.setattr(client, "ask_backend", answer)
+    monkeypatch.setattr(client, "send_feedback", lambda record: None)
     return received
+
+
+@pytest.fixture
+def sent_feedback(monkeypatch):
+    """The records that the app sends to the backend, after its feedback.jsonl line."""
+    sent = []
+    monkeypatch.setattr(client, "send_feedback", sent.append)
+    return sent
 
 
 @pytest.fixture
@@ -131,6 +140,75 @@ def test_rating_keeps_the_result_and_records_no_content(api):
         "<PERSON_1> forgot me",
     )
     assert "Marie" not in FEEDBACK_FILE.read_text(encoding="utf-8")
+
+
+def test_each_saved_thumb_is_sent_to_the_backend_as_written(api, sent_feedback):
+    _, events = post_message(api, "Marie Dupont")
+    response_id = events["answer"]["response_id"]
+    api.post("/api/feedback", json={"response_id": response_id, "rating": None})
+    assert sent_feedback == []  # nothing was saved, so nothing is sent
+    reply = api.post(
+        "/api/feedback",
+        json={
+            "response_id": response_id,
+            "rating": "down",
+            "reasons": ["wrong_answer"],
+            "comment": "Marie Dupont forgot me",
+        },
+    )
+    assert reply.json() == {"saved": True, "comment_saved": True, "note": ""}
+    api.post("/api/feedback", json={"response_id": response_id, "rating": None})
+    lines = [json.loads(line) for line in FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()]
+    assert sent_feedback == lines
+    assert sent_feedback[0]["comment"] == "<PERSON_1> forgot me"
+    assert "Marie" not in json.dumps(sent_feedback)
+
+
+def test_a_backend_that_cannot_be_reached_keeps_the_thumb_on_the_laptop(api, monkeypatch):
+    def unreachable(record):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(client, "send_feedback", unreachable)
+    _, events = post_message(api, "Marie Dupont")
+    response_id = events["answer"]["response_id"]
+    reply = api.post("/api/feedback", json={"response_id": response_id, "rating": "up"})
+    assert reply.status_code == 200
+    assert reply.json() == {
+        "saved": True,
+        "comment_saved": False,
+        "note": "Saved on this laptop only: the project's server could not be reached.",
+    }
+    assert json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))["rating"] == "up"
+    # The thumb counts as saved: taking it back writes a line again.
+    api.post("/api/feedback", json={"response_id": response_id, "rating": None})
+    assert len(FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_a_comment_left_out_and_a_backend_out_of_reach_are_both_told(api, monkeypatch):
+    def unreachable(record):
+        raise OSError("connection refused")
+
+    def broken(text):
+        raise RuntimeError("model stopped")
+
+    monkeypatch.setattr(client, "send_feedback", unreachable)
+    _, events = post_message(api, "Marie Dupont")
+    monkeypatch.setattr(engine, "ask_model", broken)
+    reply = api.post(
+        "/api/feedback",
+        json={
+            "response_id": events["answer"]["response_id"],
+            "rating": "down",
+            "comment": "Marie Dupont forgot me",
+        },
+    )
+    assert reply.json() == {
+        "saved": True,
+        "comment_saved": False,
+        "note": "Saved on this laptop only: the project's server could not be reached. Your "
+        "comment was not kept: the local model could not check it for personal data.",
+    }
+    assert json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))["comment"] is None
 
 
 def test_removing_a_rating_records_nothing(api):

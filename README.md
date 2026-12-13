@@ -12,10 +12,11 @@ Open **https://poyamask.web.app**. No account and no access code are needed.
 - Your browser finds the personal values and masks them. Only the masked text leaves the page. It goes to our public backend on Cloud Run, which asks Gemini 3.5 Flash-Lite, or Gemini 3.1 Flash-Lite when the first one is busy.
 - The placeholder table stays in your browser, which puts the real values back into the answer.
 - You can attach PDF, DOCX, TXT and CSV files. Conversations stay in the tab and are gone when you reload it.
+- Your feedback on an answer, a thumb with its reasons and a comment, goes to the project team, from the web app as from the laptop app. The comment is masked before it is sent.
 
 **Use made-up data only.** The detector can miss a value, and a missed value goes to Gemini with the rest of the text. The backend uses the free tier of Gemini, and Google may use what it receives to improve its products ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
 
-The web app is the laptop app's own page, served by Firebase Hosting. It differs in three places. It saves no feedback, it shows no CPU figure, and it forgets conversations on reload. Details are in [browser-detection.md](docs/browser-detection.md#the-live-demonstration).
+The web app is the laptop app's own page, served by Firebase Hosting. It differs in two places. It shows no CPU figure, and it forgets conversations on reload. Details are in [browser-detection.md](docs/browser-detection.md#the-live-demonstration).
 
 ## How it works
 
@@ -179,7 +180,7 @@ gcloud auth application-default login                      # once per machine
 uv run dvc pull models/student/student-distilled-int8.dvc
 ```
 
-The app sends the masked text to our backend on Cloud Run, which asks Gemini. Ask the team for the URL and the token of the backend.
+The app sends the masked text to our backend on Cloud Run, which asks Gemini. Ask the team for the URL and the token of the demo backend, `pii-backend-demo`.
 
 ```sh
 export PII_BACKEND_URL=https://...                         # our backend on Cloud Run

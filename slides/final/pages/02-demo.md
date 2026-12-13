@@ -24,13 +24,13 @@ This is the app we built. The browser replaces the personal values it finds befo
 [click] We type a made-up name and AVS number.
 [click] Our model finds the name, a rule finds the number. The cloud AI gets placeholders for both, and answers with placeholders.
 [click] The browser puts the real values back.
-[click] The app shows the memory of its model engine, live. On the laptop app, users can also leave feedback. The web version does not store it, and we do not use feedback yet.
+[click] The app shows the memory of its model engine, live. Users can also leave feedback. It goes to the team.
 
 If asked: is this the live app? It is a replay of our web app, with made-up data, so the talk does not depend on the network. The real app is at poyamask.web.app, the QR code on the last slide.
 If asked: does it really run on a phone? Our automated checks used desktop Chrome, WebKit and Firefox at phone-sized viewports. We also tried the live app on a phone.
 If asked: why no CPU figure? No browser gives a web page an honest CPU figure, so the web app shows memory only.
 If asked: what is the memory figure? The memory that the model engine holds in the browser, read the same way in Chrome, Safari and Firefox. 476.6 MB after loading and one message. It changes from one session to the next. In the app, the card says: "Current WebAssembly allocation, including unused space", and "chart shows the last 30 s".
-If asked: where does the feedback go? The laptop app saves the thumbs, the reasons and the comment in a local file, with placeholders instead of values (src/pii_pseudonymizer/feedback.py). The web version keeps no feedback. Nothing reads the file yet: sending feedback to monitoring is planned, not built.
+If asked: where does the feedback go? Both apps send the thumb, the reasons and the comment, with placeholders instead of values, to a private storage bucket of the project. The laptop app also keeps a copy in a local file. The message and the answer are never sent. Nobody analyses the feedback yet: reading it per model version is the next step.
 If asked: what is an AVS number? The Swiss social security number. A rule finds it and checks its checksum.
 If asked: how good is the model in the browser? With the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum. A missed value can still go through, so use made-up data.
 If asked: how fast? On our reference laptop, in Chrome, the file the site serves takes 587 ms at p95, the teacher 1,536 ms.

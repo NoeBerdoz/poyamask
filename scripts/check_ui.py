@@ -120,6 +120,8 @@ def channel_store(root: Path):
 def start(port: int, channel: str | None, root: Path):
     engine.ask_model = fake_detect
     client.ask_backend = fake_backend
+    # The feedback stays in feedback.jsonl: no record goes to a real backend.
+    client.send_feedback = lambda record: None
     client.BACKEND_URL = "http://127.0.0.1:8000"
     engine.MODEL = "gliner2-pii"
     publish = channel_store(root) if channel else None

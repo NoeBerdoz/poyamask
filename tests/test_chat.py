@@ -35,6 +35,7 @@ def llm(monkeypatch, tmp_path):
         return replies.pop(0) if replies else "Oui."
 
     monkeypatch.setattr(client, "ask_backend", answer)
+    monkeypatch.setattr(client, "send_feedback", lambda record: None)
     return received, replies
 
 

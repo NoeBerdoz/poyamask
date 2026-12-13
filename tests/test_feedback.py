@@ -12,7 +12,7 @@ def here(monkeypatch, tmp_path):
 
 
 def test_a_record_holds_the_choice_and_the_times_only():
-    save_feedback(
+    returned = save_feedback(
         "id-1",
         "down",
         model="pii-student v3",
@@ -32,6 +32,7 @@ def test_a_record_holds_the_choice_and_the_times_only():
         "masking_seconds": 0.16,
         "response_seconds": 3.81,
     }
+    assert returned == record  # the record that the app sends to its backend
 
 
 def test_an_empty_comment_is_none_and_the_last_line_counts():

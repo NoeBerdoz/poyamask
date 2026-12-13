@@ -2,6 +2,10 @@
 
 A thumbs down can carry reasons and a comment. The comment is pseudonymized on the device before
 it reaches this module, so it may hold placeholders such as <ADDRESS_1> but no real value.
+
+Each record is a line of feedback.jsonl on this laptop. The app also sends the same record to
+its backend (client.send_feedback), which stores it in the project's Cloud Storage bucket for the
+team (backend.store_feedback). The web version sends its records there too.
 """
 
 import json
@@ -10,7 +14,8 @@ from pathlib import Path
 
 from pii_pseudonymizer.model_delivery import InstalledModel
 
-# shortcut: a local file in the current folder, replace it when monitoring (Sentry) is set up
+# The laptop's own copy, in the folder where the app runs. It keeps every record even when the
+# backend cannot be reached, and scripts/check_ui.py reads it.
 FEEDBACK_FILE = Path("feedback.jsonl")
 
 REASONS = {
@@ -34,9 +39,9 @@ def save_feedback(
     response_seconds: float,
     reasons: list[str] = (),
     comment: str | None = None,
-) -> None:
-    """Add one line. If the user changes a choice, the last line of a response_id counts, and a
-    rating of None takes the choice back.
+) -> dict:
+    """Add one line and return its record. If the user changes a choice, the last line of a
+    response_id counts, and a rating of None takes the choice back.
 
     Raises ValueError for an unknown rating or reason.
     """
@@ -56,3 +61,4 @@ def save_feedback(
         record.update(model_sha256=model_record.sha256, model_gate_run_id=model_record.gate_run_id)
     with FEEDBACK_FILE.open("a", encoding="utf-8") as file:
         file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record

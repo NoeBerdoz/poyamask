@@ -7,9 +7,13 @@ LLM_MODEL and LLM_API_KEY choose it. Public mode also accepts LLM_MODELS, a comm
 list in retry order. The default endpoint is local Ollama.
 
 Logs contain access lines and public upstream diagnostics without prompts or responses.
+
+Both modes also store the users' feedback, one JSON file per thumb in Cloud Storage
+(store_feedback): the web version sends it to POST /api/feedback, the laptop app to POST /feedback.
 """
 
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -19,13 +23,16 @@ import secrets
 import time
 import urllib.error
 import urllib.request
-from typing import Annotated
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 import sentry_sdk
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.requests import ClientDisconnect
 
+from pii_pseudonymizer.feedback import MAX_COMMENT, REASONS
 from pii_pseudonymizer.model_delivery import CHANNEL_MODELS, ApprovedModel
 from pii_pseudonymizer.monitoring import init_sentry, without_trace_headers
 
@@ -67,6 +74,15 @@ TIMINGS_READ_SECONDS = 5
 # comma-separated. The default is the archive in web/browser/src/model.js. Any other prefix is
 # recorded as model=unknown, so that visitors cannot add model names to Sentry.
 DEFAULT_WEB_MODEL_PREFIXES = "154bdcf565b7"
+# The bucket of the users' feedback. The backend's account may only create files in it.
+FEEDBACK_BUCKET = "tsmmachledata-projet-feedback"
+MAX_MODEL_LABEL = 200
+# Bound even a comment whose every character is escaped as a JSON surrogate pair (12 bytes), as
+# MAX_PUBLIC_BODY_BYTES does for a prompt: about 26 KB, still read in one go.
+MAX_FEEDBACK_BODY_BYTES = 12 * (MAX_COMMENT + MAX_MODEL_LABEL) + 1024
+FEEDBACK_UPLOAD_SECONDS = 10
+FEEDBACK_UNAVAILABLE = "The feedback could not be saved."
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 PUBLIC_BACKOFF_SECONDS = (0.5, 1.0)
 PUBLIC_LLM_TIMEOUT_SECONDS = 6
 PUBLIC_REQUEST_BUDGET_SECONDS = 20
@@ -279,6 +295,158 @@ async def public_timings(request: Request) -> Response:
         sentry_sdk.metrics.distribution(
             "full_response_time", timings.full_response_time_ms, "millisecond", attributes
         )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+class _Feedback(BaseModel):
+    """One thumb on one response. Reasons and a comment count only with a thumbs down, and the
+    comment was pseudonymized on the device before it was sent. A rating of None takes the
+    choice back: the last file of a response_id counts, as in feedback.py."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    response_id: Annotated[str, Field(pattern=UUID_PATTERN)]
+    rating: Literal["up", "down"] | None
+    reasons: list[str] = []
+    comment: Annotated[str, Field(max_length=MAX_COMMENT)] | None = None
+
+
+class WebFeedback(_Feedback):
+    """The web version's thumb, with the model's SHA-256 prefix and the times of /api/timings."""
+
+    model: Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
+    pseudonymization_time_ms: Milliseconds | None = None
+    full_response_time_ms: Milliseconds | None = None
+
+
+Seconds = Annotated[float, Field(ge=0, le=MAX_TIMING_MS / 1000, allow_inf_nan=False)]
+
+
+class DesktopFeedback(_Feedback):
+    """The record that the laptop app wrote to its feedback.jsonl, without its time: the backend
+    dates each file itself."""
+
+    model: Annotated[str, Field(min_length=1, max_length=MAX_MODEL_LABEL)]
+    masking_seconds: Seconds
+    response_seconds: Seconds
+    model_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    model_gate_run_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+
+
+@functools.cache
+def _feedback_bucket():
+    # bucket() makes no request: getting the bucket's metadata would need a role that the
+    # backend's account does not have. The client is made once, at the first feedback.
+    from google.cloud import storage
+
+    return storage.Client().bucket(os.environ.get("PII_FEEDBACK_BUCKET") or FEEDBACK_BUCKET)
+
+
+def store_feedback(channel: str, fields: dict) -> None:
+    """Write one feedback record as a new JSON file, <channel>/<date>/<UTC time>-<random>.json.
+    Nothing is ever overwritten, so the account needs no other right than to create files.
+
+    Raises HTTPException 503 with a fixed message if Cloud Storage refuses or cannot be reached.
+    """
+    from google.api_core.exceptions import PreconditionFailed
+
+    now = datetime.now(UTC)
+    record = {"time": now.isoformat(timespec="seconds"), "channel": channel, **fields}
+    name = (
+        f"{channel}/{now:%Y-%m-%d}/{now:%H%M%S}.{now.microsecond // 1000:03d}Z-"
+        f"{uuid.uuid4().hex}.json"
+    )
+    try:
+        _feedback_bucket().blob(name).upload_from_string(
+            # One line per file, so that the files of a folder read together as JSON Lines.
+            json.dumps(record, ensure_ascii=False) + "\n",
+            content_type="application/json",
+            if_generation_match=0,
+            timeout=FEEDBACK_UPLOAD_SECONDS,
+        )
+    except PreconditionFailed:
+        # 412: the name is new for each record, so an earlier attempt of this upload, retried by
+        # the client after a lost reply, already created the file. The record is stored.
+        return
+    except Exception:
+        # As for /answer: Sentry gets the error without its message, the sender a fixed text.
+        sentry_sdk.capture_exception()
+        raise HTTPException(503, FEEDBACK_UNAVAILABLE) from None
+
+
+async def _read_feedback(request: Request, model: type[_Feedback]) -> _Feedback:
+    """Read and check one feedback body. A visitor can send made-up feedback, so each request
+    is checked on its own and kept cheap, as /api/timings does. Errors never echo the body."""
+    read = _bounded_json(
+        request, MAX_FEEDBACK_BODY_BYTES, "Too large.", "Send a JSON object of feedback."
+    )
+    try:
+        payload = await asyncio.wait_for(read, TIMINGS_READ_SECONDS)
+    except TimeoutError:
+        raise HTTPException(408, "Too slow.") from None
+    except ClientDisconnect:
+        raise HTTPException(400, "The request ended early.") from None
+    try:
+        feedback = model.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422, "Invalid feedback.") from None
+    if any(reason not in REASONS for reason in feedback.reasons):
+        raise HTTPException(422, "Invalid feedback.")
+    return feedback
+
+
+def _choice(feedback: _Feedback) -> dict:
+    """The fields of feedback.py's record, reasons and comment kept with a thumbs down only."""
+    down = feedback.rating == "down"
+    comment = feedback.comment if down and feedback.comment and feedback.comment.strip() else None
+    return {
+        "response_id": feedback.response_id,
+        "rating": feedback.rating,
+        "reasons": sorted(set(feedback.reasons), key=list(REASONS).index) if down else [],
+        "comment": comment,
+    }
+
+
+@public_app.post("/api/feedback", status_code=204)
+async def public_feedback(request: Request) -> Response:
+    """Store the web version's thumb with channel=web. The comment arrives pseudonymized by the
+    browser. No header, address or other detail of the request is stored."""
+    feedback = await _read_feedback(request, WebFeedback)
+    if (
+        feedback.full_response_time_ms is not None
+        and feedback.pseudonymization_time_ms is not None
+        and feedback.full_response_time_ms < feedback.pseudonymization_time_ms
+    ):
+        raise HTTPException(422, "Invalid feedback.")
+    fields = {
+        **_choice(feedback),
+        "model": web_model_label(feedback.model),
+        "pseudonymization_time_ms": feedback.pseudonymization_time_ms,
+        "full_response_time_ms": feedback.full_response_time_ms,
+    }
+    await asyncio.to_thread(store_feedback, "web", fields)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/feedback", status_code=204)
+async def desktop_feedback(request: Request, authorization: str | None = Header(None)) -> Response:
+    """Store the laptop app's thumb with channel=desktop, after its feedback.jsonl line."""
+    _check_token(authorization)
+    feedback = await _read_feedback(request, DesktopFeedback)
+    fields = {
+        **_choice(feedback),
+        **feedback.model_dump(
+            include={
+                "model",
+                "masking_seconds",
+                "response_seconds",
+                "model_sha256",
+                "model_gate_run_id",
+            },
+            exclude_none=True,
+        ),
+    }
+    await asyncio.to_thread(store_feedback, "desktop", fields)
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
