@@ -9,7 +9,15 @@ import type { Count } from './util'
 // T2-dev: docs/teacher.md:241 "T2-dev (1,080) | 88.80 % (959)"; docs/teacher.md:52 "959/1,080".
 // What it lacks: docs/baselines.md:126, the model card has no label for titles, ages, sex,
 // gender and times.
-export const PUBLISHED = { name: 'GLiNER2-PII', layers: 12, t2dev: { n: 959, of: 1080 } as Count }
+// Character precision on T2-dev, model alone (the same value as data/distillation.ts
+// PRECISION_FLOOR): docs/distillation.md:446 "Published GLiNER2-PII | 0.50 | ... |
+// 959/1,080 (88.8%) | 12,064/13,072 (92.3%)".
+export const PUBLISHED = {
+  name: 'GLiNER2-PII',
+  layers: 12,
+  t2dev: { n: 959, of: 1080 } as Count,
+  charPrecision: { n: 12_064, of: 13_072 } as Count,
+}
 
 // Why we fine-tuned (slide "We fine-tuned the teacher"). The published model misses values we
 // must protect, and distillation needs a teacher stronger than the published model.
@@ -95,6 +103,21 @@ export const TEACHER_V2 = {
   cutoff: '0.40',
   // docs/teacher.md:52 "T2-dev strict recall | 991/1,080"
   t2dev: { n: 991, of: 1080 } as Count,
+  // models/teacher-v2/training.json:52 "train_seconds": 3039.146..., 50.7 minutes of training
+  // for the one pass over the 50,000 rows (setup and evaluation not counted).
+  minutes: '51',
+}
+
+// What the published model missed in our own texts, and what fine-tuning changed, for the
+// appendix fine-tuning slide. T2-dev, model alone, exact strict recall per type, from
+// results/recall_per_type.csv: line 303 "gliner2,t2-dev,AVS,84,47" and line 326
+// "gliner2,t2-dev,title,43,6" (published, fp32); line 1830 "teacher-v2-fp32,t2-dev,AVS,84,84"
+// and line 1853 "teacher-v2-fp32,t2-dev,title,43,22" (our teacher, fp32, archive 425c8d1a,
+// the same rows as TEACHER_V2.ages and .titles). The per-type rows of each model add up to its
+// T2-dev total, 959 and 991 of 1,080.
+export const FINETUNE_BY_TYPE = {
+  avs: { published: { n: 47, of: 84 } as Count, teacher: { n: 84, of: 84 } as Count },
+  titles: { published: { n: 6, of: 43 } as Count, teacher: { n: 22, of: 43 } as Count },
 }
 // docs/teacher.md:195: the training worker checks the subset MD5 and logs the recipe, learning
 // rates, subset hash, row count, epochs, machine and scheduling to MLflow and training.json.
@@ -183,6 +206,12 @@ export const INT8_EXAMPLE = {
   weights: [0.823, -0.314, 0.052, -1.27],
   scale: 0.01,
 }
+
+// The feed-forward output projections that keep float inputs in the int8 files (one per
+// layer of the student): docs/baselines.md:151, src/pii_pseudonymizer/quantize_gliner2.py:30,
+// docs/distillation.md:908-909; the six `output.dense` projections of the browser file,
+// docs/browser-detection.md, "Step 7: the variant, chosen on validation and frozen".
+export const INT8_FLOAT_INPUT_LAYERS = 6
 
 // Step 3, quantization. int8 after training (PTQ): most weights in 1 byte instead of 4, with
 // the int8 CPU loader (docs/distillation.md:895-899). Sizes: data/size.ts. Counts:

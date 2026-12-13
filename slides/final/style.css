@@ -473,3 +473,117 @@
 .build-note {
   margin-top: 26px;
 }
+
+/* 9. The appendix step slides (fine-tuning, distillation, quantization, final result).
+   A measures table: the models in columns, one measure per row, big figures. Beside it,
+   a few facts, each one figure and its caption. */
+.appx-step {
+  display: grid;
+  column-gap: 56px;
+  align-items: start;
+  margin-top: 30px;
+}
+.appx-kicker {
+  font-family: var(--mono);
+  font-size: var(--fs-eyebrow);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: var(--muted-2);
+}
+.appx-metrics {
+  display: grid;
+  grid-template-columns: 1fr repeat(var(--cols, 2), var(--fig-w, 168px));
+}
+.appx-metrics > div {
+  display: flex;
+  align-items: center;
+  min-height: 60px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.appx-metrics > .head {
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  text-align: right;
+  padding: 0 0 10px 16px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.2;
+  border-bottom-color: var(--ink);
+}
+.appx-metrics > .head.appx-kicker {
+  align-items: flex-start;
+  text-align: left;
+  padding: 0 0 13px;
+  font-size: var(--fs-eyebrow);
+  font-weight: 400;
+}
+.appx-metrics > .head .sub {
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.appx-metrics > .fig {
+  justify-content: flex-end;
+  text-align: right;
+  padding-left: 16px;
+}
+.appx-metrics > .what {
+  font-size: 20px;
+  line-height: 1.25;
+  padding-right: 8px;
+}
+.appx-metrics > .fig {
+  font-family: var(--sans);
+  font-weight: 500;
+  font-stretch: var(--fig-stretch);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
+  font-size: 36px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.appx-metrics > .fig.prior {
+  color: var(--muted);
+}
+.appx-metrics > .fig.none {
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted-2);
+}
+/* The kicker sits on an ink rule at the height of a table's header row, so both rules align. */
+.appx-facts > .appx-kicker {
+  display: flex;
+  align-items: flex-end;
+  min-height: 34px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--ink);
+}
+.appx-fact {
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.appx-fact .v {
+  font-family: var(--sans);
+  font-weight: 500;
+  font-stretch: var(--fig-stretch);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
+  font-size: 40px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.appx-fact .k {
+  margin-top: 6px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+.appx-metrics .nw,
+.appx .nw {
+  white-space: nowrap;
+}
