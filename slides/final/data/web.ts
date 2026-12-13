@@ -81,9 +81,10 @@ export const ENGINE = { web: 'ONNX Runtime Web 1.31.1', native: 'ONNX Runtime 1.
 // (docs/browser-detection.md, "The live demonstration").
 export const LLM = { first: 'Gemini 3.5 Flash-Lite', fallback: 'Gemini 3.1 Flash-Lite', maxChars: 14000 }
 
-// What this app keeps: no feedback is saved and conversations live in the tab's memory only. After
-// each message the browser reports the masking time and, when an answer was restored, the total
-// response time, with the first 12 characters of the model's SHA-256 and no message text
+// What this app keeps: conversations live in the tab's memory only, and thumbs are sent to the
+// team's feedback bucket (web/live/feedback.js). After each message the browser reports the
+// masking time and, when an answer was restored, the total response time, with the first 12
+// characters of the model's SHA-256 and no message text
 // (web/live/timings.js). The backend checks the report and records pseudonymization_time and
 // full_response_time in Sentry, tagged channel=web, when its SENTRY_DSN is set. A report can be
 // lost or made up by a visitor (docs/architecture.md, "Monitoring", "The web version").
