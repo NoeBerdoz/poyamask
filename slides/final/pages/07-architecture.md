@@ -55,12 +55,14 @@ Two roads lead to the app. A person starts only the marked steps.
 
 <Pipeline :lanes="lanes" :site="site" :legend="legend" />
 
-<!--
-Target time 0:42. [speaker] Same speaker.
+<Bridge :at="2" :delay="1000" text="Did we reach what we promised? Our five SMART goals." />
 
-On top, the model road: DVC keeps the data, we start each training job on Vertex AI, and MLflow logs the runs. We start the release workflow. The gate decides, and MLflow registers the champion.
+<!--
+Target time 0:34. [speaker] Same speaker.
+
+On top, the model road we just followed. We start each training job and the release workflow.
 [click] The code road: every pull request runs style, format and unit tests. A person merges, and the deploy runs by itself. If the browser engine changed, the served model goes through the gate again.
-[click] In use, Sentry watches the masking times, and a person can roll back.
+[click] In use, Sentry watches the masking times, and a person can roll back. Did we reach what we promised? Our five SMART goals.
 
 Who does what: a badge means a person starts the step. A person starts each training job and the release workflow, merges each pull request and starts a rollback. You start the install in your browser. The checks, the deploy, the gates, the registration and Sentry run by themselves. Nobody approves a deploy: main is not protected, so a person merges, and the deploy runs only for the merge of a pull request with green CI.
 

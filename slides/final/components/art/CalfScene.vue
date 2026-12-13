@@ -31,7 +31,7 @@ const captions = [
   'The label is the right answer: yes or no.',
   'The student answers too. At first, it is often wrong.',
   'Example after example, its answers get closer to the teacher and the labels.',
-  'With half the layers, the student hid fewer values. Can we shrink the file further?',
+  'With half the layers, the student hid fewer values.',
 ]
 const { beat, fade } = useJourney([900, 700, 900, 3400, 1100])
 const soft = computed(() => outCubic(part(beat.value, 0.2, 0.9)))

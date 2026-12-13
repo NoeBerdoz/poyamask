@@ -8,15 +8,17 @@ clicks: 5
 
 <CalfScene />
 
+<Bridge :at="5" :delay="1300" text="Half the layers is not enough. Next, we shrink each weight." />
+
 <!--
 Target time 1:20. [speaker] Block 2 continues.
 
-The browser needs a smaller model, the student. Distillation trains it from our teacher. The student has only 6 of the teacher's 12 layers, so the browser has less work to do.
+This is called distillation. The student has only 6 of the teacher's 12 layers, so the browser has less work to do.
 [click] Take one example: which word is a first name? The black bars are the teacher's answers: how sure it is, from 0 to 1. It is sure about Marie, and gives Dupont a small chance.
 [click] The labels give the right answer, yes or no. Only Marie is a first name.
 [click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
 [click] Now we train. The student learns from both, with equal weight: the teacher's answers and the labels. After each small batch of examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
-[click] In our test set, the student fully hid 88.3 percent of the values, a bit less than the teacher. Can we shrink the download further?
+[click] In our test set, the student fully hid 88.3 percent of the values, a bit less than the teacher. Half the layers is not enough. Next, we shrink each weight.
 
 If asked
 - Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.

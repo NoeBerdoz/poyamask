@@ -135,8 +135,10 @@ const app = {
 
 <ModelRoad :headings="headings" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" :feedback="feedback" />
 
+<Bridge :at="9" :delay="1900" text="Here is the whole pipeline at a glance." />
+
 <!--
-Target time 1:10. [speaker] Block 3 starts here: a new speaker. This page takes about 1:10, and the whole pipeline after it about 0:42.
+Target time 1:18. [speaker] Block 3 starts here: a new speaker. This page takes about 1:18, and the whole pipeline after it about 0:34.
 
 We start from the published model and our data. DVC keeps each version.
 [click] We start a job on Vertex AI. A cloud GPU trains our teacher, and MLflow logs the run. The whole project cost 42 dollars on Google Cloud.
@@ -147,7 +149,7 @@ We start from the published model and our data. DVC keeps each version.
 [click] Ours passes all four checks. MLflow registers it as the new champion.
 [click] The workflow puts the files on Firebase. You click Install, and your browser checks every file.
 [click] In use, Sentry gets the masking time of each message, never the text. Above 10 seconds, it e-mails us. We tested that on the laptop app.
-[click] Thumbs down flags a bad answer. The comment is masked, and nothing is saved.
+[click] Thumbs down flags a bad answer. The comment is masked, and nothing is saved. Here is the whole pipeline at a glance.
 
 Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the release workflow (Actions, Demo gate and publish, a workflow_dispatch with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. Only the re-gate after a browser-engine change starts without a person (architecture slide). The person in the browser is you, the user.
 

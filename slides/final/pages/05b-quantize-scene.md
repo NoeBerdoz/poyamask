@@ -12,13 +12,15 @@ import { WEB_WEIGHT } from '../data/scenes'
 
 <ShrinkScene />
 
+<Bridge :at="3" :delay="1400" text="Now it fits in a browser. How does a new model get there safely?" />
+
 <!--
 Target time 1:10. [speaker] Block 2 continues.
 
-The student's file is still 541 megabytes, with 32 bits per weight. We round most weights after training. This is called quantization.
+The student's file is still 541 megabytes, with 32 bits per weight. Rounding most weights after training is called quantization.
 [click] Take this matrix weight, 0.823. The scale is like the distance between marks on a ruler. Here we divide by 0.01. That gives 82.3 steps.
 [click] We round to the nearest whole step, 82. It fits in eight bits instead of 32, a quarter of the space. The file shrinks to 150 megabytes. We lose a little precision.
-[click] Fewer layers also mean less work. Distillation and quantization together cut the file to 150 megabytes. At the 95th percentile, checks ran 2.6 times as fast in Chrome. We checked quality outside Chrome, in ONNX Runtime. The demo model fully hid 88.1 percent of values, below the teacher. How do we check each release?
+[click] Fewer layers also mean less work. At the 95th percentile, checks ran 2.6 times as fast in Chrome. We checked quality outside Chrome, in ONNX Runtime. The demo model fully hid 88.1 percent of values, below the teacher. Now it fits in a browser. How does a new model get there safely?
 
 If asked
 - Is the teacher's ONNX file as good as in PyTorch? Yes. In ONNX Runtime it scores exactly what it scored in PyTorch: 991 of 1,080 values fully hidden, and a character precision of 95.6 percent. The web student keeps 94.7 percent.

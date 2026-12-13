@@ -10,13 +10,15 @@ The published model had gaps, so we fine-tuned it into our teacher.
 
 <FineTuneScene />
 
+<Bridge :at="3" :delay="2600" text="Our teacher is great, but big and heavy for a browser, so it taught a smaller student." />
+
 <!--
 Target time 0:50. [speaker] Block 2 continues.
 
-We needed a strong teacher. We started from GLiNER2-PII, a published model. It knew names, but it had no label for titles or ages.
+GLiNER2-PII knew names, but it had no label for titles or ages. We needed a strong teacher.
 [click] So we filled the gap with fine-tuning. We marked titles and ages in our training texts.
 [click] Fine-tuning keeps what the model has learned and trains it further on our examples. A cloud GPU did the training. Your browser only runs the result.
-[click] Out comes our teacher. On our own 100 test texts, it fully hid 91.8 percent of the personal values, up from 88.8. All its training runs together cost about 16 dollars.
+[click] On our own 100 test texts, our teacher fully hid 91.8 percent of the personal values, up from 88.8. All its training runs together cost about 16 dollars. Our teacher is great, but big and heavy for a browser, so it taught a smaller student.
 
 If asked
 - What did the teacher cost? About USD 16 before credits, for every teacher training run on Google Cloud, from November 22 to December 2. On December 2 student jobs also ran, so we split that day by training time. The figure is an estimate, between USD 11.96 and 21.53. Education credits covered it.

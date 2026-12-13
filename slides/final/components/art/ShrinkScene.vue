@@ -27,7 +27,7 @@ const captions = [
   'Even with fewer layers, the file is large. We round matrix weights after training.',
   'Divide the weight by the scale to count how many steps it covers.',
   'Each rounded weight takes a quarter of the space.',
-  `Checks run ${speedup} times as fast at the ${WEB_PERCENTILE}th percentile. How do we test each release?`,
+  `Checks run ${speedup} times as fast at the ${WEB_PERCENTILE}th percentile.`,
 ]
 
 // Keep the point still when the units change. Only rounding moves it along the ruler.
