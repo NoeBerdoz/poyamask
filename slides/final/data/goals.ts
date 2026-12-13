@@ -100,15 +100,17 @@ export const GOALS: Goal[] = [
   },
   {
     // docs/smart-goals.md, O5: 0 installs without a passing gate, five scenarios by 7 December.
-    // Issue #67, issuecomment-7479503077 (7 December): all five scenarios done, 0 of 2 installs
-    // without a passing gate. results/o5/README.md (#163): scenario 5, the Sentry monitor on the
+    // NoeBerdoz/poyamask#67: issuecomment-7461271732 (6 December) records two student installs.
+    // The 4 December comment records four teacher installs. The 7 December comment confirms
+    // all five scenarios and 0 of 6 installs without a passing gate. results/o5/README.md
+    // (NoeBerdoz/poyamask#163): scenario 5, the Sentry monitor on the
     // p95 of pseudonymization_time over 10 minutes, critical above 10,000 ms, opened issue
     // PYTHON-3 at 11:27 CET with an evaluated p95 of 12,201.227 ms; the e-mail alert arrived.
     id: 'O5',
     name: 'MLOps pipeline',
     rule: 'Only gated models installed, five demo scenarios',
     status: 'met',
-    note: 'All five demonstration scenarios passed, 0 of 2 installs without a passing gate. On December 7th the slowdown alert fired, p95 12,201 ms over 10,000 ms.',
-    done: ['5 of 5 scenarios passed', 'Each installed model passed the gate', 'Slowdown alert fired'],
+    note: '5 of 5 scenarios passed. All 6 installs passed the gate (4 teacher, 2 student). Dec 7 alert: p95 12,201 ms, above 10,000 ms.',
+    done: ['5 of 5 scenarios passed', 'All 6 installs passed the gate', 'Slowdown alert fired'],
   },
 ]

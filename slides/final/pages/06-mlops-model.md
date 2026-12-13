@@ -19,11 +19,11 @@ clicks: 9
 // Vertex AI job with cloud_training).
 // MLflow: train.py opens a tracked run in the experiment tsm-training for every teacher and student
 // training job (scripts/training/train.py, tracked_run("training"); params.yaml tracking.experiments);
-// the web workflow registers the student as pii-student-web and moves the alias champion
-// (docs/model-registry.md, "The champion alias"). The steps of the release workflow:
+// the web workflow registers the student as pii-student-web and moves the alias champion after
+// deploying to Firebase and checking the live files (docs/demonstration.md). The steps of the release workflow:
 // .github/workflows/demo-publish.yml, job web-gate (export the browser archive, int8 in
 // scripts/onnx/quantize_student.py, score against the champion, Chrome parity) and job publish-web
-// (register in pii-student-web, deploy the site to Firebase Hosting, move the alias). The four
+// (register in pii-student-web, deploy the site to Firebase Hosting, check it live, move the alias). The four
 // files: data/web.ts WEB_FILES.
 import ModelRoad from '../components/mlops/ModelRoad.vue'
 import { T2_DEV } from '../data/testset'
@@ -43,9 +43,9 @@ const headings = [
   'GitHub Actions turns the student into int8.',
   'To test the gate, we also send another student.',
   'It finds more values, but its precision is lower. Refused.',
-  'Our student passes all four checks. It is the new champion.',
-  'Firebase serves the files. Your browser checks each one.',
-  'In use, Sentry gets the masking time, never the text.',
+  'Our student passes. MLflow registers the model.',
+  'We deploy to Firebase, check it live, then mark it champion.',
+  'Sentry gets times and errors, never the text.',
   'Thumbs down flags a bad answer. The comment is masked.',
 ]
 const dvc = {
@@ -91,7 +91,7 @@ const person = { train: 'We start the job', train2: 'We start a second job', rel
 const cost = { title: 'Total cost of the project on Google Cloud', total: `$${PROJECT_COST.grossUsd}`, parts: `$${PROJECT_COST.trainingUsd} for training, $${PROJECT_COST.nonTrainingUsd} for MLflow, storage and hosting` }
 const checks = {
   title: 'The gate checks',
-  chip: `${T2_DEV.values.toLocaleString('en-US')} values to find`,
+  chip: `T2-dev: ${T2_DEV.values.toLocaleString('en-US')} values to find`,
   rows: [
     'Finds as many values as the model in use',
     'Matches or beats its character precision',
@@ -100,15 +100,15 @@ const checks = {
   ],
   refused: 'Refused. The site keeps its model.',
   passed: 'Passed. The gate approves it.',
-  registry: 'MLflow registers it as the new champion',
+  registry: 'MLflow registers the model',
   nothing: 'No new version is registered.',
 }
 // Sentry: data/alert.ts (what reaches it, the rule, the one test on the laptop app).
 const sentry = {
   name: 'Sentry',
   role: 'Watches the app in use',
-  gets: 'Masking times only, never the text',
-  rule: `E-mails us if the 95th percentile over ${ALERT_RULE.windowMinutes} minutes is above ${ALERT_RULE.thresholdSeconds} s`,
+  gets: 'Times and errors, never the text',
+  rule: `E-mails us if the 95th percentile masking time over ${ALERT_RULE.windowMinutes} minutes exceeds ${ALERT_RULE.thresholdSeconds} s`,
   test: `Tested on our ${ALERT_TEST.app}: ${ALERT_TEST.p95Seconds} s, the e-mail came`,
 }
 // The thumbs down: the web app's own words (components/app/sim-b.ts REASONS and PRIVACY, the
@@ -138,23 +138,23 @@ const app = {
 <Bridge :at="9" :delay="1900" text="Here is the whole pipeline at a glance." />
 
 <!--
-Target time 1:18. [speaker] Block 3 starts here: a new speaker. This page takes about 1:18, and the whole pipeline after it about 0:34.
+Target time 0:57. [speaker] Block 3 starts here: a new speaker. The whole pipeline after this slide takes about 0:36.
 
-We start from the published model and our data. DVC keeps each version.
-[click] We start a job on Vertex AI. A cloud GPU trains our teacher, and MLflow logs the run. The whole project cost 42 dollars on Google Cloud.
-[click] A second job trains the student from the teacher: distillation. MLflow logs it too.
-[click] Then we start the release workflow on GitHub Actions. It makes the int8 file and runs the gate.
-[click] We also send another student, to test the gate.
-[click] This student found more values, but its character precision was lower. Refused.
-[click] Ours passes all four checks. MLflow registers it as the new champion.
-[click] The workflow puts the files on Firebase. You click Install, and your browser checks every file.
-[click] In use, Sentry gets the masking time of each message, never the text. Above 10 seconds, it e-mails us. We tested that on the laptop app.
-[click] Thumbs down flags a bad answer. The comment is masked, and nothing is saved. Here is the whole pipeline at a glance.
+We start with the published model. DVC versions our data.
+[click] Vertex AI trains our teacher. MLflow logs it. Google Cloud cost 42 dollars.
+[click] A second job trains the student.
+[click] We start the release workflow. It makes the int8 file and runs the gate.
+[click] We test it with another student.
+[click] It finds more values, but lower character precision stops it.
+[click] Ours passes all four checks. MLflow registers the model.
+[click] We deploy it, check it live, then mark it champion. Your browser checks each file.
+[click] Sentry gets times and errors, never the text. We tested the ten-second masking alert on our laptop app.
+[click] Thumbs down flags a bad answer. The app masks your comment and discards it. Here is the whole pipeline at a glance.
 
 Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the release workflow (Actions, Demo gate and publish, a workflow_dispatch with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. Only the re-gate after a browser-engine change starts without a person (architecture slide). The person in the browser is you, the user.
 
-If asked: what does MLflow hold? Every teacher and student training job opens a run in the experiment tsm-training by itself (scripts/training/train.py, tracked_run), with its settings, metrics and files. Every gate run goes to tsm-gates. The web workflow registers the student as pii-student-web and moves the alias champion to the version the site serves. The teacher is not registered by this workflow.
-If asked: what does Sentry get from the web app? The page has no Sentry script. It sends our public backend the masking time and the first 12 characters of the model archive hash, and the full response time only when it restores the answer. The backend passes them to Sentry, tagged channel=web. No text, no file name, no value.
+If asked: what does MLflow hold? Every teacher and student training job opens a run in the experiment tsm-training by itself (scripts/training/train.py, tracked_run), with its settings, metrics and files. Every gate run goes to tsm-gates. The web workflow registers the student as pii-student-web, deploys to Firebase, checks the live files, then moves the alias champion. The teacher is not registered by this workflow.
+If asked: what does Sentry get from the web app? The page has no Sentry script. It sends our public backend the masking time and the first 12 characters of the model archive hash, and the full response time only when it restores the answer. The backend sends Sentry the times tagged with channel and model, plus sanitized backend errors. No text, file names or values reach Sentry.
 If asked: does the alert cover the web app? We tested the rule on the laptop app on December 7th: masking took 12.2 seconds at the 95th percentile, Sentry opened issue PYTHON-3 and sent the e-mail. The web times reach Sentry, but we did not test the alert with them.
 If asked: where does the thumbs down go? In the web version, nowhere: the page masks the comment and says so, and sending answers "Not saved: the browser version keeps no feedback" (web/live/browser-api.js, feedback, HTTP 501). The laptop app saves it in a local file, with placeholders instead of values.
 If asked: what does DVC keep? Git holds a small pointer file for each data version; the exact file sits in a Cloud Storage bucket. Our training data (teacher-v1, teacher-v2-aug), the teacher's scores for the student and the test sets (T2-dev, T2-final) are all tracked this way. T2-dev's SHA-256 starts with 17449f07.

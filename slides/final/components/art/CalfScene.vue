@@ -128,7 +128,7 @@ const grow = (i: number) => inOutCubic(part(beat.value, 4.35 + 0.1 * i, 4.85 + 0
     </div>
 
     <div class="comparison" :style="rise(result)">
-      <div class="measure">Values fully hidden in our test set</div>
+      <div class="measure">Values fully hidden (PyTorch, our test set)</div>
       <div v-for="(row, i) in results" :key="row.name" class="score">
         <div>{{ row.name }}</div>
         <div class="track">

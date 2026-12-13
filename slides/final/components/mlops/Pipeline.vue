@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The whole pipeline on one page, seen from above, built up in three steps the speaker can walk:
 //   0  the model road: data, training, release workflow, web gate, registry, then the site
-//   1  the code road: checks, merge, deploy, the gate again, then the same site
+//   1  the code road: checks, merge, the gate again if needed, then the site deploy
 //   2  in use: your browser, Sentry and its alert, the rollback
 // Each step is a card: what it is, then the tool and its role in a few words. A badge marks the
 // steps a person starts; the others run by themselves. A heavier border marks a check that can

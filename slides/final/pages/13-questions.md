@@ -72,7 +72,7 @@ import { SITE } from '../data/web'
 </style>
 
 <!--
-Target time 0:05. [speaker] Block 4 ends here.
+Target time 0:09. [speaker] Block 4 ends here.
 
 The herd is home. Thank you. Try the app with made-up data. We are happy to take your questions.
 

@@ -20,11 +20,11 @@ const lanes = [
   {
     label: 'The model road',
     cards: [
-      { name: 'Data', tool: 'DVC keeps every version' },
+      { name: 'Data', tool: 'DVC keeps every version', person: true },
       { name: 'Training', tool: 'Vertex AI, each run logged in MLflow', person: true },
       { name: 'Release', tool: 'GitHub Actions: ONNX and int8', person: true },
-      { name: 'Web gate', tool: 'Four checks against the champion', check: true },
-      { name: 'Registry', tool: 'MLflow names the new champion' },
+      { name: 'Web gate', tool: 'Four release checks', check: true },
+      { name: 'Registry', tool: 'MLflow registers the model' },
     ],
   },
   {
@@ -32,15 +32,15 @@ const lanes = [
     cards: [
       { name: 'Checks', tool: 'Style, format and unit tests', check: true },
       { name: 'Merge', tool: 'A pull request', person: true },
-      { name: 'Deploy code', tool: 'Backends and site' },
       { name: 'Gate again', tool: 'If the browser engine changed', check: true },
+      { name: 'Deploy site', tool: 'After merge and green CI' },
     ],
   },
   {
     label: 'In use',
     cards: [
       { name: 'Your browser', tool: 'Install, then each file is checked', person: true },
-      { name: 'Sentry', tool: 'Masking times and the e-mail alert' },
+      { name: 'Sentry', tool: 'Times, errors and e-mail alerts' },
       { name: 'Rollback', tool: 'An earlier model or code', person: true },
     ],
   },
@@ -58,20 +58,20 @@ Two roads lead to the app. A person starts only the marked steps.
 <Bridge :at="2" :delay="1000" text="Did we reach what we promised? Our five SMART goals." />
 
 <!--
-Target time 0:34. [speaker] Same speaker.
+Target time 0:36. [speaker] Same speaker.
 
-On top, the model road we just followed. We start each training job and the release workflow.
-[click] The code road: every pull request runs style, format and unit tests. A person merges, and the deploy runs by itself. If the browser engine changed, the served model goes through the gate again.
-[click] In use, Sentry watches the masking times, and a person can roll back. Did we reach what we promised? Our five SMART goals.
+On top, we add the data, start training and launch the release. Two of the four release checks compare with the champion.
+[click] The code road runs style, format and unit tests. Automatic deploy after a merged PR and green CI. If the browser engine changed, the gate runs again before the site deploy.
+[click] In use, Sentry watches times and errors, and a person can roll back. Did we reach what we promised? Our five SMART goals.
 
-Who does what: a badge means a person starts the step. A person starts each training job and the release workflow, merges each pull request and starts a rollback. You start the install in your browser. The checks, the deploy, the gates, the registration and Sentry run by themselves. Nobody approves a deploy: main is not protected, so a person merges, and the deploy runs only for the merge of a pull request with green CI.
+Who does what: a badge means a person starts the step. A person adds the data versions to DVC, starts each training job and the release workflow, merges each pull request and starts a rollback. You start the install in your browser. The checks, the deploy, the gates, the registration and Sentry run by themselves. Nobody approves a deploy: main is not protected, so a person merges, and the deploy runs only for the merge of a pull request with green CI.
 
 If asked: style check and format check? The style check (ruff check) looks for code mistakes and bad patterns; the format check (ruff format --check) only checks the layout of the code.
 If asked: what are the three checks? ci.yml runs Lint (ruff check: the style), Check formatting (ruff format --check) and Run tests (pytest) on every pull request and every push to main. main is not protected, so the checks do not block a merge; the deploy only runs for the merge of a pull request whose CI on main is green. The web app also has its own end-to-end tests in headless Chrome (web-e2e.yml) when the web code changes.
 If asked: what does the deploy do? It checks the commit, its CI run and its pull request, decides what changed, deploys the two backends on Cloud Run with a probe before they get traffic, then the site on Firebase with the model it already serves, after checking that model against the registry. The two backends: the public one passes the masked text to the cloud AI and records the times; the demo one offers checked models to the laptop app. The champion is the model in use, the version with the MLflow label champion. The board shows its real step names; a few small steps are left out.
-If asked: the gate again (PR 215, issue 214). Each site deploy compares the browser engine with the one used in the original gate for the current model. While they differ, the site job starts Demo gate and publish in check-web-runtime mode on the model the site serves, and waits for that exact run. The gate scores the served file on T2-dev on both sides of the comparison, checks its size, compares Chrome with native ONNX Runtime on 105 texts, and loads the model through the page with the new worker to mask one invented test message. Only a PASS for that version, file and commit lets the site deploy. No new version is registered and the champion label does not move.
-If asked: the first real run. December 12th, for the merge of PR 213: Deploy code run 48997635762, gate run 48997736112, PASS, site published. The site job took 7 minutes 5 seconds, the gate's 5 minutes 27 seconds included.
-If asked: what does Sentry get from the web app? The page has no Sentry script. It sends our public backend the masking time and the first 12 characters of the model archive hash. It adds the full response time only when the browser restores the answer. The backend passes them to Sentry, tagged channel=web. No text, no file name, no value. The laptop app sends the same two times, tagged channel=desktop, and its errors without their message.
+If asked: the gate again (NoeBerdoz/poyamask#215 and NoeBerdoz/poyamask#214). Each site deploy compares the browser engine with the one used in the original gate for the current model. While they differ, the site job starts Demo gate and publish in check-web-runtime mode on the model the site serves, and waits for that exact run. The gate scores the served file on T2-dev on both sides of the comparison, checks its size, compares Chrome with native ONNX Runtime on 105 texts, and loads the model through the page with the new worker to mask one invented test message. Only a PASS for that version, file and commit lets the site deploy. No new version is registered and the champion label does not move.
+If asked: the first real run. December 12th, for the merge of NoeBerdoz/poyamask#213: Deploy code run 48997635762, gate run 48997736112, PASS, site published. The site job took 7 minutes 5 seconds, the gate's 5 minutes 27 seconds included.
+If asked: what does Sentry get from the web app? The page has no Sentry script. It sends our public backend the masking time and the first 12 characters of the model archive hash. It adds the full response time only when the browser restores the answer. The backend sends Sentry the times tagged with channel and model, plus sanitized backend errors. No text, file names or values reach Sentry. The laptop app sends the same two times, tagged channel=desktop, and its errors without their message.
 If asked: does the alert cover the web app? We tested the alert rule on the laptop app on December 7th: masking took 12.2 seconds at the 95th percentile, Sentry opened issue PYTHON-3 and sent the e-mail. The web times reach Sentry, but we did not test the alert with them. The bars on the board are drawn, not measured.
 If asked: when does the alert fire? The rule uses the 95th percentile of the masking time over 10 minutes. It fires when it is above 10 seconds. In the test, a second laptop app was slowed by 12 seconds on purpose, so every message crossed the line.
 If asked: and the model's quality in production? Sentry gets times and errors only, never the text, so it cannot see wrong masks. Quality is checked before a model goes out: the gate, on our test texts.

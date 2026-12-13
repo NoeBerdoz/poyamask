@@ -25,7 +25,7 @@ export const LESSONS: Lesson[] = [
   {
     // From the teacher to the web student. Layers: the teacher is GLiNER2-PII fine-tuned, 12
     // encoder layers (data/build.ts PUBLISHED); the student keeps 6 of them (docs/distillation.md:9,
-    // data/build.ts DISTILL). 8 bits: the web export stores its weights as int8
+    // data/build.ts DISTILL). 8 bits: the web export stores most weights in 8 bits
     // (scripts/onnx/quantize_student.py, data/build.ts INT8_EXAMPLE). Files: the teacher's ONNX
     // file timed in Chrome, 1,226,257,136 bytes, and the served model.onnx, 149,531,376 bytes
     // (data/web.ts WEB_TEACHER_ONNX_BYTES and WEB_STUDENT_ONNX_BYTES): 8.2 times smaller.
@@ -34,10 +34,10 @@ export const LESSONS: Lesson[] = [
     // (data/web.ts TEACHER_ONNX_T2DEV, results/browser/teacher-onnx-t2dev.json). T2-dev, not
     // T2-final: on T2-final the PyTorch student hid 80.7 %, below the public model (goals slide).
     lead: `A big model can shrink ${SHRINK} times and stay useful`,
-    text: `We kept ${DISTILL.layers} of the teacher's ${PUBLISHED.layers} layers and stored the weights in 8 bits: ${MB(WEB_TEACHER_ONNX_BYTES)} MB became ${MB(WEB_STUDENT_ONNX_BYTES)} MB.`,
+    text: `We kept ${DISTILL.layers} of the teacher's ${PUBLISHED.layers} layers and stored most weights in 8 bits: ${MB(WEB_TEACHER_ONNX_BYTES)} MB became ${MB(WEB_STUDENT_ONNX_BYTES)} MB.`,
     main: pct(WEB_DUEL.challenger), // 952/1,080 = 88.1 %
     versus: pct(TEACHER_ONNX_T2DEV.recall), // 991/1,080 = 91.8 %
-    ref: 'values hidden in our test set, student vs teacher',
+    ref: 'ONNX, our test set. Values hidden, student vs teacher',
     pic: 'pair',
     source: 'data/web.ts, data/gate.ts',
   },
@@ -58,14 +58,14 @@ export const LESSONS: Lesson[] = [
     source: 'data/gate.ts, data/web.ts',
   },
   {
-    // docs/distillation.md:538-541 (data/cloud.ts GPU_TIME): from 23 November to 3 December the
+    // docs/distillation.md:557-560 (data/cloud.ts GPU_TIME): from 23 November to 3 December the
     // Vertex GPU wait log recorded 35.9 h of waiting and 22.2 h of computing, said as about 36
     // and 22. One screen needed six placements, the sixth on Spot in us-central1
     // (docs/distillation.md:388); both full student runs completed on their first L4 Spot
     // placement in us-central1 (docs/distillation.md:399-400).
     lead: 'Getting a GPU took longer than using it',
     text: 'Our training jobs spent more time waiting for a free cloud GPU than training.',
-    main: `${Math.round(GPU_TIME.waitH)} h of waiting for ${Math.round(GPU_TIME.computeH)} h of training`,
+    main: `${Math.round(GPU_TIME.waitH)} h of waiting for ${Math.round(GPU_TIME.computeH)} h of GPU work`,
     pic: 'alp',
     source: 'docs/distillation.md',
   },
@@ -79,4 +79,4 @@ export const LESSONS: Lesson[] = [
 // (pages/05b-quantize-scene.md, data/champion.ts CLOUD_RANGE). Cut on 7 December to keep the
 // talk under 8 minutes: "Distillation paid off on new texts" (80.7 vs 75.3, said on the T2-final
 // slide), "Simple rounding won" (88.3 vs 86.7, said on the quantization slide) and "Automation
-// leaves a record" (0 of 2 installs without a passing gate, NoeBerdoz/poyamask#67, covered by goal O5).
+// leaves a record" (0 of 6 installs without a passing gate, NoeBerdoz/poyamask#67, covered by goal O5).
