@@ -4,18 +4,18 @@ eyebrow: Step 1 of 3, fine-tuning
 clicks: 3
 ---
 
-# How did we make our model fit in your *browser?*
+# *Fine-tuning*: we keep training a model on our examples
 
 The published model had gaps, so we fine-tuned it into our teacher.
 
 <FineTuneScene />
 
 <!--
-Target time 0:55. [speaker] Block 2 starts here. New speaker.
+Target time 0:50. [speaker] Block 2 continues.
 
-How did we fit the model in your browser? First, we needed a strong teacher. We started from GLiNER2-PII, a published model. It knew names, but it had no label for titles or ages.
+We needed a strong teacher. We started from GLiNER2-PII, a published model. It knew names, but it had no label for titles or ages.
 [click] So we filled the gap with fine-tuning. We marked titles and ages in our training texts.
-[click] Fine-tuning means we keep the weights the model has already learned, and train them further on our examples. A cloud GPU did the training. Your browser only runs the result.
+[click] Fine-tuning keeps what the model has learned and trains it further on our examples. A cloud GPU did the training. Your browser only runs the result.
 [click] Out comes our teacher. On our own 100 test texts, it fully hid 91.8 percent of the personal values, up from 88.8. All its training runs together cost about 16 dollars.
 
 If asked

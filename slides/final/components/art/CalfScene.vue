@@ -8,7 +8,8 @@
 //   4  training: the counter of training examples runs through both passes, the student's bars
 //      move toward the teacher's and the labels in six small steps, and the calf walks toward
 //      the cow; one line in words says that it learns from both, with equal weight
-//   5  the result on our own test texts, teacher and student
+//   5  the result on our test set (T2-dev), teacher and student as two bars from zero, in the
+//      inks of the example: the teacher black, the student grey
 // The bars are an illustration (data/scenes.ts DISTILL_EXAMPLE and distillFrame), not scores
 // from a run, and the slide says so. The counter shows the real training set: DISTILL.rows
 // examples, DISTILL.epochs passes (data/build.ts).
@@ -16,7 +17,6 @@ import { computed } from 'vue'
 import { DISTILL, DISTILL_RECIPE, PUBLISHED, TEACHER_V2 } from '../../data/build'
 import { DISTILLED } from '../../data/distillation'
 import { DISTILL_EXAMPLE as words, distillFrame } from '../../data/scenes'
-import { T2_DEV } from '../../data/testset'
 import { pct } from '../../data/util'
 import { inOutCubic, outCubic } from '../lib/beats'
 import JourneyScene from './JourneyScene.vue'
@@ -63,9 +63,11 @@ const counter = computed(() => {
   return { pass, count: inPass.toLocaleString('en-US') }
 })
 const results = [
-  { name: 'Teacher', value: TEACHER_V2.t2dev },
-  { name: 'Student', value: DISTILLED.fp32.recall },
+  { name: 'Teacher', value: TEACHER_V2.t2dev, ink: 'teacher-ink' },
+  { name: 'Student', value: DISTILLED.fp32.recall, ink: 'student-ink' },
 ]
+// Each bar grows from zero to its share, the teacher first.
+const grow = (i: number) => inOutCubic(part(beat.value, 4.35 + 0.1 * i, 4.85 + 0.1 * i))
 </script>
 
 <template>
@@ -126,13 +128,13 @@ const results = [
     </div>
 
     <div class="comparison" :style="rise(result)">
-      Personal values fully hidden
-      <div class="where">on our own {{ T2_DEV.texts }} test texts</div>
-      <div class="results">
-        <div v-for="row in results" :key="row.name">
-          <div>{{ row.name }}</div>
-          <div class="figure-num">{{ pct(row.value) }}</div>
+      <div class="measure">Values fully hidden in our test set</div>
+      <div v-for="(row, i) in results" :key="row.name" class="score">
+        <div>{{ row.name }}</div>
+        <div class="track">
+          <div :class="row.ink" :style="{ transform: `scaleX(${(row.value.n / row.value.of) * grow(i)})` }" />
         </div>
+        <div class="figure-num" :style="show(part(grow(i), 0.55, 1))">{{ pct(row.value) }}</div>
       </div>
     </div>
   </JourneyScene>
@@ -251,20 +253,36 @@ const results = [
   line-height: 1.1;
 }
 .comparison {
-  top: 300px;
+  top: 318px;
   left: 577px;
   width: 608px;
+  font-size: 25px;
+  text-align: left;
+}
+.measure {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hair);
   font-size: 27px;
 }
-.where {
-  font-size: 22px;
-  color: var(--muted);
+/* a bar row: the name, a track that starts at zero, the share at the right */
+.score {
+  display: grid;
+  grid-template-columns: 106px 1fr 138px;
+  align-items: center;
+  column-gap: 18px;
 }
-.results {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--hair);
-  gap: 80px;
-  font-size: 24px;
+.score .track {
+  height: 18px;
+  background: var(--wash);
+}
+.score .track > div {
+  height: 100%;
+  transform-origin: left center;
+}
+.score .figure-num {
+  font-size: 46px;
+  line-height: 1.2;
+  text-align: right;
 }
 </style>

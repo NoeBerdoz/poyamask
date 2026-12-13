@@ -2,6 +2,7 @@
 // A 160 x 120 cut, centred on x = 80, with the cows' hooves on y = 112.
 // <PoyaIcon kind="gate" :width="200" :phase="ch.open" />
 // The int8 calf also takes shrink (0 to 1): smaller in whole pixels per square, to 40 %.
+// The browser takes empty: its little alp waits without the calf.
 // The scene supplies phase (0 to 1). No clock here, so a still needs no setup.
 import { computed, useId } from 'vue'
 import ChibiCalf from './Int8Calf.vue'
@@ -19,7 +20,7 @@ const herd = {
 }
 
 type Kind = keyof typeof herd | 'int8' | 'data' | 'gpu' | 'training' | 'book' | 'gate' | 'ci' | 'release' | 'host' | 'browser' | 'alert'
-const props = withDefaults(defineProps<{ kind: Kind; variant?: 'chibi'; width?: number; phase?: number; shrink?: number }>(), { width: 160 })
+const props = withDefaults(defineProps<{ kind: Kind; variant?: 'chibi'; width?: number; phase?: number; shrink?: number; empty?: boolean }>(), { width: 160, empty: false })
 // Without a phase, show the finished int8 calf. An explicit zero matches the student.
 const v = computed(() => Math.max(0, Math.min(1, props.phase ?? (props.kind === 'int8' ? 1 : 0))))
 
@@ -156,7 +157,7 @@ const hinge = BAND.GATE_HINGE
       <use :href="`#${id}-firE`" transform="translate(43 100) scale(.82)" />
       <use :href="`#${id}-firE`" transform="translate(137 100) scale(.89)" />
       <path v-once :d="meadow(26, 294, 200)" transform="scale(.5)" />
-      <PaperCow :look="student" :x="85 + v * 8" :y="100" :k=".82" :cut="1.6" />
+      <PaperCow v-if="!empty" :look="student" :x="85 + v * 8" :y="100" :k=".82" :cut="1.6" />
     </g>
 
     <!-- The one red signal. The clapper swings back against the bell. -->

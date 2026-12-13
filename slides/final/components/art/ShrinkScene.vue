@@ -1,17 +1,19 @@
 <script setup lang="ts">
 // Quantization, one idea per click:
-//   0  the 32-bit student, and the example weight on the ruler
+//   0  the 32-bit student with the size of its model file, and the example weight on the ruler
 //   1  divide by the scale: the ruler counts steps
 //   2  round to the nearest step: the weight now fits in 8 bits; the calf turns into the pixel
-//      int8 calf and shrinks to 40 % of its size, in whole pixels per square
-//   3  the result: file size, time in Chrome and values hidden, teacher against web student
+//      int8 calf and shrinks to 40 % of its size, in whole pixels per square, and its file
+//      size changes with it
+//   3  the result: file size, time in Chrome and values hidden, teacher against web student; the
+//      size under the calf leaves first, so the table's first row does not repeat it
 import { computed } from 'vue'
 import { INT8_EXAMPLE } from '../../data/build'
 import { WEB_DUEL } from '../../data/gate'
 import { WEB_REFERENCE } from '../../data/latency'
 import { WEB_PERCENTILE, WEB_WEIGHT } from '../../data/scenes'
 import { pct, times } from '../../data/util'
-import { TEACHER_ONNX_T2DEV, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from '../../data/web'
+import { TEACHER_ONNX_T2DEV, WEB_STUDENT_FP32_ONNX_BYTES, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from '../../data/web'
 import { T2_DEV } from '../../data/testset'
 import { inOutCubic, outCubic } from '../lib/beats'
 import Tex from '../Tex.vue'
@@ -57,6 +59,9 @@ const example = String.raw`${weight} \xrightarrow{\div\, ${scale}} ${scaled.toFi
 
 // Compare only the ONNX graphs. The tokenizer and labels download separately.
 const rounded = (v: number) => Math.round(v).toLocaleString('en-US')
+// The student's model file before and after rounding. It changes with the name, just before the
+// calf shrinks.
+const sizes = [WEB_STUDENT_FP32_ONNX_BYTES, WEB_STUDENT_ONNX_BYTES].map(b => rounded(b / 1e6) + ' MB')
 // Both columns of each row are measured the same way: the files as served, their time in Chrome
 // on the reference laptop, and their quality in native ONNX Runtime on T2-dev.
 const rows = [
@@ -72,6 +77,13 @@ const rows = [
     <div class="student-name">
       <div :style="show(1 - snap)">{{ WEB_WEIGHT.beforeBits }}-bit weights student</div>
       <div :style="rise(snap)">int{{ WEB_WEIGHT.bits }} weights student</div>
+    </div>
+    <div class="student-size" :style="show(1 - close)">
+      Model file
+      <span class="sizes figure-num">
+        <span :style="show(1 - snap)">{{ sizes[0] }}</span>
+        <span :style="rise(snap)">{{ sizes[1] }}</span>
+      </span>
     </div>
     <div class="ruler" :style="{ ...show(1 - close), transform: `translateY(${-34 * close}px)` }">
       <div v-for="tick in ticks" :key="tick" class="tick" :style="{ left: position(tick) }">
@@ -119,13 +131,32 @@ const rows = [
   left: 58px;
   width: 500px;
   text-align: center;
-  top: 534px;
+  top: 528px;
   font-size: 25px;
   font-weight: 500;
 }
 .student-name > div {
   position: absolute;
   width: 100%;
+}
+.student-size {
+  position: absolute;
+  left: 58px;
+  width: 500px;
+  top: 558px;
+  text-align: center;
+  font-size: 22px;
+  color: var(--muted);
+}
+/* the two sizes share one place, so only the number changes */
+.sizes {
+  display: inline-grid;
+  margin-left: 4px;
+  font-size: 28px;
+  color: var(--ink);
+}
+.sizes > span {
+  grid-area: 1 / 1;
 }
 .ruler {
   position: absolute;

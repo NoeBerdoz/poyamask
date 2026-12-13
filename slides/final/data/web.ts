@@ -16,6 +16,15 @@ export const SITE = { host: 'poyamask.web.app', url: 'https://poyamask.web.app',
 // (run 48651436770, archive 4628a111..., data/gate.ts WEB_RELEASE): the same model.onnx, and
 // the same sizes for the three files (https://poyamask.web.app/src/approved.js).
 export const WEB_STUDENT_ONNX_BYTES = 149_531_376
+
+// The same student before rounding, as one 32-bit ONNX graph, for the quantization slide:
+// student-fp32.onnx of the delivered checkpoint (a551e7b5...), 541,166,056 bytes
+// (results/browser/onnx-export-fp32.json:52 "model_bytes": 541166056; docs/browser-detection.md:39).
+// scripts/onnx/quantize_student.py --weight-only --per-channel rounds this graph into model.onnx
+// (docs/browser-detection.md, "Second candidate: int8 weights, float compute", and "The web
+// delivery", step 1). The release workflow exports the checkpoint again: the same nodes and the
+// same 165 weight tensors, in other bytes (docs/browser-detection.md:342). Shown as about 541 MB.
+export const WEB_STUDENT_FP32_ONNX_BYTES = 541_166_056
 // The four files the browser downloads and checks, as the model road slide lists them.
 export const WEB_FILES = [
   { name: 'model.onnx', bytes: WEB_STUDENT_ONNX_BYTES },

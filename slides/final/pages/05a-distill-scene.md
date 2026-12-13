@@ -16,7 +16,7 @@ The browser needs a smaller model, the student. Distillation trains it from our 
 [click] The labels give the right answer, yes or no. Only Marie is a first name.
 [click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
 [click] Now we train. The student learns from both, with equal weight: the teacher's answers and the labels. After each small batch of examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
-[click] On our own 100 test texts, the student fully hid 88.3 percent of personal values, a bit less than the teacher. Can we shrink the download further?
+[click] In our test set, the student fully hid 88.3 percent of the values, a bit less than the teacher. Can we shrink the download further?
 
 If asked
 - Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.
