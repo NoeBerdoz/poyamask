@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import katex from 'katex'
+import 'katex/dist/katex.min.css'
 import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{ e: string; display?: boolean }>(), { display: false })

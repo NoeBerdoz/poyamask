@@ -1,4 +1,4 @@
-// The script of the simulated web app on the demo slide (pages/02-demo.md, <AppDemo />).
+// The script of the simulated web app on the demo slide (pages/02-demo.md, <AppDemoB />).
 //
 // What the user types and what the cloud model answers are made up, with the person and the AVS
 // number used on the workflow slide. The app is drawn as an illustration of the real one, the
@@ -6,7 +6,7 @@
 // web/live/browser-api.js): the prompt, the answer, the values and their placeholders are what
 // the real app shows for this prompt; most other interface text is drawn as lines.
 //
-// The replay shows no masking time, CPU or memory figure: it is a replay, not a measurement. The
+// The replay shows model memory (sim-b.ts), with no CPU or masking time figure. The
 // model file the site serves was timed in Chrome on the reference laptop (data/latency.ts,
 // WEB_REFERENCE); the notes of pages/02-demo.md give that result.
 
@@ -21,7 +21,6 @@ export type Part = { t?: string; v?: Val }
 // the name by the model and the number by a rule (the backup still, public/web-restored.png).
 export const PERSON: Val = { text: 'Marie Dupont', ph: '<PERSON_1>', type: 'PERSON', by: 'model' }
 export const AVS: Val = { text: '756.1234.5678.97', ph: '<AVS_1>', type: 'AVS', by: 'rule' }
-export const VALUES = [PERSON, AVS]
 
 export const PROMPT: Part[] = [{ t: 'Write a contract reminder to ' }, { v: PERSON }, { t: ', AVS ' }, { v: AVS }, { t: '.' }]
 export const ANSWER: Part[] = [{ t: 'Dear ' }, { v: PERSON }, { t: ', please sign and return your contract (AVS ' }, { v: AVS }, { t: ').' }]

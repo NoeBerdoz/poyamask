@@ -49,7 +49,7 @@ export const GOALS: Goal[] = [
     name: 'Protection',
     rule: 'Student keeps 95 % of the teacher, never below the published model',
     status: 'missed',
-    note: 'T2-final: 905 of 1’121 values hidden, the published model 951 in the same run. T1, the teacher ratio and the Swiss check passed.',
+    note: 'T2-final: 905 of 1,121 values hidden, the published model 951 in the same run. T1, the teacher ratio and the Swiss check passed.',
     missed: `${pct(T2F.student.hidden)} hidden, below the public model's ${pct(T2F.published.hidden)}`,
   },
   {
@@ -60,7 +60,7 @@ export const GOALS: Goal[] = [
     name: 'Utility',
     rule: "At least 90 % of answers still right, precision at least the published model's",
     status: 'missed',
-    note: 'Paired run: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T2-final character precision: 11’723 of 12’898, below the published model (12’051 of 13’120).',
+    note: 'Paired run: 17 of 20 test prompts solved with placeholders, 20 of 20 without. T2-final character precision: 11,723 of 12,898, below the published model (12,051 of 13,120).',
     missed: [`${pct(O2_UTILITY, 0)} of answers still right, below ${pct(O2_FLOOR, 0)}`, `Precision ${pct(T2F.student.precision)}, below the public model's ${pct(T2F.published.precision)}`],
   },
   {
@@ -73,7 +73,7 @@ export const GOALS: Goal[] = [
     // Earlier, non-reference CPU, kept off the slide: 2.2 times faster at p95 on an Intel Core
     // i7-1355U (docs/distillation.md:498-504, data/latency.ts INTEL_SPEEDUP).
     // The speed is the PyTorch student's on that laptop: since 9 December the talk presents the
-    // web app, so the slide line says "on our laptop". The web file passed the same speed rule in
+    // web app, so the slide names PyTorch. The web file passed the same speed rule in
     // Chrome on that laptop (data/latency.ts WEB_REFERENCE): it is in the notes, not on the slide,
     // and it does not change this verdict.
     id: 'O3',
@@ -81,7 +81,7 @@ export const GOALS: Goal[] = [
     rule: '8 times smaller and 1.5 times faster than the teacher',
     status: 'met',
     note: '8.07 times smaller than the teacher. In PyTorch on our reference laptop, 1.7 times faster at p95.',
-    done: ['8.07 times smaller', '1.7 times faster on our laptop'],
+    done: ['8.07 times smaller', '1.7 times faster in PyTorch'],
   },
   {
     // docs/smart-goals.md, O4: the app adds 0 leaks and restores 100 % of the intact placeholders.
@@ -100,15 +100,17 @@ export const GOALS: Goal[] = [
   },
   {
     // docs/smart-goals.md, O5: 0 installs without a passing gate, five scenarios by 7 December.
-    // Issue #67, issuecomment-7479503077 (7 December): all five scenarios done, 0 of 2 installs
-    // without a passing gate. results/o5/README.md (#163): scenario 5, the Sentry monitor on the
+    // NoeBerdoz/poyamask#67: issuecomment-7461271732 (6 December) records two student installs.
+    // The 4 December comment records four teacher installs. The 7 December comment confirms
+    // all five scenarios and 0 of 6 installs without a passing gate. results/o5/README.md
+    // (NoeBerdoz/poyamask#163): scenario 5, the Sentry monitor on the
     // p95 of pseudonymization_time over 10 minutes, critical above 10,000 ms, opened issue
     // PYTHON-3 at 11:27 CET with an evaluated p95 of 12,201.227 ms; the e-mail alert arrived.
     id: 'O5',
     name: 'MLOps pipeline',
     rule: 'Only gated models installed, five demo scenarios',
     status: 'met',
-    note: 'All five demonstration scenarios passed, 0 of 2 installs without a passing gate. On December 7th the slowdown alert fired, p95 12’201 ms over 10’000 ms.',
-    done: ['5 of 5 scenarios passed', 'Each installed model passed the gate', 'Slowdown alert fired'],
+    note: '5 of 5 scenarios passed. All 6 installs passed the gate (4 teacher, 2 student). Dec 7 alert: p95 12,201 ms, above 10,000 ms.',
+    done: ['5 of 5 scenarios passed', 'All 6 installs passed the gate', 'Slowdown alert fired'],
   },
 ]

@@ -5,21 +5,21 @@
 // The queen's crown carries the slide's touch of colour: red paper roses, and leaves in the
 // look of flowers.ts. When the slide opens in the main view, the herd takes its last steps
 // in; print and reduced motion show it at rest.
-// hearts: one entry per goal, as the closing page gives them: 'var(--red)' for a missed goal,
-// 'var(--ink)' for a met one, anything else for a goal still pending. The houses show them as
-// on the goals slide: a box in the round window of the gable, with a red cross, an ink tick, or
-// empty. The last three houses stand in this window.
+// The village at the left is not the band's row of houses but three chalets in the way of a
+// Poya (village-chalets.ts): the farm, the alp chalet and the granary, among firs.
 import { computed } from 'vue'
 import PoyaBand from './PoyaBand.vue'
-import { WINDOWS, type Fig } from './band-data'
+import { BAND, BAND_SCENE, WINDOWS, type Fig } from './band-data'
+import { villageChalets } from './village-chalets'
 import { flowerColours } from './flowers'
 import { useBeats, outCubic, type Seg } from '../lib/beats'
 
-const props = withDefaults(defineProps<{ hearts?: string[] }>(), { hearts: () => [] })
 // The window keeps the right edge of WINDOWS.arrival but reaches further left, so the same picture
-// draws smaller, about 290 px tall instead of 400, and the closing slide's QR code and address
-// stay the largest things on it. It starts just after the box of the fourth house from the end.
-const VIEW = { x: 4770, w: WINDOWS.arrival.x + WINDOWS.arrival.w - 4770 }
+// draws smaller, 256 px tall at 0.8 px per band unit, and the closing slide's QR code and address
+// stay the largest things on it.
+const VIEW = { x: WINDOWS.arrival.x + WINDOWS.arrival.w - 1600, w: 1600 }
+// The band's scene with its five village houses (pb-gh0 to pb-gh4) replaced by the chalets
+const SCENE = BAND_SCENE.replace(/<use href="#pb-gh0"[^>]*\/>/, villageChalets(BAND.GY)).replace(/<use href="#pb-gh[1-4]"[^>]*\/>/g, '')
 const { ch } = useBeats({
   target: () => ({ step: 0 }),
   beats: {},
@@ -34,13 +34,12 @@ const figures = computed<Fig[]>(() => [
   { n: 'goatW', x: walk(5916) },
   { n: 'cowD2', x: walk(6066) },
 ])
-const boxes = computed(() => props.hearts.map((f) => ({ status: f === 'var(--red)' ? ('missed' as const) : f === 'var(--ink)' ? ('met' as const) : ('pending' as const) })))
 const colours = { ...flowerColours(), '--pa-crown': 'var(--red)' }
 </script>
 
 <template>
   <div class="arrival-scene" :style="colours">
-    <PoyaBand :view="VIEW" :top="120" :figures="figures" :boxes="boxes" label="The herd has arrived in the village: the queen at the fountain, the cows before the houses" />
+    <PoyaBand :view="VIEW" :top="120" :scene="SCENE" :figures="figures" label="The herd has arrived in the village: the queen at the fountain, the cows before the chalets" />
   </div>
 </template>
 

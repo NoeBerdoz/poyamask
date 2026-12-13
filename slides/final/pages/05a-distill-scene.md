@@ -1,85 +1,41 @@
 ---
 part: 2
 eyebrow: Step 2 of 3, distillation
-clicks: 6
+clicks: 5
 ---
 
-<script setup lang="ts">
-// Numbers: data/build.ts (DISTILL: the student's layers, the training rows and passes;
-// DISTILL_RECIPE: the loss, its weight and the right answers' 0 or 1), data/size.ts (the
-// teacher's layers), data/distillation.ts (DISTILLED.int8 and CONTROL.int8, T2-dev recall after
-// int8), data/t2final.ts (the same two students on T2-final) and data/testset.ts (the 1,080 test
-// values).
-// The example sentence and the height of its bars: data/scenes.ts. They are an illustration,
-// not scores from our models, and the slide prints no number for them.
-import { DISTILL, DISTILL_RECIPE } from '../data/build'
-import { SIZE_PATH } from '../data/size'
-import { DISTILLED, CONTROL } from '../data/distillation'
-import { T2_DEV } from '../data/testset'
-import { T2F } from '../data/t2final'
-import { DISTILL_EXAMPLE, SCENE_TEXT } from '../data/scenes'
-import { pct } from '../data/util'
-import type { Count } from '../data/util'
+# *Distillation*: the student learns from teacher and labels
 
-const share = (c: Count) => (100 * c.n) / c.of
-const teacher = { name: 'Teacher', sub: `${SIZE_PATH[0].layers} layers` }
-const student = { name: 'Student', sub: `${DISTILL.layers} layers` }
-const captions = [
-  'Which words are personal data?',
-  'The same sentence goes to both.',
-  'Soft scores: how sure the teacher is, from 0 to 1.',
-  'The student tries.',
-  `The right answers are only ${DISTILL_RECIPE.gold}. It uses both.`,
-  'It adjusts after small groups of examples.',
-  'Close to the teacher, with half the layers.',
-]
-const training = { rows: Number(DISTILL.rows.replace(/[,’]/g, '')), passes: DISTILL.epochs }
-const result = {
-  title: `T2-dev values hidden after int8, of ${T2_DEV.values.toLocaleString('de-CH')}`,
-  rows: [
-    { label: 'Our student', value: share(DISTILLED.int8.recall), display: pct(DISTILLED.int8.recall) },
-    { label: 'Gold labels only', value: share(CONTROL.int8.recall), display: pct(CONTROL.int8.recall), soft: true },
-  ],
-  more: `T2-final, new texts: ${pct(T2F.student.hidden)} against ${pct(T2F.control.hidden)}.`,
-}
-// The theory of clicks 4 and 5: the loss we trained with (docs/distillation.md:84-88), with the
-// card's own keys, and why it helps. The weight is alpha = 0.5 for both terms.
-const half = String(DISTILL_RECIPE.alpha)
-const loss = {
-  title: "The student's loss, half and half",
-  terms: [
-    { w: half, key: 'ink' as const, text: "gap to the teacher's scores" },
-    { w: String(1 - DISTILL_RECIPE.alpha), key: 'bracket' as const, text: 'gap to the right answers' },
-  ],
-  note: `gap: binary cross-entropy (${DISTILL_RECIPE.loss})`,
-  whyTitle: 'Why it helps',
-  why: 'Soft scores also show near misses: what the teacher almost marked.',
-}
-</script>
+<CalfScene />
 
-# Our student learns how sure the teacher is
-
-<CalfScene :words="DISTILL_EXAMPLE" :teacher="teacher" :student="student" :captions="captions" right-label="right answers" :sure="SCENE_TEXT.scoresShort" :training="training" :result="result" :loss="loss" />
+<Bridge :at="5" :delay="1300" text="Half the layers is not enough. Next, we shrink each weight." />
 
 <!--
-Target time 1:00. [speaker] Block 2 continues.
+Target time 1:20. [speaker] Block 2 continues.
 
-Step 2. A calf learns from its mother: our 6-layer student learns from the 12-layer teacher.
-[click] Both read the same sentence.
-[click] The teacher gives soft scores: how sure it is, from 0 to 1.
-[click] The student tries. At first, it is often wrong.
-[click] Its loss has two halves: the gap to the teacher's scores, and the gap to the right answers, only 0 or 1.
-[click] Soft scores teach more: they show near misses. The student adjusts and gets close.
-[click] After int8, on T2-dev, our student hides 88.3 percent, the control 82.9. On T2-final: 80.7 against 75.3.
+This is called distillation. The student has only 6 of the teacher's 12 layers, so the browser has less work to do.
+[click] Take one example: which word is a first name? The black bars are the teacher's answers: how sure it is, from 0 to 1. It is sure about Marie, and gives Dupont a small chance.
+[click] The labels give the right answer, yes or no. Only Marie is a first name.
+[click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
+[click] Now we train. The student learns from both, with equal weight: the teacher's answers and the labels. After every eight examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
+[click] In our test set, the student fully hid 88.3 percent of the values, a bit less than the teacher. Half the layers is not enough. Next, we shrink most weights.
 
-The recipe, if asked (appendix "Distillation and quantization, the theory we used"):
-- Soft targets: for every character and every label, the teacher's probability (the highest sigmoid score of its spans of that label over the character). The bars on the slide are per word and illustrative.
-- Loss = 0.5 x BCE(student, teacher's character probabilities) + 0.5 x BCE(student's span scores, right answers 0 or 1). BCE is binary cross-entropy: each label is its own yes-or-no score, so no softmax, no KL divergence and no temperature. The teacher's scores are already probabilities.
-- Teacher v2 is the teacher. The student starts from the teacher's layers 0 to 5, with 82,857 of the 250,112 tokens.
-- The control: gold labels only (weight 0 on the teacher), same architecture, start, data and training budget.
-How it ran (MLOps): the same 50,000 examples for both students, including tables and document extracts, over two epochs, with the teacher's scores cached and versioned in DVC. Each run was a Vertex AI job on one Spot L4 GPU: 61.6 minutes of training for our student, 59.0 for the control. Updates used batches of 4 examples, 2 batches accumulated. MLflow tracked both runs, and both were checked on the same 1,080 test values.
-If asked: before int8, the control found more values, 992 of 1,080 (91.9 percent), but it masked too much. Its precision, 91.9 percent, is under our floor of 92.3 percent, the published model's. Our student keeps 94.7 percent.
-If asked: on T2-final, 1,121 values, our student hid 905 and the control 844, both int8, in the same run.
-If asked: Spot means a cheaper GPU that Google can take back. Both runs finished on their first Spot worker.
-Sources: docs/distillation.md (lines 18, 46 to 48, 84 to 98, 394, the full runs, development recall and precision), params.yaml (delivery, lines 142 to 149), results/t2-final/final-evaluation.json, data/build.ts, data/distillation.ts, data/t2final.ts, data/scenes.ts.
+If asked
+- Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.
+- The loss in one line: Loss = 0.5 x BCE(student, teacher) per character + 0.5 x BCE(student, labels) per span. BCE is binary cross-entropy. Each term measures a gap: to the teacher's answer, and to the label.
+- The student might split Marie into two pieces, Ma and rie. We compare the same letters, so the split does not matter.
+- The drawing uses three one-word spans. Each candidate has one score for the label first name. For this drawing that score applies to each of its letters. The bars illustrate training. They are not measurements from a run. Each word has a separate weight in this exercise. The sigmoid of that weight sets the grey bar height. The first term averages the errors over letters. The second averages them over whole spans. We take six gradient steps, three per pass of the counter. This is a short example, with no stopping rule. In the real model, many spans share weights and each loss uses its own set of scores.
+- Each soft target is the highest sigmoid score of any span with that label covering the character. Comparing characters works even if the models split words differently. For example, suppose "Dr Marie" scores 0.6 and "Marie" scores 0.7 for first name. The M gets 0.7. Confidence on near misses is sometimes called dark knowledge. Only the student runs in the app.
+- Each loss term has weight 0.5. We use binary cross-entropy (BCE) for both. One compares student and teacher probabilities for each character. The other compares the student's scores for spans of text with the correct labels, 0 or 1. Each label has its own probability. We use no softmax, KL divergence or temperature.
+- We fixed the training budget ahead of time. We compared both student epochs on separate validation texts. Among eligible checkpoints, we chose the highest weighted recall. The second epoch won. The teacher was v2 run 2. The student starts with the first 6 of its 12 layers (0 to 5), with 82,857 of the 250,112 tokens.
+- The control used gold labels only (weight 0 on the teacher). Both students inherited the same weights and had the same architecture, data and training budget.
+- Training used the same 50,000 examples for both students, including tables and document extracts, over two epochs, with the teacher's scores cached and versioned in DVC. Each run used one Spot L4 GPU on Google Cloud. We measured 61.6 minutes of training for our student, 59.0 for the control. Updates used batches of 4 examples, 2 batches accumulated. MLflow tracked both runs, and both were checked on the same 1,080 development values.
+- Character precision is the share of masked characters that belong to personal values. Each model used its own cutoff chosen on validation data. Before int8, the control found more values, 992 of 1,080 (91.9 percent), but it masked too much. Its precision, 91.9 percent, is under our floor of 92.3 percent, the published model's. Our student keeps 94.7 percent. The teacher reached 95.6 percent. The student and teacher used 0.40 and the control used 0.30.
+- On T2-final, 1,121 values, our student hid 905 and the control 844, both int8, in the same run.
+- Spot means a cheaper GPU that Google can take back. Both runs finished on their first Spot worker.
+- On T2-dev, the teacher hid 991 of 1,080 values (91.8 percent). Our 32-bit student hid 954. After int8 in PyTorch, our student still hid 954 (88.3 percent) against 895 (82.9 percent) for the control. The T2-final figures above give 80.7 against 75.3 percent.
+
+Sources
+- data/build.ts TEACHER_V2, DISTILL and DISTILL_RECIPE, data/distillation.ts DISTILLED, CONTROL and PRECISION_FLOOR, data/t2final.ts T2F, data/scenes.ts DISTILL_EXAMPLE and data/web.ts WEB_TEACHER_ONNX_BYTES. See docs/distillation.md lines 18-22, 46-48, 84-98, 128-134, 341-346, 400-428 and 446-468, params.yaml lines 142-149 and results/t2-final/final-evaluation.json.
+- src/pii_pseudonymizer/student.py, teacher_targets.py character_probabilities and student_loss.py student_forward. The example in data/scenes.ts DISTILL_EXAMPLE and distillFrame rearranges the fixture scores from tests/test_teacher_targets.py lines 43-48. See also the theory appendix and Hinton et al. (2015).
 -->
