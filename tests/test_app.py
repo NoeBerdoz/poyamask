@@ -184,6 +184,33 @@ def test_a_backend_that_cannot_be_reached_keeps_the_thumb_on_the_laptop(api, mon
     assert len(FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()) == 2
 
 
+def test_a_comment_left_out_and_a_backend_out_of_reach_are_both_told(api, monkeypatch):
+    def unreachable(record):
+        raise OSError("connection refused")
+
+    def broken(text):
+        raise RuntimeError("model stopped")
+
+    monkeypatch.setattr(client, "send_feedback", unreachable)
+    _, events = post_message(api, "Marie Dupont")
+    monkeypatch.setattr(engine, "ask_model", broken)
+    reply = api.post(
+        "/api/feedback",
+        json={
+            "response_id": events["answer"]["response_id"],
+            "rating": "down",
+            "comment": "Marie Dupont forgot me",
+        },
+    )
+    assert reply.json() == {
+        "saved": True,
+        "comment_saved": False,
+        "note": "Saved on this laptop only: the project's server could not be reached. Your "
+        "comment was not kept: the local model could not check it for personal data.",
+    }
+    assert json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))["comment"] is None
+
+
 def test_removing_a_rating_records_nothing(api):
     _, events = post_message(api, "Marie Dupont")
     response_id = events["answer"]["response_id"]

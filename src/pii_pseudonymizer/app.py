@@ -377,12 +377,27 @@ def create_app(
             comment=comment,
         )
         turn.rated = request.rating is not None
+        # The backend takes MAX_COMMENT characters, and the placeholders can make the masked
+        # comment longer than what was typed. The team then gets the thumb and the reasons, and
+        # the whole comment stays in feedback.jsonl.
+        unchecked = bool(note)  # the comment could not be masked, so it was left out
+        too_long = comment is not None and len(comment) > MAX_COMMENT
+        if too_long:
+            note = (
+                "Your thumb reached the team, but not your comment: with its placeholders it is "
+                f"longer than {MAX_COMMENT} characters. It stays on this laptop only."
+            )
         try:
-            client.send_feedback(record)
+            client.send_feedback({**record, "comment": None} if too_long else record)
         except Exception as error:
             # The line in feedback.jsonl is written: the thumb is saved, on this laptop only.
             report_error("feedback", error)
-            note = note or "Saved on this laptop only: the project's server could not be reached."
+            note = "Saved on this laptop only: the project's server could not be reached."
+            if unchecked:
+                note += (
+                    " Your comment was not kept: the local model could not check it for "
+                    "personal data."
+                )
         return {"saved": True, "comment_saved": comment is not None, "note": note}
 
     if load_model:

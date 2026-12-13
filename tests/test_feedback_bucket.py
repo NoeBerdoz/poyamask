@@ -199,6 +199,16 @@ def test_a_storage_failure_is_a_503_without_content(bucket, public, sentry_sent)
         assert word not in sent
 
 
+def test_a_retried_upload_that_already_landed_counts_as_stored(bucket, private, sentry_sent):
+    from google.api_core.exceptions import PreconditionFailed
+
+    bucket.failure = PreconditionFailed(
+        "At least one of the pre-conditions you specified did not hold."
+    )
+    assert private.post("/feedback", json=DESKTOP, headers=AUTH).status_code == 204
+    assert "PreconditionFailed" not in sentry_sent()
+
+
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])
 def test_the_laptop_route_needs_the_token(bucket, private, headers):
     assert private.post("/feedback", json=DESKTOP, headers=headers).status_code == 401
@@ -408,3 +418,60 @@ def test_a_visitor_who_leaves_or_never_ends_the_body_stores_nothing(bucket, monk
 
     assert post(never_ends) == 408
     assert bucket.objects == {}
+
+
+def test_a_laptop_comment_that_grows_when_masked_still_sends_the_thumb(
+    bucket, private, monkeypatch, tmp_path
+):
+    """An e-mail address becomes <EMAIL_1>, 3 characters longer: a comment of the longest length
+    that the app accepts no longer fits the backend once masked."""
+    from pii_pseudonymizer import engine
+    from pii_pseudonymizer.app import create_app
+    from pii_pseudonymizer.feedback import FEEDBACK_FILE, MAX_COMMENT
+    from pii_pseudonymizer.local_model import LocalModel
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PII_MODEL_CHANNEL", raising=False)
+    monkeypatch.setattr(engine, "ask_model", lambda text: [])
+    monkeypatch.setattr(client, "ask_backend", lambda text: "Ok")
+    replies = []
+
+    def urlopen(request, timeout):
+        reply = private.post("/feedback", content=request.data, headers=AUTH)
+        replies.append(reply.status_code)
+        reply.raise_for_status()
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr(client.urllib.request, "urlopen", urlopen)
+    app = create_app(model=LocalModel(None), load_model=False)
+    laptop = TestClient(app, base_url="http://127.0.0.1:8501")
+    laptop.headers["X-PII-Session"] = app.state.token
+    answer = laptop.post("/api/messages", files={"prompt": (None, "Hello")})
+    response_id = next(
+        event["response_id"]
+        for event in map(json.loads, answer.text.splitlines())
+        if event["event"] == "answer"
+    )
+    comment = "a@b.ch " + "x" * (MAX_COMMENT - 7)
+    assert len(comment) == MAX_COMMENT
+    reply = laptop.post(
+        "/api/feedback",
+        json={
+            "response_id": response_id,
+            "rating": "down",
+            "reasons": ["too_slow"],
+            "comment": comment,
+        },
+    ).json()
+    assert reply == {
+        "saved": True,
+        "comment_saved": True,
+        "note": "Your thumb reached the team, but not your comment: with its placeholders it is "
+        "longer than 2000 characters. It stays on this laptop only.",
+    }
+    assert replies == [204]
+    record = only(bucket)[1]["record"]
+    assert (record["rating"], record["reasons"], record["comment"]) == ("down", ["too_slow"], None)
+    [line] = [json.loads(text) for text in FEEDBACK_FILE.read_text(encoding="utf-8").splitlines()]
+    assert line["comment"] == comment.replace("a@b.ch", "<EMAIL_1>")
+    assert len(line["comment"]) == MAX_COMMENT + 3

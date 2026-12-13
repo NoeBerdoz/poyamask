@@ -935,6 +935,8 @@
         reasons.append(button)
       })
       let rating = null
+      // One save at a time: clicks while a thumb is being saved are ignored.
+      let saving = false
       const chosen = () => $$('.reason[aria-pressed="true"]', node).map((b) => b.dataset.key)
       const canSend = () => { sendFeedback.disabled = !chosen().length && !comment.value.trim() }
       const setNote = (parts) => { note.replaceChildren(...parts); note.classList.toggle('on', parts.length > 0) }
@@ -957,15 +959,21 @@
       }
 
       up.addEventListener('click', async () => {
+        if (saving) return
         const on = rating !== 'up'
         open(false)
         press(on ? 'up' : null)
         pop(up)
+        saving = true
         const result = await save({ rating: on ? 'up' : null })
+        saving = false
+        // Not saved: the previous choice stays, so the next click sends this thumb again.
+        if (result.error) { press(rating); setNote([result.error]); return }
         rating = on ? 'up' : null
-        setNote(result.error ? [result.error] : result.note ? [result.note] : on ? ['Thanks. Saved, without any text.'] : [])
+        setNote(result.note ? [result.note] : on ? ['Thanks. Saved, without any text.'] : [])
       })
       down.addEventListener('click', () => {
+        if (saving) return
         if (rating === 'down' && !form.classList.contains('open')) { open(true); setNote([]); return }
         const on = down.getAttribute('aria-pressed') !== 'true'
         press(on ? 'down' : rating === 'up' ? 'up' : null)
@@ -998,10 +1006,12 @@
       })
       $('.fb-card', node).addEventListener('submit', async (event) => {
         event.preventDefault()
-        if (sendFeedback.disabled) return
+        if (sendFeedback.disabled || saving) return
         sendFeedback.disabled = true
         const keys = chosen()
+        saving = true
         const result = await save({ rating: 'down', reasons: keys, comment: comment.value })
+        saving = false
         sendFeedback.disabled = false
         if (result.error) { setNote([result.error]); return }
         rating = 'down'

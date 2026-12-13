@@ -348,6 +348,8 @@ def store_feedback(channel: str, fields: dict) -> None:
 
     Raises HTTPException 503 with a fixed message if Cloud Storage refuses or cannot be reached.
     """
+    from google.api_core.exceptions import PreconditionFailed
+
     now = datetime.now(UTC)
     record = {"time": now.isoformat(timespec="seconds"), "channel": channel, **fields}
     name = (
@@ -362,6 +364,10 @@ def store_feedback(channel: str, fields: dict) -> None:
             if_generation_match=0,
             timeout=FEEDBACK_UPLOAD_SECONDS,
         )
+    except PreconditionFailed:
+        # 412: the name is new for each record, so an earlier attempt of this upload, retried by
+        # the client after a lost reply, already created the file. The record is stored.
+        return
     except Exception:
         # As for /answer: Sentry gets the error without its message, the sender a fixed text.
         sentry_sdk.capture_exception()

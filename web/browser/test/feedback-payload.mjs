@@ -1,13 +1,16 @@
 // The thumbs that the browser version sends to POST /api/feedback (web/live/feedback.js).
 //
 // Only the masked comment may leave the page, never the text the user typed, and a thumb taken
-// back before it was ever saved sends nothing. The replies follow app.py's /api/feedback.
+// back before it was ever saved sends nothing. The replies follow app.py's /api/feedback. The
+// last test runs the thumb buttons of app.js, which both apps serve, with stand-in elements.
 //
 // Usage (from the repository root): node --test web/browser/test/feedback-payload.mjs
 // tests/test_feedback_bucket.py runs it when node is installed.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 
 import { FEEDBACK_PATH, MAX_COMMENT, REASONS, feedbackPayload, saveFeedback } from '../../live/feedback.js';
 
@@ -159,4 +162,76 @@ test('times out of bounds are left out of the body', () => {
     SHA,
   );
   assert.deepEqual(Object.keys(body).sort(), ['comment', 'model', 'rating', 'reasons', 'response_id']);
+});
+
+// ---------- the thumb buttons of app.js ----------
+
+class Stub {
+  constructor() {
+    this.attributes = {};
+    this.handlers = {};
+    this.children = [];
+    this.dataset = {};
+    const classes = new Set();
+    this.classList = {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name),
+      toggle: (name, on = !classes.has(name)) => (on ? classes.add(name) : classes.delete(name)),
+    };
+  }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  addEventListener(kind, handler) { this.handlers[kind] = handler; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  focus() {}
+}
+
+/** wireFeedback of app.js on stand-in elements, with `api` as the page's /api helper. */
+function thumbs(api) {
+  const source = readFileSync(new URL('../../../src/pii_pseudonymizer/web/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('    wireFeedback() {');
+  const end = source.indexOf('\n  }\n\n  function titleOf');
+  assert.ok(start > 0 && end > start, 'wireFeedback not found in app.js');
+  const nodes = {};
+  const $ = (selector) => (nodes[selector] ??= new Stub());
+  const context = vm.createContext({ $, $$: () => [], el: () => new Stub(), api, scrollEnd() {}, REASONS: [], setTimeout });
+  const answer = vm.runInContext(`({ node: {}, responseId: 'r1', ${source.slice(start, end)} })`, context);
+  answer.wireFeedback();
+  return { up: nodes['.up'], note: nodes['.fb-note'] };
+}
+
+test('a thumb that could not be saved can be sent again, one save at a time', async () => {
+  const statuses = [503, 204];
+  const sent = [];
+  const send = async (path, init) => {
+    sent.push(JSON.parse(init.body).rating);
+    const status = statuses.shift();
+    return { ok: status < 300, status };
+  };
+  const answer = turn();
+  // The web version's /api/feedback, as web/live/browser-api.js answers it.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const api = async (path, { json }) => {
+    await gate;
+    const [status, body] = await saveFeedback({ send, mask: async (text) => text, turn: answer, archiveSha256: SHA }, json);
+    return { ok: status === 200, json: async () => body };
+  };
+  const { up, note } = thumbs(api);
+
+  const first = up.handlers.click();
+  const second = up.handlers.click(); // while the first is saving: ignored
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(sent, ['up']);
+  assert.match(note.children[0], /^Not saved: /);
+  assert.equal(up.getAttribute('aria-pressed'), 'false');
+
+  await up.handlers.click();
+  assert.deepEqual(sent, ['up', 'up']);
+  assert.equal(up.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(note.children, ['Thanks. Saved, without any text.']);
+  assert.equal(answer.rated, true);
 });
