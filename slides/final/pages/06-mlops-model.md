@@ -1,11 +1,12 @@
 ---
 part: 4
 eyebrow: MLOps workflow / the model
+title: Our model's journey through the pipeline
 clicks: 9
 ---
 
 <script setup lang="ts">
-// Slide 6: the model's road from the published model to your browser, then the app in use
+// Slide 7: the model's road from the published model to your browser, then the app in use
 // (Sentry, the thumbs down). The next page (07-architecture.md) shows the whole pipeline: both
 // roads and production.
 // Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the four
@@ -34,17 +35,18 @@ import { ALERT_RULE, ALERT_TEST } from '../data/alert'
 import { ANSWER } from '../components/app/sim'
 import { COMMENT, REASONS, REASON_PICKED } from '../components/app/sim-b'
 
-const captions = [
-  'We start from the published model. DVC keeps one exact version of each data file.',
-  'We start a job on Vertex AI. A cloud GPU trains our teacher. MLflow logs the run.',
-  'A second job trains a smaller student from the teacher: distillation. MLflow logs it too.',
-  'We start the release workflow on GitHub Actions. It turns the student into int8.',
-  'To test the gate, we also send another student. Each is compared with the model in use.',
-  'Another student found more values, but its character precision was lower. Refused.',
-  'Our student passes all four checks. MLflow registers it as the new champion.',
-  'The workflow publishes the files to Firebase. You click Install. Your browser checks each file.',
-  'In use, Sentry gets the masking time of each message, never the text.',
-  'Thumbs down flags a bad answer. The comment is masked, and the web version saves nothing.',
+// One heading per click (ModelRoad shows it in the headline's place).
+const headings = [
+  "Our model's journey through the pipeline",
+  'A job on Vertex AI trains our teacher. MLflow logs the run.',
+  'Distillation: a second job trains a student from the teacher.',
+  'GitHub Actions turns the student into int8.',
+  'To test the gate, we also send another student.',
+  'It finds more values, but its precision is lower. Refused.',
+  'Our student passes all four checks. It is the new champion.',
+  'Firebase serves the files. Your browser checks each one.',
+  'In use, Sentry gets the masking time, never the text.',
+  'Thumbs down flags a bad answer. The comment is masked.',
 ]
 const dvc = {
   name: 'DVC',
@@ -131,9 +133,7 @@ const app = {
 }
 </script>
 
-# We start the training. Checks decide what reaches you.
-
-<ModelRoad :captions="captions" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" :feedback="feedback" />
+<ModelRoad :headings="headings" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" :feedback="feedback" />
 
 <!--
 Target time 1:10. [speaker] Block 3 starts here: a new speaker. This page takes about 1:10, and the whole pipeline after it about 0:42.

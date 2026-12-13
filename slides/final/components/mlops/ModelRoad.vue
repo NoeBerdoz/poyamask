@@ -42,7 +42,7 @@ const glide = (t: number) => 0.2 * t + 0.8 * inOutCubic(t)
 type Tool = { name: string; role: string }
 type Label = { eyebrow: string; text: string }
 const props = defineProps<{
-  captions: string[] // one line per click, 0 to 7, under the headline
+  headings: string[] // the slide's one heading at each click, 0 to 9
   stations: { training: Tool; gate: Tool; browser: Tool }
   dvc: Tool & { holds: string }
   mlflow: Tool & { experiment: string; runs: string[]; logged: string }
@@ -406,8 +406,8 @@ const chips = computed(() => [0, 1, 2].map((i) => {
 
 <template>
   <div class="model-road" :style="{ opacity: fade }">
-    <Transition name="cap" mode="out-in">
-      <p :key="clicks" class="cap">{{ captions[Math.min(clicks, captions.length - 1)] }}</p>
+    <Transition name="road-head" mode="out-in">
+      <h1 :key="clicks" class="road-head">{{ headings[Math.min(clicks, headings.length - 1)] }}</h1>
     </Transition>
 
     <!-- the Alps, far behind, drifting slower than the road -->
@@ -660,28 +660,27 @@ const chips = computed(() => [0, 1, 2].map((i) => {
   /* the pass of the gate: a calm green, for the verdict only */
   --green: #2f7a4b;
 }
-.cap {
+/* One heading per click, in the headline's place. It is set a little smaller than the deck's
+   44 px headline, so each step's sentence stays on one line. */
+.road-head {
   position: absolute;
   left: var(--margin);
-  top: 152px;
+  top: 92px;
   width: 1136px;
-  margin: 0;
-  font-size: var(--fs-lede);
-  line-height: 1.34;
-  color: var(--muted);
+  font-size: 40px;
   z-index: 2;
 }
-.cap-enter-active {
+.road-head-enter-active {
   transition: opacity 160ms var(--ease), transform 220ms var(--ease-out);
 }
-.cap-leave-active {
+.road-head-leave-active {
   transition: opacity 70ms linear;
 }
-.cap-enter-from {
+.road-head-enter-from {
   opacity: 0;
   transform: translateY(5px);
 }
-.cap-leave-to {
+.road-head-leave-to {
   opacity: 0;
 }
 .alps {

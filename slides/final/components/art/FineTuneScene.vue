@@ -2,7 +2,7 @@
 // Fine-tuning, one idea per click:
 //   0  the gap: the published model has labels for names, none for titles and ages
 //   1  we fill the gap: titles and ages get their labels in our training texts
-//   2  the cloud GPU, and fine-tuning in one sentence
+//   2  the cloud GPU, and how fine-tuning works in one sentence
 //   3  the cow goes through the GPU and comes out as our teacher, with its result on our own
 //      test texts and what all the teacher's training runs cost
 import { computed } from 'vue'
@@ -21,7 +21,7 @@ const ground = 478
 const captions = [
   'It found names, but it did not look for titles or ages.',
   'We trained it on texts where titles and ages are marked.',
-  'Fine-tuning: we keep training the published weights on our own examples.',
+  'It guesses where each value starts and ends, and each mistake nudges its weights a little.',
   `All the teacher's training runs together cost about $${TEACHER_COST.approxUsd} on Google Cloud.`,
 ]
 const { beat, fade } = useJourney([800, 760, 2480])

@@ -5,7 +5,7 @@ clicks: 2
 ---
 
 <script setup lang="ts">
-// Slide 7: the whole pipeline on one page, after the model road (06-mlops-model.md). It replaces
+// Slide 8: the whole pipeline on one page, after the model road (06-mlops-model.md). It replaces
 // the code road and the map pages. Who starts what: a person adds the data versions to DVC,
 // launches each Vertex AI job (docs/cloud-training.md, cloud_training), dispatches the release
 // workflow (.github/workflows/demo-publish.yml, workflow_dispatch), merges each pull request and
