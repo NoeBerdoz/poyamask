@@ -9,11 +9,11 @@
 // components/LessonPicture.vue).
 import { DISTILL, PUBLISHED } from './build'
 import { GPU_TIME } from './cloud'
-import { WEB_DUEL } from './gate'
+import { PORT_ON_MAC, WEB_DUEL } from './gate'
 import { TEACHER_ONNX_T2DEV, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from './web'
 import { pct } from './util'
 
-export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two' | 'home'
+export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two' | 'home' | 'browser'
 export type Lesson = { lead: string; main: string; versus?: string; ref?: string; text: string; pic: LessonPic; source: string }
 
 // whole megabytes with a thousands separator, as said aloud: 1,226 and 150
@@ -42,20 +42,18 @@ export const LESSONS: Lesson[] = [
     source: 'data/web.ts, data/gate.ts',
   },
   {
-    // The teacher in ONNX: 991/1,080 on T2-dev with native ONNX Runtime 1.32.0, the same count
-    // as in PyTorch (data/web.ts TEACHER_ONNX_T2DEV, results/browser/teacher-onnx-t2dev.json;
-    // data/build.ts TEACHER_V2.t2dev, docs/teacher.md:52). The student in the browser: Chrome
-    // (ONNX Runtime Web 1.31.1) and native ONNX Runtime 1.32.0 gave the same labelled spans on
-    // 105/105 texts, 100 of T2-dev and 5 made up (data/gate.ts WEB_DUEL.parity, data/web.ts
-    // ENGINE). Agreement can include values both miss, so the slide says "the same values",
-    // never "right". The row shows one number (105/105); the teacher's 991 of 1,080 is in the
-    // speaker notes, so the two counts do not compete on the slide.
-    lead: 'One model, converted, runs on different platforms',
-    text: 'We converted our PyTorch model to ONNX for the browser. The teacher scored the same in both formats.',
-    // All of them: WEB_DUEL.parity is 105/105. The count stays in the speaker notes.
-    main: 'Chrome finds the same values on all our test texts',
-    pic: 'home',
-    source: 'data/gate.ts, data/web.ts',
+    // Our student, ONNX against PyTorch on the same laptop, in one run: 952/1,080 = 88.1 % against
+    // 954/1,080 = 88.3 % (data/gate.ts PORT_ON_MAC, docs/browser-detection.md Step 8). The same
+    // PyTorch file moves from 951 to 958 across machines, so the 2 values are a minor loss. In the
+    // browser itself, Chrome and native ONNX Runtime gave the same labelled spans on 105/105
+    // texts (WEB_DUEL.parity): the speaker notes say it.
+    lead: 'Converting to ONNX cost almost nothing',
+    text: `We converted our student from PyTorch to ONNX so it runs in your browser. On the same laptop, it hides just ${PORT_ON_MAC.pytorch.n - PORT_ON_MAC.onnx.n} fewer values out of ${PORT_ON_MAC.onnx.of.toLocaleString('en-US')}.`,
+    main: pct(PORT_ON_MAC.onnx), // 952/1,080 = 88.1 %
+    versus: pct(PORT_ON_MAC.pytorch), // 954/1,080 = 88.3 %
+    ref: 'Our test set, same laptop. Values hidden, ONNX vs PyTorch',
+    pic: 'browser',
+    source: 'data/gate.ts',
   },
   {
     // docs/distillation.md:557-560 (data/cloud.ts GPU_TIME): from 23 November to 3 December the

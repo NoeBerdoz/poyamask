@@ -97,6 +97,20 @@ export const WEB_DUEL = {
   to: 2,
 }
 
+// The browser port against PyTorch on one machine: docs/browser-detection.md, "Step 8" and "The
+// browser-port amendment, 7 December 2026". Scored in one run on an Apple M5 Max laptop
+// (results/browser/onnx-gate-t2dev-2.json): the ONNX archive of the variant the site serves
+// (weight-only per-channel int8, 154,729,299 bytes) protected 952/1080 (characters 12019/12705)
+// and the PyTorch int8 champion (a450a8ca..., QNNPACK) 954/1080 (12052/12724). The same PyTorch
+// file finds 951 to 958 of 1,080 on other machines (same doc, the band table), so the 2 values
+// are within what the CPU alone moves.
+export const PORT_ON_MAC = {
+  onnx: { n: 952, of: 1080 } as Count,
+  pytorch: { n: 954, of: 1080 } as Count,
+  onnxChars: { n: 12019, of: 12705 } as Count,
+  pytorchChars: { n: 12052, of: 12724 } as Count,
+}
+
 // What the site serves now: the site was published again on 10 December 2026 by Actions run
 // 48651436770 (main 82c0c8e), to ship a fix of the masking of earlier chat turns
 // (NoeBerdoz/poyamask#197). Hosting release message "pii-student-web v5", archive SHA-256
