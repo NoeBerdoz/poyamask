@@ -75,7 +75,7 @@ src: ./pages/appendix-architecture.md
 ---
 
 ---
-src: ./pages/appendix-size-latency.md
+src: ./pages/appendix-finetune.md
 ---
 
 ---
@@ -83,23 +83,15 @@ src: ./pages/appendix-distillation.md
 ---
 
 ---
+src: ./pages/appendix-quantization.md
+---
+
+---
+src: ./pages/appendix-final-result.md
+---
+
+---
 src: ./pages/appendix-theory.md
----
-
----
-src: ./pages/appendix-release.md
----
-
----
-src: ./pages/appendix-t2final.md
----
-
----
-src: ./pages/appendix-t2final-rules.md
----
-
----
-src: ./pages/appendix-definitions.md
 ---
 
 ---
