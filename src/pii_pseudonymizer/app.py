@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.datastructures import Headers
 
+from pii_pseudonymizer import client
 from pii_pseudonymizer.chat import Chat, report_error, segments, turn_view
 from pii_pseudonymizer.feedback import MAX_COMMENT, REASONS, save_feedback
 from pii_pseudonymizer.files import FILE_TYPES
@@ -365,7 +366,7 @@ def create_app(
                     "Your thumb was saved, but not your comment: the local model could not "
                     "check it for personal data."
                 )
-        save_feedback(
+        record = save_feedback(
             turn.response_id,
             request.rating,
             model=turn.model.label,
@@ -376,6 +377,12 @@ def create_app(
             comment=comment,
         )
         turn.rated = request.rating is not None
+        try:
+            client.send_feedback(record)
+        except Exception as error:
+            # The line in feedback.jsonl is written: the thumb is saved, on this laptop only.
+            report_error("feedback", error)
+            note = note or "Saved on this laptop only: the project's server could not be reached."
         return {"saved": True, "comment_saved": comment is not None, "note": note}
 
     if load_model:

@@ -4,7 +4,8 @@
 // The hosted page is the desktop app's own page, src/pii_pseudonymizer/web/, copied as it is
 // to /static/. index.html gets one more script before app.js: web/live/browser-api.js, which
 // answers app.js's /api/ calls in the browser, web/live/read-files.js, which reads the
-// attached files, and web/live/timings.js, which sends the times of each message for Sentry.
+// attached files, web/live/timings.js, which sends the times of each message for Sentry, and
+// web/live/feedback.js, which sends the thumbs and their masked comments to the project team.
 // The worker, the JavaScript engine, pdf.js (/pdfjs/, imported only when a PDF is attached)
 // and the model files come from web/browser/ and the ONNX archive.
 //
@@ -117,7 +118,7 @@ try {
     page.replace(APP_SCRIPT, `${SHIM}\n${APP_SCRIPT}`).replace('__SESSION_TOKEN__', 'browser'),
   );
   await mkdir(join(staged, 'live'));
-  for (const file of ['browser-api.js', 'read-files.js', 'timings.js']) {
+  for (const file of ['browser-api.js', 'feedback.js', 'read-files.js', 'timings.js']) {
     await copyFile(join(web, 'live', file), join(staged, 'live', file));
   }
   await mkdir(join(staged, 'pdfjs'));

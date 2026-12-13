@@ -963,7 +963,7 @@
         pop(up)
         const result = await save({ rating: on ? 'up' : null })
         rating = on ? 'up' : null
-        setNote(result.error ? [result.error] : on ? ['Thanks. Saved, without any text.'] : [])
+        setNote(result.error ? [result.error] : result.note ? [result.note] : on ? ['Thanks. Saved, without any text.'] : [])
       })
       down.addEventListener('click', () => {
         if (rating === 'down' && !form.classList.contains('open')) { open(true); setNote([]); return }
