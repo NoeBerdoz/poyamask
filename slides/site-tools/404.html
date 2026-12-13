@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Slides</title>
+<script>
+  // GitHub Pages serves this one page for every address it has no file for, such as
+  // /<repository>/final/5 after a refresh. Each deck is a single-page app, so we load the
+  // deck that the address belongs to and its router opens the slide in the address.
+  (function () {
+    var parts = location.pathname.split('/')
+    var root = '/' + parts[1] + '/'
+    var deck = parts[2]
+    if (deck !== 'seminar' && deck !== 'final') {
+      location.replace(root)
+      return
+    }
+    fetch(root + deck + '/index.html')
+      .then(function (response) { return response.text() })
+      .then(function (html) {
+        document.open()
+        document.write(html)
+        document.close()
+      })
+  })()
+</script>
