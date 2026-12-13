@@ -43,5 +43,5 @@ Facts behind the slide, not to read aloud:
 - 53 characters: the length of the masked prompt, "Write a contract reminder to <PERSON_1>, AVS <AVS_1>.", the whole text sent for a first message (browser-api.js, compose).
 - Memory: since PR NoeBerdoz/poyamask#213 (issue NoeBerdoz/poyamask#212, branch 212-web-cpu-meter) the web app hides the CPU card and shows "Model engine memory", the WebAssembly allocation of the model engine, read in the worker, in decimal MB. 476,577,792 bytes after load and one message, the same in Chrome 158, WebKit 27.2 and Firefox 162, at both sizes; other runs read 397,148,160 bytes (data/web-memory.ts). One reading, so the curve is drawn flat. The old CPU card can come back with <AppDemoB :cpu="true" />.
 - 952 of 1,080: the web gate's score for the file the site serves (data/gate.ts, WEB_DUEL; WEB_RELEASE for the 10 December release). 587 and 1,536 ms: data/latency.ts, WEB_REFERENCE. Gemini and the backend: data/web.ts, LLM and SITE. Free tier: docs/gcp-setup.md, "Data".
-- If someone asks for the real app and it fails, come back to this slide. The still of the real web app is the appendix page "Backup still of the app in the browser". In the presenter view, press G, type backup, press Enter.
+- If someone asks for the real app and it fails, come back to this slide: it is a replay of the real web app.
 -->
