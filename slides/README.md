@@ -36,7 +36,7 @@ A question slide asks how the model fits in your browser: the published model is
 
 Every number on a slide comes from `final/data/*.ts`. Each value has a comment that names its source file and line, such as `docs/distillation.md` or `params.yaml`. A number we do not have yet stays a visible "to measure" chip.
 
-The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The notes also give the sources for the presented slides. The appendix after "Questions?" starts with the T2-final results and includes a backup still of the web app.
+The speaker notes say what to say, the target time and where each speaker's block starts (`[speaker]`). The notes also give the sources for the presented slides. The appendix after "Questions?" starts with an "Appendix" divider slide, then the MLOps architecture of the project on one page.
 
 The closing slide carries a QR code that opens the web app, https://poyamask.web.app. It is a static file, `final/public/qr-poyamask.svg`. To write it again, run `node final/scripts/qr.mjs` from `slides/`: it uses `uqr`, which `@slidev/cli` already depends on.
 

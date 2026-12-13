@@ -67,23 +67,11 @@ src: ./pages/13-questions.md
 ---
 
 ---
-src: ./pages/10-t2final.md
+src: ./pages/appendix-start.md
 ---
 
 ---
 src: ./pages/appendix-architecture.md
----
-
----
-src: ./pages/appendix-backup-app.md
----
-
----
-src: ./pages/appendix-gate-delivery.md
----
-
----
-src: ./pages/appendix-web.md
 ---
 
 ---
@@ -108,10 +96,6 @@ src: ./pages/appendix-t2final.md
 
 ---
 src: ./pages/appendix-t2final-rules.md
----
-
----
-src: ./pages/appendix-goals.md
 ---
 
 ---
