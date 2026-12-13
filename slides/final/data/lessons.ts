@@ -11,7 +11,7 @@ import { DISTILL, PUBLISHED } from './build'
 import { GPU_TIME } from './cloud'
 import { WEB_DUEL } from './gate'
 import { TEACHER_ONNX_T2DEV, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from './web'
-import { fmtCount, pct } from './util'
+import { pct } from './util'
 
 export type LessonPic = 'teacher' | 'pair' | 'student' | 'alp' | 'gate' | 'village' | 'two' | 'home'
 export type Lesson = { lead: string; main: string; versus?: string; ref?: string; text: string; pic: LessonPic; source: string }
@@ -52,8 +52,8 @@ export const LESSONS: Lesson[] = [
     // speaker notes, so the two counts do not compete on the slide.
     lead: 'One model, converted, runs on different platforms',
     text: 'We converted our PyTorch model to ONNX for the browser. The teacher scored the same in both formats.',
-    main: fmtCount(WEB_DUEL.parity), // 105/105
-    ref: 'test texts where Chrome finds the same values as outside the browser',
+    // All of them: WEB_DUEL.parity is 105/105. The count stays in the speaker notes.
+    main: 'Chrome finds the same values on all our test texts',
     pic: 'home',
     source: 'data/gate.ts, data/web.ts',
   },
