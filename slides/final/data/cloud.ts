@@ -11,10 +11,10 @@ export const DVC_EXAMPLE = {
 export const GPU_RUNS = [
   // docs/teacher.md:213 "50,000 rows, 2 epochs, 12,359 updates in 2 h 39";
   // docs/cloud-training.md:207 "the teacher v1 | 2026-11-28 | 165.4 min | ... | USD 1.85" (before credits).
-  { gpu: 'T4', what: 'Teacher v1, 50’000 rows', time: '2 h 39', cost: '$1.85' },
+  { gpu: 'T4', what: 'Teacher v1, 50,000 rows', time: '2 h 39', cost: '$1.85' },
   // docs/distillation.md:399-408: the distilled run and the control each completed on their first
   // placement, an L4 Spot worker in us-central1; distilled training 3,694.1 s (61.6 min).
-  { gpu: 'L4, Spot', what: 'Student, 50’000 rows', time: '61.6 min', cost: null as string | null },
+  { gpu: 'L4, Spot', what: 'Student, 50,000 rows', time: '61.6 min', cost: null as string | null },
 ]
 
 // docs/distillation.md:538-541: from 23 November to 3 December (13:30 UTC), the Vertex GPU wait

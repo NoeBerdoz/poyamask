@@ -1,138 +1,39 @@
 ---
 part: 2
 eyebrow: Step 1 of 3, fine-tuning
-clicks: 2
+clicks: 3
 ---
 
-<script setup lang="ts">
-// Numbers: data/build.ts (PUBLISHED, TEACHER_V1, TEACHER_V2, V1_WRONG), each with its source line
-// in docs/teacher.md. Left, how we fine-tuned: version 1, what was wrong, version 2, one group per
-// click. Right, the three models on the same test texts (T2-dev, our 100 development texts,
-// 1,080 values, data/testset.ts), one bar per click.
-import { PUBLISHED, TEACHER_V1, TEACHER_V2 } from '../data/build'
-import { T2_DEV } from '../data/testset'
-import { pct } from '../data/util'
+# *Fine-tuning*: we keep training a model on our examples
 
-const P = (n: number) => pct({ n, of: T2_DEV.values })
-const groups = [
-  {
-    head: 'Version 1',
-    at: 0,
-    lines: [
-      { k: 'Data', v: `${TEACHER_V1.rows} public sentences and finance documents` },
-      { k: 'Training', v: `${TEACHER_V1.epochs} epochs, ${TEACHER_V1.time} on Vertex AI` },
-    ],
-  },
-  {
-    head: 'What was wrong',
-    at: 1,
-    lines: [
-      { k: 'Data', v: 'No tables and no Swiss dates, unlike our texts' },
-      { k: 'Labels', v: 'A row said "none" for types its dataset skips' },
-    ],
-  },
-  {
-    head: 'Version 2',
-    at: 2,
-    lines: [
-      { k: 'Data', v: `${TEACHER_V2.replaced} rows became tables and document extracts` },
-      { k: 'Training', v: `Each row teaches only its own labels. ${TEACHER_V2.epochs} epoch.` },
-    ],
-  },
-]
-const rows = [
-  { label: 'GLiNER2-PII', sub: 'as published', value: PUBLISHED.t2dev.n, display: P(PUBLISHED.t2dev.n), at: 0 },
-  { label: 'Our version 1', sub: 'behind the public model', value: TEACHER_V1.t2dev.n, display: P(TEACHER_V1.t2dev.n), tone: 'soft' as const, at: 1 },
-  { label: 'Our version 2', sub: 'ahead of the public model', value: TEACHER_V2.t2dev.n, display: P(TEACHER_V2.t2dev.n), at: 2 },
-]
-</script>
+The published model had gaps, so we fine-tuned it into our teacher.
 
-# We fine-tuned *the teacher* twice
+<FineTuneScene />
 
-Each run is a Vertex AI job on versioned data, tracked in MLflow.
-
-<div class="ft-cols">
-  <div class="ft-story">
-    <div v-for="g in groups" :key="g.head" class="ft-group" :class="{ on: $clicks >= g.at }">
-      <div class="eyebrow">{{ g.head }}</div>
-      <div v-for="l in g.lines" :key="l.k + l.v" class="ft-line">
-        <span class="k">{{ l.k }}</span>
-        <span class="v">{{ l.v }}</span>
-      </div>
-    </div>
-    <p class="ft-note" :class="{ on: $clicks >= 2 }">We changed several things at once, so we claim no single cause.</p>
-  </div>
-  <CountRows title="Same test texts for all three, share hidden" :rows="rows" :max="T2_DEV.values" :marker="{ value: PUBLISHED.t2dev.n, label: `public model ${P(PUBLISHED.t2dev.n)}`, at: 1 }" :track="150" :label-width="240" />
-</div>
-
-<style>
-.ft-cols {
-  display: grid;
-  grid-template-columns: 560px minmax(0, 1fr);
-  column-gap: 44px;
-  align-items: start;
-  margin-top: 24px;
-}
-.ft-story {
-  border-top: 1px solid var(--ink);
-}
-.ft-group {
-  padding: 10px 0 8px;
-  border-bottom: 1px solid var(--hair);
-  opacity: 0;
-  transform: translateY(6px);
-  transition:
-    opacity var(--t-mid) var(--ease),
-    transform var(--t-slow) var(--ease-out);
-}
-.ft-group .eyebrow {
-  display: block;
-  margin-bottom: 4px;
-}
-.ft-line {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  align-items: baseline;
-  padding: 3px 0;
-}
-.ft-line .k {
-  font-family: var(--mono);
-  font-size: 13px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted-2);
-}
-.ft-line .v {
-  font-size: 20px;
-  line-height: 1.3;
-}
-.ft-note {
-  margin: 12px 0 0;
-  font-size: 18px;
-  line-height: 1.3;
-  color: var(--muted);
-  opacity: 0;
-  transition: opacity var(--t-mid) var(--ease);
-}
-.ft-group.on,
-.ft-note.on {
-  opacity: 1;
-  transform: none;
-}
-</style>
+<Bridge :at="3" :delay="2600" text="Our teacher is great, but big and heavy for a browser, so it taught a smaller student." />
 
 <!--
-Target time 0:40. [speaker] Block 2 starts here: a new speaker.
+Target time 0:50. [speaker] Block 2 continues.
 
-Step 1. The public model has no label for titles or ages, so we fine-tuned it. Version 1 learned from 50,000 public rows, two epochs.
-[click] 80.1 percent, behind the public model. The rows had no tables and no Swiss dates, unlike our texts. And a row said "none" for types its dataset skips.
-[click] Version 2 added tables and document extracts, trained each row on its own labels, one epoch: 91.8 percent, ahead. Several changes, so no single cause.
+GLiNER2-PII knew names, but it had no label for titles or ages. We needed a strong teacher.
+[click] So we filled the gap with fine-tuning. We marked titles and ages in our training texts.
+[click] Fine-tuning keeps what the model has learned and trains it further on our examples. A cloud GPU did the training. Your browser only runs the result.
+[click] On our own 100 test texts, our teacher fully hid 91.8 percent of the personal values, up from 88.8. All its training runs together cost about 16 dollars. Our teacher is great, but big and heavy for a browser, so it taught a smaller student.
 
-Counts, of 1,080 test values: published model 959, teacher v1 865, teacher v2 991. Same 100 test texts for all three (T2-dev, our development texts). The public model alone found 67 of 461 titles (14.5 percent) and 19 of 379 ages (5.0 percent) on T1 OpenPII-1M.
-If asked about the data: version 1 had 40,000 OpenPII-1M sentences and 10,000 Gretel finance documents. Version 2 replaced 5,000 of them with 3,000 tables, 1,500 document extracts and 500 short texts. The rows are versioned with DVC, and each run logs its recipe and data hash to MLflow. Version 1 is MLflow run dae301b6.
-If asked what was wrong in numbers: v1 lost 165 values that the public model found, 74 of them in CSV tables. None of its training dates had the Swiss form, like 01.01.2025, and only 121 of 50,000 rows had a Swiss IBAN. The longer it trained on public data, the more it forgot what the public model did well.
-If asked what else changed: version 2 also used a learning rate that decays, and its operating point asks for 31 of the 35 labels at a cutoff of 0.40. So we report the comparison, not one cause.
-If asked: these are the selected checkpoints, not every attempt. An earlier v1 job stopped at update 4,012, and v2 is its run 2.
+If asked
+- What did the teacher cost? About USD 16 before credits, for every teacher training run on Google Cloud, from November 22 to December 2. On December 2 student jobs also ran, so we split that day by training time. The figure is an estimate, between USD 11.96 and 21.53. Education credits covered it.
+- Which test texts? T2-dev: 100 texts we made ourselves with made-up data, such as prompts, e-mails and extracts from PDF, DOCX and CSV files, with 1,080 personal values. It is not a public dataset. We also used it during development, so its scores are a little optimistic. T2-final, the other half, stayed untouched until the end.
+- What is a span? The exact stretch of text that a label covers. In our examples, including tables, we marked where each value starts and ends.
+- Google Cloud cost USD 42.07 in total. Training cost USD 36.48. MLflow, storage and hosting cost USD 5.59 together. Education credits covered the bill from November 2 to December 12, 2026. Training included USD 28.43 for managed jobs and USD 8.05 for GPU machines. MLflow cost USD 4.43, storage USD 0.53 and hosting USD 0.63. The export rounds credits to about USD 42.08 and net cost to zero.
+- The published list had 42 labels. It had no specific title or age label. Another label could still cover a value. On the separate OpenPII sample it hid 67 of 461 titles and 19 of 379 ages. Our teacher hid 460 titles and 356 ages. The row on screen illustrates the labels.
+- We started from the published weights each time. GLiNER2 reads label names with the text. It scores possible spans for each label independently. A sigmoid turns the score into a probability. Binary cross-entropy measures the error. For a true span, the loss is minus the log of that probability. For a negative, use the probability of no match. The trainer randomly drops about half the negatives. It ignores invalid spans.
+- Full fine-tuning lets gradients update the encoder and task heads. The encoder used a lower learning rate. Our first run used two passes over 40,000 sentences and 10,000 finance documents. It lost 165 values the published model found and gained 71, a net loss of 94. Tables held 20 percent of values and 74 of those 165 losses. The model also hid 11 new values in tables, so it lost 63 there overall.
+- In the revised set we replaced 5,000 of 50,000 rows, including 500 short texts. We trained each row only on types its source marked, plus any added Swiss examples. An unmarked type had previously counted as a negative. We planned one pass and only considered the checkpoint at the end of that pass. We used 31 prompts at a cutoff of 0.40. Several changes could explain the gain.
+- We counted each value once, only when the model alone hid all its non-space characters. Masking "Dr Marie" covers "Dr" for recall, even though it is the wrong span for the title. Masking ordinary text costs character precision. On the same 100 development texts (T2-dev), the published model hid 959 of 1,080 values (88.8 percent), our first attempt 865 (80.1 percent) and our chosen teacher 991 (91.8 percent). In tables, we went from 200 to 137 to 189 of 216. We still hid 11 fewer than the published model there. We saved T2-final for the end.
 
-Sources: docs/teacher.md (line 3 operating point, line 7 the v2 data, line 9 the v2 training, lines 143 to 144 the v1 data, line 213 the v1 run, line 241 results, lines 249 to 264 why v1 was below, line 52 v2 on T2-dev), results/recall_per_type.csv (lines 181, 198), docs/baselines.md (line 126). Hidden: personal values fully masked in T2-dev, our development texts, model alone.
+Sources
+- data/build.ts, data/scenes.ts, data/testset.ts and data/cost.ts PROJECT_COST, TRAINING_COST_BY_DAY and TEACHER_COST (the method of the teacher's cost is in its comment). The billing export query is in slides/final/scripts/cost.sql, run December 12 at 10:40.
+- Table counts from results/teacher-v2/diagnosis-swiss/breakdown.json lines 5272-5288 and results/teacher-v2/stage2-v2-run2/v2-promotion.md line 67.
+- docs/baselines.md lines 75-90 and 122-126, docs/teacher.md lines 7-9, 52, 83, 124, 143-146, 241 and 249-264, docs/distillation.md lines 446-448, results/recall_per_type.csv rows 181, 198, 1811 and 1828.
+- params.yaml training.runs.v2-aug, models/teacher-v2/training.json, src/pii_pseudonymizer/teacher_labels.py to_example and scripts/training/train.py lines 507-551. GLiNER2 2.1.0 (uv.lock), gliner2/models/span/model.py lines 366-380 and 667-715.
 -->

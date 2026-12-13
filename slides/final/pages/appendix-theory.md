@@ -24,9 +24,9 @@ Teacher v2 has 12 layers. The student keeps {{ DISTILL.layers }}, starting from 
 
 **Soft targets.** For every character and every label, the teacher gives a probability: the highest sigmoid score of its spans of that label over the character. The right answers are {{ DISTILL_RECIPE.gold }}.
 
-**Loss**, with α = {{ DISTILL_RECIPE.alpha }} for our student and α = {{ DISTILL_RECIPE.controlAlpha }} for the control (right answers only):
+**Loss**, with alpha = {{ DISTILL_RECIPE.alpha }} for our student and alpha = {{ DISTILL_RECIPE.controlAlpha }} for the control (right answers only):
 
-<div class="formula mono">L = α · BCE(p_student, p_teacher)<br>&nbsp;&nbsp;+ (1 − α) · BCE(s_student, y_gold)</div>
+<div class="formula mono">L = alpha * BCE(p_student, p_teacher)<br>&nbsp;&nbsp;+ (1 - alpha) * BCE(s_student, y_gold)</div>
 
 p: character probabilities. s: span scores. y: the right answers. BCE is binary cross-entropy: each label is its own yes-or-no score, so there is no softmax, no KL divergence and no temperature.
 
@@ -36,16 +36,16 @@ p: character probabilities. s: span scores. y: the right answers. BCE is binary 
 <div>
 
 ### int8 after training, PTQ (Jacob et al., 2018)
-**Linear layers.** Signed int8, symmetric, one scale per weight matrix, zero point 0. PyTorch's rule (ε: float32 epsilon; the slide's 0.01 is a chosen round scale):
+**Linear layers.** Signed int8, symmetric, one scale per weight matrix, zero point 0. PyTorch's rule (eps: float32 epsilon; the slide's 0.01 is a chosen round scale):
 
-<div class="formula mono">s = max(max|w| / 127.5, ε)<br>q = clamp(round(w / s), −128, 127), w ≈ s · q</div>
+<div class="formula mono">s = max(max|w| / 127.5, eps)<br>q = clamp(round(w / s), -128, 127), w ~= s * q</div>
 
 **Their inputs** are rounded on the fly (dynamic PTQ): no calibration set. The cutoff was calibrated apart, on validation data. Six feed-forward output projections keep float inputs, so one outlier cannot set a whole input's scale.
 
 **Word table.** Unsigned 8 bits, its own scale and zero point per row. Biases, norms and relative-position weights stay 32-bit.
 
 ### PTQ against QAT, and the CPU
-PTQ converts the trained model once, on CPU. QAT trained one more epoch with the rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }}. It also missed the frozen floor of 959, so our rule kept PTQ. int8 counts also depend on the CPU's kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('de-CH') }} on cloud CPUs, so the gate scores both models in one run.
+PTQ converts the trained model once, on CPU. QAT trained one more epoch with the rounding simulated: {{ fmtCount(QAT_INT8.recall) }} on T2-dev against {{ fmtCount(DISTILLED.int8.recall) }}. It also missed the frozen floor of 959, so our rule kept PTQ. int8 counts also depend on the CPU's kernels (QNNPACK on ARM, oneDNN on x86): the same file hid {{ CLOUD_RANGE.low }} to {{ CLOUD_RANGE.high }} of {{ CLOUD_RANGE.of.toLocaleString('en-US') }} on cloud CPUs, so the gate scores both models in one run.
 
 </div>
 </div>

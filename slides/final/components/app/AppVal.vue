@@ -8,7 +8,8 @@
 // app sends. Between the two widths it tweens, while the narrower face is the one in view, so the
 // text around it closes up smoothly and nothing overlaps. Both widths are measured once the
 // fonts are in; until then the cell keeps the widest face, as before.
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { onSlideEnter } from '@slidev/client'
 import { flip, inkToRed, type Val } from './sim'
 
 const props = withDefaults(
@@ -47,9 +48,11 @@ function measure() {
   wv.value = vEl.value?.offsetWidth ?? 0
   wc.value = cEl.value?.offsetWidth ?? 0
 }
-onMounted(() => {
+// Slidev mounts the next slide while it is hidden, when all widths and heights are zero.
+onSlideEnter(async () => {
+  await nextTick()
+  await document.fonts.ready
   measure()
-  document.fonts?.ready.then(measure)
 })
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
 const smooth = (t: number) => t * t * (3 - 2 * t)
