@@ -6,10 +6,12 @@
 //   alp | gate | village   a scenery vignette (components/art/ArtVignette.vue)
 //   two       two houses of the village: two installs
 //   home      the heifer before the alp chalet of the closing village: the student at home
+//   browser   the pixel int8 student in a small browser window: our student, converted for the web
 // It draws in ink, never red, so the lesson's number keeps the slide's one red idea.
 import { computed } from 'vue'
 import ArtVignette from './art/ArtVignette.vue'
 import PoyaBand from './art/PoyaBand.vue'
+import PoyaIcon from './art/PoyaIcon.vue'
 import { BAND_SYMBOLS, WID } from './art/band-data'
 import { chalet } from './art/village-chalets'
 import type { LessonPic } from '../data/lessons'
@@ -34,6 +36,10 @@ const style = { '--pa-ink': 'var(--ink)', '--pa-hole': 'var(--paper)', '--pa-red
 <template>
   <div class="lesson-pic" :style="{ width: width + 'px' }">
     <ArtVignette v-if="scene" :scene="scene" :width="width" />
+    <div v-else-if="kind === 'browser'" class="mini-br" aria-hidden="true">
+      <div class="mini-bar"><i /><i /><i /><span class="mini-url" /></div>
+      <div class="mini-page"><PoyaIcon kind="int8" :width="140" /></div>
+    </div>
     <PoyaBand v-else-if="kind === 'two'" :view="{ x: 4530, w: 300 }" :top="220" :width="width * 0.62" :border="false" label="A paper cut: two houses of the village" :style="style" />
     <svg v-else :width="width" :height="(width * H) / 200" :viewBox="`0 ${-H + 4} 200 ${H}`" :style="style" aria-hidden="true">
       <defs v-html="BAND_SYMBOLS" />
@@ -53,6 +59,45 @@ const style = { '--pa-ink': 'var(--ink)', '--pa-hole': 'var(--paper)', '--pa-red
   align-items: flex-end;
   justify-content: center;
   line-height: 0;
+}
+/* the browser window: ink outline, a toolbar with three dots and an address field, the page
+   below; drawn like AppBrowser.vue, at lesson-picture size */
+.mini-br {
+  width: 132px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 13px;
+  padding: 0 5px;
+  border-bottom: 1.2px solid var(--ink);
+}
+.mini-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.mini-url {
+  flex: 1;
+  height: 5px;
+  margin-left: 4px;
+  border: 1px solid var(--ink);
+  border-radius: 3px;
+}
+.mini-page {
+  display: flex;
+  justify-content: center;
+  height: 62px;
+  overflow: hidden;
+}
+.mini-page :deep(svg) {
+  margin-top: -36px;
 }
 .ground {
   stroke: var(--ink);

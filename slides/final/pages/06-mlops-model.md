@@ -87,7 +87,7 @@ const person = { train: 'We start the job', train2: 'We start a second job', rel
 const cost = { title: 'Total cost of the project on Google Cloud', total: `$${PROJECT_COST.grossUsd}`, parts: `$${PROJECT_COST.trainingUsd} for training, $${PROJECT_COST.nonTrainingUsd} for MLflow, storage and hosting` }
 const checks = {
   title: 'The gate checks',
-  chip: `T2-dev: ${T2_DEV.values.toLocaleString('en-US')} values to find`,
+  chip: `Test set: ${T2_DEV.values.toLocaleString('en-US')} values to find`, // T2-dev
   rows: [
     'Finds as many values as the model in use',
     'Matches or beats its character precision',
