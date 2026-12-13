@@ -493,8 +493,9 @@ as MacRoman, in a worker pinned by SHA-256 before and after the patch).
 A file with more than 2,000,000 characters of text, a PDF with more than 500 pages or
 one that takes more than 30 seconds is refused with a message.
 It differs from the desktop app in three places. It keeps no
-feedback file: each thumb goes to the project team through the public backend, and the
-comment is masked in the page, as its preview shows, before it is sent. Pilot hides CPU and shows the size of the model
+local copy of the feedback. Like the desktop app, it sends the thumb, its reasons and the
+comment to the project team, through the public backend, and it masks the comment in the
+page before sending it, as its preview shows. Pilot hides CPU and shows the size of the model
 engine's WebAssembly memory in decimal MB, including unused space. The worker
 reads the shared buffer once after loading and again after each request. The
 card stays hidden until a reading is available. This figure excludes the rest
