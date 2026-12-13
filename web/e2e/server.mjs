@@ -4,7 +4,8 @@
 // Every header rule of firebase.json whose glob matches the path is applied, in file order, as
 // Firebase Hosting applies them, so the page runs under the production CSP and cross-origin
 // isolation. POST /api/answer never leaves the machine: it is recorded and answered by the
-// test's own `answer` function. POST /api/timings is recorded and answered with 204.
+// test's own `answer` function. POST /api/timings and POST /api/feedback are recorded and
+// answered with 204.
 import { readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -60,6 +61,8 @@ export async function startSite(root) {
     // Each POST /api/answer body, as sent.
     answers: [],
     timings: [],
+    // Each POST /api/feedback body, as sent.
+    feedback: [],
     // Each request path, in order.
     requests: [],
     // (sentText) => string or { status, body }: the scripted LLM.
@@ -95,6 +98,10 @@ export async function startSite(root) {
         }
         if (path === '/api/timings' && request.method === 'POST') {
           site.timings.push(JSON.parse(body));
+          return send(204, '', 'text/plain');
+        }
+        if (path === '/api/feedback' && request.method === 'POST') {
+          site.feedback.push(JSON.parse(body));
           return send(204, '', 'text/plain');
         }
         send(404, JSON.stringify({ detail: 'Not Found' }), 'application/json');

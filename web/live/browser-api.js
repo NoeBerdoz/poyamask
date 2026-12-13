@@ -6,12 +6,15 @@
 // model runs in the page's worker (web/browser/worker.js): it downloads the files of the
 // browser-equivalence PASS archive, checks each SHA-256 and keeps them in Cache Storage. Only
 // POST /api/answer goes to the network with content, the masked text only. POST /api/timings
-// sends the two times of each message for Sentry, numbers only (web/live/timings.js). Nothing
-// is stored except the checked model files and the time they were stored.
+// sends the two times of each message for Sentry, numbers only (web/live/timings.js). POST
+// /api/feedback sends a thumb to the project team, with its comment masked in this tab first
+// (web/live/feedback.js). Nothing is stored in the browser except the checked model files and
+// the time they were stored.
 
 import { placeholdersIn, restoreParts } from '/src/engine.js';
 import { APPROVED_ARCHIVE_SHA256, MODELS } from '/src/model.js';
 import { ReadLimit, readText } from '/live/read-files.js';
+import { saveFeedback } from '/live/feedback.js';
 import { sendTimings } from '/live/timings.js';
 
 const networkFetch = window.fetch.bind(window);
@@ -540,6 +543,7 @@ async function* runTurn(conversation, prompt, files, times) {
     historyDropped: dropped,
     historyOmittedUnknown: omittedUnknown,
     maskingMs,
+    fullResponseMs: times.fullResponseMs,
     responseSeconds: (performance.now() - pseudonymized) / 1000,
     answerMasked: null,
     rated: false,
@@ -651,13 +655,20 @@ async function feedbackPreview(request) {
   }
 }
 
-function feedback(request) {
-  const { response_id: responseId, rating } = JSON.parse(request.body);
+async function feedback(request) {
+  const { response_id: responseId, rating, reasons = [], comment = '' } = JSON.parse(request.body);
   const found = findTurn(responseId);
   if (!found) return detail('This answer is gone: the page was reloaded.', 404);
-  if (rating == null) return json({ saved: false, comment_saved: false, note: '' });
-  // The desktop app saves feedback in a file on the laptop. This page has no such file.
-  return detail('Not saved: the browser version keeps no feedback. The desktop app saves it on the laptop.', 501);
+  const [conversation, turn] = found;
+  // As feedbackPreview masks it: the user sees the text that is sent.
+  const mask = async (text) => (await call('mask', {
+    texts: [text], known: { ...conversation.mapping }, reserved: [...conversation.reserved],
+  })).texts[0];
+  const [code, body] = await saveFeedback(
+    { send: networkFetch, mask, turn, archiveSha256: APPROVED_ARCHIVE_SHA256 },
+    { rating, reasons, comment },
+  );
+  return json(body, code);
 }
 
 // ---------- the routes of app.py ----------
@@ -710,5 +721,5 @@ say('.models-note', 'The SHA-256 is the fingerprint of the approved ONNX archive
 const turnTemplate = document.querySelector('#tTurn')?.content;
 const privacy = turnTemplate?.querySelector('.priv > span');
 if (privacy) {
-  privacy.replaceChildren(privacy.firstElementChild ?? '', 'Your comment is pseudonymized here. The browser version does not save feedback. It would read:');
+  privacy.replaceChildren(privacy.firstElementChild ?? '', 'Your comment is pseudonymized here, then sent to the project team as:');
 }

@@ -1375,8 +1375,8 @@ bucket, the image repository and the logs. But the deploy account must also act 
 the runtime account `pii-backend-demo` to deploy revisions, and nothing restricts
 which of the two a build it submits runs as. Code merged to `main` can therefore
 submit a build that runs as `pii-backend-demo`, which reads the demo backend token,
-the Gemini key, the demo MLflow password and the Sentry DSN, and signs URLs for the
-model archives it may read. We accept this residual risk: `main` is not protected,
+the Gemini key, the demo MLflow password and the Sentry DSN, signs URLs for the
+model archives it may read, and creates files in the feedback bucket. We accept this residual risk: `main` is not protected,
 by the owner's choice, so anyone with write access to the repository can already
 change the workflows, and this path gives them nothing a workflow change would not.
 Separating build submission from the account that attaches the runtime identity
@@ -1796,6 +1796,50 @@ The app reads the backend's address from `PII_BACKEND_URL` and the token from `P
 ```sh
 export PII_BACKEND_URL="$(gcloud run services describe pii-backend --project "$P" --region "$R" --format='value(status.url)')"
 export PII_BACKEND_TOKEN="$(gcloud secrets versions access latest --secret pii-backend-token --project "$P")"
+```
+
+These two lines point the app at the release backend `pii-backend`. It is deployed by hand, still runs older code and has no role on the [feedback bucket](#user-feedback-bucket), so a laptop that uses it keeps its feedback in `feedback.jsonl` only, until that service moves to the deploy workflow. To have their thumbs reach the team, testers get the URL and the token of the demo backend `pii-backend-demo`, which `deploy.yml` deploys:
+
+```sh
+export PII_BACKEND_URL="$(gcloud run services describe pii-backend-demo --project "$P" --region "$R" --format='value(status.url)')"
+export PII_BACKEND_TOKEN="$(gcloud secrets versions access latest --secret pii-backend-demo-token --project "$P")"
+```
+
+### User feedback bucket
+
+The thumbs of the web version and of the laptop app are stored in the bucket `gs://tsmmachledata-projet-feedback`, one JSON file per thumb (issue #222, [architecture.md](architecture.md#monitoring) describes the files). The bucket is in europe-west4, like the backends, and public access prevention is enforced on it. A lifecycle rule deletes each file 365 days after it was created.
+
+The runtime account of `pii-backend-public` and `pii-backend-demo`, `pii-backend-demo@tsmmachledata-projet.iam.gserviceaccount.com`, has one role on this bucket, Storage Object Creator (`roles/storage.objectCreator`), and no project role for it. It can create files, but it cannot read, list, overwrite or delete them, nor read the bucket's settings. The backend therefore writes each file with a new name and the precondition that no file of that name exists yet, and it never asks for the bucket's metadata. The release service `pii-backend` runs as `pii-backend`, which has no role on the bucket. It is deployed by hand and still runs older code, so a laptop app that uses it keeps its feedback in `feedback.jsonl` only, until that service moves to the deploy workflow. Laptop feedback reaches the bucket through the demo backend `pii-backend-demo`, which `deploy.yml` deploys: to have their thumbs reach the team, testers get the demo backend's URL and token ([Use it from the app](#use-it-from-the-app)).
+
+The project's owners, editors and viewers can read the files, through the bucket's default project roles. `pii-backend-demo` has no other role in the project.
+
+The bucket was created on 13 December 2026 with these commands:
+
+```sh
+# feedback-lifecycle.json: {"rule":[{"action":{"type":"Delete"},"condition":{"age":365}}]}
+gcloud storage buckets create gs://tsmmachledata-projet-feedback --location=europe-west4 \
+  --default-storage-class=STANDARD --uniform-bucket-level-access --public-access-prevention \
+  --lifecycle-file=feedback-lifecycle.json
+gcloud storage buckets add-iam-policy-binding gs://tsmmachledata-projet-feedback \
+  --member=serviceAccount:pii-backend-demo@tsmmachledata-projet.iam.gserviceaccount.com \
+  --role=roles/storage.objectCreator
+```
+
+The bucket name is a constant in `backend.py`. The variable `PII_FEEDBACK_BUCKET` replaces it for a local run or a test, and the Cloud Run services do not set it.
+
+Check the settings and the single grant with an account that may read them:
+
+```sh
+gcloud storage buckets describe gs://tsmmachledata-projet-feedback
+gcloud storage buckets get-iam-policy gs://tsmmachledata-projet-feedback
+```
+
+Read the files with an account that may read the bucket, for example the project owner's. Each file is one line of JSON, so the output of `cat` reads as JSON Lines, like `feedback.jsonl`:
+
+```sh
+gcloud storage ls "gs://tsmmachledata-projet-feedback/web/**"
+gcloud storage cat "gs://tsmmachledata-projet-feedback/web/**"
+gcloud storage cat "gs://tsmmachledata-projet-feedback/desktop/**"
 ```
 
 ### The LLM: Gemini 3.5 Flash-Lite
