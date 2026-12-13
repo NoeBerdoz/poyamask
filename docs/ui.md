@@ -26,7 +26,7 @@ The team chose **A**, revised as **A2, the conversation cockpit**: one right pan
 - **Middle:** the chat. While a message is sent, a step trail says where it is (found, replaced, sent, restored). The values turn red, flip into their placeholders, and flip back in the answer. "Shown as the LLM will see it" says that the chips are what leaves, not a change to the user's text. A file shows its values the same way, then folds; its name is never sent.
 - **Right, Masking:** the values of the last message, one line each: a filled square when the model found it, an outlined square for a rule, the type, the red value and the chip that replaces it. **Text sent to the LLM** opens the exact text that left, earlier messages included.
 - **Right, Pilot:** the model version (it opens the installed models in managed mode), the masking time of each message with the session median and p95 and the number of messages, the values per type, the CPU and memory of this app over the last 30 seconds, and the LLM round trip. None of these numbers holds prompt content.
-- **Feedback** under each answer: copy, thumbs up (saved at once), thumbs down (five reasons and an optional comment, pseudonymized on the laptop before it is saved, with a preview of what will be saved).
+- **Feedback** under each answer: copy, thumbs up (saved at once), thumbs down (five reasons and an optional comment, pseudonymized on the laptop before it is saved and sent to the project team, with a preview of what will be sent).
 
 | Loading | Dark mode | Thumbs down |
 | --- | --- | --- |

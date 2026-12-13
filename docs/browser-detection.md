@@ -476,7 +476,10 @@ conversations (kept in the tab), metrics and the feedback preview. Only
 `POST /api/answer` leaves the page with content: Hosting forwards it to the public Cloud Run
 service on the same origin. After each message, `web/live/timings.js` also sends
 `POST /api/timings` to the same service, with two times in milliseconds and the
-first 12 characters of the model archive's SHA-256, for Sentry (below). The service calls Gemini 3.5 Flash-Lite first and
+first 12 characters of the model archive's SHA-256, for Sentry (below). A thumb under an
+answer goes to the same service, `POST /api/feedback`, with its comment pseudonymized in the
+page first (`web/live/feedback.js`), and the service stores it for the project team
+([architecture.md](architecture.md#monitoring)). The service calls Gemini 3.5 Flash-Lite first and
 Gemini 3.1 Flash-Lite as its free-tier fallback. The Gemini key stays on the server.
 
 The browser version reads PDF, DOCX, TXT and CSV attachments like the desktop app.
@@ -489,9 +492,10 @@ way Windows writes it (`web/stage-hosting.mjs` patches the one line of pdf.js th
 as MacRoman, in a worker pinned by SHA-256 before and after the patch).
 A file with more than 2,000,000 characters of text, a PDF with more than 500 pages or
 one that takes more than 30 seconds is refused with a message.
-It differs from the desktop app in three places. It saves no
-feedback: the thumbs answer that nothing is saved, and the comment preview still
-masks the comment in the page. Pilot hides CPU and shows the size of the model
+It differs from the desktop app in three places. It keeps no
+local copy of the feedback. Like the desktop app, it sends the thumb, its reasons and the
+comment to the project team, through the public backend, and it masks the comment in the
+page before sending it, as its preview shows. Pilot hides CPU and shows the size of the model
 engine's WebAssembly memory in decimal MB, including unused space. The worker
 reads the shared buffer once after loading and again after each request. The
 card stays hidden until a reading is available. This figure excludes the rest

@@ -6,6 +6,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 BACKEND_URL = os.environ.get("PII_BACKEND_URL", "http://127.0.0.1:8000")
+FEEDBACK_TIMEOUT_SECONDS = 5
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -32,6 +33,23 @@ def ask_backend(text: str) -> str:
     )
     with urllib.request.urlopen(request, timeout=300) as response:
         return json.load(response)["response"]
+
+
+def send_feedback(record: dict) -> None:
+    """Send one feedback record of feedback.py to the backend, which stores it for the project
+    team. The backend dates the file itself, so the record goes without its time.
+
+    Raises OSError if the backend cannot be reached or refuses the record.
+    """
+    body = {key: value for key, value in record.items() if key != "time"}
+    request = urllib.request.Request(
+        f"{BACKEND_URL}/feedback",
+        json.dumps(body).encode(),
+        {"Content-Type": "application/json", **_authorization()},
+    )
+    # A short wait: the thumb is already saved on this laptop, and the page waits for this reply.
+    with urllib.request.urlopen(request, timeout=FEEDBACK_TIMEOUT_SECONDS):
+        pass
 
 
 def model_offer(channel: str) -> object:
