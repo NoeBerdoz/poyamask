@@ -24,7 +24,7 @@ This is the app we built. The browser replaces the personal values it finds befo
 [click] We type a made-up name and AVS number.
 [click] Our model finds the name, a rule finds the number. The cloud AI gets placeholders for both, and answers with placeholders.
 [click] The browser puts the real values back.
-[click] The app shows the memory of its model engine, live. On the laptop app, users can also leave feedback. The web version does not store it, and we do not use feedback yet.
+[click] The app shows the memory of its model engine, live. Users can also leave feedback. It goes to the team.
 
 If asked: is this the live app? It is a replay of our web app, with made-up data, so the talk does not depend on the network. The real app is at poyamask.web.app, the QR code on the last slide.
 If asked: does it really run on a phone? Our automated checks used desktop Chrome, WebKit and Firefox at phone-sized viewports. We also tried the live app on a phone.
