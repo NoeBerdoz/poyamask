@@ -2,12 +2,12 @@
 part: 4
 eyebrow: MLOps workflow / the model
 title: Our model's journey through the pipeline
-clicks: 8
+clicks: 9
 ---
 
 <script setup lang="ts">
 // Slide 7: the model's road from the published model to your browser, then the app in use
-// (Sentry). The next page is the goals (11-goals.md).
+// (Sentry, the thumbs down). The next page is the goals (11-goals.md).
 // Numbers: data/testset.ts (T2-dev, 1,080 test values), data/web.ts (MODEL_BYTES, the four
 // model files a visitor downloads), data/build.ts (DISTILL.layers) and data/cost.ts
 // (PROJECT_COST, the Google Cloud bill of the whole project). The refusal on click 5 is the web
@@ -31,6 +31,8 @@ import { DISTILL } from '../data/build'
 import { PROJECT_COST } from '../data/cost'
 import { mb } from '../data/util'
 import { ALERT_RULE, ALERT_TEST } from '../data/alert'
+import { ANSWER } from '../components/app/sim'
+import { COMMENT, REASONS, REASON_PICKED } from '../components/app/sim-b'
 
 // One heading per click (ModelRoad shows it in the headline's place).
 const headings = [
@@ -43,6 +45,7 @@ const headings = [
   'Our student passes. MLflow registers the model.',
   'We deploy to Firebase, check it live, then mark it champion.',
   'Sentry gets times and errors, never the text.',
+  'Thumbs down flags a bad answer. The comment is masked.',
 ]
 const dvc = {
   name: 'DVC',
@@ -107,6 +110,18 @@ const sentry = {
   rule: `E-mails us if the 95th percentile masking time over ${ALERT_RULE.windowMinutes} minutes exceeds ${ALERT_RULE.thresholdSeconds} s`,
   test: `Tested on our ${ALERT_TEST.app}: ${ALERT_TEST.p95Seconds} s, the e-mail came`,
 }
+// The thumbs down: the web app's own words (components/app/sim-b.ts REASONS, the answer of
+// components/app/sim.ts). Since NoeBerdoz/poyamask#223 the web version sends the feedback to the
+// project's bucket: web/live/browser-api.js, "Your comment is pseudonymized here, then sent to the
+// project team as:" (web/live/feedback.js, saveFeedback).
+const feedback = {
+  answer: ANSWER.map((p) => (p.v ? { t: p.v.text, red: true } : { t: p.t! })),
+  question: 'What went wrong?',
+  reasons: REASONS,
+  picked: REASON_PICKED,
+  comment: COMMENT.map((p) => (p.v ? { t: p.v.ph, chip: true } : { t: p.t! })),
+  privacy: 'Your comment is pseudonymized here, then sent to the project team.',
+}
 const app = {
   host: 'poyamask.web.app',
   eyebrow: 'Detection model',
@@ -118,9 +133,9 @@ const app = {
 }
 </script>
 
-<ModelRoad :headings="headings" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" />
+<ModelRoad :headings="headings" :stations="stations" :dvc="dvc" :mlflow="mlflow" :actions="actions" :hosting="hosting" :who="who" :person="person" :cost="cost" :checks="checks" :app="app" :sentry="sentry" :feedback="feedback" />
 
-<Bridge :at="8" :delay="2300" text="Did we reach what we promised? Our five SMART goals." />
+<Bridge :at="9" :delay="1900" text="Did we reach what we promised? Our five SMART goals." />
 
 <!--
 Target time 1:18. [speaker] Block 3 starts here: a new speaker.
@@ -133,7 +148,8 @@ We start from the published model and our data. DVC keeps each version.
 [click] This student found more values, but its character precision was lower. Refused.
 [click] Ours passes all four checks. MLflow registers the model.
 [click] We deploy it to Firebase, check it live, then mark it champion. You click Install, and your browser checks every file.
-[click] In use, Sentry gets times and errors, never the text. It e-mails us if the 95th percentile masking time over 10 minutes exceeds 10 seconds. We tested that on our laptop app. Did we reach what we promised? Our five SMART goals.
+[click] In use, Sentry gets times and errors, never the text. It e-mails us if the 95th percentile masking time over 10 minutes exceeds 10 seconds. We tested that on our laptop app.
+[click] Thumbs down flags a bad answer. The comment is masked on the device, then sent to us. Did we reach what we promised? Our five SMART goals.
 
 Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the release workflow (Actions, Demo gate and publish, a workflow_dispatch with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. Only the re-gate after a browser-engine change starts without a person (architecture slide). The person in the browser is you, the user.
 
@@ -153,5 +169,5 @@ If asked: why 8 times smaller? The size rule is one eighth of the teacher (1/8 i
 If asked: why is another student at the gate? We sent the control student, trained without the teacher, on purpose, to show the gate can say no. If both had passed, each would be compared with the model in use, not with each other.
 If asked: the download. The page asks for the model files by their SHA-256. The worker checks the SHA-256 of every file, also from the browser cache, and refuses a file that differs by one byte. The four files total about 155 MB, including tokenizer_config.json.
 
-Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), scripts/training/train.py, params.yaml (tracking, monitoring), data/alert.ts, results/o5/README.md, web/live/timings.js, docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
+Sources: .github/workflows/demo-publish.yml (web-gate, publish-web), scripts/training/train.py, params.yaml (tracking, monitoring), data/alert.ts, results/o5/README.md, web/live/timings.js, web/live/browser-api.js and web/live/feedback.js (feedback), docs/demonstration.md (How a model reaches production, 9 December 2026), docs/browser-detection.md (The web delivery, The control student on the web, The live demonstration), docs/model-registry.md (The web channel), docs/distillation.md, docs/cloud-training.md, docs/architecture.md (DVC), data/gate.ts, data/web.ts, data/testset.ts, data/cloud.ts, data/cost.ts (PROJECT_COST).
 -->
