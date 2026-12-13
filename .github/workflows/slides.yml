@@ -49,8 +49,9 @@ jobs:
 
       - name: Add the site root
         run: |
-          # The root 404 page lets links to a single slide, such as /seminar/5, open the deck.
-          cp "$GITHUB_WORKSPACE/site/seminar/404.html" "$GITHUB_WORKSPACE/site/404.html"
+          # GitHub Pages serves only the root 404 page for an address with no file, such as
+          # /final/5 after a refresh. This page loads the deck the address belongs to.
+          cp site-tools/404.html "$GITHUB_WORKSPACE/site/404.html"
           printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Slides</title><p><a href="seminar/">Seminar talk</a></p><p><a href="final/">Final talk</a></p>' > "$GITHUB_WORKSPACE/site/index.html"
 
       - uses: actions/configure-pages@v6
