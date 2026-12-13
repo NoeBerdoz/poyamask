@@ -179,7 +179,7 @@ gcloud auth application-default login                      # once per machine
 uv run dvc pull models/student/student-distilled-int8.dvc
 ```
 
-The app sends the masked text to our backend on Cloud Run, which asks Gemini. Ask the team for the URL and the token of the backend.
+The app sends the masked text to our backend on Cloud Run, which asks Gemini. Ask the team for the URL and the token of the demo backend, `pii-backend-demo`: it is the backend that sends your thumbs to the team. The release backend `pii-backend` is still deployed by hand, runs older code and cannot write to the feedback bucket, so with it your thumbs stay in `feedback.jsonl` on your laptop only, until that service moves to the deploy workflow.
 
 ```sh
 export PII_BACKEND_URL=https://...                         # our backend on Cloud Run
@@ -210,6 +210,8 @@ uv run python -m pii_pseudonymizer
 ```
 
 Click **Install latest approved detection model** on the model card at the bottom left. The Pilot panel on the right shows the active version. A failed update keeps the previous one. See [model delivery](docs/model-registry.md#delivery).
+
+With the `release` channel, your thumbs stay in `feedback.jsonl` on your laptop: only the demo backend sends them to the team.
 
 ### Settings
 
