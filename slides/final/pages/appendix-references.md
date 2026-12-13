@@ -20,11 +20,11 @@ eyebrow: Appendix for readers
 
 **Personal data** / GDPR, Article 4(5) and Recital 26. Centrale de compensation (2026). AVS number, zas.admin.ch/fr/numero-avs-identificateur. ISO 13616-1:2020, IBAN structure.
 
-**Our tests** / github.com/NoeBerdoz/poyamask. T1-Swiss, T2-dev and T2-final, the O2 prompts and the release tests. See docs/test-set-decision.md, docs/smart-goals.md and docs/benchmark-protocol.md.
+**Our tests** / github.com/NoeBerdoz/poyamask: our test set, the new texts of the final evaluation, our goals and how we measured speed, in the docs/ folder.
 
-**Results** / docs/final-results.md, docs/distillation.md, params.yaml and results/ (t2-final/final-evaluation.json, o2, o3/o3-reference-timing.json, o4.md and o5/README.md).
+**Results** / The same repository: every score and timing on these slides, with the file it comes from, in docs/ and results/.
 
-**Demonstration** / docs/demonstration.md and NoeBerdoz/poyamask#67. GitHub Actions runs 47454047655, 47456065842, 47454069327 and 47675775444. Release before and after NoeBerdoz/poyamask#154: 47450043902 and 47696280393.
+**Demonstration** / The same repository: how a model reaches the web app, step by step, with the GitHub Actions runs that did it.
 
 **Training and delivery** / Debian, Python, PyTorch (pytorch.org), QNNPACK, oneDNN, Git, DVC (dvc.org), MLflow (mlflow.org), GitHub Actions (google-github-actions/auth), Ruff, pytest and Sentry (sentry.io).
 

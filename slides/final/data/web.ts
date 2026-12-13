@@ -34,6 +34,14 @@ export const WEB_FILES = [
 ]
 export const MODEL_BYTES = WEB_FILES.reduce((sum, file) => sum + file.bytes, 0)
 
+// The 32-bit student with the files it needs to run, for the appendix size rows ("all files"):
+// the 32-bit ONNX graph (WEB_STUDENT_FP32_ONNX_BYTES, results/browser/onnx-export-fp32.json:52)
+// plus the same tokenizer.json, labels.json and tokenizer_config.json as the web archive
+// (WEB_FILES above, run 48298624542). The fp32 graph and the int8 graph share the 82,857-token
+// tokenizer (docs/browser-detection.md, "The single-graph export"). 546,363,430 bytes, about
+// 546 MB. A sum of measured files: no 32-bit archive was published.
+export const WEB_STUDENT_FP32_FILES_BYTES = WEB_STUDENT_FP32_ONNX_BYTES + MODEL_BYTES - WEB_STUDENT_ONNX_BYTES
+
 // Compare only the two ONNX graphs timed in Chrome (data/latency.ts WEB_REFERENCE).
 // results/browser/teacher-onnx-export-i5-1130G7.json:52-54, model_bytes for 38affe26.
 // docs/browser-detection.md:434 identifies both files by their hashes.
