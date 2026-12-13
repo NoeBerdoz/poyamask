@@ -16,7 +16,6 @@ import { pct, times } from '../../data/util'
 import { TEACHER_ONNX_T2DEV, WEB_STUDENT_FP32_ONNX_BYTES, WEB_STUDENT_ONNX_BYTES, WEB_TEACHER_ONNX_BYTES } from '../../data/web'
 import { T2_DEV } from '../../data/testset'
 import { inOutCubic, outCubic } from '../lib/beats'
-import Tex from '../Tex.vue'
 import JourneyScene from './JourneyScene.vue'
 import PoyaIcon from './PoyaIcon.vue'
 import { part, rise, show, useJourney } from './journey'
@@ -55,7 +54,6 @@ function reading(i: number) {
 }
 const close = computed(() => outCubic(part(beat.value, 2, 2.4)))
 const result = (i: number) => outCubic(part(beat.value, 2.23 + i * 0.085, 2.58 + i * 0.085))
-const example = String.raw`${weight} \xrightarrow{\div\, ${scale}} ${scaled.toFixed(1)} \xrightarrow{\text{round}} ${stored}`
 
 // Compare only the ONNX graphs. The tokenizer and labels download separately.
 const rounded = (v: number) => Math.round(v).toLocaleString('en-US')
@@ -115,7 +113,6 @@ const rows = [
         Speed: Chrome on our reference laptop.
       </div>
     </div>
-    <div class="recap" :style="rise(result(4))"><Tex :e="example" /></div>
   </JourneyScene>
 </template>
 
@@ -253,13 +250,5 @@ const rows = [
   font-size: 19px;
   line-height: 1.36;
   color: var(--muted);
-}
-.recap {
-  position: absolute;
-  left: 506px;
-  width: 694px;
-  top: 532px;
-  font-size: 26px;
-  text-align: center;
 }
 </style>
