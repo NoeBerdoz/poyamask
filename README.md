@@ -15,7 +15,7 @@ Open **https://poyamask.web.app**. No account and no access code are needed.
 
 **Use made-up data only.** The detector can miss a value, and a missed value goes to Gemini with the rest of the text. The backend uses the free tier of Gemini, and Google may use what it receives to improve its products ([gcp-setup.md](docs/gcp-setup.md#the-llm-gemini-35-flash-lite)).
 
-The web app is the laptop app's own page, served by Firebase Hosting. It differs in three places. It saves no feedback, it shows no CPU figure, and it forgets conversations on reload. Details are in [browser-detection.md](docs/browser-detection.md#the-live-demonstration).
+The web app is the laptop app's own page, served by Firebase Hosting. It differs in three places. It keeps no feedback file but sends each thumb to the project team, it shows no CPU figure, and it forgets conversations on reload. Details are in [browser-detection.md](docs/browser-detection.md#the-live-demonstration).
 
 ## How it works
 
