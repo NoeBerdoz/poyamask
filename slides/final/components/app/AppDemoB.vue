@@ -5,18 +5,18 @@
 //   2  a prompt with a made-up name and AVS number is typed, framed while it is typed, and sent;
 //      the frame follows the message
 //   3  the app finds both on the device (the name by our model, the number by a rule) and
-//      replaces them with placeholders; only this text goes to the cloud AI
-//   4  the answer comes back with placeholders; the browser puts the real values back
+//      replaces them with placeholders; only this text goes to the cloud AI, whose answer comes
+//      back with placeholders after a fixed wait (ANSWER_AT), with no click
+//   4  the browser puts the real values back in the answer
 //   5  the Pilot: the model engine's memory, measured live
-//   6  thumbs down: the app asks what went wrong, with its reasons; the comment is masked in the
-//      browser before the preview, and the browser version says that it saves nothing
+// The app's thumbs-down form stays closed (AppChatB.vue still draws it; nothing opens it).
 // One ink frame follows the action from click to click, with a short label in plain words: the
 // only text on the slide that is not the app's own. It is measured on the page as it moves, so it
 // keeps hold of what it frames. It lives over the whole window, so it can reach the address bar.
 // Each click starts at once and tweens (lib/beats.ts); going back or jumping lands on the end
 // state of the click; print and the PDF show the end of each click.
 // The page is laid out at 1031 x 411 and scaled to 1.1, as on the current demo slide.
-// Use: <AppDemoB /> in a page with clicks: 6; <AppDemoB :cpu="true" /> draws the old CPU card.
+// Use: <AppDemoB /> in a page with clicks: 5; <AppDemoB :cpu="true" /> draws the old CPU card.
 // Texts: ./sim.ts and ./sim-b.ts. Memory: data/web-memory.ts. The site: data/web.ts.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useBeats, linear, inOutCubic, outCubic, type Channels, type Seg } from '../lib/beats'
@@ -40,12 +40,12 @@ function target(n: number): Channels {
   const c = { ...REST }
   if (n >= 1) Object.assign(c, { focus: 1 })
   if (n >= 2) Object.assign(c, { typed: 1, sent: 1, stage: 1, scan: 1, focus: 3 })
-  if (n >= 3) Object.assign(c, { found: 1, stage: 3, mask: 1, bot: 1, asSent: 1, trail: 3, focus: 4 })
-  if (n >= 4) Object.assign(c, { stage: 0, answer: 1, restore: 1, asSent: 0, trail: 4, actions: 1, focus: 5 })
+  if (n >= 3) Object.assign(c, { found: 1, stage: 4, mask: 1, bot: 1, answer: 1, asSent: 1, trail: 3, focus: 4 })
+  if (n >= 4) Object.assign(c, { stage: 0, restore: 1, asSent: 0, trail: 4, actions: 1, focus: 5 })
   if (n >= 5) Object.assign(c, { focus: 6 })
-  if (n >= 6) Object.assign(c, { down: 1, fb: 1, pick: 1, ctyped: 1, prev: 1, scroll: 1, focus: 7 })
   return c
 }
+const ANSWER_AT = 3400 // ms into click 3: the cloud AI's dots show for about 1.5 s, then its answer
 const at = (k: string, to: number, start: number, dur = 0, ease = linear): Seg => ({ k, to, at: start, dur, ease })
 const beats: Record<number, Seg[]> = {
   // The frame comes in on the address bar
@@ -62,7 +62,8 @@ const beats: Record<number, Seg[]> = {
     at('focus', 3, 1580, 560, inOutCubic),
     at('scan', 1, 1800, 560, inOutCubic),
   ],
-  // Find, then replace and send: red values, the Masking panel, then the placeholders
+  // Find, then replace and send: red values, the Masking panel, then the placeholders; the
+  // answer comes back with placeholders on its own
   3: [
     at('found', 1, 0, 450),
     at('focus', 4, 0, 520, inOutCubic),
@@ -74,12 +75,12 @@ const beats: Record<number, Seg[]> = {
     at('trail', 3, 1450, 260, outCubic),
     at('stage', 3, 1500),
     at('bot', 1, 1500, 420, inOutCubic),
+    at('stage', 4, ANSWER_AT),
+    at('answer', 1, ANSWER_AT, 420, linear),
   ],
-  // The answer: placeholders first, then the real values come back in the browser
+  // The real values come back in the browser
   4: [
-    at('answer', 1, 0, 420, linear),
     at('asSent', 0, 0, 340, inOutCubic),
-    at('stage', 4, 0),
     at('focus', 5, 0, 520, inOutCubic),
     at('restore', 1, 380, 1200),
     at('trail', 4, 1450, 300, outCubic),
@@ -88,16 +89,6 @@ const beats: Record<number, Seg[]> = {
   ],
   // The Pilot: the frame moves to the memory card
   5: [at('focus', 6, 0, 560, inOutCubic)],
-  // Thumbs down: the form opens, a reason is ticked, the comment is typed and masked
-  6: [
-    at('down', 1, 0, 260, linear),
-    at('fb', 1, 120, 520, inOutCubic),
-    at('scroll', 1, 120, 560, inOutCubic),
-    at('focus', 7, 160, 560, inOutCubic),
-    at('pick', 1, 700, 260, linear),
-    at('ctyped', 1, 900, 800, linear),
-    at('prev', 1, 1800, 320, outCubic),
-  ],
 }
 const { ch, fade } = useBeats({ target, beats })
 
@@ -174,7 +165,6 @@ const STOPS: Stop[] = [
   { on: ['masking'], label: 'Found and masked on this device', tab: 'bottom-left' },
   { on: ['who', 'answer'], label: '', tab: 'top-right' },
   { on: ['memory'], label: 'Measured live', tab: 'top-left' },
-  { on: ['feedback'], label: 'Comment masked here, not saved', tab: 'top-right' },
 ]
 const PAD = 7 // the frame's distance from what it frames, in slide pixels
 const INSET = 3 // a frame on the page stays this far inside the window's page area
