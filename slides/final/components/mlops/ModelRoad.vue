@@ -291,6 +291,8 @@ const cowLabel = computed(() => {
 
 // ---------- the student calf: smooth, then int8 ----------
 const CS = CALF_W / 160
+// PoyaIcon draws the hooves on y = 112 of its 160 x 120 box: this puts them on the ground line
+const CALF_Y = GY - 112 * CS
 const calf = computed(() => {
   const moving = Math.abs(ch.sx - end.value.sx) > 0.5
   const bob = moving ? -Math.abs(Math.sin(ch.sx / 9)) * 3 : 0
@@ -299,7 +301,7 @@ const calf = computed(() => {
   const face = Math.abs(ch.sface) < 0.05 ? 0.05 * Math.sign(ch.sface || 1) : ch.sface
   return {
     flip: `translate(${f1(ch.sx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.sx)} 0)`,
-    t: `translate(${Math.round(ch.sx - 80 * CS)} ${Math.round(GY - 120 * CS + bob + hop)})`,
+    t: `translate(${Math.round(ch.sx - 80 * CS)} ${Math.round(CALF_Y + bob + hop)})`,
   }
 })
 const calfLabel = computed(() => {
@@ -323,7 +325,7 @@ const other = computed(() => {
   const face = Math.abs(ch.xface) < 0.05 ? 0.05 * Math.sign(ch.xface || 1) : ch.xface
   return {
     flip: `translate(${f1(ch.xx)} 0) scale(${face.toFixed(3)} 1) translate(${f1(-ch.xx)} 0)`,
-    t: `translate(${Math.round(ch.xx - 80 * CS)} ${Math.round(GY - 120 * CS + bob)})`,
+    t: `translate(${Math.round(ch.xx - 80 * CS)} ${Math.round(CALF_Y + bob)})`,
   }
 })
 const otherLabel = computed(() => ({
