@@ -3,24 +3,17 @@ layout: closing
 ---
 
 <script setup lang="ts">
-// The five hearts, as on the goals slide (data/goals.ts)
-import { GOALS } from '../data/goals'
 // The web version, which the QR code opens (data/web.ts). The code itself is the static
 // public/qr-poyamask.svg, written by scripts/qr.mjs for exactly SITE.url. The size of the model
 // files a visitor downloads (data/web.ts MODEL_BYTES, about 155 MB) is said in the notes only.
 import { SITE } from '../data/web'
-
-const GREY = 'color-mix(in srgb, var(--ink) 30%, var(--paper))'
-const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status === 'met' ? 'var(--ink)' : GREY))
 </script>
 
 <p class="eyebrow">Keeping personal data on your device</p>
 
 # Thank you. Questions?
 
-<p class="try-line">Try it, with made-up data</p>
-
-<ArrivalScene :hearts="hearts" />
+<ArrivalScene />
 
 <div class="try-web">
   <a :href="SITE.url" target="_blank" rel="noopener">
@@ -30,8 +23,8 @@ const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status
 </div>
 
 <style>
-/* The title, smaller than on the cover, at the top left; the QR code and the address in the
-   middle of the slide, above the village scene, which is drawn smaller (ArrivalScene.vue) */
+/* The title, smaller than on the cover, at the top left; the QR code and the address under it
+   in the middle of the slide, above the village scene, which is drawn smaller (ArrivalScene.vue) */
 .slidev-layout.closing {
   justify-content: flex-start;
   padding-top: 104px;
@@ -43,16 +36,10 @@ const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status
   font-size: var(--fs-head);
   line-height: 1.1;
 }
-.slidev-layout.closing .try-line {
-  margin-top: 10px;
-  font-size: var(--fs-lede);
-  line-height: 1.3;
-  color: var(--muted);
-}
 /* a full-width row, so the group stays centred while the layout's rise animation moves it */
 .slidev-layout.closing .try-web {
   position: absolute;
-  top: 96px;
+  top: 176px;
   left: 0;
   right: 0;
   display: flex;
@@ -71,14 +58,15 @@ const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status
   width: 220px;
   height: 220px;
 }
-/* the address, large and bold, to be read from the back of the room */
+/* the address in the headline's voice: Instrument Sans at weight 500, never bold, large
+   enough to be read from the back of the room */
 .slidev-layout.closing .try-url {
-  margin-top: 8px;
+  margin-top: 14px;
   font-family: var(--sans);
-  font-size: 58px;
-  font-weight: 700;
+  font-size: 40px;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.016em;
   white-space: nowrap;
 }
 </style>
@@ -86,9 +74,9 @@ const hearts = GOALS.map((g) => (g.status === 'missed' ? 'var(--red)' : g.status
 <!--
 Target time 0:05. [speaker] Block 4 ends here.
 
-The herd is home. Thank you. We are happy to take your questions.
+The herd is home. Thank you. Try the app with made-up data. We are happy to take your questions.
 
 The QR code opens poyamask.web.app, the app of the demo. The model runs in the browser. The browser replaces the values it finds and sends the resulting text. A missed value can still go through, so use made-up data. The model is about 155 MB: use Wi-Fi.
 
-Before the talk, not said: the morning of the talk, on the room's Wi-Fi, open https://poyamask.web.app once in a private window and press Install. The nearby CDN server then holds the 150 MB model, so people who scan the QR code get it at once (a cold server waits about 17 s before the first byte).
+Before the talk, not said: the morning of the talk, on the room's Wi-Fi, open https://poyamask.web.app once in a private window and press Install. Check that the model loads.
 -->

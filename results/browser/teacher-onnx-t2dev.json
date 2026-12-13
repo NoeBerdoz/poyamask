@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-12",
+  "git_sha": "edb6bd5e7c5fd86e2aec794e9c8449a4503c48f7",
+  "teacher": "v2-aug-run2-e1",
+  "training_run_id": "49989c3297374ebab25e3b90d74b8b47",
+  "source_checkpoint_sha256": "425c8d1aee865a906ff309ea766fa7ce51443ce4bd8d0e2a193694f40476b712",
+  "model_file": "teacher-fp32.onnx",
+  "model_sha256": "5f5013b2bf5f8f8bb99fb1668c26700d6d83a96f6d91da3fc4571be80974cf21",
+  "model_digest": "1e851bef76a50490634fe90aed6362fb08108a528c93d6621e7f2905d5231663",
+  "archive_sha256": "9d9b5393e18311e1eec5fba65419eb0f58265f584661383878305fa22d8b09c0",
+  "opset": 18,
+  "torch": "2.15.0",
+  "prompts": "POLICY31",
+  "threshold": 0.4,
+  "parity": {
+    "script": "scripts/onnx/parity.py",
+    "graph_optimization": "all",
+    "n_texts": 25,
+    "spans_equal": 25,
+    "masked_text_equal": 25
+  },
+  "evaluator": "pii_pseudonymizer.evaluate",
+  "mode": "onnx-student",
+  "runtime": "onnxruntime 1.32.0 CPUExecutionProvider intra_op_threads=4 graph_optimization=basic",
+  "graph_optimization": "basic",
+  "cpu": "Apple M5 Max",
+  "machine": "arm64",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.13.14",
+  "dataset": "t2-dev",
+  "dataset_sha256": "17449f078944484aa328a3379995d6240363a4e5435d5be738752dee3d02595a",
+  "n_texts": 100,
+  "counts": {
+    "n_protected": 991,
+    "n_entities": 1080,
+    "correct_chars": 12417,
+    "predicted_chars": 12990
+  },
+  "strict_recall": "991/1080",
+  "char_precision": "12417/12990"
+}

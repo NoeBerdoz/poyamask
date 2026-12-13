@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// The lesson slide: <Lessons />. Three rows, each with a
-// small paper-cut picture, the number that carries the lesson against what it is compared with,
-// a reference that says what both numbers are, a short lead and one plain sentence.
-// The first row is there when the slide opens; each click adds the next one.
-// The one red idea is the miss we keep on record (the last lesson).
+// The lesson slide: <Lessons />. Three rows, read from left to right: the lesson (a short lead
+// and one plain sentence), then the number that carries it, against what it is compared with,
+// with a reference that says what the number is, and at the far right a small paper-cut
+// picture. The first row is there when the slide opens; each click adds the next one.
+// Every number is ink: none of the three lessons is a refusal or a failure.
 // Words and numbers: data/lessons.ts.
 import { computed, unref } from 'vue'
 import { useSlideContext } from '@slidev/client'
@@ -12,26 +12,28 @@ import LessonPicture from './LessonPicture.vue'
 
 const { $clicks } = useSlideContext()
 const c = computed(() => Number(unref($clicks) ?? 0))
+// Keep each number with the word or unit after it, such as "8 bits", "150 MB" or "36 h".
+const glue = (s: string) => s.replace(/(\d) (?=\S)/g, '$1\u00a0')
 </script>
 
 <template>
   <div class="lessons">
-    <div v-for="l in LESSONS" :key="l.lead" class="row beat" :class="{ on: c >= LESSONS.indexOf(l), alert: l.alert }">
-      <LessonPicture class="pic" :kind="l.pic" :width="150" />
-      <div class="fig">
-        <div class="nums">
-          <span class="figure-num main">{{ l.main.replace(' ', ' ') }}</span>
-          <template v-if="l.versus">
-            <span class="vs">vs</span>
-            <span class="figure-num versus">{{ l.versus.replace(' ', ' ') }}</span>
-          </template>
-        </div>
-        <div class="ref">{{ l.ref }}</div>
-      </div>
+    <div v-for="(l, i) in LESSONS" :key="l.lead" class="row beat" :class="{ on: c >= i }">
       <div class="txt">
         <div class="lead">{{ l.lead }}</div>
-        <div class="sent">{{ l.text }}</div>
+        <div class="sent">{{ glue(l.text) }}</div>
       </div>
+      <div class="fig">
+        <div class="nums">
+          <span class="figure-num main" :class="{ phrase: !l.ref }">{{ glue(l.main) }}</span>
+          <template v-if="l.versus">
+            <span class="vs">vs</span>
+            <span class="figure-num versus">{{ glue(l.versus) }}</span>
+          </template>
+        </div>
+        <div v-if="l.ref" class="ref">{{ l.ref }}</div>
+      </div>
+      <LessonPicture class="pic" :kind="l.pic" :width="150" />
     </div>
   </div>
 </template>
@@ -43,14 +45,26 @@ const c = computed(() => Number(unref($clicks) ?? 0))
 }
 .row {
   display: grid;
-  grid-template-columns: 150px 400px 1fr;
-  column-gap: 32px;
+  grid-template-columns: 1fr 300px 150px;
+  column-gap: 40px;
   align-items: center;
-  padding: 14px 0 15px;
+  padding: 20px 0 21px;
   border-bottom: 1px solid var(--hair);
 }
 .pic {
   align-self: end;
+}
+.lead {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.sent {
+  margin-top: 6px;
+  text-wrap: pretty;
+  font-size: 20px;
+  line-height: 1.35;
+  color: var(--muted);
 }
 .nums {
   display: flex;
@@ -62,33 +76,26 @@ const c = computed(() => Number(unref($clicks) ?? 0))
   font-size: 44px;
   line-height: 1;
 }
+.main.phrase {
+  font-size: 28px;
+  line-height: 1.15;
+  white-space: normal;
+  text-wrap: balance;
+}
 .vs {
-  font-size: 18px;
-  color: var(--muted-2);
+  font-size: 20px;
+  color: var(--muted);
 }
 .versus {
   font-size: 30px;
   line-height: 1;
   color: var(--muted);
 }
-.row.alert .main {
-  color: var(--red);
-}
 .ref {
   margin-top: 6px;
+  text-wrap: balance;
   font-size: 18px;
   line-height: 1.3;
-  color: var(--muted);
-}
-.lead {
-  font-size: 24px;
-  font-weight: 500;
-  line-height: 1.2;
-}
-.sent {
-  margin-top: 4px;
-  font-size: 20px;
-  line-height: 1.35;
   color: var(--muted);
 }
 </style>

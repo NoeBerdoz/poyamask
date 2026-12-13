@@ -1,17 +1,15 @@
 ---
 part: 1
-eyebrow: Our app in the browser
-clicks: 3
+left: 02 / Our app in the browser
+clicks: 6
 ---
 
 # We mask detected personal data *before* it leaves your device
 
-<AppDemo />
+<AppDemoB />
 
 <style>
-/* This headline runs about 1,186 px at the deck's 44 px and wraps, which pushes the browser
-   window into the footer. At 42 px it fits on one line inside the 72 px margins (1,132 px). The
-   scoped selector (.slidev-layout h1[data-v]) outranks the theme's .slidev-layout h1. */
+/* At 42 px the headline holds on one line inside the margins. */
 .slidev-layout h1 {
   font-size: 42px;
   max-width: none;
@@ -19,29 +17,33 @@ clicks: 3
 </style>
 
 <!--
-Target time 0:35. [speaker] Block 1 continues. This simulation is the demo inside the 8 minutes, and it opens the talk: it shows what we built before we say how. The real web app is shown only in the questions, if someone asks. The QR code on the last slide opens it.
+Target time 0:40. [speaker] Block 1 continues. This replay is the demo inside the 8 minutes, and it opens the talk. The real web app is shown only in the questions, if someone asks. The QR code on the last slide opens it.
 
-This is a simulated replay of our app in the browser, at poyamask.web.app. Our small model is already downloaded and stored in the browser.
-[click] We type a made-up name and AVS number, the Swiss social security number. In the browser, our model finds the name, and a rule finds the number.
-[click] The app replaces them with placeholders. Only this masked text goes to the cloud AI, so it does not see these two values.
-[click] The answer comes back with placeholders, and the browser puts the real values back.
+This is the app we built. The browser replaces the personal values it finds before your message leaves your device.
+[click] It runs in desktop and mobile browsers.
+[click] We type a made-up name and AVS number.
+[click] Our model finds the name, a rule finds the number. The cloud AI gets placeholders for both.
+[click] The answer comes back, and the browser puts the real values back.
+[click] The app shows the memory of its model engine, live.
+[click] Thumbs down asks what went wrong. The comment is masked too, and nothing is saved.
 
-If asked: with the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum, and phones and e-mails, found by pattern. A missed value can still go through, so use made-up data.
-If asked: how fast is it in the browser? The real app shows its own time for each message. This replay shows no time. On our reference laptop, in Chrome, the file the site serves takes 587 ms at p95, the teacher 1,536 ms. Our official speed result, 1.7 times faster than the teacher, was measured in PyTorch on the same laptop.
-If asked: which cloud AI? Gemini 3.5 Flash-Lite from Google, through our backend on Google Cloud in Europe. Only the masked text goes to Gemini. We use the free tier, where Google may use what it receives to improve its products. That is why we ask for made-up data. Our backend does not log prompts or answers.
-If asked: is there still a laptop app? Yes. The same page also runs as a local app, with the PyTorch file of the same student.
+If asked: is this the live app? It is a replay of our web app, with made-up data, so the talk does not depend on the network. The real app is at poyamask.web.app, the QR code on the last slide.
+If asked: does it really run on a phone? Our automated checks used desktop Chrome, WebKit and Firefox at phone-sized viewports. We also tried the live app on a phone.
+If asked: why no CPU figure? No browser gives a web page an honest CPU figure, so the web app shows memory only.
+If asked: what is the memory figure? The memory that the model engine holds in the browser, read the same way in Chrome, Safari and Firefox. 476.6 MB after loading and one message. It changes from one session to the next. In the app, the card says: "Current WebAssembly allocation, including unused space", and "chart shows the last 30 s".
+If asked: where does the feedback go? In the web version, nowhere. The page says so. The laptop app saves it in a local file, with placeholders instead of values.
+If asked: what is an AVS number? The Swiss social security number. A rule finds it and checks its checksum.
+If asked: how good is the model in the browser? With the file the site serves, the model alone hides 952 of our 1,080 test values (88.1 percent). Rules add AVS numbers and IBANs, checked by checksum. A missed value can still go through, so use made-up data.
+If asked: how fast? On our reference laptop, in Chrome, the file the site serves takes 587 ms at p95, the teacher 1,536 ms.
+If asked: which cloud AI? Gemini 3.5 Flash-Lite from Google, through our backend on Google Cloud in Europe. Only the masked text goes to Gemini. We use the free tier, where Google may use what it receives. That is why we ask for made-up data.
 
 Facts behind the slide, not to read aloud:
-- Marie Dupont and the AVS number are made up, the same as on the workflow slide.
-- The browser runs our student, exported to ONNX, with ONNX Runtime Web (WebAssembly) in a worker. It downloads about 155 MB of model files once (data/web.ts, MODEL_BYTES), checks the SHA-256 of each file before it loads it, and keeps them for the next visit. The install itself is not played: the talk opens here, before the gate is explained.
-- Only the text with placeholders goes to our backend, the Cloud Run service pii-backend-public in europe-west4, which asks Gemini 3.5 Flash-Lite and can fall back to Gemini 3.1 Flash-Lite (data/web.ts, SITE and LLM). The real values and the placeholder table stay in the browser, which puts the values back (docs/browser-detection.md, "The live demonstration").
-- 952 of 1,080 is the web gate's score for the file the site serves, with native ONNX Runtime set to compute like the browser. Chrome found exactly the same values as that check on 105 texts, our 100 test texts among them (data/gate.ts, WEB_DUEL, run 48298624542). The site was published again on December 10th as version 5, run 48651436770, with the same model file and the same two results (WEB_RELEASE). The PyTorch file of the same student finds 954.
-- The AVS number is found by a rule that checks its checksum, as are IBANs. Phone numbers and e-mails are found by a pattern rule (src/pii_pseudonymizer/rules.py, ported to web/browser/src/rules.js). Our student finds names, addresses and the rest. The app marks each value with what found it.
-- No speed or memory figure on the slide: it is a replay, not a measurement. The file the site serves was timed in Chrome on the reference laptop: 587 ms at p95, the teacher 1,536 ms, a ratio of 0.38 (data/latency.ts, WEB_REFERENCE). The real app shows its own figures.
-- Illustration, not a measurement: the grey lines stand for the rest of the app's text, the Pilot panel at the bottom right included.
-- If someone asks for the real app and it fails, come back to this slide: it shows the same steps. The still of the real web app is the appendix page "Backup still of the app in the browser". In the presenter view, press G, type backup, press Enter.
-
-Free tier: docs/gcp-setup.md, "Data" ("On the free tier, Google may use the prompts and responses to improve its products").
-
-Sources: A simulation of our web app (the window bar says "Simulated replay"). The texts "Stored in this browser" and "Values put back on this device" are the web app's own words (web/live/browser-api.js). Real: the model files (data/web.ts) and the web gate's score (data/gate.ts).
+- A replay of the web app with made-up data: the prompt, the answer and the comment are made up, with the person and the AVS number of the workflow slide. The slide no longer carries a "Simulated replay" mark; say it if asked.
+- Desktop and mobile: the end-to-end checks run in desktop Chrome and WebKit, and the memory checks also cover desktop Firefox, at 1440 x 900 and 390 x 844 (docs/browser-detection.md, NoeBerdoz/poyamask#213, data/web-memory.ts). The team also tried the live app on a phone.
+- The texts in the app are its own words (src/pii_pseudonymizer/web/index.html and app.js, with the browser changes of web/live/browser-api.js): the trail under the message, "Shown as the LLM will see it.", "Values put back on this device", the five reasons of the thumbs down (src/pii_pseudonymizer/feedback.py, REASONS), "Your comment is pseudonymized here. The browser version does not save feedback. It would read:", and the memory card "Model engine memory". The ink frame and its labels are the slide's, not the app's. The rest of the app is drawn as grey lines.
+- 53 characters: the length of the masked prompt, "Write a contract reminder to <PERSON_1>, AVS <AVS_1>.", the whole text sent for a first message (browser-api.js, compose).
+- The comment: the answer printed the AVS number in the letter, and the user types that number to say which one to leave out. The page masks the comment in the browser with the values it already knows in this conversation (browser-api.js, feedbackPreview), so the number gets <AVS_1> again. The form's buttons are below the fold and not shown. In the web version, sending the form answers "Not saved: the browser version keeps no feedback" (browser-api.js, feedback, HTTP 501).
+- Memory: since PR NoeBerdoz/poyamask#213 (issue NoeBerdoz/poyamask#212, branch 212-web-cpu-meter) the web app hides the CPU card and shows "Model engine memory", the WebAssembly allocation of the model engine, read in the worker, in decimal MB. 476,577,792 bytes after load and one message, the same in Chrome 158, WebKit 27.2 and Firefox 162, at both sizes; other runs read 397,148,160 bytes (data/web-memory.ts). One reading, so the curve is drawn flat. The old CPU card can come back with <AppDemoB :cpu="true" />.
+- 952 of 1,080: the web gate's score for the file the site serves (data/gate.ts, WEB_DUEL; WEB_RELEASE for the 10 December release). 587 and 1,536 ms: data/latency.ts, WEB_REFERENCE. Gemini and the backend: data/web.ts, LLM and SITE. Free tier: docs/gcp-setup.md, "Data".
+- If someone asks for the real app and it fails, come back to this slide. The still of the real web app is the appendix page "Backup still of the app in the browser". In the presenter view, press G, type backup, press Enter.
 -->

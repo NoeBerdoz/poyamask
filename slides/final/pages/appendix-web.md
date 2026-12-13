@@ -30,7 +30,7 @@ import { fmtCount } from '../data/util'
 
 ### The gate for the ONNX file
 - It has its own channel, `pii-student-web`, and is never compared with the PyTorch champion.
-- In one run, the ONNX file exported in CI and the web champion are scored on the same {{ T2_DEV.values.toLocaleString('de-CH') }} test values with {{ ENGINE.native }}. Recall and character precision must each be at least the champion's, and the size at most 1/8 of the teacher's.
+- In one run, the ONNX file exported in CI and the web champion are scored on the same {{ T2_DEV.values.toLocaleString('en-US') }} test values with {{ ENGINE.native }}. Recall and character precision must each be at least the champion's, and the size at most 1/8 of the teacher's.
 - Browser parity: in headless Chrome, {{ ENGINE.web }} must find the same values as the native model on all {{ ENGINE.parityTexts }} texts ({{ ENGINE.invented }} made up, {{ ENGINE.t2dev }} of T2-dev). Values both miss still agree.
 - Run {{ CHAMPION_RUN }}, December 9th: {{ fmtCount(WEB_DUEL.challenger) }} against {{ fmtCount(WEB_DUEL.champion) }}, parity {{ fmtCount(WEB_DUEL.parity) }}. PASS, version {{ WEB_DUEL.to }}. Since December 10th: version {{ WEB_RELEASE.version }} (run {{ WEB_RELEASE.run }}), same model file and results.
 - After the deploy, a script checks the served page and selected files: the page, the approved-model file, the model files and the PDF worker.
