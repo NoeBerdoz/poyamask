@@ -8,7 +8,7 @@ clicks: 2
 <Lessons />
 
 <!--
-Target time 0:45. [speaker] Block 4 continues.
+Target time 0:30. [speaker] Block 4 continues.
 
 Three lessons. First, a big model can shrink 8 times and stay useful: 1,226 megabytes became 150, and it still hides 88.1 percent of the values, against 91.8 for the teacher.
 [click] Second, we converted from PyTorch to ONNX so the model could run in the browser. Chrome found the same values as outside the browser in 105 of 105 texts.

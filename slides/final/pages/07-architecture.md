@@ -58,10 +58,10 @@ Two roads lead to the app. A person starts only the marked steps.
 <Bridge :at="2" :delay="1000" text="Did we reach what we promised? Our five SMART goals." />
 
 <!--
-Target time 0:36. [speaker] Same speaker.
+Target time 0:34. [speaker] Same speaker.
 
-On top, we add the data, start training and launch the release. Two of the four release checks compare with the champion.
-[click] The code road runs style, format and unit tests. Automatic deploy after a merged PR and green CI. If the browser engine changed, the gate runs again before the site deploy.
+On top, the model road we just followed. We add the data to DVC, start each training job and launch the release workflow. Two of the four release checks compare with the champion.
+[click] The code road: every pull request runs style, format and unit tests. A person merges the PR. Deployment runs automatically after the merge and green CI. If the browser engine changed, the served model goes through the gate again before the site deploy.
 [click] In use, Sentry watches times and errors, and a person can roll back. Did we reach what we promised? Our five SMART goals.
 
 Who does what: a badge means a person starts the step. A person adds the data versions to DVC, starts each training job and the release workflow, merges each pull request and starts a rollback. You start the install in your browser. The checks, the deploy, the gates, the registration and Sentry run by themselves. Nobody approves a deploy: main is not protected, so a person merges, and the deploy runs only for the merge of a pull request with green CI.

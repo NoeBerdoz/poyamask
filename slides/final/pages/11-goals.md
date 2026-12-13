@@ -29,21 +29,14 @@ const goals = GOALS.map((g) => {
   ]
   return { id: g.id, name: g.name, status: preview ? PREVIEW[g.id] : g.status, lines }
 })
-const met = goals.filter((g) => g.status === 'met').length
-const missed = goals.filter((g) => g.status === 'missed')
-const pending = goals.length - met - missed.length
-const missedNames = new Intl.ListFormat('en').format(missed.map((g) => g.name.toLowerCase()))
-const lede = `${met} met, ${missed.length} missed${missedNames ? ` (${missedNames})` : ''}${pending ? `, ${pending} pending` : ''}.`
 </script>
 
 # Our five SMART goals
 
-{{ lede }}
-
 <GoalsFeast :goals="goals" :preview="preview" />
 
 <!--
-Target time 0:50. [speaker] Block 4 starts here: a new speaker.
+Target time 0:40. [speaker] Block 4 starts here: a new speaker.
 
 Bells for wins, storms for misses.
 [click] Protection: missed. On T2-final, our student hid 80.7 percent, the public model 84.8.

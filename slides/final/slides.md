@@ -20,10 +20,10 @@ src: ./pages/01-cover.md
 <!--
 Talk plan for the four speaker blocks. The notes mark each handoff with [speaker].
   Block 1  Cover and simulated browser demo                       0:10 + 0:40
-  Block 2  The question, fine-tuning, distillation, quantization   0:12 + 0:50 + 0:57 + 1:10
-  Block 3  Model road and the whole pipeline                        0:57 + 0:36
-  Block 4  Goals, lessons and questions                            0:50 + 0:45 + 0:09
-The slide targets total 7:16. Rehearse with clicks before the talk.
+  Block 2  The question, fine-tuning, distillation, quantization   0:12 + 0:50 + 1:20 + 1:10
+  Block 3  Model road and the whole pipeline                        1:18 + 0:34
+  Block 4  Goals, lessons and questions                            0:40 + 0:30 + 0:05
+The slide targets total 7:29. Rehearse with clicks before the talk.
 The QR code opens https://poyamask.web.app for questions.
 Browser timing and the official PyTorch O3 timing are separate measurements.
 Every number comes from data/*.ts, which names the source file and line of each one.

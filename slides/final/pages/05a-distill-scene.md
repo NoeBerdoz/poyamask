@@ -11,14 +11,14 @@ clicks: 5
 <Bridge :at="5" :delay="1300" text="Half the layers is not enough. Next, we shrink each weight." />
 
 <!--
-Target time 0:57. [speaker] Block 2 continues.
+Target time 1:20. [speaker] Block 2 continues.
 
-The student starts with 6 of the teacher's 12 layers. The browser has less work to do.
-[click] Which word is a first name? The black bars show the teacher's confidence from 0 to 1. Marie is highest, but Dupont gets a small chance.
-[click] Only Marie gets a yes.
-[click] The student, in grey, starts out preferring Dupont.
-[click] We train on the teacher's answers and the labels, weighted equally. After every eight examples, only the student's weights change. Marie rises, Dupont falls. Training takes two passes over 50,000 examples.
-[click] In our test set, the student fully hid 88.3 percent of values. Half the layers is not enough. Next, we shrink most weights.
+This is called distillation. The student has only 6 of the teacher's 12 layers, so the browser has less work to do.
+[click] Take one example: which word is a first name? The black bars are the teacher's answers: how sure it is, from 0 to 1. It is sure about Marie, and gives Dupont a small chance.
+[click] The labels give the right answer, yes or no. Only Marie is a first name.
+[click] The student answers too, in grey. At first, it is often wrong: it prefers Dupont.
+[click] Now we train. The student learns from both, with equal weight: the teacher's answers and the labels. After every eight examples, only the student's weights change. Marie rises, Dupont falls. After two passes over 50,000 examples, it answers almost like the teacher.
+[click] In our test set, the student fully hid 88.3 percent of the values, a bit less than the teacher. Half the layers is not enough. Next, we shrink most weights.
 
 If asked
 - Why learn from the teacher and not only from the labels? The teacher's answers also show near misses, like the small chance for Dupont. Labels only say yes or no. This extra signal is sometimes called dark knowledge.

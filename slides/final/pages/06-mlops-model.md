@@ -138,18 +138,18 @@ const app = {
 <Bridge :at="9" :delay="1900" text="Here is the whole pipeline at a glance." />
 
 <!--
-Target time 0:57. [speaker] Block 3 starts here: a new speaker. The whole pipeline after this slide takes about 0:36.
+Target time 1:18. [speaker] Block 3 starts here: a new speaker. This page takes about 1:18, and the whole pipeline after it about 0:34.
 
-We start with the published model. DVC versions our data.
-[click] Vertex AI trains our teacher. MLflow logs it. Google Cloud cost 42 dollars.
-[click] A second job trains the student.
-[click] We start the release workflow. It makes the int8 file and runs the gate.
-[click] We test it with another student.
-[click] It finds more values, but lower character precision stops it.
+We start from the published model and our data. DVC keeps each version.
+[click] We start a job on Vertex AI. A cloud GPU trains our teacher, and MLflow logs the run. The whole project cost 42 dollars on Google Cloud.
+[click] A second job trains the student from the teacher: distillation. MLflow logs it too.
+[click] Then we start the release workflow on GitHub Actions. It makes the int8 file and runs the gate.
+[click] We also send another student, to test the gate.
+[click] This student found more values, but its character precision was lower. Refused.
 [click] Ours passes all four checks. MLflow registers the model.
-[click] We deploy it, check it live, then mark it champion. Your browser checks each file.
-[click] Sentry gets times and errors, never the text. We tested the ten-second masking alert on our laptop app.
-[click] Thumbs down flags a bad answer. The app masks your comment and discards it. Here is the whole pipeline at a glance.
+[click] We deploy it to Firebase, check it live, then mark it champion. You click Install, and your browser checks every file.
+[click] In use, Sentry gets times and errors, never the text. It e-mails us if the 95th percentile masking time over 10 minutes exceeds 10 seconds. We tested that on our laptop app.
+[click] Thumbs down flags a bad answer. The comment is masked, and nothing is saved. Here is the whole pipeline at a glance.
 
 Who does what: a herder is a person. A person starts each Vertex AI job (cloud_training) and the release workflow (Actions, Demo gate and publish, a workflow_dispatch with a scenario: we sent our student and, to test the gate, the control student). After that, the workflow exports, tests, decides, registers and deploys by itself. Only the re-gate after a browser-engine change starts without a person (architecture slide). The person in the browser is you, the user.
 
