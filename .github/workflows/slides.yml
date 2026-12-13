@@ -52,7 +52,9 @@ jobs:
           # GitHub Pages serves only the root 404 page for an address with no file, such as
           # /final/5 after a refresh. This page loads the deck the address belongs to.
           cp site-tools/404.html "$GITHUB_WORKSPACE/site/404.html"
-          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Slides</title><p><a href="seminar/">Seminar talk</a></p><p><a href="final/">Final talk</a></p>' > "$GITHUB_WORKSPACE/site/index.html"
+          # The landing page: a link to the web app and to both decks. Static files, no build.
+          cp site-tools/index.html "$GITHUB_WORKSPACE/site/index.html"
+          cp -R site-tools/home "$GITHUB_WORKSPACE/site/home"
 
       - uses: actions/configure-pages@v6
 
