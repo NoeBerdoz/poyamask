@@ -359,7 +359,7 @@ jobs:
           SERVED: ${{ steps.live.outputs.served }}
         run: |
           uv run --locked --no-sync python -m pii_pseudonymizer.web_delivery fetch-current \
-            --served-sha256 "$SERVED" --live "$RUNNER_TEMP/live.json" \
+            --repository . --served-sha256 "$SERVED" --live "$RUNNER_TEMP/live.json" \
             --record "$RUNNER_TEMP/web-publication.json" \
             --out .pipeline/web-published/student-web.tar.gz
           gate=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["gate_git_sha"])' \

@@ -900,6 +900,23 @@ def test_the_champion_alias_names_the_exact_version_the_site_must_serve(pinned, 
     )
 
 
+def test_site_checkout_uses_the_gate_of_the_served_version(pinned, tmp_path, monkeypatch):
+    pinned.publish(pinned.record_gate())
+    calls = []
+    monkeypatch.setattr(
+        champion, "ensure_web_gate_commit", lambda repo, sha: calls.append((repo, sha))
+    )
+    record = web.fetch_current(
+        pinned.client,
+        tmp_path / "site" / "web.tar.gz",
+        tmp_path / "record.json",
+        pinned.digest,
+        params=pinned.params,
+        repository=tmp_path,
+    )
+    assert calls == [(tmp_path, record["gate_git_sha"])]
+
+
 def test_fetch_current_downloads_the_registered_bytes_and_records_their_files(pinned, tmp_path):
     setup = pinned
     _, published = setup.publish(setup.record_gate())
