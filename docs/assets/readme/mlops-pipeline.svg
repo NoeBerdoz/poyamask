@@ -1,0 +1,213 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1184" height="556" viewBox="48 128 1184 556" role="img" aria-labelledby="title desc">
+  <title id="title">How Poyamask trains and releases the model that runs in the browser</title>
+  <desc id="desc">Vertex AI trains the student on versioned data. GitHub Actions compares it with the current champion.
+    A failed check stops publication. On success the workflow deploys the model to Firebase, tests it live and updates MLflow.
+    The browser masks detected values locally. A separate code deployment keeps the current model.</desc>
+  <!-- Standalone version of slides/final/components/mlops/PipelineMap.vue and pages/appendix-architecture.md. -->
+  <style>
+    svg { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 16px; fill: #161616 }
+    .head { font-size: 22px; font-weight: 600 }
+    .where, .road { font-family: "SFMono-Regular", Consolas, monospace; letter-spacing: 1.3px; font-size: 13px }
+    .where { text-anchor: end; fill: #585852 }
+    .card { fill: #fff; stroke: #d4d3cf }
+    .name { font-size: 19px; font-weight: 600 }
+    .detail { fill: #454540 }
+    .small { font-size: 15px }
+    .steps { font-size: 16.5px }
+    .number { font-size: 13px; text-anchor: middle }
+    .filled { fill: #fff }
+    .wire { fill: none; stroke: #161616; stroke-width: 1.7; stroke-linejoin: round }
+    .stop { stroke: #f6f5f1; stroke-width: 2.5 }
+  </style>
+  <defs>
+    <g id="person">
+      <circle r="10"/>
+      <path fill="#fff" transform="translate(-5.6 -6.2) scale(.8)"
+            d="M7 1.3a2.9 2.9 0 1 1 0 5.8a2.9 2.9 0 1 1 0-5.8ZM1.6 13.4C1.9 9.9 4.2 8.3 7 8.3S12.1 9.9 12.4 13.4Z"/>
+    </g>
+    <g id="pass" stroke="#161616" stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <rect x="-6.5" y="-6.5" width="13" height="13" rx="2" stroke-width="1.4" fill="#f6f5f1"/>
+      <path d="M-3.6 .2L-1.1 2.7L3.8 -2.6" stroke-width="1.9"/>
+    </g>
+    <circle id="step" r="9.5" stroke="#161616" stroke-width="1.2" fill="#fff"/>
+  </defs>
+  <rect x="48" y="128" width="1184" height="556" rx="14" fill="#f6f5f1"/>
+
+  <!-- Column heads -->
+  <g>
+    <circle cx="84" cy="164" r="12"/>
+    <circle cx="368" cy="164" r="12"/>
+    <circle cx="800" cy="164" r="12"/>
+    <g class="number filled">
+      <text x="84" y="169">1</text>
+      <text x="368" y="169">2</text>
+      <text x="800" y="169">3</text>
+    </g>
+    <g class="head">
+      <text x="106" y="172">Train</text>
+      <text x="390" y="172">Release</text>
+      <text x="822" y="172">In use</text>
+    </g>
+    <g class="where">
+      <text x="292" y="169">GOOGLE CLOUD</text>
+      <text x="732" y="169">GITHUB ACTIONS</text>
+      <text x="1208" y="169">POYAMASK.WEB.APP</text>
+    </g>
+    <path class="wire" d="M72 187H292 M356 187H732 M788 187H1208"/>
+  </g>
+
+  <!-- Data, model, code and telemetry paths -->
+  <g>
+    <path class="wire" d="M 182 278 L 182 304"/>
+    <path d="M 182 304 L 177.4 295 L 186.6 295 Z"/>
+    <path class="wire" d="M 182 412 L 182 438"/>
+    <path d="M 182 438 L 177.4 429 L 186.6 429 Z"/>
+    <path class="wire" d="M 292 238 L 356 238"/>
+    <path d="M 356 238 L 347 242.6 L 347 233.4 Z"/>
+    <path class="wire" d="M 292 358 L 356 358"/>
+    <path d="M 356 358 L 347 362.6 L 347 353.4 Z"/>
+    <path class="wire" d="M 356 490 L 292 490"/>
+    <path d="M 292 490 L 301 485.4 L 301 494.6 Z M 356 490 L 347 494.6 L 347 485.4 Z"/>
+    <path class="wire" d="M 732 216 L 788 216"/>
+    <path d="M 788 216 L 779 220.6 L 779 211.4 Z"/>
+    <path class="wire" d="M 830 256 L 830 286"/>
+    <path d="M 830 286 L 825.4 277 L 834.6 277 Z"/>
+    <path class="wire" d="M 830 398 L 830 430"/>
+    <path d="M 830 430 L 825.4 421 L 834.6 421 Z M 830 398 L 834.6 407 L 825.4 407 Z"/>
+    <path class="wire" d="M 964 398 L 964 430"/>
+    <path d="M 964 430 L 959.4 421 L 968.6 421 Z"/>
+    <path class="wire" d="M 992 461 L 1028 461"/>
+    <path d="M 1028 461 L 1019 465.6 L 1019 456.4 Z M 992 461 L 1001 456.4 L 1001 465.6 Z"/>
+    <path class="wire" d="M 964 492 L 964 526"/>
+    <path d="M 964 526 L 959.4 517 L 968.6 517 Z"/>
+    <path class="wire" d="M 84 590 L 752 590 Q 760 590 760 582 L 760 246 Q 760 238 768 238 L 788 238"/>
+    <path d="M 788 238 L 779 242.6 L 779 233.4 Z"/>
+    <path class="wire" d="M 760 550 L 760 469 Q 760 461 768 461 L 788 461"/>
+    <path d="M 788 461 L 779 465.6 L 779 456.4 Z"/>
+    <path class="wire" stroke-dasharray="4 4" d="M 446 579 L 446 512"/>
+    <path d="M 446 512 L 450.6 521 L 441.4 521 Z"/>
+    <circle class="stop" cx="100" cy="590" r="6.5"/>
+    <circle class="stop" cx="268" cy="590" r="12"/>
+    <use xlink:href="#person" x="268" y="590"/>
+    <circle class="stop" cx="446" cy="590" r="6.5"/>
+  </g>
+  <g class="small">
+    <text x="324" y="230" text-anchor="middle">test set</text>
+    <text x="324" y="350" text-anchor="middle">student</text>
+    <text x="195" y="430">logs each run</text>
+    <text x="760" y="208" text-anchor="middle">model</text>
+    <text x="844" y="276">app and model files</text>
+    <text x="844" y="419">masked text</text>
+    <text x="978" y="419">times</text>
+    <text x="978" y="514">times, errors</text>
+  </g>
+
+  <!-- Training -->
+  <g>
+    <rect class="card" x="72" y="198" width="220" height="80" rx="10"/>
+    <text class="name" x="86" y="225">DVC</text>
+    <text class="detail" x="86" y="249">Every version of our data,</text>
+    <text class="detail" x="86" y="269">in Cloud Storage</text>
+    <rect class="card" x="72" y="304" width="220" height="108" rx="10"/>
+    <text class="name" x="86" y="331">Vertex AI</text>
+    <use xlink:href="#person" x="96" y="350"/>
+    <text class="small" x="113" y="355">We start each job</text>
+    <text class="detail" x="86" y="379">Trains the teacher, then</text>
+    <text class="detail" x="86" y="399">the student from it</text>
+    <rect class="card" x="72" y="438" width="220" height="104" rx="10"/>
+    <text class="name" x="86" y="465">MLflow</text>
+    <text class="detail" x="86" y="488">Logs every run</text>
+    <text class="detail" x="86" y="508">Names the champion,</text>
+    <text class="detail" x="86" y="528">the model in use</text>
+  </g>
+
+  <!-- Release -->
+  <g>
+    <rect class="card" x="356" y="198" width="376" height="314" rx="10"/>
+    <text class="name" x="370" y="225">Release workflow</text>
+    <use xlink:href="#person" x="631" y="219"/>
+    <text class="small" x="648" y="225">We start it</text>
+    <use xlink:href="#step" x="384" y="251"/>
+    <use xlink:href="#step" x="384" y="277"/>
+    <circle cx="384" cy="303" r="10"/>
+    <use xlink:href="#step" x="384" y="433"/>
+    <use xlink:href="#step" x="384" y="459"/>
+    <use xlink:href="#step" x="384" y="485"/>
+    <g class="number">
+      <text x="384" y="256">1</text>
+      <text x="384" y="282">2</text>
+      <text class="filled" x="384" y="308">3</text>
+      <text x="384" y="438">4</text>
+      <text x="384" y="464">5</text>
+      <text x="384" y="490">6</text>
+    </g>
+    <g class="steps">
+      <text x="405" y="257">Export the student to ONNX</text>
+      <text x="405" y="283">Quantize it to int8</text>
+      <text x="405" y="309" font-weight="600">Quality gate against the champion</text>
+      <text x="405" y="439">Register it in MLflow</text>
+      <text x="405" y="465">Deploy it to Firebase, check it live</text>
+      <text x="405" y="491">Mark it champion in MLflow</text>
+    </g>
+    <path class="wire" d="M384 317V418"/>
+    <g class="small">
+      <use xlink:href="#pass" x="412" y="327"/>
+      <use xlink:href="#pass" x="412" y="347"/>
+      <use xlink:href="#pass" x="412" y="367"/>
+      <use xlink:href="#pass" x="412" y="387"/>
+      <text x="427" y="332">Finds as many values</text>
+      <text x="427" y="352">Is as precise</text>
+      <text x="427" y="372">Is at least 8 times smaller than the teacher</text>
+      <text x="427" y="392">Same spans in Chrome and native ONNX</text>
+      <path d="M408 403l8 8m-8 0 8-8" stroke="#c42318" stroke-width="2" stroke-linecap="round"/>
+      <text x="427" y="412" fill="#c42318">If one check fails, nothing is published</text>
+    </g>
+  </g>
+
+  <!-- In use -->
+  <g>
+    <rect class="card" x="788" y="198" width="420" height="58" rx="10"/>
+    <text class="name" x="802" y="225">Firebase Hosting</text>
+    <text class="detail" x="802" y="248">Serves the app and the model files</text>
+    <rect class="card" x="788" y="286" width="420" height="112" rx="10"/>
+    <text class="name" x="802" y="313">Your browser</text>
+    <use xlink:href="#person" x="1070" y="307"/>
+    <text class="small" x="1087" y="313">You click Install</text>
+    <text class="detail" x="802" y="338">Checks the SHA-256 of each file</text>
+    <text class="detail" x="802" y="359">Runs the model with ONNX Runtime Web</text>
+    <text class="detail" x="802" y="380">Found values stay on your device</text>
+    <rect class="card" x="788" y="430" width="204" height="62" rx="10"/>
+    <text class="name" x="802" y="457">Our backend</text>
+    <text class="detail" x="802" y="481">Cloud Run</text>
+    <rect class="card" x="1028" y="430" width="180" height="62" rx="10"/>
+    <text class="name" x="1042" y="457">Gemini</text>
+    <text class="detail" x="1042" y="481">The cloud LLM</text>
+    <rect class="card" x="788" y="526" width="420" height="84" rx="10"/>
+    <text class="name" x="802" y="554">Sentry</text>
+    <text class="detail" x="802" y="577">Times and errors, never the text</text>
+    <text class="detail" x="802" y="598">Slow-down alert, tested on our laptop app</text>
+    <use xlink:href="#person" x="798" y="636"/>
+    <text class="detail small" x="816" y="641">A person starts it. The rest runs by itself.</text>
+  </g>
+
+  <!-- Code delivery -->
+  <g>
+    <text class="road" x="72" y="566">THE CODE ROAD</text>
+    <g class="small">
+      <text x="459" y="545">Browser engine changed?</text>
+      <text x="459" y="564">The deploy runs the gate again first.</text>
+    </g>
+    <g font-size="17" font-weight="600">
+      <text x="86" y="622">Pull request</text>
+      <text x="254" y="622">Merge</text>
+      <text x="432" y="622">Deploy code</text>
+    </g>
+    <g class="detail small">
+      <text x="86" y="641">Lint and tests</text>
+      <text x="254" y="641">By a person</text>
+      <text x="432" y="641">CI on main → backends → site</text>
+      <text x="432" y="660">The site keeps the model it serves</text>
+    </g>
+  </g>
+</svg>

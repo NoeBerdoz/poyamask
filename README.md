@@ -49,39 +49,14 @@ sequenceDiagram
 
 ## The MLOps pipeline
 
-Code and models reach production separately. People review code in pull requests, and code is deployed after CI. A model is promoted by a champion/challenger gate. A person starts the gate run, and no one approves the publication. People keep the power to roll a model back.
+We train the student in Google Cloud and run it in your browser. A person starts the release. GitHub Actions compares the student with the current model and publishes it only if every check passes. We can deploy new code without changing the model.
 
-```mermaid
----
-config:
-  theme: default
----
-flowchart TB
-    subgraph card [" "]
-        subgraph codepath ["Code"]
-            direction LR
-            pr["Pull request<br/>merged by a person"] --> ci["CI on main<br/>ruff, pytest"] --> deploy["deploy.yml<br/>backends and site"]
-        end
-        subgraph trainpath ["Train and track"]
-            direction LR
-            data[("Data and models<br/>DVC")] --> train["Train<br/>Vertex AI"] --> track[("Runs and registry<br/>MLflow")]
-        end
-        subgraph modelpath ["Promote a model, demo-publish.yml"]
-            direction LR
-            gate{"Gate per channel<br/>challenger vs champion"}
-            gate -- "web PASS" --> webalias[("pii-student-web<br/>@champion")] --> site["Web app<br/>poyamask.web.app"]
-            gate -- "desktop PASS" --> deskalias[("pii-student-demo<br/>@champion")] --> laptop["Laptop app<br/>via the demo backend"]
-            gate -- FAIL --> keep(["Channel keeps<br/>its champion"])
-            rollback["rollback.yml<br/>started by a person"] -.-> webalias
-            rollback -.-> deskalias
-        end
-        trainpath -- "a person starts the gate" --> modelpath
-        deploy -- "code" --> site
-        site --> sentry["Timings and errors<br/>Sentry"]
-        laptop --> sentry
-    end
-    style card fill:#ffffff,stroke:#ffffff
-```
+<picture>
+  <source media="(max-width: 740px)" srcset="docs/assets/readme/mlops-pipeline-mobile.svg">
+  <img alt="Vertex AI trains the student. GitHub Actions tests it against the champion and publishes it to Firebase. The browser masks detected values before sending text to Gemini through Cloud Run." src="docs/assets/readme/mlops-pipeline.svg">
+</picture>
+
+[Open the full-size diagram](docs/assets/readme/mlops-pipeline.svg)
 
 ### How code reaches production
 
@@ -255,7 +230,7 @@ report/, slides/           the report (Typst) and the talks (Slidev)
 Dockerfile                 the backend image for Cloud Run
 ```
 
-We call it pseudonymization, not anonymization, because the mapping table can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. The scripts in `results/` run at the tag `pre-pseudonymizer-rename`.
+We call it pseudonymization, not anonymization, because the mapping table can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. To run the scripts in `results/` with the old package name, use [the last revision before the rename](https://github.com/NoeBerdoz/poyamask/tree/467552a08929ff3bc1576b9cc6dfc487106658e6) (`467552a08929`).
 
 Some files are frozen on purpose. Please leave them alone.
 
