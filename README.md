@@ -22,25 +22,12 @@ The web app is the laptop app's own page, served by Firebase Hosting. It differs
 
 Here is one message on its way to a cloud LLM and back. The values are fake.
 
-```mermaid
----
-config:
-  theme: default
----
-sequenceDiagram
-    box rgb(255, 255, 255)
-        actor You
-        participant App as Your browser or laptop
-        participant Cloud
-    end
-    You->>App: Prompt:<br/>#quot;Write a one-line reminder to<br/>Marie Dupont, AVS 756.1234.5678.97,<br/>to sign her contract.#quot;
-    Note over App: Detector finds 2 values to pseudonymize<br/>with placeholders
-    App->>Cloud: Write a one-line reminder to<br/>#lt;PERSON_1#gt;, AVS #lt;AVS_1#gt;,<br/>to sign her contract.
-    Note over Cloud: The LLM sees placeholders<br/>for the detected values
-    Cloud-->>App: Reminder: #lt;PERSON_1#gt;,<br/>AVS #lt;AVS_1#gt;,<br/>please sign her contract.
-    Note over App: Puts the real values back
-    App-->>You: Reminder: Marie Dupont,<br/>AVS 756.1234.5678.97,<br/>please sign her contract.
-```
+<picture>
+  <source media="(max-width: 740px)" srcset="docs/assets/readme/prompt-trip-mobile.svg">
+  <img alt="You type a prompt: Write a one-line reminder to Marie Dupont, AVS 756.1234.5678.97, to sign her contract. Your browser or laptop finds the two values and replaces them with the placeholders &lt;PERSON_1&gt; and &lt;AVS_1&gt;. Only this text goes to the cloud, so the LLM sees placeholders for the detected values. Its answer comes back with the same placeholders. Your browser or laptop puts the real values back and shows you: Reminder: Marie Dupont, AVS 756.1234.5678.97, please sign her contract." src="docs/assets/readme/prompt-trip.svg">
+</picture>
+
+[Open the full-size diagram](docs/assets/readme/prompt-trip.svg)
 
 - **Detection** combines regex rules for AVS numbers, IBANs, phone numbers and e-mail addresses with the small model for names, addresses and the rest (`engine.py`, `rules.py`). The web app runs the same rules in JavaScript.
 - **Within a conversation, the same detected value always gets the same placeholder.** The mapping table stays in the browser tab or in the app's memory. It never leaves your device.
