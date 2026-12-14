@@ -674,12 +674,43 @@ def promote(client, channel: str, version: int, gate_run_id: str, params: Path =
     return record | {"previous": previous, "already": False}
 
 
+def ensure_web_gate_commit(repository: Path, gate_sha: str) -> None:
+    """Load the exact commit recorded by the registry for a browser runtime comparison."""
+    import subprocess
+
+    if not re.fullmatch(r"[0-9a-f]{40}", gate_sha):
+        raise ChampionError("The web version does not record its gate commit")
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(repository), *args], capture_output=True, text=True, check=False
+        )
+
+    # A full checkout can still lack an earlier release's commit. Fetch only that commit
+    # and its tree, without checking out code or creating any local or remote refs.
+    if git("cat-file", "-t", gate_sha).stdout.strip() == "commit":
+        return
+    result = git(
+        "fetch",
+        "--depth=1",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--refmap=",
+        "origin",
+        gate_sha,
+    )
+    if result.returncode or git("cat-file", "-t", gate_sha).stdout.strip() != "commit":
+        raise ChampionError(f"Cannot load web gate commit {gate_sha} from origin")
+
+
 def browser_runtime_changes(repository: Path, gate_sha: str, commit: str) -> list[str]:
     """Browser runtime files that differ between a web version's gate commit and `commit`."""
     import subprocess
 
-    if not re.fullmatch(r"[0-9a-f]{40}", gate_sha) or not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ChampionError("The web version does not record its gate commit")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ChampionError("Invalid browser runtime commit")
+    ensure_web_gate_commit(repository, gate_sha)
     result = subprocess.run(
         ["git", "-C", str(repository), "diff", "--name-only", gate_sha, commit, "--"]
         + [path.rstrip("/") for path in BROWSER_RUNTIME],

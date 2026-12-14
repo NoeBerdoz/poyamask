@@ -627,6 +627,31 @@ def repository(tmp_path):
     return folder
 
 
+def test_web_gate_outside_checkout_is_fetched_by_sha_without_moving_refs(repository, tmp_path):
+    # The registry keeps the gate SHA even after its branch disappears from a checkout.
+    checkout = tmp_path / "checkout"
+    git(tmp_path, "clone", "--quiet", "--no-local", str(repository), str(checkout))
+    head = git(checkout, "rev-parse", "HEAD")
+    refs = git(checkout, "show-ref")
+    (repository / "web/browser/src/engine.js").write_text("other runtime")
+    git(repository, "commit", "-q", "-am", "other runtime")
+    gate = git(repository, "rev-parse", "HEAD")
+    git(repository, "tag", "release", gate)
+
+    assert champion.browser_runtime_changes(checkout, gate, head) == ["web/browser/src/engine.js"]
+    assert git(checkout, "show-ref") == refs
+    assert git(checkout, "rev-parse", "HEAD") == head
+    assert git(checkout, "status", "--porcelain") == ""
+    git(checkout, "remote", "remove", "origin")
+    champion.ensure_web_gate_commit(checkout, gate)
+
+
+@pytest.mark.parametrize("bad", ["main", "--all", "a" * 40])
+def test_unverifiable_web_gate_stops_the_comparison(repository, bad):
+    with pytest.raises(champion.ChampionError, match="gate commit"):
+        champion.ensure_web_gate_commit(repository, bad)
+
+
 def test_web_rollback_refuses_a_target_gated_with_another_browser_runtime(
     registry, downloads, tmp_path, repository
 ):

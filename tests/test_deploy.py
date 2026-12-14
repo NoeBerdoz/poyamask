@@ -1650,6 +1650,8 @@ def test_runtime_check_cannot_publish_or_queue_another_deploy():
             assert step["if"] == "inputs.scenario == 'check-web-runtime'"
     site = deploy["jobs"]["site"]["steps"]
     steps = {step.get("id"): step for step in site}
+    assert steps["model"]["working-directory"] == "code"
+    assert "--repository ." in steps["model"]["run"]
     assert steps["runtime"]["if"] == "needs.changes.outputs.commit == github.sha"
     assert steps["regate"]["if"] == "steps.runtime.outputs.regate == 'true'"
     download = next(step for step in site if "download-artifact" in step.get("uses", ""))

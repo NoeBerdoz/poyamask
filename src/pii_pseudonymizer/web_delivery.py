@@ -1034,11 +1034,14 @@ def fetch_current(
     params: Path = PARAMS,
     *,
     live: Path | None = None,
+    repository: Path | None = None,
 ) -> dict:
-    """Download the version the site serves and write its publication record, files included."""
+    """Download the served version and prepare its runtime comparison when requested."""
     _new_file(record)
     release = json.loads(live.read_bytes()) if live else None
     publication = served_publication(client, served_sha256, params, live=release)
+    if repository is not None:
+        champion.ensure_web_gate_commit(repository, publication["gate_git_sha"])
     manifest = _download(publication, out)
     publication["files"] = manifest["files"]
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -1082,6 +1085,9 @@ def main(argv: list[str] | None = None) -> None:
     published.add_argument("record", type=Path)
     published.add_argument("out", type=Path)
     current = commands.add_parser("fetch-current", help="download the version the site serves")
+    current.add_argument(
+        "--repository", type=Path, help="checkout for the browser runtime comparison"
+    )
     current.add_argument("--record", type=Path, required=True)
     current.add_argument("--out", type=Path, required=True)
     current.add_argument("--served-sha256", required=True, help="the archive the site serves")
@@ -1132,7 +1138,12 @@ def main(argv: list[str] | None = None) -> None:
                 fetch_published(json.loads(args.record.read_bytes()), args.out)
             case "fetch-current":
                 publication = fetch_current(
-                    _client(), args.out, args.record, args.served_sha256, live=args.live
+                    _client(),
+                    args.out,
+                    args.record,
+                    args.served_sha256,
+                    live=args.live,
+                    repository=args.repository,
                 )
                 _append(
                     "GITHUB_STEP_SUMMARY",
