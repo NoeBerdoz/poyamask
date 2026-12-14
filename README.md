@@ -230,7 +230,7 @@ report/, slides/           the report (Typst) and the talks (Slidev)
 Dockerfile                 the backend image for Cloud Run
 ```
 
-We call it pseudonymization, not anonymization, because the mapping table can put the real values back. On 7 December 2026, the repository `tsm-machledata-anonymizer` became `poyamask` and the Python package `pii_anonymizer` became `pii_pseudonymizer`. The files in `results/` and a few commands that record what ran keep the old names. To run the scripts in `results/` with the old package name, use [the last revision before the rename](https://github.com/NoeBerdoz/poyamask/tree/467552a08929ff3bc1576b9cc6dfc487106658e6) (`467552a08929`).
+We call it pseudonymization, not anonymization, because the mapping table can put the real values back.
 
 Some files are frozen on purpose. Please leave them alone.
 
