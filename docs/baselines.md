@@ -275,7 +275,7 @@ We measured on 2026-11-10 on an Apple silicon laptop, a high-end machine. A brow
 The per-100-words values are higher than the per-call ones because most texts are shorter than 100 words.
 
 ```
-git show 53a2831^:src/pii_anonymizer/latency_ids_t1.txt > /tmp/latency_ids_t1.txt
+git show 9345fd116100:src/pii_anonymizer/latency_ids_t1.txt > /tmp/latency_ids_t1.txt
 uv run --group baselines python -m pii_pseudonymizer.evaluate <detector> data/test/t1-openpii-1m-200.jsonl results/ --latency-ids /tmp/latency_ids_t1.txt
 ```
 
