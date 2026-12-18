@@ -42,15 +42,29 @@ GROUPS = {
     "swiss": ("AVS, IBAN and phone", {"AVS", "IBAN", "PHONE"}),
     "other-ids": (
         "Other ID numbers",
-        {"account_id", "employee_id", "government_id", "passport_number", "tax_number",
-         "drivers_license_number"},
+        {
+            "account_id",
+            "employee_id",
+            "government_id",
+            "passport_number",
+            "tax_number",
+            "drivers_license_number",
+        },
     ),
-    "online": ("E-mail, user names and secrets",
-               {"email", "username", "ip_address", "api_key", "password", "pin"}),
+    "online": (
+        "E-mail, user names and secrets",
+        {"email", "username", "ip_address", "api_key", "password", "pin"},
+    ),
 }
 LANGUAGES = {"fr": "French", "de": "German", "it": "Italian", "en": "English"}
-SOURCES = {"prompt": "Prompts", "email": "E-mails", "csv": "CSV tables", "pdf": "PDF files",
-           "docx": "DOCX files", "txt": "Plain text"}
+SOURCES = {
+    "prompt": "Prompts",
+    "email": "E-mails",
+    "csv": "CSV tables",
+    "pdf": "PDF files",
+    "docx": "DOCX files",
+    "txt": "Plain text",
+}
 
 
 def missed(rows, name):
@@ -60,8 +74,9 @@ def missed(rows, name):
 def table(path, rows_by_group):
     with path.open("w", newline="") as sink:
         out = csv.writer(sink, lineterminator="\n")
-        out.writerow(["group", "label", "entities", "published", "teacher_v2", "student",
-                      "student_regex"])
+        out.writerow(
+            ["group", "label", "entities", "published", "teacher_v2", "student", "student_regex"]
+        )
         for key, (label, rows) in rows_by_group.items():
             out.writerow([key, label, len(rows), *(missed(rows, m) for m in MODELS)])
 
@@ -126,15 +141,19 @@ def main():
     }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "teacher-v2-reference.json").write_text(json.dumps(report, indent=1) + "\n")
-    by_type = {k: (label, [r for r in records if r["label"] in labels])
-               for k, (label, labels) in GROUPS.items()}
+    by_type = {
+        k: (label, [r for r in records if r["label"] in labels])
+        for k, (label, labels) in GROUPS.items()
+    }
     known = set().union(*(labels for _, labels in GROUPS.values()))
     if {r["label"] for r in records} - known:
         raise SystemExit(f"labels without a group: {sorted({r['label'] for r in records} - known)}")
     by_type["total"] = ("All values", records)
     table(args.out / "errors-by-type.csv", by_type)
     split = {f"lang-{k}": (v, [r for r in records if r["lang"] == k]) for k, v in LANGUAGES.items()}
-    split |= {f"source-{k}": (v, [r for r in records if r["source"] == k]) for k, v in SOURCES.items()}
+    split |= {
+        f"source-{k}": (v, [r for r in records if r["source"] == k]) for k, v in SOURCES.items()
+    }
     table(args.out / "errors-by-language-and-source.csv", split)
     for name, c in counts.items():
         print(f"{name:14} {c['protected']}/{total}  precision {c['correct']}/{c['masked']}")

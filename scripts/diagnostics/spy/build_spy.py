@@ -5,7 +5,8 @@ document, each placeholder replaced by the profile's value of that type. Differe
 shuffle is seeded too, so a rebuild is identical, and a token that already ends with a space
 does not get a second one.
 
-    uv run --no-project --with faker==40.83.0 python scripts/diagnostics/spy/build_spy.py <hub folder> <output folder>
+    uv run --no-project --with faker==40.83.0 \
+        python scripts/diagnostics/spy/build_spy.py <hub folder> <output folder>
 """
 
 import json
@@ -30,8 +31,16 @@ def profiles(n: int) -> list[dict[str, str]]:
         "URL": [lambda: f.uri(deep=1), lambda: f.uri(deep=2)],
         "PHONE_NUM": [f.phone_number],
         "ID_NUM": [
-            f.ripe_id, f.msisdn, f.ssn, f.sbn9, f.isbn10, f.isbn13,
-            f.credit_card_number, f.aba, f.bban, f.iban,
+            f.ripe_id,
+            f.msisdn,
+            f.ssn,
+            f.sbn9,
+            f.isbn10,
+            f.isbn13,
+            f.credit_card_number,
+            f.aba,
+            f.bban,
+            f.iban,
         ],
         "ADDRESS": [f.street_address],
         "USERNAME": [f.user_name],
@@ -43,12 +52,17 @@ def profiles(n: int) -> list[dict[str, str]]:
             values += [func() for _ in range(n // len(funcs) + (i < n % len(funcs)))]
         rng.shuffle(values)
         columns[kind] = values
-    return [{kind: " ".join(values[i].split()) for kind, values in columns.items()} for i in range(n)]
+    return [
+        {kind: " ".join(values[i].split()) for kind, values in columns.items()} for i in range(n)
+    ]
 
 
 def document(row: dict, profile: dict[str, str]) -> tuple[str, list[dict]]:
     text, entities = "", []
-    for token, tag, space in zip(row["tokens"], row["ent_tags"], row["trailing_whitespaces"]):
+    # Some rows have more whitespace flags than tokens: like SPY.py, zip stops at the shortest.
+    for token, tag, space in zip(
+        row["tokens"], row["ent_tags"], row["trailing_whitespaces"], strict=False
+    ):
         if tag.startswith("B-"):
             kind = tag[2:]
             start = len(text)

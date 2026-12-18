@@ -21,7 +21,9 @@ def load(system: str, args):
     if system == "published":
         return baselines.load_gliner2()
     if system == "teacher-v2":
-        return baselines.Gliner2Detector(checkpoint_dir=args.teacher_v2, labels=POLICY31, threshold=0.40)
+        return baselines.Gliner2Detector(
+            checkpoint_dir=args.teacher_v2, labels=POLICY31, threshold=0.40
+        )
     if system == "student":
         return baselines.Gliner2Detector(int8_dir=args.student, labels=POLICY31, threshold=0.40)
     if system == "control":

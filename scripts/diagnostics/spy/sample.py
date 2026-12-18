@@ -1,6 +1,6 @@
 """Draw the fixed SPY sample: 1,000 texts per domain with seed 42.
 
-    python scripts/diagnostics/spy/sample.py <texts folder> <sample folder>
+python scripts/diagnostics/spy/sample.py <texts folder> <sample folder>
 """
 
 import random
