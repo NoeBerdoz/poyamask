@@ -177,12 +177,12 @@ The symmetric scale $s$ equals the largest absolute weight in a group divided by
 
 Before distilling, we tested dynamic 8-bit PTQ on published GLiNER2-PII to measure what 8-bit weights cost in recall. Quantizing every linear layer and the word table shrank the model from 1,244.4 MB to 337.6 MB, but recall fell sharply. On an Apple silicon laptop, strict recall on the public benchmark dropped by about 17 points, from 80.6% to 63.8%. On our reference laptop, we found an even worse drop on x86, where PyTorch's default engine fell to 0.2% strict recall on a 200-text subset of the public benchmark, and an ablation on an Intel Core i7-1355U reproduced that collapse at 0.27%.
 
-That ablation traced the error to the encoder's 12 feed-forward output projections. In transformer encoders, a few activation channels in those projections take values far larger than the rest @bondarenko2021. Because a single outlier sets the dynamic scale for the whole input tensor, most ordinary activations fall below half a step and round to zero. On x86, PyTorch's default engine also uses a narrower integer range, which makes the step coarser and erases the remaining signal so the model detects almost no spans.
-
 #figure(
-  placement: top,
+  placement: none,
   chart-bars(
     max: 100,
+    thickness: 0.85em,
+    gap: 0.6em,
     ticks: (0, 25, 50, 75, 100),
     format: v => [#v%],
     title: [Strict recall on 200-text public subset, %],
@@ -196,6 +196,8 @@ That ablation traced the error to the encoder's 12 feed-forward output projectio
   ),
   caption: [Bar chart of strict recall for published GLiNER2-PII across quantization policies on the 200-text public subset (Intel Core i7-1355U).],
 ) <fig-int8-outlier>
+
+That ablation traced the error to the encoder's 12 feed-forward output projections. In transformer encoders, a few activation channels in those projections take values far larger than the rest @bondarenko2021. Because a single outlier sets the dynamic scale for the whole input tensor, most ordinary activations fall below half a step and round to zero. On x86, PyTorch's default engine also uses a narrower integer range, which makes the step coarser and erases the remaining signal so the model detects almost no spans.
 
 Two changes fixed this on the Intel Core i7-1355U over the same 200-text subset. Switching from the default reduced-range x86 engine to full-range int8 raised strict recall from 0.27% to 64.43%. Keeping the 12 feed-forward output projections in float activations at run time while storing their weights as int8 on disk then lifted strict recall to 80.81%, close to float32's 81.91% (@fig-int8-outlier), and cut p95 latency by 27%. In the six-layer student, this keeps six projections in float activations.
 
