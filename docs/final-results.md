@@ -66,7 +66,7 @@ Values missed on T2-final, models alone, and the student with the regex rules ([
 | E-mail, user names and secrets | 113 | 4 | 17 | 22 | 22 |
 | All values | 1,121 | 170 | 178 | 216 | 195 |
 
-Fine-tuning cut the misses on Swiss identifiers (52 to 22) and on titles, ages and sex (49 to 27), and added misses on addresses, other ID numbers, online identifiers and dates. Compression added 38 misses, mostly other ID numbers (member, claim, patient and employee numbers) and postcodes and cities, while names barely moved. All three models miss the 9 ages, such as "78 Jahre". French is the hardest language for every model: the student misses 86 of 318 French values (27%) against 15 to 17% in German, Italian and English. CSV tables hold the most student misses (66 of 267), against 45 for teacher v2 and 21 for the published model.
+Fine-tuning cut the misses on Swiss identifiers (52 to 22) and on titles, ages and sex (49 to 27), and added misses on addresses, other ID numbers, online identifiers and dates. Compression added 38 misses, mostly other ID numbers (member, claim, patient and employee numbers) and postcodes and cities, while names barely moved. All three models miss the 9 ages, such as "78 Jahre" ([per label](../results/t2-final/errors-by-label.csv), from the 17 December run). French is the hardest language for every model: the student misses 86 of 318 French values (27%) against 15 to 17% in German, Italian and English. CSV tables hold the most student misses (66 of 267), against 45 for teacher v2 and 21 for the published model.
 
 ## Delivered artifact
 
@@ -125,7 +125,7 @@ path and digest, ordered `POLICY31`, and cutoff of 0.40.
 
 ### With a larger LLM (17 December 2026)
 
-To check whether the misses come from `qwen3:4b`, we ran the same 25 frozen prompts, checks, settings and delivered student with Gemma 4 26B A4B (QAT, Q4_K_XL GGUF on a local llama.cpp server). Only the LLM changed. It solved 19/20 test prompts without pseudonymization and 15 of those 19 with it (78.9%), and 3/5 stress prompts with it. It missed the same three prompts as `qwen3:4b`. In each, the answer needs a date that the student masked: the meeting date of `o2-fr-03`, the expense dates of `o2-de-01` and the due dates of `o2-en-05`. Gemma answers the last one by saying that it cannot compare the dates because they are placeholders. Our labelling rules do not count a meeting date or a deadline as personal data, so these are over-masked dates, not a weakness of the LLM. The official result stays the `qwen3:4b` run above. [Baseline](../results/o2/larger-llm/baseline.json) · [Pseudonymized run](../results/o2/larger-llm/pseudonymized.json)
+To check whether the misses come from `qwen3:4b`, we ran the same 25 frozen prompts, checks, settings and delivered student with Gemma 4 26B A4B (QAT, Q4_K_XL GGUF on a local llama.cpp server). Only the LLM changed. It solved 19/20 test prompts without pseudonymization and 15 of those 19 with it (78.9%), and 3/5 stress prompts with it. It missed the three prompts that `qwen3:4b` missed, and a fourth, `o2-de-04`, where it wrote the net salary with "CHF" in front, a format the answer check does not accept. In the three shared misses, the answer needs a date that the student masked: the meeting date of `o2-fr-03`, the expense dates of `o2-de-01` and the due dates of `o2-en-05`. Gemma answers the last one by saying that it cannot compare the dates because they are placeholders. Our labelling rules do not count a meeting date or a deadline as personal data, so these are over-masked dates, not a weakness of the LLM. `o2-de-03` failed in both conditions and stays out of the denominator. The official result stays the `qwen3:4b` run above. [Baseline](../results/o2/larger-llm/baseline.json) · [Pseudonymized run](../results/o2/larger-llm/pseudonymized.json)
 
 ## O3 compression curve
 
@@ -273,7 +273,7 @@ An out-of-distribution check, outside the SMART goals. SPY ([Savkin et al., 2025
 | Presidio | 62.52% | 61.74% | 8,322/13,397 (62.12%) | 35.27% | 0.296 |
 
 - Our set-up gives the published model an average F1 of 0.475, against 0.471 in the GLiNER2-PII report, and OpenAI Privacy Filter 0.354 against 0.373 (we use the transformers pipeline, not OpenAI's decoder).
-- The student keeps 94.8% of teacher v2's protected values and 97.2% of the published model's. 95% bootstrap intervals over texts for the student's strict recall minus: published −2.9 to −1.5 points, teacher v2 −4.7 to −3.5, control +3.6 to +4.8.
+- The student keeps 94.8% of teacher v2's protected values and 97.2% of the published model's. 95% bootstrap intervals over texts, on the average of the two domains, for the student's strict recall minus: published −2.9 to −1.5 points, teacher v2 −4.7 to −3.5, control +3.6 to +4.8.
 - 1,913 values (14%) are URLs. Neither the published model's 42 labels nor our 31 include a URL label, while OpenAI Privacy Filter and Presidio have one. Without URLs, the student protects 86.2% and OpenAI Privacy Filter 87.6%.
 - Character precision is about 40% for every model, because SPY marks only the writer's own identifiers, not the other people named in the text.
 
@@ -282,12 +282,18 @@ An out-of-distribution check, outside the SMART goals. SPY ([Savkin et al., 2025
 ```sh
 uv run --no-project --with faker==40.83.0 python scripts/diagnostics/spy/build_spy.py <SPY download> spy/texts
 python scripts/diagnostics/spy/sample.py spy/texts spy/sample
-PYTHONPATH=src uv run --group baselines python scripts/diagnostics/spy/predict.py student spy/sample/legal.jsonl \
-  spy/preds/student/legal.jsonl --student models/student/student-distilled-int8
-python scripts/diagnostics/spy/score.py spy/sample spy/preds results/spy/results.json
+for system in published teacher-v2 student control presidio privacy-filter; do
+  for domain in legal medical; do
+    PYTHONPATH=src uv run --group baselines python scripts/diagnostics/spy/predict.py "$system" \
+      "spy/sample/$domain.jsonl" "spy/preds/$system/$domain.jsonl" \
+      --teacher-v2 <unpacked teacher v2> --student models/student/student-distilled-int8 \
+      --control <control int8 folder>
+  done
+done
+python scripts/diagnostics/spy/score.py spy/sample spy/preds spy/results.json
 ```
 
-`predict.py` takes `published`, `teacher-v2`, `student`, `control`, `presidio` or `privacy-filter`, once per domain, with `--teacher-v2`, `--student` or `--control` pointing to the model folder.
+The scorer needs both domains for every system folder in `spy/preds`. Compare `spy/results.json` with `results/spy/results.json`.
 
 ## O4 leaks and restoration
 

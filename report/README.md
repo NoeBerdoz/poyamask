@@ -14,7 +14,7 @@ Do not commit the PDF: git ignores it.
 
 - `main.typ`: the report. `annex-app.typ`: Annex A, included by `main.typ`.
 - `theme/poyamask-report.typ`: the layout, the charts and the cover. `assets/`: the paper-cut art of the cover and the page footer.
-- `fonts/`: Instrument Sans, Fragment Mono, Source Serif 4, Instrument Serif and Newsreader, each with its licence (SIL Open Font License).
+- `fonts/`: Instrument Sans, Fragment Mono and Source Serif 4, each with its licence (SIL Open Font License).
 - `data/`: the numbers behind the charts and tables, as CSV files. Most rows name the file of `results/` or the line of `docs/` they come from.
 - `figures/`: the sequence diagram, the pipeline diagram and the Annex A mockups (`figures/annex/`).
 - `refs.bib`: the references, printed in IEEE style.
