@@ -167,9 +167,9 @@ Using a separate tuning split held outside our validation and final test sets, w
 
 == From 32-Bit Floats to 8-Bit Integers
 
-Post-training quantization (PTQ) maps 32-bit floating-point weights to 8-bit integers paired with a scale factor, cutting weight storage from 4 bytes to 1 byte per parameter @jacob2018 @nagel2021. Each weight $w$ rounds to an integer $q$ and is reconstructed as $hat(w)$ according to @eq-int8:
+Post-training quantization (PTQ) maps 32-bit floating-point weights to 8-bit integers paired with a scale factor, cutting weight storage from 4 bytes to 1 byte per parameter @jacob2018 @nagel2021. Each weight $w$ is rounded and clipped to an integer $q$, then reconstructed as $hat(w)$ according to @eq-int8:
 
-$ q = "round"(w / s) in {-128, ..., 127}, quad hat(w) = s dot q $ <eq-int8>
+$ q = "clip"("round"(w / s), -128, 127), quad hat(w) = s dot q $ <eq-int8>
 
 The symmetric scale $s$ equals the largest absolute weight in a group divided by 127.5, keeping zero exact. Our desktop PyTorch export assigns one scale per weight matrix, whereas our browser Open Neural Network Exchange (ONNX) export (@sec-app-runtimes) uses one scale per output column. Dynamic quantization also quantizes linear-layer inputs on the fly with one scale per tensor. Quantization-aware training (QAT) instead inserts simulated rounding into fine-tuning via straight-through estimators @bengio2013 so weights can adapt.
 
@@ -199,7 +199,7 @@ Before distilling, we tested dynamic 8-bit PTQ on published GLiNER2-PII to measu
 
 That ablation traced the error to the encoder's 12 feed-forward output projections. In transformer encoders, a few activation channels in those projections take values far larger than the rest @bondarenko2021. Because a single outlier sets the dynamic scale for the whole input tensor, most ordinary activations fall below half a step and round to zero. On x86, PyTorch's default engine also uses a narrower integer range, which makes the step coarser and erases the remaining signal so the model detects almost no spans.
 
-Two changes fixed this on the Intel Core i7-1355U over the same 200-text subset. Switching from the default reduced-range x86 engine to full-range int8 raised strict recall from 0.27% to 64.43%. Keeping the 12 feed-forward output projections in float activations at run time while storing their weights as int8 on disk then lifted strict recall to 80.81%, close to float32's 81.91% (@fig-int8-outlier), and cut p95 latency by 27%. In the six-layer student, this keeps six projections in float activations.
+Two changes fixed this on the Intel Core i7-1355U over the same 200-text subset. Switching from the default reduced-range x86 engine to full-range int8 raised strict recall from 0.27% to 64.43%. Keeping the 12 feed-forward output projections in float activations at run time while storing their weights as int8 on disk then lifted strict recall to 80.81%, close to float32's 81.91% (@fig-int8-outlier), with p95 latency 27% below float32's. In the six-layer student, this keeps six projections in float activations.
 
 == Quantizing the Student
 
@@ -285,7 +285,7 @@ To deliver the student to the browser, we exported it to one ONNX graph. Storing
 
 Code and models move to production through independent pipelines (@fig-pipeline). Every pull request runs linting and unit tests in GitHub Actions. Merging a pull request into #mono("main") deploys the Cloud Run backends as staged revisions and updates Firebase Hosting while verifying that the live site keeps its approved model untouched.
 
-Model data, test sets and archives live in Google Cloud Storage and are versioned with Data Version Control (DVC) @dvc, so Git holds only small hash pointers and stage definitions in #mono("dvc.yaml"). GPU training jobs execute on Google Cloud Agent Platform, while an MLflow server @mlflow on a Compute Engine virtual machine logs parameters, metrics and archive SHA-256 digests. @lst-delivery shows lines 142 to 150 of #mono("params.yaml"), which pin the delivered student, its unfiltered 82,857-token kept vocabulary, its 31 ordered labels and its 0.40 cutoff. Evaluation and gate commands verify the archive SHA-256 hash against this block before loading.
+Model data, test sets and archives live in Google Cloud Storage and are versioned with Data Version Control (DVC) @dvc, so Git holds only small hash pointers and stage definitions in #mono("dvc.yaml"). GPU training jobs execute on Google Cloud Agent Platform, while an MLflow server @mlflow on a Compute Engine virtual machine logs parameters, metrics and archive SHA-256 digests. @lst-delivery shows lines 142 to 150 of #mono("params.yaml"), which pin the delivered student, its unfiltered 82,857-token kept vocabulary, its 31 ordered labels and its 0.40 cutoff. Before loading, evaluation and gate commands check the export's SHA-256 digest, pinned on line 152 just below this excerpt.
 
 #figure(
   placement: none,
