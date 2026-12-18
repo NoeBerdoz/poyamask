@@ -1,0 +1,86 @@
+{
+  "desktop-conversation": {
+    "shot": [
+      1494,
+      1005
+    ],
+    "frame": [
+      1442,
+      959
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  },
+  "desktop-file": {
+    "shot": [
+      1494,
+      1005
+    ],
+    "frame": [
+      1442,
+      959
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  },
+  "desktop-install": {
+    "shot": [
+      1494,
+      1005
+    ],
+    "frame": [
+      1442,
+      959
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  },
+  "mobile-conversation": {
+    "shot": [
+      468,
+      1025
+    ],
+    "frame": [
+      416,
+      979
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  },
+  "mobile-masking": {
+    "shot": [
+      468,
+      1025
+    ],
+    "frame": [
+      416,
+      979
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  },
+  "mobile-sent": {
+    "shot": [
+      468,
+      1025
+    ],
+    "frame": [
+      416,
+      979
+    ],
+    "left": 26,
+    "top": 6,
+    "right": 26,
+    "bottom": 40
+  }
+}

@@ -40,6 +40,8 @@ Both sets carry gold character offsets (the exact position of each true entity).
 
 **Final result (7 December 2026).** FAIL. The delivered student protected 905/1,121 entities on T2-final against the published model's 951/1,121. Teacher v1 retention passed on both datasets, T1 met the published floor, and the student with regex protected 266/266 pooled Swiss identifiers. [Final results](final-results.md#t2-final-7-december-2026)
 
+In a reference run on 17 December 2026, which changes no verdict, teacher v2 protected 943/1,121 on T2-final, so the student also keeps more than 95 % of the teacher it learned from on T1, T2-dev and T2-final. [Reference run](final-results.md#teacher-v2-and-where-the-student-misses-reference-run-17-december-2026)
+
 [See the student development recall and delivery decision](distillation.md#results-23-december-2026).
 
 The quantized student keeps at least 95 % of the fine-tuned teacher's recall on T1 and on T2-final, and never falls below GLiNER2-PII as published. With the regex, the app's detector reaches at least 99 % recall on Swiss structured identifiers.

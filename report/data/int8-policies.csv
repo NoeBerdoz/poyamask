@@ -1,0 +1,5 @@
+policy,label,recall_pct,p95_ms,tone,source
+fp32,Float32 baseline,81.91,1372.40,ink,docs/baselines.md:157 (Intel Core i7-1355U OpenPII-1M subset)
+default-x86,Default x86 engine,0.27,1035.88,red,docs/baselines.md:158 (Intel Core i7-1355U OpenPII-1M subset)
+onednn-all,Full-range int8 (all layers),64.43,883.55,light,docs/baselines.md:160 (Intel Core i7-1355U OpenPII-1M subset)
+onednn-mixed,Mixed int8 (12 FFN in float),80.81,996.72,ink,docs/baselines.md:161 (Intel Core i7-1355U OpenPII-1M subset)

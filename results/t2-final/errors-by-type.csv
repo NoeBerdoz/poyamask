@@ -1,0 +1,9 @@
+group,label,entities,published,teacher_v2,student,student_regex
+names,Names,304,19,15,17,17
+attributes,"Titles, ages and sex",59,49,27,32,32
+dates,Dates,93,22,31,29,29
+addresses,"Street, postcode and city",189,7,28,39,39
+swiss,"AVS, IBAN and phone",266,52,22,21,0
+other-ids,Other ID numbers,97,17,38,56,56
+online,"E-mail, user names and secrets",113,4,17,22,22
+total,All values,1121,170,178,216,195

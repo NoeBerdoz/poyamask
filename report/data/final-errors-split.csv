@@ -1,0 +1,11 @@
+group,label,entities,published,teacher_v2,student,student_regex
+lang-fr,French,318,76,69,86,80
+lang-de,German,304,33,30,49,49
+lang-it,Italian,258,43,45,39,34
+lang-en,English,241,18,34,42,32
+source-prompt,Prompts,210,43,39,54,48
+source-email,E-mails,223,36,19,27,27
+source-csv,CSV tables,267,21,45,66,60
+source-pdf,PDF files,206,33,45,36,33
+source-docx,DOCX files,151,28,12,18,12
+source-txt,Plain text,64,9,18,15,15

@@ -1,0 +1,3 @@
+reference,size_bytes,protected,entities,source
+o3-size-limit,155555553,,,docs/final-results.md:113 (one eighth of 1244444426 bytes; params.yaml:185-186)
+published-model-t2-dev,,959,1080,docs/final-results.md:7; docs/baselines.md:83; results/results.csv row 14

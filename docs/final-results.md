@@ -41,6 +41,33 @@ The control and regex comparison were scored on T2-final only. The combined dete
 
 The comparisons use exact counts. The T2-final published floors come from the published model in the same run. The teacher retention, published recall and character precision comparisons use the models alone.
 
+### Teacher v2 and where the student misses (reference run, 17 December 2026)
+
+The single final run scored the models that the frozen SMART goals name, so teacher v1 and not teacher v2, the teacher the student learned from. We scored teacher v2 on T2-final afterwards, in a reference run that changes no verdict. In the same run, the delivered student and GLiNER2-PII as published gave exactly their 7 December counts again, so the set-up is the same. We repeated the run on 18 December with `scripts/diagnostics/t2_final_reference.py`, with the same counts. [Counts](../results/t2-final/teacher-v2-reference.json)
+
+| Model, alone | Strict recall | Character precision |
+|---|---:|---:|
+| GLiNER2-PII as published | 951/1,121 (84.8%) | 12,051/13,120 (91.9%) |
+| Teacher v2 (`POLICY31`, 0.40) | 943/1,121 (84.1%) | 11,872/12,647 (93.9%) |
+| Delivered distilled student int8 | 905/1,121 (80.7%) | 11,723/12,898 (90.9%) |
+
+Against teacher v2, the student keeps 905/943 (96.0%) on T2-final, 7,158/7,172 (99.8%) on T1 and 954/991 (96.3%) on T2-dev. Compression from teacher v2 to the student cost 38 values on T2-final and 37 on T2-dev, 3.4 recall points on both. Teacher v2 itself stays 8 values below the published model on T2-final.
+
+Values missed on T2-final, models alone, and the student with the regex rules ([by type](../results/t2-final/errors-by-type.csv), [by language and source](../results/t2-final/errors-by-language-and-source.csv)):
+
+| Group | Values | Published | Teacher v2 | Student | Student + regex |
+|---|---:|---:|---:|---:|---:|
+| Names | 304 | 19 | 15 | 17 | 17 |
+| Titles, ages and sex | 59 | 49 | 27 | 32 | 32 |
+| Dates | 93 | 22 | 31 | 29 | 29 |
+| Street, postcode and city | 189 | 7 | 28 | 39 | 39 |
+| AVS, IBAN and phone | 266 | 52 | 22 | 21 | 0 |
+| Other ID numbers | 97 | 17 | 38 | 56 | 56 |
+| E-mail, user names and secrets | 113 | 4 | 17 | 22 | 22 |
+| All values | 1,121 | 170 | 178 | 216 | 195 |
+
+Fine-tuning cut the misses on Swiss identifiers (52 to 22) and on titles, ages and sex (49 to 27), and added misses on addresses, other ID numbers, online identifiers and dates. Compression added 38 misses, mostly other ID numbers (member, claim, patient and employee numbers) and postcodes and cities, while names barely moved. All three models miss the 9 ages, such as "78 Jahre". French is the hardest language for every model: the student misses 86 of 318 French values (27%) against 15 to 17% in German, Italian and English. CSV tables hold the most student misses (66 of 267), against 45 for teacher v2 and 21 for the published model.
+
 ## Delivered artifact
 
 The `delivery` section of [params.yaml](../params.yaml) locks the distilled PTQ int8
@@ -95,6 +122,10 @@ that mode only after the loader verifies the export and selection report
 against the delivery lock. The `delivery` block at that revision is
 identical to the one on main, including the export digest, selection report
 path and digest, ordered `POLICY31`, and cutoff of 0.40.
+
+### With a larger LLM (17 December 2026)
+
+To check whether the misses come from `qwen3:4b`, we ran the same 25 frozen prompts, checks, settings and delivered student with Gemma 4 26B A4B (QAT, Q4_K_XL GGUF on a local llama.cpp server). Only the LLM changed. It solved 19/20 test prompts without pseudonymization and 15 of those 19 with it (78.9%), and 3/5 stress prompts with it. It missed the same three prompts as `qwen3:4b`. In each, the answer needs a date that the student masked: the meeting date of `o2-fr-03`, the expense dates of `o2-de-01` and the due dates of `o2-en-05`. Gemma answers the last one by saying that it cannot compare the dates because they are placeholders. Our labelling rules do not count a meeting date or a deadline as personal data, so these are over-masked dates, not a weakness of the LLM. The official result stays the `qwen3:4b` run above. [Baseline](../results/o2/larger-llm/baseline.json) · [Pseudonymized run](../results/o2/larger-llm/pseudonymized.json)
 
 ## O3 compression curve
 
@@ -223,6 +254,40 @@ uv run dvc pull data/train/teacher-v1-kept-tokens.json.dvc data/test/t2-dev.json
 ```
 
 The rows go to `results/results.csv`, `results/recall_per_type.csv` and `results/summary.md`. The CSVs record the CPU and `span_scorer` in the `cpu` and `runtime` columns. The shared-scorer model names end in `-shared-scorer`, so both modes can be saved for the same CPU. Pass `--shared-scorer` to `table` or `plot` to select those rows.
+
+## SPY, legal and medical texts (17 December 2026)
+
+An out-of-distribution check, outside the SMART goals. SPY ([Savkin et al., 2025](https://aclanthology.org/2025.naacl-srw.23/), `mks-logic/SPY` at revision `093be5a`, CC BY 4.0) holds English legal questions and medical consultations with seven types: name, address, e-mail, phone number, ID number, URL and user name. None of our models was trained, tuned or selected on it. We wrote the protocol before computing any score.
+
+- **Data.** The placeholders are filled with Faker 40.83.0, seed 42, as the dataset's own loading script does (`build_spy.py`). The counts equal the dataset card (27,371 legal and 31,423 medical values). We score 1,000 texts per domain drawn with seed 42 (`sample.py`), 13,397 values in all. SHA-256 of the samples: legal `d5fa3802…`, medical `2af11a87…`.
+- **Systems.** Each with the labels and cutoff it has elsewhere in this repository, models alone, without our regex rules. Nothing is tuned on SPY.
+- **Metrics.** Strict recall and character precision, as in [evaluation.md](evaluation.md), pooled over both domains. Also the span-level F1 of the GLiNER2-PII report (exact boundaries and type after mapping each system's labels to the seven types), to check our set-up against theirs.
+
+| System | Legal | Medical | Both domains | Character precision | Span F1 |
+|---|---:|---:|---:|---:|---:|
+| OpenAI Privacy Filter | 85.63% | 84.84% | 11,417/13,397 (85.22%) | 42.34% | 0.354 |
+| Teacher v2 (float32) | 77.86% | 78.08% | 10,446/13,397 (77.97%) | 39.32% | 0.453 |
+| GLiNER2-PII as published | 76.35% | 75.76% | 10,188/13,397 (76.05%) | 40.10% | 0.475 |
+| Delivered student int8 | 73.44% | 74.37% | 9,903/13,397 (73.92%) | 39.70% | 0.397 |
+| Gold-label control int8 | 69.76% | 69.59% | 9,334/13,397 (69.67%) | 39.79% | 0.384 |
+| Presidio | 62.52% | 61.74% | 8,322/13,397 (62.12%) | 35.27% | 0.296 |
+
+- Our set-up gives the published model an average F1 of 0.475, against 0.471 in the GLiNER2-PII report, and OpenAI Privacy Filter 0.354 against 0.373 (we use the transformers pipeline, not OpenAI's decoder).
+- The student keeps 94.8% of teacher v2's protected values and 97.2% of the published model's. 95% bootstrap intervals over texts for the student's strict recall minus: published −2.9 to −1.5 points, teacher v2 −4.7 to −3.5, control +3.6 to +4.8.
+- 1,913 values (14%) are URLs. Neither the published model's 42 labels nor our 31 include a URL label, while OpenAI Privacy Filter and Presidio have one. Without URLs, the student protects 86.2% and OpenAI Privacy Filter 87.6%.
+- Character precision is about 40% for every model, because SPY marks only the writer's own identifiers, not the other people named in the text.
+
+[Scores](../results/spy/results.json)
+
+```sh
+uv run --no-project --with faker==40.83.0 python scripts/diagnostics/spy/build_spy.py <SPY download> spy/texts
+python scripts/diagnostics/spy/sample.py spy/texts spy/sample
+PYTHONPATH=src uv run --group baselines python scripts/diagnostics/spy/predict.py student spy/sample/legal.jsonl \
+  spy/preds/student/legal.jsonl --student models/student/student-distilled-int8
+python scripts/diagnostics/spy/score.py spy/sample spy/preds results/spy/results.json
+```
+
+`predict.py` takes `published`, `teacher-v2`, `student`, `control`, `presidio` or `privacy-filter`, once per domain, with `--teacher-v2`, `--student` or `--control` pointing to the model folder.
 
 ## O4 leaks and restoration
 

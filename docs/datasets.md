@@ -52,7 +52,7 @@ Spans carry the text and the label, which is better than Gretel's format: a huma
 
 ### 2.4 SPY
 
-We were unable to inspect this dataset. We will most likely not use it for training, because of its small size. We keep it as an out-of-distribution benchmark.
+We were unable to inspect this dataset. We will most likely not use it for training, because of its small size. We keep it as an out-of-distribution benchmark. We ran it as an out-of-distribution benchmark on 17 December 2026, on 1,000 texts per domain. [SPY results](final-results.md#spy-legal-and-medical-texts-17-december-2026)
 
 ### 2.5 TAB, GraSCCo, BigCode PII, privaite-bench, open-pii-masking-500k
 

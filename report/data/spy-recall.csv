@@ -1,0 +1,7 @@
+system,label,legal,medical,both,protected,entities,char_precision_both,span_f1_average
+published,Published GLiNER2-PII,76.35,75.76,76.05,10188,13397,40.10,0.475
+teacher-v2,Teacher v2 (float32),77.86,78.08,77.97,10446,13397,39.32,0.453
+student,Student int8,73.44,74.37,73.92,9903,13397,39.70,0.397
+control,Gold-label control int8,69.76,69.59,69.67,9334,13397,39.79,0.384
+privacy-filter,OpenAI Privacy Filter,85.63,84.84,85.22,11417,13397,42.34,0.354
+presidio,Presidio,62.52,61.74,62.12,8322,13397,35.27,0.296
