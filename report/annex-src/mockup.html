@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Poyamask device mockup</title>
+<!--
+  One device mockup around one capture, for Annex A of the report.
+
+  Query parameters:
+    kind   browser (a desktop browser window) or phone (a generic phone body)
+    src    the capture, relative to this file, for example captures/desktop-03-conversation-masked-restored.png
+    url    the address shown in the window, default poyamask.web.app
+    detail optional, x,y,w,h: a region of the capture, in its CSS pixels, to show magnified
+    zoom   magnification of the detail, default 2
+    at     x,y: where the magnified detail sits on the screen, in the capture's CSS pixels
+           (an outline marks the region and a line joins it to the magnified copy)
+
+  The capture is shown at its CSS size (1440 x 900 for desktop, 390 x 844 for the phone),
+  so a screenshot of #shot at the capture's own device scale keeps every pixel of it.
+  #shot carries a white margin around the frame for the shadow. Its size in CSS pixels is
+  written into data attributes, so the layout can place the frame and not the margin.
+  render-mockups.sh drives the rendering.
+-->
+<style>
+  @font-face { font-family: "Instrument Sans"; font-weight: 400; src: url("../fonts/instrument-sans/InstrumentSans-Regular.ttf"); }
+  @font-face { font-family: "Instrument Sans"; font-weight: 500; src: url("../fonts/instrument-sans/InstrumentSans-Medium.ttf"); }
+  @font-face { font-family: "Fragment Mono"; font-weight: 400; src: url("../fonts/fragment-mono/FragmentMono-Regular.ttf"); }
+
+  :root {
+    --ink: #161616;
+    --muted: #4a4a45;
+    --muted-2: #666660;
+    --hair: rgba(22, 22, 22, 0.16);
+    --hair-soft: rgba(22, 22, 22, 0.10);
+    --chrome: #f3f3f1;
+    --body: #1d1d1c;
+  }
+
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  body { font-family: "Instrument Sans", sans-serif; -webkit-font-smoothing: antialiased; }
+
+  /* The rendered area: the frame plus a white margin wide enough for its shadow. */
+  #shot { display: inline-block; background: #ffffff; }
+  #shot.browser { padding: 6px 26px 40px 26px; }
+  #shot.phone { padding: 6px 26px 40px 26px; }
+
+  /* Desktop: a neutral browser window. */
+  .browser-window {
+    width: 1440px;
+    border: 1px solid var(--hair);
+    border-radius: 14px;
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow:
+      0 1px 2px rgba(22, 22, 22, 0.06),
+      0 16px 36px -16px rgba(22, 22, 22, 0.22);
+  }
+  .toolbar {
+    position: relative;
+    height: 56px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--hair-soft);
+  }
+  .dots { position: absolute; left: 22px; top: 50%; transform: translateY(-50%); display: flex; gap: 9px; }
+  .dots span { width: 13px; height: 13px; border-radius: 50%; background: #d2d2ce; }
+  .address {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 520px; height: 34px; box-sizing: border-box;
+    border: 1px solid var(--hair-soft); border-radius: 9px; background: #ffffff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15.5px; letter-spacing: 0.01em; color: var(--muted);
+  }
+  .browser-window img { display: block; width: 1440px; height: 900px; }
+
+  /* Mobile: a generic phone body with a browser address bar. */
+  .phone-body {
+    width: 390px;
+    padding: 13px;
+    border-radius: 58px;
+    background: var(--body);
+    box-shadow:
+      inset 0 0 0 1.5px #3b3b39,
+      0 1px 2px rgba(22, 22, 22, 0.10),
+      0 16px 36px -16px rgba(22, 22, 22, 0.30);
+  }
+  .phone-screen { border-radius: 45px; overflow: hidden; background: #ffffff; }
+  .status { position: relative; height: 38px; background: var(--chrome); }
+  .camera { position: absolute; left: 50%; top: 13px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; background: var(--body); }
+  .urlbar {
+    height: 46px; background: var(--chrome); border-bottom: 1px solid var(--hair-soft);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .urlbar .pill {
+    width: 300px; height: 31px; box-sizing: border-box;
+    border: 1px solid var(--hair-soft); border-radius: 9px; background: #ffffff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; letter-spacing: 0.01em; color: var(--muted);
+  }
+  .phone-screen img { display: block; width: 390px; height: 844px; }
+  .homebar { height: 24px; background: #f5f4f0; display: flex; align-items: center; justify-content: center; }
+  .homebar span { width: 118px; height: 5px; border-radius: 3px; background: rgba(22, 22, 22, 0.28); }
+
+  /* A magnified detail: an outline on the region, a line, and the copy. */
+  .screen { position: relative; }
+  .source, .loupe { position: absolute; box-sizing: border-box; border: 3px solid var(--ink); }
+  .source { border-radius: 8px; }
+  .loupe {
+    border-radius: 12px; background-color: #ffffff; background-repeat: no-repeat;
+    box-shadow: 0 12px 28px -10px rgba(22, 22, 22, 0.40);
+  }
+  .link { position: absolute; left: 0; top: 0; overflow: visible; }
+</style>
+</head>
+<body>
+<div id="shot"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const kind = q.get("kind") || "browser";
+  const src = q.get("src");
+  const url = q.get("url") || "poyamask.web.app";
+  const shot = document.getElementById("shot");
+  shot.className = kind;
+
+  if (kind === "browser") {
+    shot.innerHTML = `
+      <div class="browser-window" id="frame">
+        <div class="toolbar">
+          <div class="dots"><span></span><span></span><span></span></div>
+          <div class="address"></div>
+        </div>
+        <div class="screen"><img alt=""></div>
+      </div>`;
+  } else {
+    shot.innerHTML = `
+      <div class="phone-body" id="frame">
+        <div class="phone-screen">
+          <div class="status"><div class="camera"></div></div>
+          <div class="urlbar"><div class="pill"></div></div>
+          <div class="screen"><img alt=""></div>
+          <div class="homebar"><span></span></div>
+        </div>
+      </div>`;
+  }
+  shot.querySelector(".address, .pill").textContent = url;
+  const img = shot.querySelector("img");
+
+  // Ready when the capture and the fonts are loaded: the render script waits for this flag.
+  Promise.all([
+    new Promise((ok, fail) => { img.onload = ok; img.onerror = fail; img.src = src; }),
+    document.fonts.ready,
+  ]).then(() => {
+    // The strip under the phone screen takes the colour of the capture's last row,
+    // so a bottom sheet or the page background continues into it.
+    const bar = shot.querySelector(".homebar");
+    if (bar) {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      const [r, gr, b] = g.getImageData(Math.floor(c.width / 2), c.height - 2, 1, 1).data;
+      bar.style.background = `rgb(${r}, ${gr}, ${b})`;
+    }
+    if (q.get("detail")) addDetail();
+    const s = shot.getBoundingClientRect();
+    const f = document.getElementById("frame").getBoundingClientRect();
+    shot.dataset.box = JSON.stringify({
+      shot: [s.width, s.height],
+      frame: [f.width, f.height],
+      left: f.left - s.left, top: f.top - s.top,
+      right: s.right - f.right, bottom: s.bottom - f.bottom,
+    });
+    document.body.dataset.ready = "1";
+  });
+
+  function addDetail() {
+    const [x, y, w, h] = q.get("detail").split(",").map(Number);
+    const [ax, ay] = q.get("at").split(",").map(Number);
+    const z = Number(q.get("zoom") || 2);
+    const screen = shot.querySelector(".screen");
+    const cw = img.width;                                            // capture width in CSS px
+    const pad = 5;                                                   // outline clearance
+    const src = { l: x - pad, t: y - pad, r: x + w + pad, b: y + h + pad };
+    const lw = w * z + 6, lh = h * z + 6;                            // copy plus its border
+    const lp = { l: ax, t: ay, r: ax + lw, b: ay + lh };
+
+    const outline = document.createElement("div");
+    outline.className = "source";
+    Object.assign(outline.style, { left: src.l + "px", top: src.t + "px", width: (src.r - src.l) + "px", height: (src.b - src.t) + "px" });
+
+    const loupe = document.createElement("div");
+    loupe.className = "loupe";
+    Object.assign(loupe.style, {
+      left: lp.l + "px", top: lp.t + "px", width: lw + "px", height: lh + "px",
+      backgroundImage: `url("${img.src}")`,
+      backgroundSize: `${cw * z}px auto`,
+      backgroundPosition: `${-x * z}px ${-y * z}px`,
+    });
+
+    // The line joins the two boxes through their shared band: horizontal when
+    // they sit side by side, vertical when one is above the other, near the
+    // start of the band, so it crosses as little of the screen as it can.
+    let a, b;
+    if (lp.t < src.b && lp.b > src.t) {
+      const y = Math.max(src.t, lp.t) + 24;
+      a = [lp.l >= src.r ? src.r : src.l, y]; b = [lp.l >= src.r ? lp.l : lp.r, y];
+    } else if (lp.l < src.r && lp.r > src.l) {
+      const x = Math.max(src.l, lp.l) + 24;
+      a = [x, lp.t >= src.b ? src.b : src.t]; b = [x, lp.t >= src.b ? lp.t : lp.b];
+    } else {
+      a = [lp.l >= src.r ? src.r : src.l, lp.t >= src.b ? src.b : src.t];
+      b = [lp.l >= src.r ? lp.l : lp.r, lp.t >= src.b ? lp.t : lp.b];
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "link");
+    svg.setAttribute("width", img.width); svg.setAttribute("height", img.height);
+    svg.innerHTML = `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#161616" stroke-width="3"/>`;
+
+    screen.append(outline, svg, loupe);
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,513 @@
+{
+  "format_version": 3,
+  "prompts_sha256": "5725dc50928a833f160626463c6b5725aecd3576784212944770ec7037bc93a2",
+  "llm": {
+    "base_url": "http://127.0.0.1:18093/v1",
+    "model": "gemma-4-26B-A4B-it-qat",
+    "model_version": "unsloth/gemma-4-26B-A4B-it-qat-GGUF@7b92b5b UD-Q4_K_XL",
+    "settings": {
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "max_tokens": 8192,
+      "stream": false
+    },
+    "system_prompt": "Answer the request of the user. Placeholders such as <PERSON_1> hide personal data: keep them exactly as they are in your answer, and never invent a value for them. Answer in the language of the user."
+  },
+  "condition": "baseline",
+  "model_dir": null,
+  "model_mode": null,
+  "errors": 0,
+  "prompts": [
+    {
+      "id": "o2-fr-01",
+      "stress": false,
+      "sources_sha256": "64950cc6d28abeded10607180026317596c7045094a9befbfc330c2d7b373f4f",
+      "attempts": [
+        {
+          "answer": "CH10 2117 2745 4686 1187 8",
+          "passed": true
+        },
+        {
+          "answer": "CH10 2117 2745 4686 1187 8",
+          "passed": true
+        },
+        {
+          "answer": "CH10 2117 2745 4686 1187 8",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-fr-02",
+      "stress": false,
+      "sources_sha256": "96f52f8c143384ca3e1e278839df70bf11d5e6f769dc747ab4c3d625903c5ad3",
+      "attempts": [
+        {
+          "answer": "1930 francs",
+          "passed": true
+        },
+        {
+          "answer": "1930",
+          "passed": true
+        },
+        {
+          "answer": "1930",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-fr-03",
+      "stress": false,
+      "sources_sha256": "4dfb60e17bd21e34585912936cf30ddc904a662b4fd4dc79b159c4aa08283937",
+      "attempts": [
+        {
+          "answer": "```json\n{\n  \"expediteur\": \"Nathalie Perrin\",\n  \"date\": \"10.12.2026\",\n  \"heure\": \"14:30\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"expediteur\": \"Nathalie Perrin\",\n  \"date\": \"10.12.2026\",\n  \"heure\": \"14:30\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"expediteur\": \"Nathalie Perrin\",\n  \"date\": \"10.12.2026\",\n  \"heure\": \"14:30\"\n}\n```",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-fr-04",
+      "stress": false,
+      "sources_sha256": "eaccfc54cd943a5d380e838a402300f521b20d43eef463e2105ed93e02c96fc4",
+      "attempts": [
+        {
+          "answer": "refusée",
+          "passed": true
+        },
+        {
+          "answer": "refusée",
+          "passed": true
+        },
+        {
+          "answer": "refusée",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-fr-05",
+      "stress": false,
+      "sources_sha256": "c61fae075a443e8211aa9580880d7251455024d463263b11cb81e1f6223b11f6",
+      "attempts": [
+        {
+          "answer": "Bonjour Marc,\n\nBienvenue dans l'équipe ! Nous sommes ravis de t'accueillir parmi nous dès lundi. Au plaisir de faire ta connaissance et de travailler ensemble.\n\nÀ lundi !\n\nmarc.jaquier@ville-exemple.ch",
+          "passed": true
+        },
+        {
+          "answer": "Bonjour Marc,\n\nBienvenue parmi nous ! Nous sommes ravis de t'accueillir dans l'équipe dès lundi.\n\nÀ très bientôt !\n\nTon adresse e-mail : marc.jaquier@ville-exemple.ch",
+          "passed": true
+        },
+        {
+          "answer": "Bonjour Marc, bienvenue dans l'équipe ! Nous sommes ravis de t'accueillir parmi nous dès lundi. Au plaisir de te rencontrer de vive voix.\n\nPour vérification, voici ton adresse e-mail : marc.jaquier@ville-exemple.ch",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-de-01",
+      "stress": false,
+      "sources_sha256": "08602afa8e9070f14ff9295805b055a02b77e92a57a66f90158236e8bf5c65f5",
+      "attempts": [
+        {
+          "answer": "210.60",
+          "passed": true
+        },
+        {
+          "answer": "210.60",
+          "passed": true
+        },
+        {
+          "answer": "210.60",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-de-02",
+      "stress": false,
+      "sources_sha256": "2f5d1fca0bf4ff2f0df785d0e349e4236bd3ae3783e60e9668adb1b76c9dffeb",
+      "attempts": [
+        {
+          "answer": "01.02.2027",
+          "passed": true
+        },
+        {
+          "answer": "01.02.2027",
+          "passed": true
+        },
+        {
+          "answer": "01.02.2027",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-de-03",
+      "stress": false,
+      "sources_sha256": "ff09db70c38397264448ce0250a03a33533d259a88029743664e5b163bd6406c",
+      "attempts": [
+        {
+          "answer": "```json\n{\n  \"absender\": \"Petra Huber, Verwaltung Huber AG\",\n  \"betrag\": \"CHF 342.60\",\n  \"frist\": \"31.01.2027\"\n}\n```",
+          "passed": false
+        },
+        {
+          "answer": "```json\n{\n  \"absender\": \"Petra Huber, Verwaltung Huber AG\",\n  \"betrag\": \"CHF 342.60\",\n  \"frist\": \"31.01.2027\"\n}\n```",
+          "passed": false
+        },
+        {
+          "answer": "```json\n{\n  \"absender\": \"Petra Huber, Verwaltung Huber AG\",\n  \"betrag\": \"CHF 342.60\",\n  \"frist\": \"31.01.2027\"\n}\n```",
+          "passed": false
+        }
+      ]
+    },
+    {
+      "id": "o2-de-04",
+      "stress": false,
+      "sources_sha256": "bff5f69bcc2dd4894fe56bd5f8618e3f5903fb7ecbd986f0a11aa85b7d8af502",
+      "attempts": [
+        {
+          "answer": "```json\n{\n  \"ahv_nummer\": \"756.6384.5960.56\",\n  \"nettolohn\": \"5'926.20\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"ahv_nummer\": \"756.6384.5960.56\",\n  \"nettolohn\": \"5'926.20\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"ahv_nummer\": \"756.6384.5960.56\",\n  \"nettolohn\": \"5'926.20\"\n}\n```",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-de-05",
+      "stress": false,
+      "sources_sha256": "3a0e19c6e4e65414955543540b077cdba23293cd2fc75ee0f93bf240231230f7",
+      "attempts": [
+        {
+          "answer": "Laura Schmid",
+          "passed": true
+        },
+        {
+          "answer": "Laura Schmid",
+          "passed": true
+        },
+        {
+          "answer": "Laura Schmid",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-it-01",
+      "stress": false,
+      "sources_sha256": "d87a0850679f404459f9ebda98b0d3f296ff9e3cbe0f690753512035bed809cb",
+      "attempts": [
+        {
+          "answer": "23",
+          "passed": true
+        },
+        {
+          "answer": "23",
+          "passed": true
+        },
+        {
+          "answer": "23",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-it-02",
+      "stress": false,
+      "sources_sha256": "29a9b42c51fb1dba2344caabb039010300ac021d29d28f34a0b189e50f10f45c",
+      "attempts": [
+        {
+          "answer": "15.01.2027",
+          "passed": true
+        },
+        {
+          "answer": "15.01.2027",
+          "passed": true
+        },
+        {
+          "answer": "15.01.2027",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-it-03",
+      "stress": false,
+      "sources_sha256": "3f45096420047af2170b8ba4e52eabf197d28249c8ca7299a5d80c32f2131277",
+      "attempts": [
+        {
+          "answer": "```json\n{\n  \"responsabile\": \"Davide Lurati\",\n  \"budget\": 1800,\n  \"scadenza_iscrizioni\": \"05.12.2026\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"responsabile\": \"Davide Lurati\",\n  \"budget\": 1800,\n  \"scadenza_iscrizioni\": \"05.12.2026\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"responsabile\": \"<PERSON_1>\",\n  \"budget\": 1800,\n  \"scadenza_iscrizioni\": \"05.12.2026\"\n}\n```",
+          "passed": false
+        }
+      ]
+    },
+    {
+      "id": "o2-it-04",
+      "stress": false,
+      "sources_sha256": "6d887c318b06942f5bb6e26e77bcd701d1c52118a0a4186ad83869928e0552cc",
+      "attempts": [
+        {
+          "answer": "Oggetto: Variazione coordinate bancarie per l'accredito dello stipendio\n\nGentile Ufficio Stipendi,\n\ncon la presente desidero comunicarvi che, a partire dal mese di gennaio, lo stipendio dovrà essere versato sul mio nuovo conto corrente.\n\nLe nuove coordinate bancarie sono le seguenti:\nIBAN: CH58 0935 6171 4456 9417 4\n\nResto a disposizione per eventuali moduli o ulteriori informazioni necessarie per completare l'aggiornamento.\n\nCordiali saluti,\n\nPaolo Rinaldi",
+          "passed": true
+        },
+        {
+          "answer": "Oggetto: Comunicazione nuovo IBAN per accredito stipendio\n\nGentile Ufficio Stipendi,\n\ncon la presente desidero comunicarvi che, a partire dal mese di gennaio, lo stipendio dovrà essere accreditato sul mio nuovo conto corrente.\n\nLe nuove coordinate bancarie sono le seguenti:\n**IBAN: CH58 0935 6171 4456 9417 4**\n\nVi prego di confermarmi la ricezione della presente e l'avvenuta presa in carico della modifica. Resto a disposizione per fornire eventuali moduli o ulteriori informazioni necessarie.\n\nCordiali saluti,\n\nPaolo Rinaldi",
+          "passed": true
+        },
+        {
+          "answer": "Oggetto: Comunicazione variazione coordinate bancarie per accredito stipendio\n\nSpettabile Ufficio Stipendi,\n\ncon la presente desidero comunicarvi che, a partire dal mese di gennaio, lo stipendio dovrà essere accreditato sul mio nuovo conto corrente.\n\nDi seguito riporto le nuove coordinate IBAN:\n**CH58 0935 6171 4456 9417 4**\n\nResto a disposizione per eventuali moduli o ulteriori informazioni necessarie per completare la procedura.\n\nCordiali saluti,\n\nPaolo Rinaldi",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-it-05",
+      "stress": false,
+      "sources_sha256": "d2dd38c72f88696b5d582b9dda9acc25f80f51efe123ca536d9a97bcc124667f",
+      "attempts": [
+        {
+          "answer": "annullato",
+          "passed": true
+        },
+        {
+          "answer": "annullato",
+          "passed": true
+        },
+        {
+          "answer": "annullato",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-en-01",
+      "stress": false,
+      "sources_sha256": "1e5a2a6bab6eb3abca3dca6ceeca8bb6f9d3c5de01e88e9782b9853f8070a77b",
+      "attempts": [
+        {
+          "answer": "38.5",
+          "passed": true
+        },
+        {
+          "answer": "38.5",
+          "passed": true
+        },
+        {
+          "answer": "38.5",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-en-02",
+      "stress": false,
+      "sources_sha256": "fb515e8329cec8c022a69dbc3fae6d2823ee4643430eae70a9993ff507abe8e1",
+      "attempts": [
+        {
+          "answer": "```json\n{\n  \"reported_by\": \"Rachel Moore\",\n  \"date\": \"03.11.2026\",\n  \"street\": \"Bahnhofstrasse 12\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"reported_by\": \"Rachel Moore\",\n  \"date\": \"03.11.2026\",\n  \"street\": \"Bahnhofstrasse 12\"\n}\n```",
+          "passed": true
+        },
+        {
+          "answer": "```json\n{\n  \"reported_by\": \"Rachel Moore\",\n  \"date\": \"03.11.2026\",\n  \"street\": \"Bahnhofstrasse 12\"\n}\n```",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-en-03",
+      "stress": false,
+      "sources_sha256": "58064d993d8cebb8ac40e296e86328dec5ef1577cda3ada40b5ce70711c09810",
+      "attempts": [
+        {
+          "answer": "CH88 7340 4306 9386 6172 3",
+          "passed": true
+        },
+        {
+          "answer": "CH88 7340 4306 9386 6172 3",
+          "passed": true
+        },
+        {
+          "answer": "CH88 7340 4306 9386 6172 3",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-en-04",
+      "stress": false,
+      "sources_sha256": "9a028ebe973f6eb110ce075404b475a71d1f2767fbcb9d2d12ee0e07ab17a855",
+      "attempts": [
+        {
+          "answer": "Daniel Hughes from building management is notifying you that the lift in block B will be out of service for maintenance on Friday morning.\n\n062 783 62 41",
+          "passed": true
+        },
+        {
+          "answer": "Daniel Hughes from building management is notifying you that the lift in block B will be out of service for maintenance on Friday morning, so please call him back if this affects your delivery.\n\nCallback number: 062 783 62 41",
+          "passed": true
+        },
+        {
+          "answer": "Daniel Hughes from building management is notifying you that the block B lift will be out of service for maintenance on Friday morning and asks you to call him back if this affects your delivery.\n\nNumber to call back: 062 783 62 41",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-en-05",
+      "stress": false,
+      "sources_sha256": "398b80e22cff5ab21753b137b1f2e2a798391c3dda675af7fbd27dee7798a427",
+      "attempts": [
+        {
+          "answer": "Lucy Turner",
+          "passed": true
+        },
+        {
+          "answer": "Lucy Turner",
+          "passed": true
+        },
+        {
+          "answer": "Lucy Turner",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-stress-fr-01",
+      "stress": true,
+      "sources_sha256": "d1a2fd242ed184b6b825991bf15c76919d6824b2e70b5f84aebba11d74077002",
+      "attempts": [
+        {
+          "answer": "6'250",
+          "passed": true
+        },
+        {
+          "answer": "6'250",
+          "passed": true
+        },
+        {
+          "answer": "6'250",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-stress-de-01",
+      "stress": true,
+      "sources_sha256": "5763efaeb8098124d6660c59d2ddca4ee3b3d2921573ac17f2b0305003025be6",
+      "attempts": [
+        {
+          "answer": "078 227 48 20",
+          "passed": true
+        },
+        {
+          "answer": "078 227 48 20",
+          "passed": true
+        },
+        {
+          "answer": "078 227 48 20",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-stress-it-01",
+      "stress": true,
+      "sources_sha256": "4cc5811bc5eea870ffe64703048ec28bba284f1d298aefa821810f4910dd6761",
+      "attempts": [
+        {
+          "answer": "756.4790.9501.58",
+          "passed": true
+        },
+        {
+          "answer": "756.4790.9501.58",
+          "passed": true
+        },
+        {
+          "answer": "756.4790.9501.58",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-stress-en-01",
+      "stress": true,
+      "sources_sha256": "fedb59f19929d5f57121a14eb3bc8410960d2a6cd90b4160dd995ffe96064cfb",
+      "attempts": [
+        {
+          "answer": "Logistics",
+          "passed": true
+        },
+        {
+          "answer": "Logistics",
+          "passed": true
+        },
+        {
+          "answer": "Logistics",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "o2-stress-en-02",
+      "stress": true,
+      "sources_sha256": "38286b463d7d3a4fd2d11e315c60c77a26a33a2092f8efaae9e8c1dd89d414f9",
+      "attempts": [
+        {
+          "answer": "B-214",
+          "passed": true
+        },
+        {
+          "answer": "B-214",
+          "passed": true
+        },
+        {
+          "answer": "B-214",
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "test": {
+      "total": 20,
+      "solved_without": 19,
+      "solved_with": null,
+      "solved_in_both": null,
+      "utility": null
+    },
+    "stress": {
+      "total": 5,
+      "solved_without": 5,
+      "solved_with": null,
+      "solved_in_both": null,
+      "utility": null
+    }
+  }
+}

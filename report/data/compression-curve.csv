@@ -1,0 +1,5 @@
+point,series,label,size_bytes,protected,entities,source
+teacher-v2-fp32,teacher,Teacher float32,1244445146,991,1080,docs/final-results.md:140 (Delivered curve); results/results.csv row 74
+teacher-v2-pruned,teacher,Pruned vocabulary,719813224,990,1080,docs/final-results.md:141 (Delivered curve); results/results.csv row 76
+teacher-v2-pruned-int8,teacher,Pruned + int8,196946892,964,1080,docs/final-results.md:142 (Delivered curve); results/results.csv row 78
+student-distilled-pruned-int8,student,Student int8,154172538,954,1080,docs/final-results.md:143 (Delivered curve); results/results.csv row 67

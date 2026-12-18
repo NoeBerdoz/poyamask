@@ -1,0 +1,6 @@
+model,label,protected,entities,source
+published-gliner2,Published model,951,1121,docs/final-results.md:25; results/t2-final/final-evaluation.json:893
+teacher-v2,Teacher v2,943,1121,results/t2-final/teacher-v2-reference.json (reference run of 17 December 2026)
+student-distilled-int8,Student int8,905,1121,docs/final-results.md:23; results/t2-final/final-evaluation.json:204
+student-control-int8,Control student,844,1121,docs/final-results.md:26; results/t2-final/final-evaluation.json:1057
+teacher-v1,Teacher v1,820,1121,docs/final-results.md:24; results/t2-final/final-evaluation.json:631

@@ -159,7 +159,7 @@ The app runs on http://127.0.0.1:8501, which only your laptop can open, and load
 
 <img alt="The app after an answer. The values found in the message are red, the masking panel lists each value and its placeholder, and the answer shows the real values again." src="docs/ui/restored-light.png">
 
-The screenshot comes from a run on 8 December 2026 with the delivered student model (`student-distilled-int8`) and the public demo backend, which answered with Gemini. The person and the values are invented.
+The screenshot comes from the browser edition at https://poyamask.web.app on 18 December 2026, with the delivered student model and the public demo backend, which answered with Gemini. The laptop app shows the same interface. The person and the values are invented.
 
 ### Install an approved model
 
@@ -240,7 +240,7 @@ Some files are frozen on purpose. Please leave them alone.
 | [ui.md](docs/ui.md) | The chat interface, with screenshots |
 | [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
-The report is in `report/` and builds with `typst compile report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/poyamask/seminar/) is online.
+The report is in `report/` and builds with `typst compile --font-path report/fonts report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/poyamask/seminar/) is online.
 
 ## Authors
 

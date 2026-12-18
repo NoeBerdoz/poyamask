@@ -1,0 +1,32 @@
+{
+ "date": "2026-12-18T00:00:18.753517+00:00",
+ "dataset_sha256": "ad2c56c7742521b21d2e60468cf273ce2631ec06883521010ae79957d3de8b01",
+ "cpu": "arm64",
+ "entities": 1121,
+ "models": {
+  "published": {
+   "runtime": "torch 2.15.0 model@1cb4166",
+   "protected": 951,
+   "correct_chars": 12051,
+   "predicted_chars": 13120
+  },
+  "teacher-v2": {
+   "runtime": "torch 2.15.0 local checkpoint",
+   "protected": 943,
+   "correct_chars": 11872,
+   "predicted_chars": 12647
+  },
+  "student": {
+   "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+   "protected": 905,
+   "correct_chars": 11723,
+   "predicted_chars": 12898
+  },
+  "student+regex": {
+   "runtime": "torch 2.15.0 int8 qnnpack activation_range=full float_activation_layers=6 source=student-distilled sha256:442105aa5d684f4d749ffc51ccb8a3040932e69d82f6ad4be2489c06682d8560",
+   "protected": 926,
+   "correct_chars": 12032,
+   "predicted_chars": 13207
+  }
+ }
+}

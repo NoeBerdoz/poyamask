@@ -1,0 +1,4 @@
+model,label,protected,entities,tone,source
+published-gliner2,Published model,200,216,ink,results/teacher-v2/diagnosis-swiss/breakdown.json:5273 and :5285 (csv gold and published-0.50)
+teacher-v1,Teacher v1 (no tables),137,216,red,results/teacher-v2/diagnosis-swiss/breakdown.json:5273 and :5280 (csv gold and teacher-0.50)
+teacher-v2,Teacher v2 (3k tables),189,216,light,results/teacher-v2/stage2-v2-run2/v2-promotion.md:67 (CSV model)
