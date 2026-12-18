@@ -240,7 +240,7 @@ Some files are frozen on purpose. Please leave them alone.
 | [ui.md](docs/ui.md) | The chat interface, with screenshots |
 | [test-set-decision.md](docs/test-set-decision.md) and [datasets.md](docs/datasets.md) | Data choices and licences |
 
-The report is in `report/` and builds with `typst compile --font-path report/fonts report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/poyamask/seminar/) is online.
+The report we handed in on 18 December 2026, *What compression costs in protection*, is [this PDF](https://github.com/NoeBerdoz/poyamask/releases/download/report-2026-12-18/poyamask-report.pdf). Its source is in `report/` and builds with `typst compile --font-path report/fonts report/main.typ report/main.pdf`. The talks are in `slides/` ([how to run them](slides/README.md)), and the [seminar talk](https://noeberdoz.github.io/poyamask/seminar/) and the [final talk](https://noeberdoz.github.io/poyamask/final/) are online.
 
 ## Authors
 
