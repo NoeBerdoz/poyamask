@@ -8,7 +8,7 @@ Build it from the repository root:
 typst compile --font-path report/fonts report/main.typ report/main.pdf
 ```
 
-Do not commit the PDF: git ignores it.
+Do not commit the PDF: git ignores it. The PDF we handed in on 18 December 2026 is attached to the release [`report-2026-12-18`](https://github.com/NoeBerdoz/poyamask/releases/tag/report-2026-12-18).
 
 ## What is where
 
